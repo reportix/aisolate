@@ -3,6 +3,23 @@
 Where each guarantee is enforced: identity end to end, the model is never an enforcement point, rules compiled
 into SQL at the data boundary, deny is silent, context is developer code.
 
+## The seven layers
+
+Seven layers stand between an AI agent and the data. They are the seven principles of ERNW's
+["Seven Sisters of Infrastructure Security"](https://insinuator.net/2012/03/applying-the-ernw-seven-sisters-approach-to-voip-networks-applying-the-ernw-seven-sisters-approach-to-telco-networks/),
+applied to an AI agent. Each answers one question, and the sections named in the table say where it is enforced.
+One is partly built and one has a known limit; the table says which.
+
+| | Layer | Question | How AIsolate answers it | State |
+|---|---|---|---|---|
+| 1 | Access control | Who may ask, and what may they see? | The token is validated in the airlock pod and again in the MCP server; the space's and the airlock's roles admit the user; the rules are compiled into the SQL of every tool call ([The gates](#the-gates), [Rules become SQL](#rules-become-sql), [Deny is silent](#deny-is-silent)) | Built. Known limit: an aggregate's minimum group size holds per query, not across queries ([Residual risks](#residual-risks)) |
+| 2 | Isolation | What can the agent reach? | Each airlock is a pod pair of its own, the airlock pod and its MCP server, in a default-deny namespace with one NetworkPolicy per pod; neither pod holds a ServiceAccount token ([Pod isolation](#pod-isolation), [Network policies](#network-policies)) | Built |
+| 3 | Restriction | What crosses between the model and the data? | Only the tools the airlock lists run, with arguments validated against the catalog and at most three calls per exchange; an answer without evidence becomes "I don't know"; only text leaves ([The gates](#the-gates), gates 3, 5 and 6) | Built |
+| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)) | Partly: both hops inside the cluster are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
+| 5 | Entity protection | How exposed is each component? | Images are pinned by digest and hold no shell and no package manager; an airlock's pods run non-root, without capabilities and with a read-only root filesystem, under the restricted Pod Security Standard; an airlock's code is checked against its digest at every start; a sandbox runtime (gVisor, Kata) can be set for every pod ([Pod isolation](#pod-isolation), [Where an airlock's code comes from](#where-an-airlocks-code-comes-from)) | Built |
+| 6 | Secure management | Who can change what runs? | The documents come from a repository through the organisation's review, or from the AIsolate UI; no credential is in a document, and every store, reveal and delete of one is recorded ([Release](release.md), [Credentials](#credentials)) | Built |
+| 7 | Visibility | What happened? | One audit line per exchange and per refusal, append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
+
 ## One request, step by step
 
 ```mermaid
@@ -181,7 +198,7 @@ airlock, a remote code execution in a dependency. A beaten process reaches only 
 deploy runs a Java airlock's code in the backend as well, outside this boundary ([Residual risks](#residual-risks));
 a Python airlock's code never runs there.
 
-| Layer | Bounds | Mechanism |
+| Level | Bounds | Mechanism |
 |---|---|---|
 | Application | what may be said: rows, passages, tools, the text that leaves | token validated twice, admission, rules into SQL, silent deny, evidence |
 | Network | what each pod reaches | the namespace's default-deny and one policy per pod, below |
