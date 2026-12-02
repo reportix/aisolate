@@ -3,6 +3,8 @@
 - **Date:** 2026-12-02
 - **Status:** draft, awaiting review
 - **Decisions taken with:** Federico Cavalieri
+- **Related:** [Conversations](2026-12-02-conversations-design.md), which shares this design's key directory and key
+  service
 
 ## 1. Problem
 
@@ -32,7 +34,9 @@ per person.
 
 - Sealing who asked, when, which airlock, the outcome or the counts. These stay readable.
 - Deciding automatically that a reader is authorised for the same data as the person who asked (section 12).
-- Conversation memory. It will reuse the per-person key, in a separate design.
+- Conversations: an airlock's memory and a person's history. The
+  [conversations design](2026-12-02-conversations-design.md) covers them, with a second key per person. The audit
+  key must open only through an approved opening, so memory cannot use it.
 - Compatibility with existing installs or existing audit lines. There are none.
 
 ## 3. Decisions
@@ -128,33 +132,40 @@ place, as today (section 10).
 
 ### 5.5 Inputs for a later "same data" rule
 
-The tool server already computes, per call, the rules that matched and the resulting obligations. Each tool entry of
-the line gains two readable fields:
+The MCP server already computes, per call, the rules that matched and the resulting obligations, and returns the
+rules' names with the evidence. Each tool entry of the line gains two readable fields:
 
 - `rules`: the names of the rules that matched.
 - `obligations_hash`: SHA-256 over the canonical JSON of the rule version, the row filter with its bound values, the
   hidden columns, the masked columns and the minimum group size.
 
-Both tool servers, Java and Python, return them with the evidence, and both airlocks copy them into the line. Two
-people with the same fingerprint for a call saw the data under the same restrictions. The fingerprint differs between
-two people whose row filter binds their own identity, which is the intended behaviour.
+Both MCP servers, Java and Python, add the fingerprint to the evidence, and both airlocks copy the two fields into
+the line. Two people with the same fingerprint for a call saw the data under the same restrictions. The fingerprint
+differs between two people whose row filter binds their own identity, which is the intended behaviour.
+
+### 5.6 The conversation
+
+The line gains `conversation`, readable: the id the chat request named, absent when it named none (the
+[conversations design](2026-12-02-conversations-design.md), section 5.1). An investigator can group a person's lines
+by conversation. The id is the client's own and holds no text.
 
 ## 6. The key directory
 
-**Table `audit_person_keys`**
+**Table `person_keys`**, shared with the conversations design, which keeps each person's memory key in it
 
 | Column | Holds |
 |---|---|
 | `key_id` | Primary key, `pk_` and 16 random hex digits |
-| `subject` | The token's `sub`, unique |
-| `public_key` | The public key, DER (SubjectPublicKeyInfo) |
-| `wrapped_private_key` | The private key, wrapped by the key service |
+| `subject` | The token's `sub` |
+| `purpose` | `audit-text` for this design's keys, `memory` for the other's; unique together with `subject` |
+| `public_key` | The public key, DER (SubjectPublicKeyInfo); empty for `memory` |
+| `wrapped_key` | The private key, wrapped by the key service; for `memory`, the wrapped memory key |
 | `provider` | `secret` or `aws-kms` |
 | `master_key_ref` | Which master key wrapped it |
 | `created_at` | When |
 
-A row is created on the person's first exchange and is never updated or deleted in this version. Creation is
-idempotent: two pods asking for the same new person at once get the same row.
+A row with the purpose `audit-text` is created on the person's first exchange and is never updated or deleted in this
+version. Creation is idempotent: two pods asking for the same new person at once get the same row.
 
 **Endpoint.** `POST /v1/audit/keys` on the ingest port, guarded by the airlock's ingest token like the ingest itself.
 The body names the space, the airlock and the subject. The answer is the key id, the public key and the algorithm.
@@ -168,10 +179,12 @@ The body names the space, the airlock and the subject. The answer is the key id,
 
 ## 7. The key service
 
-Only the backend talks to it. The interface has two operations:
+Only the backend talks to it. Every operation takes a purpose, `audit-text` here:
 
-- **Create** a key pair for a subject: returns the public key, the wrapped private key and the master key reference.
-- **Unwrap** a subject's wrapped private key: returns the private key, or refuses.
+- **Create a key pair** for a subject and a purpose: returns the public key, the wrapped private key and the master
+  key reference.
+- **Create a data key** for a subject and a purpose: used by the conversations design alone.
+- **Unwrap** a subject's wrapped key for a purpose: returns the key, or refuses.
 
 The install chooses the implementation with `platform.audit.keys.provider`.
 
@@ -180,7 +193,7 @@ The install chooses the implementation with `platform.audit.keys.provider`.
 - The master key is 32 random bytes in a new Kubernetes Secret, `AISOLATE_AUDIT_KEY`, separate from the credentials
   key so the two can be held and backed up separately.
 - Create: the backend generates the RSA-3072 pair, wraps the private half with AES-256-GCM under the master key with
-  `aisolate-audit-key/v1|<subject>` as additional authenticated data, and discards the plain copy.
+  `aisolate-person-key/v1|<purpose>|<subject>` as additional authenticated data, and discards the plain copy.
 - The master key reference is a short hash of the master key, as `CredentialCipher` does, so a changed key is told
   from a damaged row.
 - It keeps out someone with database access. A cluster administrator who reads both the Secret and the database can
@@ -215,6 +228,9 @@ Checked against the AWS KMS documentation on 2026-12-02:
   "waiting for the key service" state absorbs.
 - KMS shows the encryption context in plain text in its logs. That is intended here: the subject is the identity
   provider's opaque user id, and the log entry is the independent record of whose key was opened.
+- A key policy can tell the two purposes apart with the condition key `kms:EncryptionContext:aisolate:purpose`. The
+  install guide shows one that lets the backend's role decrypt memory keys at any time and audit keys only through
+  a grant.
 
 ## 8. Openings
 
@@ -388,15 +404,20 @@ the new realm role.
 
 ## 17. Implementation plans
 
-One design, four plans, in this order:
+This design and the [conversations design](2026-12-02-conversations-design.md) are built as seven plans. Plans A, B,
+C, F and G are this design's.
 
-1. **Sealing.** The line format with `text`, the sealing code in both airlocks with shared vectors, the key directory
-   and its endpoint, the `secret` key service, the table changes, and the API and UI showing the readable part.
-2. **Openings.** The tables, the endpoints, the new role, the record and its chain, the Openings page, and exports
-   within an opening.
-3. **AWS KMS.** The second key service, its egress and credentials, and the grant pattern in the install guide.
-4. **The rest.** The development install setting and its notice, developers' requests, the inputs of section 5.5 in
-   both tool servers, conformance and end-to-end tests, and the documentation.
+| Plan | Contains | Needs |
+|---|---|---|
+| A. Person keys | `person_keys`, the key service interface with its contract test, and the `secret` provider, for both purposes | Nothing |
+| B. Audit sealing | The line format with `text`, the sealing code in both airlocks with shared vectors, the key endpoint, the table changes, and the API and UI showing the readable part | A |
+| C. Audit openings | The tables, the endpoints, the new role, the record and its chain, the Openings page, and exports within an opening | B |
+| D. Conversation memory | The conversations design, sections 5 to 9 and 11 to 13 | A |
+| E. Conversation history | The conversations design, section 10 | D |
+| F. AWS KMS | The second key service for both purposes, its egress and credentials, and the key policy and the grant pattern in the install guide | A |
+| G. Audit, the rest | The development install setting and its notice, developers' requests, the inputs of section 5.5 in both MCP servers, conformance and end-to-end tests, and the documentation | C |
 
-After plan 1 and before plan 2, sealed text cannot be read by anyone. That is acceptable only because no install
+After plan A, three lines can proceed side by side: B, C and G; D and E; and F.
+
+After plan B and before plan C, sealed text cannot be read by anyone. That is acceptable only because no install
 exists yet.
