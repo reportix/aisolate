@@ -27,6 +27,9 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class SecretKeyService implements KeyService {
 
+  /** This provider's name, as the settings choose it and as {@link #provider()} answers it. */
+  public static final String PROVIDER = "secret";
+
   private static final String VARIABLE = "AISOLATE_AUDIT_KEY";
   private static final String FORM =
       VARIABLE + " must be 32 random bytes, base64-encoded (openssl rand -base64 32)";
@@ -69,7 +72,7 @@ public final class SecretKeyService implements KeyService {
 
   @Override
   public String provider() {
-    return "secret";
+    return PROVIDER;
   }
 
   @Override
