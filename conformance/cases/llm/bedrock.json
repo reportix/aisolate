@@ -16,7 +16,8 @@
     {"url": "jdbc:https://bedrock-runtime.eu-central-1.amazonaws.com", "region": null},
     {"url": "https://[bedrock-runtime.eu-central-1.amazonaws.com]", "region": null},
     {"url": "https://[bedrock-runtime.eu-central-1.amazonaws.com", "region": null},
-    {"url": "https://[v1.bedrock-runtime.eu-central-1.amazonaws.com]", "region": null}
+    {"url": "https://[v1.bedrock-runtime.eu-central-1.amazonaws.com]", "region": null},
+    {"url": "https://user@[bedrock-runtime.eu-central-1.amazonaws.com]", "region": null}
   ],
   "residency": [
     {

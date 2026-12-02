@@ -53,10 +53,11 @@ public final class BedrockModels {
   /**
    * scheme://, an optional user, then a host not in brackets. {@link Urls#host} also reads a host
    * behind {@code jdbc:} and, leniently, in brackets (an IP literal, or malformed); Python's {@code
-   * urlsplit} reads neither, so for both runtimes neither names a Region.
+   * urlsplit} reads neither, so for both runtimes neither names a Region. The user is possessive:
+   * backtracking past it would put the bracket check on the user.
    */
   private static final Pattern ENDPOINT =
-      Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^@/?#;]*@)?(?!\\[)");
+      Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^@/?#;]*@)?+(?!\\[)");
 
   private BedrockModels() {}
 
