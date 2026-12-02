@@ -1,7 +1,7 @@
 # Amazon Bedrock as a model provider: design
 
 - **Date:** 2026-12-02
-- **Status:** draft, awaiting review
+- **Status:** approved on 2026-12-02; not yet built
 - **Decisions taken with:** Federico Cavalieri
 
 ## 1. Problem

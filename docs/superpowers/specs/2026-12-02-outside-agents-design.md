@@ -1,7 +1,7 @@
 # Outside agents: design
 
 - **Date:** 2026-12-02
-- **Status:** draft, awaiting review
+- **Status:** approved on 2026-12-02; not yet built
 - **Decisions taken with:** Federico Cavalieri
 - **Related:** [Model gateway](2026-12-02-model-gateway-design.md), which shares the OpenAI paths;
   [Conversations](2026-12-02-conversations-design.md), whose conversation a handler sees;

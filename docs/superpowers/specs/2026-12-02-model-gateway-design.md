@@ -1,7 +1,7 @@
 # Model gateway: design
 
 - **Date:** 2026-12-02
-- **Status:** draft, awaiting review
+- **Status:** approved on 2026-12-02; not yet built
 - **Decisions taken with:** Federico Cavalieri
 - **Related:** [Audit text sealing](2026-12-02-audit-text-sealing-design.md), whose sealed line this design
   extends; [Amazon Bedrock as a model provider](2026-12-02-bedrock-provider-design.md), which it uses for Bedrock

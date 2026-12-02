@@ -1,7 +1,7 @@
 # Audit text sealing: design
 
 - **Date:** 2026-12-02
-- **Status:** draft, awaiting review
+- **Status:** approved on 2026-12-02; not yet built
 - **Decisions taken with:** Federico Cavalieri
 - **Related:** [Conversations](2026-12-02-conversations-design.md), which shares this design's key directory and key
   service

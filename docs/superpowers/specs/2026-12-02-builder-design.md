@@ -1,7 +1,7 @@
 # Builders: design
 
 - **Date:** 2026-12-02
-- **Status:** draft, awaiting review
+- **Status:** approved on 2026-12-02; not yet built
 - **Decisions taken with:** Federico Cavalieri
 - **Related:** [Outside agents](2026-12-02-outside-agents-design.md) and
   [Conversations](2026-12-02-conversations-design.md), which a built version takes part in like any version
