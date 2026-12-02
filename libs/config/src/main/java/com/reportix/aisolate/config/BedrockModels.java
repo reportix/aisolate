@@ -50,6 +50,14 @@ public final class BedrockModels {
 
   private static final Pattern REGION = Pattern.compile("[a-z]{2}(-[a-z]+)+-[0-9]+");
 
+  /**
+   * scheme://, an optional user, then a host not in brackets. {@link Urls#host} also reads a host
+   * behind {@code jdbc:} and, leniently, in brackets (an IP literal, or malformed); Python's {@code
+   * urlsplit} reads neither, so for both runtimes neither names a Region.
+   */
+  private static final Pattern ENDPOINT =
+      Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^@/?#;]*@)?(?!\\[)");
+
   private BedrockModels() {}
 
   /**
@@ -59,6 +67,9 @@ public final class BedrockModels {
    * request.
    */
   public static String region(String url) {
+    if (url == null || !ENDPOINT.matcher(url.trim()).lookingAt()) {
+      return null;
+    }
     String host = Urls.host(url);
     if (host == null) {
       return null;

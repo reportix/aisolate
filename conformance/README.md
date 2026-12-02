@@ -218,14 +218,15 @@ name in lower case: `model_id`, `geography`, `global`, `unknown`), `geography` (
 the other kinds) and `notice`, the exact sentence the model's form and the deploy show, with the Region of `url`.
 `cross_region`: `setting` (`platform.llms.bedrock.crossRegion`: `any`, `geography` or `none`), `model`, and `problem`,
 the exact refusal, `null` when the setting admits the model. Pinned: the Region is the label after the host's first
-`bedrock-runtime` or `bedrock-runtime-fips` label, the host lower-cased, when it matches `[a-z]{2}(-[a-z]+)+-[0-9]+` in
-full, so the public, FIPS, VPC endpoint, GovCloud and China endpoints name theirs and the control plane
-(`bedrock.<region>`) names none; an id that is blank, an ARN or without a `.` is unknown, otherwise its first label
-decides: `global`, one of the geography codes, one of the model providers (the lists `BedrockModels` holds, measured
-on 2026-12-02), anything else unknown; `any` admits every kind, `geography` model ids and geography profiles, `none`
-model ids alone. A geography or provider AWS adds later is unknown until the lists hold it, so a restricting setting
-refuses it rather than admitting it wrongly. The Python runtime reads `regions` alone: it signs with the Region and
-needs no residency.
+`bedrock-runtime` or `bedrock-runtime-fips` label, the host lower-cased, when it matches `[a-z]{2}(-[a-z]+)+-[0-9]+`
+in full, so the public, FIPS, VPC endpoint, GovCloud and China endpoints name theirs and the control plane
+(`bedrock.<region>`) names none; only a URL written `scheme://host` names one, never `//host`, a `jdbc:` URL or a host
+in brackets, closed or not (Python's `urlsplit` raising on one is no Region); an id that is blank, an ARN or without a
+`.` is unknown, otherwise its first label decides: `global`, one of the geography codes, one of the model providers
+(the lists `BedrockModels` holds, measured on 2026-12-02), anything else unknown; `any` admits every kind, `geography`
+model ids and geography profiles, `none` model ids alone. A geography or provider AWS adds later is unknown until the
+lists hold it, so a restricting setting refuses it rather than admitting it wrongly. The Python runtime reads
+`regions` alone: it signs with the Region and needs no residency.
 
 ## Grounding
 

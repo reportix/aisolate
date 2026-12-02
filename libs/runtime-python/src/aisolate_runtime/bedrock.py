@@ -17,7 +17,15 @@ _REGION = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]+")
 def region(url: str) -> str | None:
     """The label after the host's first ``bedrock-runtime`` or ``bedrock-runtime-fips`` label, which covers
     the public, FIPS and private (VPC) endpoints; None when the host names no Region."""
-    host = urlsplit(url).hostname
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # a host in brackets that is no IP address, or unclosed
+        return None
+    # As Java's Urls.host, only scheme://host, never //host; a host in brackets, which urlsplit reads when
+    # it looks like an IP literal and Java reads leniently, names no Region either.
+    if not parts.scheme or parts.netloc.rpartition("@")[2].startswith("["):
+        return None
+    host = parts.hostname
     if host is None:
         return None
     labels = host.lower().split(".")
