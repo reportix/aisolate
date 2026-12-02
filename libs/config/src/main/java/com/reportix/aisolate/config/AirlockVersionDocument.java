@@ -89,8 +89,8 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
   /**
    * What makes a version a draft: of those its airlock admits, only its testers may ask it.
    *
-   * @param testers their e-mails, compared without case; none is a draft nobody can ask. Null only
-   *     in a document the loader refuses.
+   * @param testers their e-mails, compared with the letters A to Z lower-cased and nothing else
+   *     folded; none is a draft nobody can ask. Null only in a document the loader refuses.
    */
   public record Draft(List<String> testers) {
     public Draft {

@@ -3,7 +3,6 @@ package com.reportix.aisolate.identity;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -107,10 +106,11 @@ public record Principal(
    * is needed.
    *
    * <p>A draft. Of those gate 2 admits, a draft answers its testers alone: the token's e-mail must
-   * be one of them, compared without case and untrimmed, else {@code TESTER}. So a machine client
-   * and a token without an e-mail are refused by every draft, and a draft with no testers admits
-   * nobody. Gate 2 decides first, so a tester the airlock does not admit is refused as anyone else
-   * is, with {@code ROLE} or {@code CLIENT}.
+   * be one of them, the two compared exactly once {@link Emails#lower} has folded the letters
+   * {@code A} to {@code Z} of both, nothing else folded and nothing trimmed; else {@code TESTER}.
+   * So a machine client and a token without an e-mail are refused by every draft, and a draft with
+   * no testers admits nobody. Gate 2 decides first, so a tester the airlock does not admit is
+   * refused as anyone else is, with {@code ROLE} or {@code CLIENT}.
    *
    * @param testers a draft's testers by e-mail; null for a version that is no draft, which is why
    *     no overload leaves it out: a caller that forgot the list would open every draft
@@ -147,11 +147,13 @@ public record Principal(
     if (email == null) {
       return false;
     }
-    // Lower-cased on both sides, then compared exactly; never equalsIgnoreCase, which also folds
-    // through upper case and so takes a dotless ı for an i (both upper-case to I). Python's
-    // str.lower() does not, and the two runtimes must admit the same people. Locale.ROOT: the
-    // host's locale must not decide who a tester is (a Turkish one lower-cases I to ı).
-    String asking = email.toLowerCase(Locale.ROOT);
-    return testers.stream().anyMatch(tester -> tester.toLowerCase(Locale.ROOT).equals(asking));
+    // Folded on both sides by Emails.lower, the letters A to Z alone, then compared exactly.
+    // Neither toLowerCase nor equalsIgnoreCase. Their tables are not Python's: Java 25 (Unicode
+    // 16.0) lower-cases 27 capitals that Python 3.13 (Unicode 15.1) leaves as they are, so the two
+    // runtimes would not admit the same people. And they fold letters that only look like a plain
+    // one into it: both languages lower-case the Kelvin sign into k, and equalsIgnoreCase takes a
+    // dotless i for an i.
+    String asking = Emails.lower(email);
+    return testers.stream().anyMatch(tester -> Emails.lower(tester).equals(asking));
   }
 }
