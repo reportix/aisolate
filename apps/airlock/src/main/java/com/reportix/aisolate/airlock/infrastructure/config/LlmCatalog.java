@@ -20,15 +20,30 @@ public record LlmCatalog(String main, List<Entry> entries) {
 
   /**
    * @param apiKey the bearer of an {@code openai} one, from its Secret; null without one
+   * @param accessKeyId the IAM access key of a {@code bedrock} one, from its Secret; null otherwise
+   * @param secretAccessKey the secret of that access key; null otherwise
+   * @param region the AWS Region a {@code bedrock} one's URL names, which signs its requests; null
+   *     otherwise
    */
   public record Entry(
-      String id, String provider, String url, String model, @JsonIgnore String apiKey) {
+      String id,
+      String provider,
+      String url,
+      String model,
+      @JsonIgnore String apiKey,
+      @JsonIgnore String accessKeyId,
+      @JsonIgnore String secretAccessKey,
+      @JsonIgnore String region) {
 
     public Entry(String id, String provider, String url, String model) {
       this(id, provider, url, model, null);
     }
 
-    /** Without the key: an entry ends up in logs and failure messages. */
+    public Entry(String id, String provider, String url, String model, String apiKey) {
+      this(id, provider, url, model, apiKey, null, null, null);
+    }
+
+    /** Without the keys: an entry ends up in logs and failure messages. */
     @Override
     public String toString() {
       return "Entry[id="

@@ -22,6 +22,14 @@ dependencies {
         // The OpenAI SDK's swagger annotations: nothing here reads them
         exclude(group = "io.swagger.core.v3", module = "swagger-annotations")
     }
+    // Bedrock: the Converse model alone, called synchronously over the Apache client with static keys.
+    // The SDK's Netty client serves only the async client, which the airlock never streams through
+    // (BedrockClient's stand-in), and STS only roles and web identity, which the catalogue's keys do
+    // not use.
+    implementation("org.springframework.ai:spring-ai-bedrock-converse") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "sts")
+    }
     implementation(libs.mcp.sdk)
     // Traces over OTLP/HTTP; spans leave the pod only when the controller rendered the endpoint.
     implementation("org.springframework.boot:spring-boot-micrometer-tracing-opentelemetry")
