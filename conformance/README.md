@@ -25,6 +25,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
 | `cases/llm/catalog.json` | The LLMs and data sources an airlock sees over the three levels, its main LLM, and the loader's refusals | `Configuration.llmsOf`, `mainLlmOf`, `dataSourcesOf`, `ConfigurationLoader` | `libs/config` `LlmCatalogConformanceTest` | `libs/runtime-python/tests/conformance/test_llm_catalog.py` |
 | `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id or a model that cannot embed or chat | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
+| `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency) |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -208,6 +209,23 @@ that value, `null` for absent; `null`: nothing sent), then one of `result`, `err
 `LlmException` with exactly that message) or `failure` (raises, but no `LlmError` / `LlmException`). The 501 and
 400 bodies are Ollama's own (0.40.6, 2026-10-19); the `gpt` entry is OpenAI-compatible (provider `openai`, its key
 `sk-test-1234`).
+
+## llm/bedrock.json
+
+Three lists in place of `cases`, each entry named by its inputs. `regions`: `url` and `region`, the AWS Region the URL
+names or `null`. `residency`: `model`, `url`, and what `BedrockModels.Residency.of(model)` gives: `kind` (the enum's
+name in lower case: `model_id`, `geography`, `global`, `unknown`), `geography` (a geography profile's code, `null` for
+the other kinds) and `notice`, the exact sentence the model's form and the deploy show, with the Region of `url`.
+`cross_region`: `setting` (`platform.llms.bedrock.crossRegion`: `any`, `geography` or `none`), `model`, and `problem`,
+the exact refusal, `null` when the setting admits the model. Pinned: the Region is the label after the host's first
+`bedrock-runtime` or `bedrock-runtime-fips` label, the host lower-cased, when it matches `[a-z]{2}(-[a-z]+)+-[0-9]+` in
+full, so the public, FIPS, VPC endpoint, GovCloud and China endpoints name theirs and the control plane
+(`bedrock.<region>`) names none; an id that is blank, an ARN or without a `.` is unknown, otherwise its first label
+decides: `global`, one of the geography codes, one of the model providers (the lists `BedrockModels` holds, measured
+on 2026-12-02), anything else unknown; `any` admits every kind, `geography` model ids and geography profiles, `none`
+model ids alone. A geography or provider AWS adds later is unknown until the lists hold it, so a restricting setting
+refuses it rather than admitting it wrongly. The Python runtime reads `regions` alone: it signs with the Region and
+needs no residency.
 
 ## Grounding
 
