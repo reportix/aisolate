@@ -42,6 +42,13 @@ spec:
                 type: "string"
               description:
                 type: "string"
+              draft:
+                properties:
+                  testers:
+                    items:
+                      type: "string"
+                    type: "array"
+                type: "object"
               jar:
                 properties:
                   digest:
@@ -152,6 +159,8 @@ spec:
           rule: "size(self.spec.llm) > 0"
         - message: "spec.prompt is required"
           rule: "size(self.spec.prompt) > 0"
+        - message: "spec.draft.testers is required"
+          rule: "!has(self.spec.draft) || has(self.spec.draft.testers)"
     served: true
     storage: true
     subresources:

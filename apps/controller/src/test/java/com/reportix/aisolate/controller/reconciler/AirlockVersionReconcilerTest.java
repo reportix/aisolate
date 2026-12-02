@@ -5,6 +5,8 @@ import static com.reportix.aisolate.controller.support.TestResources.NS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.SpaceDocument;
@@ -28,10 +30,12 @@ import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * The version reconciler against a CRUD-mode mock API server: what one pass applies, what it
@@ -243,6 +247,52 @@ class AirlockVersionReconcilerTest {
     assertThat(status.problems()).last().isEqualTo(Releases.HELD_BACK);
     assertNothingRuns(
         FF_POD, "hr-acme-founders-finance-v1-mcp-server", "hr-acme-founders-finance-v1-config");
+  }
+
+  static Stream<List<String>> testerLists() {
+    // The second is a draft nobody can ask: still a draft when it reaches its pods
+    return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());
+  }
+
+  @ParameterizedTest
+  @MethodSource("testerLists")
+  void givenDraftVersion_whenReconciled_thenItsPodsDocumentCarriesTheTesters(List<String> testers) {
+    // Arrange: the resource as the API server holds it and gives it back
+    AirlockVersionDocument.Draft draft = new AirlockVersionDocument.Draft(testers);
+    TestResources.applyFixtures(client);
+    TestResources.updateVersion(client, HR_V1, s -> TestResources.withDraft(s, draft));
+
+    // Act
+    reconciler.reconcile(get(HR_V1), context());
+
+    // Assert: nothing of the list is lost between the resource and the pods' mount
+    Map<String, String> served =
+        client.configMaps().inNamespace(NS).withName(HR_CONFIG).get().getData();
+    assertThat(ConfigurationLoader.parse(served).airlockVersions().get(HR_V1).spec().draft())
+        .isEqualTo(draft);
+  }
+
+  @Test
+  void givenDraftWithoutItsTesters_whenReconciled_thenInvalidNamingTheFieldAndNothingRuns() {
+    // Arrange: a first pass, then a resource the definition's rule would have refused
+    TestResources.applyFixtures(client);
+    reconciler.reconcile(get(HR_V1), context());
+    TestResources.updateVersion(
+        client, HR_V1, s -> TestResources.withDraft(s, new AirlockVersionDocument.Draft(null)));
+
+    // Act
+    UpdateControl<AirlockVersion> control = reconciler.reconcile(get(HR_V1), context());
+
+    // Assert: fails closed; served as a version that is no draft it would answer everyone its
+    // airlock admits
+    ResourceStatus status = control.getResource().orElseThrow().getStatus();
+    assertThat(status.phase()).isEqualTo(ResourceStatus.INVALID);
+    assertThat(status.problems())
+        .containsExactly(
+            "AirlockVersion-hr-assistant-v1.yaml: AirlockVersion hr-assistant-v1:"
+                + " spec.draft.testers is required",
+            Releases.HELD_BACK);
+    assertNothingRuns(HR_POD, HR_MCP, HR_CONFIG);
   }
 
   @Test

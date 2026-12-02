@@ -119,6 +119,7 @@ class ReleaseTest {
                     List.of(),
                     null,
                     s.llms(),
+                    null,
                     null));
 
     // Act
@@ -311,7 +312,8 @@ class ReleaseTest {
                     v1.tools(),
                     v1.postLLM(),
                     v1.llms(),
-                    v1.jar())));
+                    v1.jar(),
+                    v1.draft())));
 
     // Act
     Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions, EGRESS, OTLP);
@@ -379,7 +381,8 @@ class ReleaseTest {
                 v1.tools(),
                 v1.postLLM(),
                 v1.llms(),
-                v1.jar())));
+                v1.jar(),
+                v1.draft())));
 
     // Act
     Release mine = Release.of("hr-acme", GLOBAL, spaces, airlocks, versions, EGRESS, OTLP);

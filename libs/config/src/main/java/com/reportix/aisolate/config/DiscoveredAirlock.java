@@ -10,8 +10,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * One airlock as discovery lists it, the projection the discovery pods mount for every space
  * ({@code aisolate-discovery}): no prompt, model, data source or Secret name. Its roles are names
- * the identity provider defines, not people, so they travel as they are. No version's pod mounts
- * it.
+ * the identity provider defines, not people, so they travel as they are; the only people it names
+ * are a draft's testers, by e-mail. No version's pod mounts it.
  *
  * @param space the id of its space
  * @param description its description, {@code ""} without one
@@ -33,8 +33,16 @@ public record DiscoveredAirlock(
   /**
    * @param version its label within the airlock, the chat path's last segment
    * @param tools the tools its model may call
+   * @param testers a draft's testers, none for a draft nobody can ask; null for a version that is
+   *     no draft, and then left out, so such a version is listed as it was
    */
-  public record Version(String version, String description, List<String> tools) {}
+  public record Version(
+      String version,
+      String description,
+      List<String> tools,
+      // NON_NULL, not the NON_EMPTY of clients: a draft without testers must not read back as a
+      // version that is no draft.
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> testers) {}
 
   public DiscoveredAirlock {
     clients = clients == null ? List.of() : List.copyOf(clients);
@@ -63,7 +71,8 @@ public record DiscoveredAirlock(
                       new Version(
                           v.spec().version(),
                           Objects.requireNonNullElse(v.spec().description(), ""),
-                          v.tools()))
+                          v.tools(),
+                          v.spec().draft() == null ? null : v.spec().draft().testers()))
                   .toList());
         })
         .toList();

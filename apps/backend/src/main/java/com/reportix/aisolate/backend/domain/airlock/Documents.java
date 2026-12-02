@@ -80,7 +80,8 @@ public final class Documents {
             row.jar() == null
                 ? null
                 : new AirlockVersionDocument.Jar(
-                    row.jar().digest(), row.jar().toolNames(), documentLanguage(row.jar()))));
+                    row.jar().digest(), row.jar().toolNames(), documentLanguage(row.jar())),
+            null));
   }
 
   /**
