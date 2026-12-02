@@ -110,7 +110,7 @@ public record AuditEvent(
 
   /**
    * A request the airlock turned away before any exchange: nothing ran, nothing was answered;
-   * {@code reason} is {@code role} or {@code client}.
+   * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}.
    */
   public static AuditEvent refusal(
       Instant ts,

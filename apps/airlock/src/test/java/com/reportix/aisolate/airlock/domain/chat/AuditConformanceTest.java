@@ -47,7 +47,14 @@ class AuditConformanceTest {
   @RegisterExtension final AuditCapture audit = new AuditCapture();
 
   @ParameterizedTest
-  @ValueSource(strings = {"exchange.json", "refusal.json", "error.json", "tool-error.json"})
+  @ValueSource(
+      strings = {
+        "exchange.json",
+        "refusal.json",
+        "refusal-tester.json",
+        "error.json",
+        "tool-error.json"
+      })
   void givenExampleLine_whenItsEventIsRecorded_thenTheSameLineInSchemaOrder(String example)
       throws Exception {
     // Arrange
@@ -175,7 +182,8 @@ class AuditConformanceTest {
         List.of(),
         List.of(),
         "prompt",
-        new AirlockDefinition.HandlerSelection(null, null, null, null));
+        new AirlockDefinition.HandlerSelection(null, null, null, null),
+        null);
   }
 
   private static Stream<Arguments> cases(String file) {

@@ -5,13 +5,18 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.reportix.aisolate.airlock.support.Documents;
+import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
+import com.reportix.aisolate.config.Metadata;
+import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class DocumentsAirlockCatalogTest {
 
@@ -52,9 +57,60 @@ class DocumentsAirlockCatalogTest {
     assertThat(airlock.access().roles()).containsExactly("ceo", "employee");
     assertThat(airlock.access().callers()).containsExactly("*");
     assertThat(airlock.systemPrompt()).startsWith("You are the Acme HR assistant.");
+    assertThat(airlock.testers()).isNull();
     assertThat(catalog.listAirlocks())
         .extracting(DiscoveredAirlock::id)
         .containsExactly("hr-assistant", "founders-finance");
+  }
+
+  static Stream<List<String>> testerLists() {
+    // The second is a draft nobody can ask: still a draft, so an empty list, never null
+    return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());
+  }
+
+  @ParameterizedTest
+  @MethodSource("testerLists")
+  void givenDraft_whenFound_thenItsDefinitionCarriesItsTesters(List<String> testers) {
+    // Arrange: founders-finance gains a draft beside its v1, which is none
+    DocumentsAirlockCatalog catalog =
+        new DocumentsAirlockCatalog(
+            Documents.parseWith(V2 + "  draft: {testers: " + testers + "}\n"), null, null);
+
+    // Act
+    AirlockDefinition draft = catalog.findAirlock("founders-finance", "v2").orElseThrow();
+
+    // Assert
+    assertThat(draft.testers()).isNotNull().isEqualTo(testers);
+    assertThat(catalog.findAirlock("founders-finance", "v1").orElseThrow().testers()).isNull();
+  }
+
+  @Test
+  void givenDraftWithoutItsListPastTheLoader_whenMapped_thenRefusedNotServedAsNoDraft() {
+    // Arrange: the loader refuses such a document; one built past it must not serve as an open
+    // version
+    AirlockVersionDocument broken =
+        new AirlockVersionDocument(
+            new Metadata("hr-assistant-v1"),
+            new AirlockVersionDocument.Spec(
+                "hr-assistant",
+                "v1",
+                null,
+                null,
+                "qwen",
+                "You answer.",
+                null,
+                null,
+                null,
+                null,
+                new AirlockVersionDocument.Draft(null)));
+
+    // Act
+    Throwable thrown = catchThrowable(() -> AirlockDefinition.from(CONFIGURATION, broken));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("hr-assistant/v1: spec.draft.testers is required");
   }
 
   @Test

@@ -12,7 +12,8 @@ import java.util.Objects;
  * One airlock version as the runtime needs it: who may use it, its model and prompt, the tools its
  * model may call, the data sources its code reads and the handlers it lists. {@code revision} names
  * the release it came from. Built by {@link #from}, whichever catalog serves it. Rules are not part
- * of it: they ship in the version's jar and only the tool server applies them.
+ * of it: they ship in the version's jar and only the tool server applies them. A draft also carries
+ * its testers, who alone, of those its airlock admits, may ask it.
  *
  * @param version the version's label within its airlock, for example {@code v1}
  * @param description empty when the version has none
@@ -21,6 +22,8 @@ import java.util.Objects;
  * @param model the provider id its model runs on: its own, its airlock's, its space's or a global
  *     one
  * @param dataSources the ids of the data sources its code reads: its space's and its airlock's
+ * @param testers a draft's testers by e-mail, none for a draft nobody can ask; null for a version
+ *     that is no draft
  */
 public record AirlockDefinition(
     String id,
@@ -34,7 +37,8 @@ public record AirlockDefinition(
     List<String> tools,
     List<String> dataSources,
     String systemPrompt,
-    HandlerSelection handlers) {
+    HandlerSelection handlers,
+    List<String> testers) {
 
   /**
    * The handlers the version lists per stage, by class simple name, and the digest of the jar they
@@ -75,6 +79,7 @@ public record AirlockDefinition(
             spec.jar() == null ? null : spec.jar().digest(),
             version.contextPreparatorHandlers(),
             version.memoryHandlers(),
-            version.verifierHandlers()));
+            version.verifierHandlers()),
+        spec.draftTesters());
   }
 }

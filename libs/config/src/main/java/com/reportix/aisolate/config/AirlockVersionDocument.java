@@ -65,6 +65,25 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       tools = tools == null ? List.of() : List.copyOf(tools);
       llms = llms == null ? List.of() : List.copyOf(llms);
     }
+
+    /**
+     * Its testers when it is a draft, none for a draft nobody can ask; null when it is no draft.
+     * Whatever admits by a document reads the list here, so that a draft is never taken for a
+     * version that is none.
+     *
+     * @throws IllegalStateException a draft without its list, which the loader refuses: read as
+     *     null it would answer everyone its airlock admits
+     */
+    public List<String> draftTesters() {
+      if (draft == null) {
+        return null;
+      }
+      if (draft.testers() == null) {
+        throw new IllegalStateException(
+            airlock + "/" + version + ": spec.draft.testers is required");
+      }
+      return draft.testers();
+    }
   }
 
   /**

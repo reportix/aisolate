@@ -72,7 +72,7 @@ public record DiscoveredAirlock(
                           v.spec().version(),
                           Objects.requireNonNullElse(v.spec().description(), ""),
                           v.tools(),
-                          v.spec().draft() == null ? null : v.spec().draft().testers()))
+                          v.spec().draftTesters()))
                   .toList());
         })
         .toList();

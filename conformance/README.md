@@ -12,7 +12,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
-| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
+| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
@@ -59,17 +59,24 @@ kept true.
 ## admission/airlock.json
 
 Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients}` (`clients` absent: none). A case: `airlock`,
-`claims` (the validated token's claims), `expect.admitted`, and when refused `expect.reason` (`role` | `client`).
+`claims` (the validated token's claims), optionally `testers` (the version asked is a draft and these are its
+testers; absent: it is no draft), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
 
 The runner computes the allowed roles as the space's roles followed by the airlock's own, without duplicates
-(`Configuration.accessOf`), the callers and clients as the airlock's, and calls its admission over a principal built
+(`Configuration.accessOf`), the callers and clients as the airlock's, the testers as the case's (absent: `null` /
+`None`, never an empty list, which is a draft nobody can ask), and calls its admission over a principal built
 from `claims` with roles claim `realm_access.roles`. The rules it pins: a token without a string `email` whose `azp`
 is one of the clients is admitted, roles and callers not consulted (client ids exact, `*` no wildcard). Any other
 token needs one of its roles listed and its `azp` among the callers; an e-mail is not needed. The roles claim is a
 list (its non-string entries ignored) or one string, read at that path only; a role is matched exactly,
 case-sensitively and untrimmed, `*` among the roles is no wildcard; the `azp` is matched exactly, `*` among the
 callers admits any present `azp`; no listed role refuses as `role`, a missing or non-string `azp` as `client`; the
-role is checked first. The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
+role is checked first. A draft's testers are checked last, only for a token the airlock admits, so a tester the
+airlock does not admit is refused `role` or `client` as anyone else is: the token's `email` must be a string whose
+lower-cased form equals the lower-cased form of an entry (Java `toLowerCase(Locale.ROOT)`, Python `str.lower()`,
+never Java's `equalsIgnoreCase`, which takes a dotless `ı` for an `i`), untrimmed, else the refusal is `tester`.
+So every draft refuses a machine client and a token without an e-mail, and a draft with no testers admits nobody.
+The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
 `admission/tool-server.json`.
 
@@ -86,15 +93,18 @@ body `{"status":401,"title":"Unauthorized"}`.
 
 ## admission/tool-server.json
 
-Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients, tools),
-`published_tools` (tool → the data source of the plugin publishing it). A case: `claims`, `meta` (the `_meta` of
+Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients, tools,
+and `testers` when the version is a draft; two policies of one airlock are two versions of it and carry the same
+roles, callers and clients), `published_tools` (tool → the data source of the plugin publishing it). A case:
+`claims`, `meta` (the `_meta` of
 the `tools/call`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes on to the rules), or
 `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment of
 `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
 (`entity` `""`, `rule_version` `""` without a policy, the served one with it), never an error; the metric's
 airlock and version are the served policy's, `none` without one, so a caller cannot invent a label; nothing is looked up or
-queried for a refused call.
+queried for a refused call; a draft's policy refuses whoever its testers do not list, the airlock's machine client
+included, in the same way.
 
 ## rules/compensation.json, rules/vitals.json
 
@@ -163,7 +173,9 @@ tried.
   null or empty. Every field is always present and the keys go in the listed order: a runner checks the order of
   the line its runtime writes, not only the schema. `ts` has no fraction when its millisecond is 0
   (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
-- `exchange.json`, `refusal.json`, `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the schema and in wire order.
+- `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
+  `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
+  schema and in wire order.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
