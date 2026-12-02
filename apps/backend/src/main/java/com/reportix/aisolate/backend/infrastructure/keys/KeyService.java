@@ -1,0 +1,29 @@
+package com.reportix.aisolate.backend.infrastructure.keys;
+
+/**
+ * Makes a person's keys and opens them again. A key is bound to its subject and its purpose: asked
+ * for another of either, it does not open.
+ *
+ * <p>A subject that is blank, or that is not well-formed Unicode, is an {@link
+ * IllegalArgumentException}, whichever of the three is asked. A key service that cannot serve now
+ * answers {@link KeyServiceUnavailableException}.
+ */
+public interface KeyService {
+
+  /** What person_keys.provider records: "secret" or "aws-kms". */
+  String provider();
+
+  /** For a purpose whose kind is a key pair; any other is an {@link IllegalArgumentException}. */
+  CreatedKey createKeyPair(String subject, KeyPurpose purpose);
+
+  /** For a purpose whose kind is a data key; any other is an {@link IllegalArgumentException}. */
+  CreatedKey createDataKey(String subject, KeyPurpose purpose);
+
+  /**
+   * The private key as PKCS#8 DER, or the data key's 32 bytes. The caller zeroes the array when
+   * done.
+   *
+   * @throws KeyUnreadableException when this wrapped key does not open
+   */
+  byte[] unwrap(String subject, KeyPurpose purpose, byte[] wrappedKey, String masterKeyRef);
+}
