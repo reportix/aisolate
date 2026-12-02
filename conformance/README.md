@@ -26,6 +26,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/catalog.json` | The LLMs and data sources an airlock sees over the three levels, its main LLM, and the loader's refusals | `Configuration.llmsOf`, `mainLlmOf`, `dataSourcesOf`, `ConfigurationLoader` | `libs/config` `LlmCatalogConformanceTest` | `libs/runtime-python/tests/conformance/test_llm_catalog.py` |
 | `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id or a model that cannot embed or chat | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency) |
+| `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -227,6 +228,38 @@ in brackets, closed or not (Python's `urlsplit` raising on one is no Region); an
 model ids and geography profiles, `none` model ids alone. A geography or provider AWS adds later is unknown until the
 lists hold it, so a restricting setting refuses it rather than admitting it wrongly. The Python runtime reads
 `regions` alone: it signs with the Region and needs no residency.
+
+## llm/converse.json
+
+Shared inputs: `entry` (`id`, `model`, `region`), the catalogue entry the runner serves on a stub Converse with keys of
+its own (the signature is not compared), and `adapted_schema`. Two lists in place of `cases`:
+
+- `requests`: neutral `messages` (`role` `system`, `user`, `assistant` or `tool`; an assistant's `tool_calls`, each
+  `id`, `name` and `arguments` as an object; a `tool` message, `name` the tool, answers the previous assistant's calls
+  in order), optional `tools` (`name`, `description`, `input_schema`: a JSON schema as a string), optional `schema`
+  (`answer_format`: the output schema is `prompts/airlock.json`'s `ANSWER_FORMAT_SCHEMA`) and optional `model` in place
+  of `entry.model`. Each runner converts them to its own types and sends them; the stub answers with text. The Java
+  runner sends them through the chat client the agent loop builds: a run of `tool` messages is one
+  `ToolResponseMessage`, as the tool-calling advisor builds it, and the tools are callbacks whose definitions alone are
+  read. `expect` is the path as sent, percent-encoding kept, and the whole body, compared as JSON: key order is not
+  pinned (Java writes a tool's input schema and a call's arguments with their keys sorted).
+- `answers`: `body`, a Converse answer the stub returns, and `expect`, what is read of it: `text`, `tool_calls` (`id`,
+  `name`, `arguments` as an object), `input_tokens` and `output_tokens`.
+
+The expected values were produced by the Java runtime: Spring AI's Converse module (2.1.0) wrapped in `BedrockChat`, on
+2026-12-02. The body holds what Spring AI sends beside the conversation, and the Python runtime sends it too: an empty
+`inferenceConfig`, `requestMetadata` `{"messageType": "USER"}`, and the system text as a `system` list. Pinned: the
+system text is one `system` block; two user messages in a row stay two (Converse accepts them, so nothing is merged);
+an assistant message with no text (blank counts as none) and no tool call is left out, since Converse refuses one
+without content; an assistant message with tool calls and no text carries its `toolUse` blocks and no text block; the
+results of one assistant's calls are one user message with one `toolResult` block each, in the order of the calls, the
+result as a `text` block; the tools are `toolConfig.tools[].toolSpec`, the input schema parsed under
+`inputSchema.json`; no `temperature`; `outputConfig` on the format request alone, a `json_schema` named
+`response_schema` holding `adapted_schema`, which is the answer format's schema with `"additionalProperties": false` at
+the end of every object whose `type` is `object` (replacing, and moving to the end, any value it had), written compact;
+the model is percent-encoded in the path, an ARN's `:` and `/` as `%3A` and `%2F`. Read: the text, kept beside a
+`toolUse` too (Amazon Nova writes its reasoning as text beside the call); a `reasoningContent` block dropped; the input
+tokens `inputTokens` with `cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
 
 ## Grounding
 

@@ -1,0 +1,366 @@
+{
+  "description": "The Converse request the airlock's loop sends to a model with provider bedrock, and what it reads of Converse's answer. The expected values were produced by the Java runtime (Spring AI's Converse module, wrapped in BedrockChat); the Python runtime sends and reads exactly these. entry is the catalogue entry the runner serves on a stub Converse, with keys of its own: the signature is not compared. adapted_schema is prompts/airlock.json's ANSWER_FORMAT_SCHEMA as Bedrock is sent it: additionalProperties false at the end of every object whose type is object, compact. A request case: messages, neutral (role system, user, assistant or tool; an assistant's tool_calls, each id, name and arguments; a tool message answers the previous assistant's calls in order, name being the tool), tools (name, description, input_schema a JSON schema as a string), schema (answer_format: the output schema is ANSWER_FORMAT_SCHEMA), and model in place of entry.model when present; expect is the path as sent, percent-encoding kept, and the whole body, compared as JSON (key order is not pinned). An answer case: body, a Converse answer, and expect, what is read of it: text, tool_calls (id, name, arguments as an object), input_tokens (inputTokens with cacheReadInputTokens and cacheWriteInputTokens added) and output_tokens.",
+  "entry": {"id": "claude", "model": "eu.anthropic.claude-haiku-5-5", "region": "eu-central-1"},
+  "adapted_schema": "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"figures\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"cell\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"row\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"row\",\"column\"],\"additionalProperties\":false},\"computed\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"add\",\"subtract\",\"multiply\",\"divide\",\"percent_change\",\"sum\",\"average\",\"min\",\"max\",\"count\",\"top_n\",\"bottom_n\"]},\"of\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"row\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"row\",\"column\"],\"additionalProperties\":false}},\"n\":{\"type\":\"integer\"},\"by\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"column\"],\"additionalProperties\":false},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"op\"],\"additionalProperties\":false},\"table\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"columns\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"rank\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"top_n\",\"bottom_n\"]},\"by\":{\"type\":\"string\"}},\"required\":[\"op\",\"by\"],\"additionalProperties\":false}},\"required\":[\"evidence\",\"rows\",\"columns\"],\"additionalProperties\":false},\"about\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\"},\"period\":{\"type\":\"string\"},\"concept\":{\"type\":\"string\"},\"unit\":{\"type\":\"string\"}},\"additionalProperties\":false}},\"required\":[\"id\"],\"additionalProperties\":false}},\"quotes\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"passage\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"index\":{\"type\":\"integer\"}},\"required\":[\"evidence\",\"index\"],\"additionalProperties\":false},\"text\":{\"type\":\"string\"}},\"required\":[\"id\",\"passage\",\"text\"],\"additionalProperties\":false}},\"dont_know\":{\"type\":\"boolean\"}},\"required\":[\"text\",\"figures\",\"quotes\",\"dont_know\"],\"additionalProperties\":false}",
+  "requests": [
+    {
+      "id": "question",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"}
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [{"role": "user", "content": [{"text": "How many holidays has Elena left?"}]}],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
+      "id": "context-then-question",
+      "description": "What a handler adds as context, then the question: Converse accepts two user messages in a row, so nothing is merged.",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {
+          "role": "user",
+          "content": "<context>\n\nContext for this question:\n\nElena works in the platform team.\n</context>"
+        },
+        {"role": "user", "content": "How many holidays has Elena left?"}
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "<context>\n\nContext for this question:\n\nElena works in the platform team.\n</context>"
+                }
+              ]
+            },
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]}
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
+      "id": "tool-round",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"},
+        {
+          "role": "assistant",
+          "content": "Let me look that up.",
+          "tool_calls": [{"id": "tooluse_kXt2", "name": "read_records", "arguments": {"who": "elena"}}]
+        },
+        {"role": "tool", "name": "read_records", "content": "{\"rows\":[{\"holidays_left\":12}]}"}
+      ],
+      "tools": [
+        {
+          "name": "read_records",
+          "description": "Reads an employee's HR records",
+          "input_schema": "{\"type\":\"object\",\"properties\":{\"who\":{\"type\":\"string\"}},\"required\":[\"who\"]}"
+        }
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]},
+            {
+              "role": "assistant",
+              "content": [
+                {"text": "Let me look that up."},
+                {"toolUse": {"toolUseId": "tooluse_kXt2", "name": "read_records", "input": {"who": "elena"}}}
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "toolResult": {"toolUseId": "tooluse_kXt2", "content": [{"text": "{\"rows\":[{\"holidays_left\":12}]}"}]}
+                }
+              ]
+            }
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "toolConfig": {
+            "tools": [
+              {
+                "toolSpec": {
+                  "name": "read_records",
+                  "description": "Reads an employee's HR records",
+                  "inputSchema": {"json": {"type": "object", "properties": {"who": {"type": "string"}}, "required": ["who"]}}
+                }
+              }
+            ]
+          },
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
+      "id": "two-tool-calls",
+      "description": "An assistant message with tool calls and no text keeps its toolUse blocks and no text block; the results of its calls are one user message, a toolResult block each, in the order of the calls.",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left, and how many does the policy give?"},
+        {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {"id": "tooluse_a1", "name": "read_records", "arguments": {"who": "elena"}},
+            {"id": "tooluse_b2", "name": "read_policy", "arguments": {"topic": "holidays", "limit": 2}}
+          ]
+        },
+        {"role": "tool", "name": "read_records", "content": "{\"rows\":[{\"holidays_left\":12}]}"},
+        {"role": "tool", "name": "read_policy", "content": "Every employee has 25 days a year."}
+      ],
+      "tools": [
+        {
+          "name": "read_records",
+          "description": "Reads an employee's HR records",
+          "input_schema": "{\"type\":\"object\",\"properties\":{\"who\":{\"type\":\"string\"}},\"required\":[\"who\"]}"
+        },
+        {
+          "name": "read_policy",
+          "description": "Reads the HR policy on a topic",
+          "input_schema": "{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"topic\"]}"
+        }
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": [{"text": "How many holidays has Elena left, and how many does the policy give?"}]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {"toolUse": {"toolUseId": "tooluse_a1", "name": "read_records", "input": {"who": "elena"}}},
+                {
+                  "toolUse": {
+                    "toolUseId": "tooluse_b2",
+                    "name": "read_policy",
+                    "input": {"limit": 2, "topic": "holidays"}
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "toolResult": {"toolUseId": "tooluse_a1", "content": [{"text": "{\"rows\":[{\"holidays_left\":12}]}"}]}
+                },
+                {
+                  "toolResult": {"toolUseId": "tooluse_b2", "content": [{"text": "Every employee has 25 days a year."}]}
+                }
+              ]
+            }
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "toolConfig": {
+            "tools": [
+              {
+                "toolSpec": {
+                  "name": "read_records",
+                  "description": "Reads an employee's HR records",
+                  "inputSchema": {"json": {"type": "object", "properties": {"who": {"type": "string"}}, "required": ["who"]}}
+                }
+              },
+              {
+                "toolSpec": {
+                  "name": "read_policy",
+                  "description": "Reads the HR policy on a topic",
+                  "inputSchema": {
+                    "json": {
+                      "type": "object",
+                      "properties": {"limit": {"type": "integer"}, "topic": {"type": "string"}},
+                      "required": ["topic"]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
+      "id": "format-request",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"},
+        {"role": "assistant", "content": "Elena has 12 days of holiday left."},
+        {"role": "user", "content": "Give that answer in the answer format."}
+      ],
+      "schema": "answer_format",
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]},
+            {"role": "assistant", "content": [{"text": "Elena has 12 days of holiday left."}]},
+            {"role": "user", "content": [{"text": "Give that answer in the answer format."}]}
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"},
+          "outputConfig": {
+            "textFormat": {
+              "type": "json_schema",
+              "structure": {
+                "jsonSchema": {
+                  "schema": "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"figures\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"cell\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"row\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"row\",\"column\"],\"additionalProperties\":false},\"computed\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"add\",\"subtract\",\"multiply\",\"divide\",\"percent_change\",\"sum\",\"average\",\"min\",\"max\",\"count\",\"top_n\",\"bottom_n\"]},\"of\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"row\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"row\",\"column\"],\"additionalProperties\":false}},\"n\":{\"type\":\"integer\"},\"by\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"column\":{\"type\":\"string\"}},\"required\":[\"evidence\",\"column\"],\"additionalProperties\":false},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"op\"],\"additionalProperties\":false},\"table\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"rows\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"columns\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"rank\":{\"type\":\"object\",\"properties\":{\"op\":{\"type\":\"string\",\"enum\":[\"top_n\",\"bottom_n\"]},\"by\":{\"type\":\"string\"}},\"required\":[\"op\",\"by\"],\"additionalProperties\":false}},\"required\":[\"evidence\",\"rows\",\"columns\"],\"additionalProperties\":false},\"about\":{\"type\":\"object\",\"properties\":{\"subject\":{\"type\":\"string\"},\"period\":{\"type\":\"string\"},\"concept\":{\"type\":\"string\"},\"unit\":{\"type\":\"string\"}},\"additionalProperties\":false}},\"required\":[\"id\"],\"additionalProperties\":false}},\"quotes\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"passage\":{\"type\":\"object\",\"properties\":{\"evidence\":{\"type\":\"string\"},\"index\":{\"type\":\"integer\"}},\"required\":[\"evidence\",\"index\"],\"additionalProperties\":false},\"text\":{\"type\":\"string\"}},\"required\":[\"id\",\"passage\",\"text\"],\"additionalProperties\":false}},\"dont_know\":{\"type\":\"boolean\"}},\"required\":[\"text\",\"figures\",\"quotes\",\"dont_know\"],\"additionalProperties\":false}",
+                  "name": "response_schema"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "empty-assistant-left-out",
+      "description": "An empty model reply, then the push towards the tools: Converse refuses an assistant message without content, so one with no text (blank counts as none) and no tool call is left out, and the user messages around it stay two.",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"},
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": "Use the tools to answer."}
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]},
+            {"role": "user", "content": [{"text": "Use the tools to answer."}]}
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
+      "id": "arn-model-id",
+      "description": "An inference profile's ARN as the model: its : and / are %3A and %2F in the path, which the signer encodes again for its canonical request.",
+      "model": "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"}
+      ],
+      "expect": {
+        "path": "/model/arn%3Aaws%3Abedrock%3Aeu-central-1%3A123456789012%3Ainference-profile%2Feu.amazon.nova-micro-v1%3A0/converse",
+        "body": {
+          "messages": [{"role": "user", "content": [{"text": "How many holidays has Elena left?"}]}],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    }
+  ],
+  "answers": [
+    {
+      "id": "text",
+      "body": {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Elena has 12 days of holiday left."}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 412, "outputTokens": 11, "totalTokens": 423},
+        "metrics": {"latencyMs": 640}
+      },
+      "expect": {
+        "text": "Elena has 12 days of holiday left.",
+        "tool_calls": [],
+        "input_tokens": 412,
+        "output_tokens": 11
+      }
+    },
+    {
+      "id": "tool-use-beside-text",
+      "description": "Amazon Nova's way: its reasoning in a text block beside the toolUse. The text is kept.",
+      "body": {
+        "output": {
+          "message": {
+            "role": "assistant",
+            "content": [
+              {"text": "<thinking>I need Elena's records to answer.</thinking>\n"},
+              {"toolUse": {"toolUseId": "tooluse_kXt2", "name": "read_records", "input": {"who": "elena"}}}
+            ]
+          }
+        },
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 530, "outputTokens": 48, "totalTokens": 578},
+        "metrics": {"latencyMs": 410}
+      },
+      "expect": {
+        "text": "<thinking>I need Elena's records to answer.</thinking>\n",
+        "tool_calls": [{"id": "tooluse_kXt2", "name": "read_records", "arguments": {"who": "elena"}}],
+        "input_tokens": 530,
+        "output_tokens": 48
+      }
+    },
+    {
+      "id": "reasoning-dropped",
+      "description": "Reasoning is not the answer: the reasoningContent block is dropped.",
+      "body": {
+        "output": {
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "reasoningContent": {"reasoningText": {"text": "The records say 12 days.", "signature": "EqoBCkgIAhABGAIiQL"}}
+              },
+              {"text": "Elena has 12 days of holiday left."}
+            ]
+          }
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 412, "outputTokens": 64, "totalTokens": 476},
+        "metrics": {"latencyMs": 1210}
+      },
+      "expect": {
+        "text": "Elena has 12 days of holiday left.",
+        "tool_calls": [],
+        "input_tokens": 412,
+        "output_tokens": 64
+      }
+    },
+    {
+      "id": "cache-tokens",
+      "description": "Converse counts cached input apart from inputTokens; the input tokens are the three added.",
+      "body": {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Elena has 12 days of holiday left."}]}},
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 18,
+          "outputTokens": 11,
+          "totalTokens": 2077,
+          "cacheReadInputTokens": 1536,
+          "cacheWriteInputTokens": 512
+        },
+        "metrics": {"latencyMs": 380}
+      },
+      "expect": {
+        "text": "Elena has 12 days of holiday left.",
+        "tool_calls": [],
+        "input_tokens": 2066,
+        "output_tokens": 11
+      }
+    }
+  ]
+}
