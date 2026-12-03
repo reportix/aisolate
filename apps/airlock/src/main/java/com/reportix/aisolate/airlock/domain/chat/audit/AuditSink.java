@@ -1,5 +1,6 @@
 package com.reportix.aisolate.airlock.domain.chat.audit;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,7 +30,7 @@ public class AuditSink implements AutoCloseable {
 
   /** No ingest configured (a headless install): the line goes to stdout alone. */
   public static final AuditSink OFF =
-      new AuditSink(null, null, null, 0, false, Duration.ZERO, Duration.ZERO);
+      new AuditSink(null, null, null, 0, false, Duration.ZERO, Duration.ZERO, null);
 
   private static final Duration DRAIN = Duration.ofSeconds(10);
 
@@ -40,6 +41,7 @@ public class AuditSink implements AutoCloseable {
   private final boolean failClosed;
   private final Duration firstBackoff;
   private final Duration maxBackoff;
+  private final MeterRegistry meters;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -53,6 +55,8 @@ public class AuditSink implements AutoCloseable {
    * @param url the backend's ingest; null for {@link #OFF}
    * @param tokenFile the airlock's ingest token, read for every send so a new one is picked up
    * @param maxBytes the buffer's bound, checked when a question is admitted
+   * @param meters where a line the backend refuses for good counts in {@value AuditLog#DROPPED};
+   *     null for {@link #OFF}, which sends nothing
    */
   public AuditSink(
       URI url,
@@ -61,7 +65,8 @@ public class AuditSink implements AutoCloseable {
       long maxBytes,
       boolean failClosed,
       Duration firstBackoff,
-      Duration maxBackoff) {
+      Duration maxBackoff,
+      MeterRegistry meters) {
     this.url = url;
     this.tokenFile = tokenFile;
     this.dir = dir;
@@ -69,6 +74,7 @@ public class AuditSink implements AutoCloseable {
     this.failClosed = failClosed;
     this.firstBackoff = firstBackoff;
     this.maxBackoff = maxBackoff;
+    this.meters = meters;
   }
 
   public boolean enabled() {
@@ -191,7 +197,9 @@ public class AuditSink implements AutoCloseable {
       int status = response.statusCode();
       if (status == 200 || status == 201) return Delivery.TAKEN;
       if (status == 400) {
-        // Never acceptable, so never retried: it would hold back every line after it.
+        // Never acceptable, so never retried: it would hold back every line after it. It leaves
+        // the trail as a dropped line does, so it is counted as one: the log alone alerts nobody.
+        meters.counter(AuditLog.DROPPED).increment();
         log.error("audit line {} refused by the backend: {}", file.getFileName(), response.body());
         return Delivery.REFUSED;
       }

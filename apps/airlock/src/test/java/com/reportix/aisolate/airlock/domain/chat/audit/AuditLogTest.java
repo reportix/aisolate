@@ -361,7 +361,8 @@ class AuditLogTest {
         1024 * 1024,
         failClosed,
         Duration.ofSeconds(1),
-        Duration.ofSeconds(1));
+        Duration.ofSeconds(1),
+        meters);
   }
 
   private AuditKeys keys() throws IOException {

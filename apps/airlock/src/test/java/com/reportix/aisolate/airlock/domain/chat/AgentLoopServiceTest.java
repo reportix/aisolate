@@ -152,7 +152,8 @@ class AgentLoopServiceTest {
             1024 * 1024,
             true,
             Duration.ofSeconds(1),
-            Duration.ofSeconds(1));
+            Duration.ofSeconds(1),
+            meters);
     AuditKeys keys =
         new AuditKeys(
             URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system());

@@ -35,7 +35,7 @@ public class ChatConfig {
 
   /** The backend's ingest the controller rendered, or none. */
   @Bean(initMethod = "start", destroyMethod = "close")
-  AuditSink auditSink(AirlockProperties properties) {
+  AuditSink auditSink(AirlockProperties properties, MeterRegistry meters) {
     AirlockProperties.Audit audit = properties.audit();
     if (!hasIngest(audit)) {
       return AuditSink.OFF;
@@ -47,7 +47,8 @@ public class ChatConfig {
         audit.bufferMax().toBytes(),
         audit.failClosed(),
         Duration.ofMillis(500),
-        Duration.ofSeconds(30));
+        Duration.ofSeconds(30),
+        meters);
   }
 
   /**

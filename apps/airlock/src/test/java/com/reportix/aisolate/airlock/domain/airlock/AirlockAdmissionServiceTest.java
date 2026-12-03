@@ -273,7 +273,8 @@ class AirlockAdmissionServiceTest {
         maxBytes,
         failClosed,
         Duration.ofSeconds(1),
-        Duration.ofSeconds(1));
+        Duration.ofSeconds(1),
+        meters);
   }
 
   private Path token() throws IOException {

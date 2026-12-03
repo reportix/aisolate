@@ -89,10 +89,11 @@ class AuditConformanceTest {
     // Arrange: its sink never sends and its keys are never asked: the key is given
     AuditEvent event = event(Files.readString(path(example), StandardCharsets.UTF_8).strip());
     Path token = Files.writeString(dir.resolve("token"), "the-ingest-token");
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
     AuditLog sealing =
         new AuditLog(
             JSON,
-            new SimpleMeterRegistry(),
+            meters,
             new AuditSink(
                 URI.create("http://127.0.0.1:9/v1/audit/events"),
                 token,
@@ -100,7 +101,8 @@ class AuditConformanceTest {
                 1024 * 1024,
                 true,
                 Duration.ofSeconds(1),
-                Duration.ofSeconds(1)),
+                Duration.ofSeconds(1),
+                meters),
             true,
             new AuditKeys(
                 URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system()),

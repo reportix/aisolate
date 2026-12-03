@@ -37,6 +37,9 @@ public class AuditLog {
 
   public static final String LOGGER = "aisolate.audit";
 
+  /** The lines not kept: dropped here, or refused for good by the backend ({@link AuditSink}). */
+  public static final String DROPPED = "aisolate.audit.dropped";
+
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -147,7 +150,7 @@ public class AuditLog {
 
   /** The pod's own log, not the trail: names the request, never what was said. */
   private void drop(AuditEvent event, String why) {
-    meters.counter("aisolate.audit.dropped").increment();
+    meters.counter(DROPPED).increment();
     log.error("audit line for {}/{} dropped: {}", event.space(), event.airlock(), why);
   }
 
