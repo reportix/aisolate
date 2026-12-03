@@ -78,10 +78,11 @@ registry through the fleet's release component, and the fleet's vulnerability sc
 publishes the public images and creates the tag's GitLab Release with the Windows installer attached
 ([Release](docs/release.md#how-aisolate-itself-is-released)).
 
-`scripts/e2e-builders.sh` drives an install with the AIsolate UI over its API, and the CLI, through the builders' path
-([Build a version](docs/build.md)): a draft built from an opened version and asked by its tester alone, its
-publication, and a salary rule its developer tightens reaching it. It needs an install and a model that calls tools,
-so CI does not run it; its header names its options, the people it signs in as and the space it leaves behind.
+`scripts/e2e-builders.sh` drives an install with the AIsolate UI through the builders' path, over the backend's API (the
+one the AIsolate UI calls) and with the CLI ([Build a version](docs/build.md)): a draft built from an opened version
+and asked by its tester alone, its publication, and a salary rule its developer tightens reaching it. It needs an
+install and a model that calls tools, so CI does not run it; its header names its options, the people it signs in as
+and the space it leaves behind.
 
 ## Conventions
 

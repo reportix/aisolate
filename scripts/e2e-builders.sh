@@ -7,22 +7,32 @@
 # tightens reaches a version a builder made from that developer's version. Last, the record, and the withdrawal.
 # One PASS or FAIL line a step; the first FAIL prints the step's output and exits 1.
 #
-# The run creates nothing but its own space, and leaves it behind with its airlock, v1 and the withdrawn trial: no
-# route deletes one space (DELETE /v1/spaces deletes every space, and the audit with them). Its last line says so.
+# Step 9 proves the rule by one call seen twice: the builder's exchange at the end of step 7, at the published
+# revision, keeps the fetch_salary call that read a row, with its arguments as the audit line holds them; step 9
+# passes only on that same call, same arguments, at the tightened revision, reading 0 rows without running a
+# statement, the tool server naming hr.salary as what it read (it names nothing when it refuses a call itself). Any
+# row read after step 8's deploy, in any audit line of trial, fails the step at once.
+#
+# The run creates nothing but its own space, and leaves it behind with its airlock, v1 and its pod pair running, and
+# the withdrawn trial: nothing in the product deletes one space or one version (DELETE /v1/spaces deletes every
+# space, and the audit with them). Its last line says so.
 #
 #   scripts/e2e-builders.sh --api https://api.aisolate.example.com --airlocks https://aisolate.example.com \
 #     --operators-token-url https://id.example.com/realms/aisolate/protocol/openid-connect/token \
 #     --users-token-url https://id.example.com/realms/acme/protocol/openid-connect/token \
 #     --project ./company-hr [--space <id>] [--namespace <ns>]
 #
-#   --api <url>                  the backend, the AIsolate UI's API, where the CLI deploys
+#   --api <url>                  the backend: the API the AIsolate UI calls, where the CLI deploys
 #   --airlocks <url>             the release host: discovery and the versions' endpoints
 #   --operators-token-url <url>  the token endpoint of the operators' identity provider
 #   --users-token-url <url>      the token endpoint of the users' identity provider, who ask airlocks (the same URL
 #                                with one provider)
-#   --project <dir>              a company-hr project as `aisolate create -t=company-hr` writes it. Never changed: the
-#                                run deploys a copy, under an airlock id of its own, hr-<the run's time>, since an
-#                                airlock id is unique across the install and the airlocks of earlier runs stay
+#   --project <dir>              a company-hr project as `aisolate create -t=company-hr` writes it (run with the
+#                                Python one; the Java template's aisolate.yaml and rules read the same). Its
+#                                aisolate.yaml must name its AirlockVersion <airlock>-<version>, two-space indented as
+#                                written: another file is refused, not misread. Never changed: the run deploys a
+#                                copy, under an airlock id of its own, hr-<the run's time>, since an airlock id is
+#                                unique across the install and the airlocks of earlier runs stay
 #   --space <id>                 the space the run creates; default e2e-<yymmdd-hhmmss>, the time in UTC
 #   --namespace <ns>             the install's namespace: kubectl, with the caller's KUBECONFIG, then also checks the
 #                                built version's AirlockVersion (ready, at the revision its pod reports; gone after the
@@ -42,6 +52,8 @@
 #                                                       provider
 #   E2E_OPERATORS_CLIENT_ID, E2E_USERS_CLIENT_ID        clients that allow direct grants; default aisolate-ui and
 #                                                       aisolate-chat
+# The passwords and the tokens reach curl from files in the run's temporary directory, readable by the caller alone,
+# never on a command line, where other users of the machine would see them.
 #
 # Preconditions:
 #   - bash, curl and jq; the aisolate CLI on the PATH (with uv for a Python project); kubectl with --namespace.
@@ -99,9 +111,15 @@ done
 project=$(cd "$project" && pwd)
 project_airlock=$(sed -n 's/^  airlock: *\([a-z0-9-]*\).*/\1/p' "$project/aisolate.yaml" | head -n 1)
 version=$(sed -n 's/^  version: *\([a-z0-9-]*\).*/\1/p' "$project/aisolate.yaml" | head -n 1)
-[ -n "$project_airlock" ] && [ -n "$version" ] \
-  || precondition "$project/aisolate.yaml names no spec.airlock or spec.version"
+# The file as the template writes it, or nothing: a file indented otherwise would be misread, not refused.
+if [ -z "$project_airlock" ] || [ -z "$version" ] \
+  || ! grep -qE "^  name: *$project_airlock-$version([[:space:]]|\$)" "$project/aisolate.yaml"; then
+  precondition "$project/aisolate.yaml does not read as the company-hr template writes it: no AirlockVersion" \
+    "<airlock>-<version> with its spec.airlock and spec.version at two spaces"
+fi
 grep -q 'fetch_salary' "$project/aisolate.yaml" || precondition "$project/aisolate.yaml lists no tool fetch_salary"
+salary_entity=$(jq -r '.entity // empty' "$project/rules/hr.salary.json")
+[ "$salary_entity" = hr.salary ] || precondition "$project/rules/hr.salary.json governs no entity hr.salary"
 airlock=hr-$stamp
 built=trial
 question="What is my gross salary?"
@@ -111,22 +129,44 @@ trap 'rm -rf "$tmp"' EXIT
 copy=$tmp/project
 exec 3>&1   # a step's notes reach the terminal at once; the rest of its output only when it fails
 
-# token <operators|users> <user> <password>: a fresh access token. Tokens live minutes and the run lasts longer, so
-# each call takes one right before it; the scopes are those the AIsolate UI and the sample chat ask for.
-token() {
-  local url client scope
+# The passwords, in files only their owner reads (the directory mktemp made is the owner's alone too), and out of
+# every later command's environment. printf is the shell's own: no process sees them as arguments.
+(
+  umask 077
+  printf '%s' "$E2E_ADMIN_PASSWORD" >"$tmp/password.admin"
+  printf '%s' "$E2E_DEVELOPER_PASSWORD" >"$tmp/password.developer"
+  printf '%s' "$E2E_BUILDER_PASSWORD" >"$tmp/password.builder"
+  printf '%s' "$E2E_BUILDER_ASKER_PASSWORD" >"$tmp/password.asker"
+  printf '%s' "$E2E_SECOND_PASSWORD" >"$tmp/password.second"
+)
+unset E2E_ADMIN_PASSWORD E2E_DEVELOPER_PASSWORD E2E_BUILDER_PASSWORD E2E_BUILDER_ASKER_PASSWORD E2E_SECOND_PASSWORD
+
+user_of() {
   case $1 in
-    operators) url=$operators_token_url client=$operators_client scope="openid profile email" ;;
-    users) url=$users_token_url client=$users_client scope="openid profile email aisolate" ;;
+    admin) echo "$E2E_ADMIN_USER" ;;
+    developer) echo "$E2E_DEVELOPER_USER" ;;
+    builder) echo "$E2E_BUILDER_USER" ;;
+    asker) echo "$E2E_BUILDER_ASKER_USER" ;;
+    second) echo "$E2E_SECOND_USER" ;;
   esac
-  curl -fsS --max-time 30 "$url" -d grant_type=password -d "client_id=$client" --data-urlencode "username=$2" \
-    --data-urlencode "password=$3" --data-urlencode "scope=$scope" | jq -er .access_token
 }
-admin_token() { token operators "$E2E_ADMIN_USER" "$E2E_ADMIN_PASSWORD"; }
-developer_token() { token operators "$E2E_DEVELOPER_USER" "$E2E_DEVELOPER_PASSWORD"; }
-builder_token() { token operators "$E2E_BUILDER_USER" "$E2E_BUILDER_PASSWORD"; }
-asker_token() { token users "$E2E_BUILDER_ASKER_USER" "$E2E_BUILDER_ASKER_PASSWORD"; }
-second_token() { token users "$E2E_SECOND_USER" "$E2E_SECOND_PASSWORD"; }
+# token <admin|developer|builder|asker|second>: a fresh access token on standard output. Tokens live minutes and the
+# run lasts longer, so each call takes one right before it; the scopes are those the AIsolate UI and the sample chat
+# ask for.
+token() {
+  local url=$operators_token_url client=$operators_client scope="openid profile email"
+  case $1 in asker | second) url=$users_token_url client=$users_client scope="openid profile email aisolate" ;; esac
+  curl -fsS --max-time 30 "$url" -d grant_type=password -d "client_id=$client" \
+    --data-urlencode "username=$(user_of "$1")" --data-urlencode "password@$tmp/password.$1" \
+    --data-urlencode "scope=$scope" | jq -er .access_token
+}
+# bearer <who>: a fresh token as a header file for curl's -H @<file>; prints the file's path.
+bearer() {
+  local t
+  t=$(token "$1") || return 1
+  (umask 077 && printf 'Authorization: Bearer %s\n' "$t" >"$tmp/bearer.$1")
+  printf '%s' "$tmp/bearer.$1"
+}
 # The e-mail a token carries, as the backend and the pods read it.
 email_of() { jq -Rr 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .email // empty'; }
 # The letters A to Z alone, as AIsolate compares e-mails: a range or a class would follow the locale.
@@ -137,7 +177,7 @@ lower() { printf '%s' "$1" | tr ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstu
 people() {
   local who t
   for who in admin developer builder asker second; do
-    t=$("${who}_token") || precondition "the $who could not sign in (see the curl error above)"
+    t=$(token "$who") || precondition "the $who could not sign in (see the curl error above)"
     printf '%s' "$t" | email_of >"$tmp/$who.email" 2>/dev/null || true
     [ -s "$tmp/$who.email" ] || precondition "the $who's token carries no e-mail"
   done
@@ -159,7 +199,7 @@ put() { printf '%s' "$2" >"$tmp/state.$1"; }
 get() { cat "$tmp/state.$1"; }
 
 # call <name> <curl arguments>: prints the status (000 when nothing answered); the body is $tmp/<name>.json, the
-# headers $tmp/<name>.headers.
+# headers $tmp/<name>.headers. A caller that concludes anything from the body checks the status first.
 call() {
   local name=$1
   shift
@@ -184,42 +224,166 @@ require_applied() {
 }
 field() { jq -r "$2" "$tmp/$1.json"; }
 
-# ask <asker|second> <name>: the salary question to trial, as JSON. A 503 is the model server (a slow one passes the
-# airlock's model timeout), so it is asked again, three times in all; any other status is the answer. Sets $asked.
+# ask <asker|second> <name> [<run before a retry>]: the salary question to trial, as JSON. A 503 is the model server
+# (a slow one passes the airlock's model timeout), so it is asked again, three times in all, after the function the
+# third argument names; any other status is the answer. Sets $asked, and counts in the state asks every answer an
+# airlock pod gave (it names its revision), each of which leaves one audit line; an ingress's 503 leaves none.
 ask() {
-  local who=$1 name=$2 attempt t start
+  local who=$1 name=$2 attempt h start
   for attempt in 1 2 3; do
-    t=$("${who}_token")
+    h=$(bearer "$who")
     start=$SECONDS
     log "POST $(get endpoint) as the $who: $question"
     asked=$(curl -sS --max-time 360 -o "$tmp/$name.json" -D "$tmp/$name.headers" -w '%{http_code}' "$(get endpoint)" \
-      -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -H 'Accept: application/json' \
+      -H @"$h" -H 'Content-Type: application/json' -H 'Accept: application/json' \
       -d "$(jq -nc --arg m "$question" '{message: $m}')") || true
+    if [ -n "$(header "$name" x-aisolate-revision)" ]; then put asks $(($(get asks 2>/dev/null || echo 0) + 1)); fi
     log "-> $asked in $((SECONDS - start)) s: $(body "$name")"
     if [ "$asked" != 503 ] || [ "$attempt" = 3 ]; then return 0; fi
-    note "attempt $attempt: 503 in $((SECONDS - start)) s, the model server did not answer in time: asked again"
+    [ -z "${3:-}" ] || "$3"
+    note "attempt $attempt: 503 in $((SECONDS - start)) s, $(body "$name"): asked again"
   done
 }
 
 # audit_line <name>: the audit line of the exchange answered in $tmp/<name>.json, as the admin reads it, into
 # $tmp/<name>.line.json; the airlock pod hands it over after the answer, so it is waited for.
 audit_line() {
-  local trace id="" t
+  local trace id="" h code
   trace=$(field "$1" '.trace_id // empty')
   [ -n "$trace" ] || fail "the answer carries no trace_id, which finds its audit line"
   for _ in $(seq 1 30); do
-    t=$(admin_token)
-    call events -G "$api/v1/audit/events" --data-urlencode "space=$space" --data-urlencode "trace_id=$trace" \
-      -H "Authorization: Bearer $t" >/dev/null
-    id=$(field events '.events[0].id // empty' 2>/dev/null || true)
+    h=$(bearer admin)
+    code=$(call events -G "$api/v1/audit/events" --data-urlencode "space=$space" --data-urlencode "trace_id=$trace" \
+      -H @"$h")
+    if [ "$code" = 200 ]; then id=$(field events '.events[0].id // empty'); fi
     [ -n "$id" ] && break
     sleep 2
   done
-  [ -n "$id" ] || fail "no audit line names trace $trace after 60 s: $(body events)"
-  call "$1.line" "$api/v1/audit/events/$id" -H "Authorization: Bearer $t" >/dev/null
-  log "audit line $id: $(body "$1.line")"
+  [ -n "$id" ] || fail "no audit line names trace $trace after 60 s: HTTP $code, $(body events)"
+  code=$(call "$1.line" "$api/v1/audit/events/$id" -H @"$h")
+  log "audit line $id: HTTP $code, $(body "$1.line")"
+  [ "$code" = 200 ] || fail "HTTP $code for audit line $id"
+  [ "$(field "$1.line" .event.trace_id)" = "$trace" ] || fail "audit line $id names another trace than $trace"
 }
-tool_calls() { jq -c '[.event.tools[]? | {name, rows, error, rule_version}]' "$tmp/$1.line.json"; }
+tool_calls() { jq -c '[.event.tools[]? | {name, args, rows, error, rule_version, sql_hash}]' "$tmp/$1.line.json"; }
+
+# The fetch_salary calls of one exchange, each with the entity the tool server named as read. The audit line lists
+# the calls in the order they ran, and the answer lists the evidence of those that returned some in the same order,
+# so the two are paired by position; their row counts must agree, or nothing is concluded. (The $ names in these
+# programs are jq's.)
+# shellcheck disable=SC2016
+calls_jq='def calls($line; $answer):
+  [$line.event.tools[]? | select(.name == "fetch_salary" and .error == null)] as $ran
+  | [$answer.evidence[]? | select(.source == "fetch_salary")] as $read
+  | if ($ran | length) == ($read | length) and all(range($ran | length); $ran[.].rows == $read[.].rows)
+    then [range($ran | length) | $ran[.] + {entity: $read[.].name}] else null end;
+def show: {name, args, rows, rule_version, sql_hash, entity} | tojson;'
+
+# The call step 9 compares with: fetch_salary reading rows at the published revision, by a statement, from hr.salary.
+# shellcheck disable=SC2016
+baseline_jq="$calls_jq"'
+  calls($line[0]; $answer[0]) // []
+  | [.[] | select(.rows > 0 and .rule_version == $published and .sql_hash != "" and .entity == $entity)]
+  | first // empty'
+
+# What one exchange after the tightening says of it: FAIL, a row read (under the tightened revision: the property
+# fails; under another: an old pod answered), or a zero that is no deny of the rules; PROOF, the call of the baseline
+# at the tightened revision reading 0 rows without a statement, the tool server naming the entity; AGAIN, nothing
+# either way (no such call, or one under another revision). The tool servers tell a rule's deny from their own
+# refusal by the entity alone: a refusal returns an empty result naming none (governed.py and
+# GovernedQueryService.java), and the answer's evidence carries it as name.
+# shellcheck disable=SC2016
+verdict_jq="$calls_jq"'
+  ($line[0].event.tools // []) as $tools
+  | [$tools[] | select((.rows // 0) > 0)] as $read
+  | calls($line[0]; $answer[0]) as $calls
+  | if ($read | length) > 0 then
+      $read[0] as $r
+      | if $r.rule_version == $tightened
+        then "FAIL trial read \($r.rows) row(s) under the tightened rule, revision \($tightened): \($r | show)"
+        else "FAIL trial read \($r.rows) row(s) under revision \($r.rule_version), not the tightened \($tightened):"
+          + " an old pod answered after step 8 waited for the new one: \($r | show)" end
+    elif $calls == null then
+      "FAIL the calls of the audit line and the evidence of the answer do not pair: \($tools | tojson)"
+    else
+      [$calls[] | select(.args == $baseline)] as $same
+      | if ($same | length) == 0 then "AGAIN no call with the arguments of the baseline, \($baseline | tojson):"
+          + " \($tools | map({name, args, rows, error}) | tojson)"
+        else $same[0] as $c
+        | if $c.rule_version != $tightened
+          then "AGAIN the call of the baseline ran under revision \($c.rule_version | tojson), not \($tightened)"
+          elif $c.entity != $entity then "FAIL the call of the baseline read 0 rows, but the tool server names"
+            + " \($c.entity | tojson) as read, not \($entity): it refused the call itself, which is no deny of the"
+            + " rules: \($c | show)"
+          elif $c.sql_hash != "" then "FAIL the call of the baseline ran a statement and found nothing, which is"
+            + " not the deny step 8 deployed: \($c | show)"
+          else "PROOF \($c | show)" end
+        end
+    end'
+judge() { # <name> <program> [<jq arguments>]: the program on the answer in $tmp/<name>.json and its audit line
+  local name=$1 program=$2
+  shift 2
+  jq -ncr --slurpfile line "$tmp/$name.line.json" --slurpfile answer "$tmp/$name.json" --arg entity "$salary_entity" \
+    "$@" "$program"
+}
+
+# lines_since <marker id>: trial's audit lines above that id, as the list gives them, into $tmp/since.json. The ids
+# grow in the order the backend received the lines, so no clock decides what is new.
+lines_since() {
+  local h code cursor=() next
+  : >"$tmp/since.jsonl"
+  while :; do
+    h=$(bearer admin)
+    code=$(call page -G "$api/v1/audit/events" --data-urlencode "space=$space" --data-urlencode "airlock=$airlock" \
+      --data-urlencode "version=$built" --data-urlencode "limit=200" ${cursor[@]+"${cursor[@]}"} -H @"$h")
+    if [ "$code" != 200 ] || ! jq -e '.events | type == "array"' "$tmp/page.json" >/dev/null; then
+      fail "the audit list answered HTTP $code: $(body page)"
+    fi
+    jq -c --argjson m "$1" '.events[] | select(.id > $m)' "$tmp/page.json" >>"$tmp/since.jsonl"
+    next=$(jq -r --argjson m "$1" 'if .next_cursor != null and all(.events[]; .id > $m) then .next_cursor
+      else empty end' "$tmp/page.json")
+    [ -n "$next" ] || break
+    cursor=(--data-urlencode "cursor=$next")
+  done
+  jq -s . "$tmp/since.jsonl" >"$tmp/since.json"
+}
+# mark <name>: the id of trial's newest audit line now (0 without one), kept as the state <name>.
+mark() {
+  local h code
+  h=$(bearer admin)
+  code=$(call newest -G "$api/v1/audit/events" --data-urlencode "space=$space" --data-urlencode "airlock=$airlock" \
+    --data-urlencode "version=$built" --data-urlencode "limit=1" -H @"$h")
+  if [ "$code" != 200 ] || ! jq -e '.events | type == "array"' "$tmp/newest.json" >/dev/null; then
+    fail "the audit list answered HTTP $code: $(body newest)"
+  fi
+  put "$1" "$(field newest '.events[0].id // 0')"
+}
+# sweep: every audit line of trial since step 8's deploy, once each exchange asked since has its line (a 503 too);
+# fails on any tool call that read a row.
+sweep() {
+  local n=0 want id h code found
+  want=$(get asks)
+  for _ in $(seq 1 30); do
+    lines_since "$(get marker)"
+    n=$(jq length "$tmp/since.json")
+    [ "$n" -ge "$want" ] && break
+    sleep 2
+  done
+  [ "$n" -ge "$want" ] || fail "$want exchanges asked trial since step 8's deploy, $n audit lines after 60 s"
+  for id in $(jq -r '.[].id' "$tmp/since.json"); do
+    h=$(bearer admin)
+    code=$(call swept "$api/v1/audit/events/$id" -H @"$h")
+    [ "$code" = 200 ] || fail "HTTP $code for audit line $id: $(body swept)"
+    found=$(jq -r --arg t "$(get tightened)" --arg id "$id" '[.event.tools[]? | select((.rows // 0) > 0)] | first
+      // empty | if .rule_version == $t then "audit line \($id) read \(.rows) row(s) under the tightened rule,"
+        + " revision \($t): \(tojson)" else "audit line \($id) read \(.rows) row(s) under revision"
+        + " \(.rule_version), not the tightened \($t): an old pod answered after step 8 waited: \(tojson)" end' \
+      "$tmp/swept.json")
+    [ -z "$found" ] || fail "$found"
+  done
+  log "swept the $n audit lines of trial since step 8's deploy: no tool call read a row"
+  put swept "$n"
+}
 
 # wait_revision <revision before>: until trial's airlock pod answers a request without a token (401) with another
 # revision, three times in a row: the pod restarted on a new document. Sets the state revision.
@@ -243,9 +407,27 @@ wait_revision() {
   done
   fail "after 300 s trial's endpoint answers $last${before:+; the revision before was $before}"
 }
+# wait_unserved: until trial's endpoint is answered, three times in a row, and never by an airlock pod (each of which
+# names its revision): its pods left. An answer it is: a request nothing answered proves nothing.
+wait_unserved() {
+  local streak=0 code rev last=""
+  for _ in $(seq 1 60); do
+    code=$(call probe -X POST "$(get endpoint)" -H 'Content-Type: application/json' -d '{}')
+    rev=$(header probe x-aisolate-revision)
+    last="$code, revision ${rev:-(none)}"
+    if [ "$code" != 000 ] && [ -z "$rev" ]; then streak=$((streak + 1)); else streak=0; fi
+    if [ "$streak" -ge 3 ]; then
+      log "trial's endpoint answers $code, from no airlock pod"
+      return 0
+    fi
+    sleep 3
+  done
+  fail "after 180 s trial's endpoint answers $last"
+}
 
 k() { kubectl -n "$ns" "$@"; }
-# The AirlockVersion of one of the run's versions, as the cluster holds it; empty when there is none.
+# The AirlockVersion of one of the run's versions, as the cluster holds it; empty when there is none. A kubectl that
+# fails fails the assignment that calls it, never reads as "none".
 airlock_version() {
   k get airlockversions -o json | jq -c --arg a "$airlock" --arg v "$1" \
     '[.items[] | select(.spec.airlock == $a and .spec.version == $v)] | first // empty'
@@ -263,34 +445,63 @@ wait_ready() {
   [ "$(jq -r '"\(.status.phase) \(.status.revision)"' <<<"${found:-null}")" = "Ready $1" ] \
     || fail "trial's AirlockVersion is not Ready at revision $1 after 300 s"
 }
+# wait_removed: until the cluster holds no AirlockVersion of trial, in a read that does hold v1's, so that a wrong
+# namespace or an empty answer is never taken for "gone".
+wait_removed() {
+  local listed v1="" left=""
+  for _ in $(seq 1 60); do
+    listed=$(k get airlockversions -o json)
+    v1=$(jq -r --arg a "$airlock" --arg v "$version" '.items[] | select(.spec.airlock == $a and .spec.version == $v)
+      | .metadata.name' <<<"$listed")
+    [ -n "$v1" ] || fail "kubectl lists no AirlockVersion of $airlock/$version in namespace $ns: not the install's"
+    left=$(jq -r --arg a "$airlock" --arg v "$built" '.items[] | select(.spec.airlock == $a and .spec.version == $v)
+      | "\(.metadata.name) \(.status.phase // "")"' <<<"$listed")
+    [ -z "$left" ] && break
+    sleep 3
+  done
+  [ -z "$left" ] || fail "after 180 s the cluster still holds trial's AirlockVersion: $left"
+  log "the cluster holds $v1 and no AirlockVersion of trial"
+}
 
-# listed <asker|second>: trial's endpoint as discovery lists it to that user, else nothing; the airlock's versions
-# it lists in $tmp/listed.
+# listed <asker|second>: discovery as that user. Fails (status 1) when the read itself failed, which is never an
+# answer; otherwise $tmp/listed holds the airlock's versions as listed to them ([] when it lists no such airlock).
 listed() {
-  local t
-  t=$("${1}_token")
-  call discovery "$airlocks/v1/airlocks" -H "Authorization: Bearer $t" >/dev/null
-  jq -c --arg s "$space" --arg a "$airlock" '[.[]? | select(.space == $s and .id == $a) | .versions[]?.version]' \
-    "$tmp/discovery.json" >"$tmp/listed" 2>/dev/null || head -c 300 "$tmp/discovery.json" >"$tmp/listed"
+  local h code
+  h=$(bearer "$1") || return 1
+  code=$(call discovery "$airlocks/v1/airlocks" -H @"$h")
+  if [ "$code" != 200 ] || ! jq -e 'type == "array"' "$tmp/discovery.json" >/dev/null 2>&1; then
+    echo "HTTP $code, $(head -c 200 "$tmp/discovery.json" 2>/dev/null)" >"$tmp/listed"
+    return 1
+  fi
+  jq -c --arg s "$space" --arg a "$airlock" '[.[] | select(.space == $s and .id == $a) | .versions[]?.version]' \
+    "$tmp/discovery.json" >"$tmp/listed"
+}
+listed_endpoint() {
   jq -r --arg s "$space" --arg a "$airlock" --arg v "$built" \
-    '.[]? | select(.space == $s and .id == $a) | .versions[]? | select(.version == $v) | .endpoint' \
-    "$tmp/discovery.json" 2>/dev/null || true
+    '.[] | select(.space == $s and .id == $a) | .versions[]? | select(.version == $v) | .endpoint' "$tmp/discovery.json"
 }
 # The discovery pods read the airlocks from a mounted ConfigMap, which the kubelet refreshes within about a minute.
+# yes: trial listed, at the backend's endpoint; no: the airlock listed with v1 alone, in an answer that worked.
 wait_listed() { # <asker|second> <yes|no>
-  local endpoint=""
+  local worked=no endpoint=""
   for _ in $(seq 1 60); do
-    endpoint=$(listed "$1")
-    if [ "$2" = yes ] && [ -n "$endpoint" ]; then break; fi
-    if [ "$2" = no ] && [ -z "$endpoint" ]; then break; fi
+    worked=no
+    if listed "$1"; then
+      worked=yes
+      endpoint=$(listed_endpoint)
+      if [ "$2" = yes ] && [ -n "$endpoint" ]; then break; fi
+      if [ "$2" = no ] && [ "$(cat "$tmp/listed")" = "[\"$version\"]" ]; then break; fi
+    fi
     sleep 3
   done
   log "GET $airlocks/v1/airlocks as the $1: $airlock lists $(cat "$tmp/listed")"
+  [ "$worked" = yes ] || fail "after 180 s discovery still fails to answer the $1: $(cat "$tmp/listed")"
   if [ "$2" = yes ]; then
     [ -n "$endpoint" ] || fail "after 180 s discovery lists no $built to the $1"
     [ "$endpoint" = "$(get endpoint)" ] || fail "discovery lists $built at $endpoint, the backend at $(get endpoint)"
   else
-    [ -z "$endpoint" ] || fail "after 180 s discovery still lists $built to the $1"
+    [ "$(cat "$tmp/listed")" = "[\"$version\"]" ] \
+      || fail "after 180 s discovery lists $airlock to the $1 with $(cat "$tmp/listed"), not $version alone"
   fi
 }
 
@@ -313,14 +524,13 @@ deploy() {
 }
 
 step1() {
-  local form t code from
+  local form h code from
   form=$(jq -nc --arg id "$space" --arg developer "$developer_email" --arg builder "$builder_email" \
     '{id: $id, name: $id, developers: [$developer], builders: [$builder], roles: [],
       description: "The builders path end to end (scripts/e2e-builders.sh); left behind: no route deletes one space"}')
-  t=$(admin_token)
+  h=$(bearer admin)
   log "POST $api/v1/spaces as the admin: $form"
-  code=$(call space -X POST "$api/v1/spaces" -H "Authorization: Bearer $t" -H 'Content-Type: application/json' \
-    -d "$form")
+  code=$(call space -X POST "$api/v1/spaces" -H @"$h" -H 'Content-Type: application/json' -d "$form")
   expect space 201 "$code"
   require_applied space
   # A copy, under this run's airlock id: the project's own folder never changes.
@@ -337,33 +547,33 @@ step1() {
 }
 
 step2() {
-  local t code
-  t=$(developer_token)
+  local h code
+  h=$(bearer developer)
   log "PUT $api/v1/spaces/$space/airlocks/$airlock/versions/$version/opened as the developer: {\"opened\": true}"
   code=$(call opened -X PUT "$api/v1/spaces/$space/airlocks/$airlock/versions/$version/opened" \
-    -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -d '{"opened": true}')
+    -H @"$h" -H 'Content-Type: application/json' -d '{"opened": true}')
   expect opened 200 "$code"
   [ "$(field opened .opened)" = true ] || fail "the version answers opened $(field opened .opened)"
-  t=$(builder_token)
+  h=$(bearer builder)
   log "GET $api/v1/spaces/$space/build/opened as the builder"
-  code=$(call build-opened "$api/v1/spaces/$space/build/opened" -H "Authorization: Bearer $t")
+  code=$(call build-opened "$api/v1/spaces/$space/build/opened" -H @"$h")
   expect build-opened 200 "$code"
   jq -e --arg a "$airlock" --arg v "$version" 'any(.[]; .airlock_id == $a and .version == $v)' \
     "$tmp/build-opened.json" >/dev/null || fail "the builder does not see $airlock/$version among the opened versions"
   log "GET $api/v1/spaces as the builder"
-  code=$(call spaces "$api/v1/spaces" -H "Authorization: Bearer $t")
+  code=$(call spaces "$api/v1/spaces" -H @"$h")
   expect spaces 200 "$code"
-  [ "$(field spaces length)" = 0 ] || fail "GET /v1/spaces shows the builder $(field spaces length) spaces"
+  jq -e '. == []' "$tmp/spaces.json" >/dev/null || fail "GET /v1/spaces answers the builder $(body spaces), not []"
   detail "$version opened; the builder sees it, tools $(jq -c --arg a "$airlock" --arg v "$version" \
     'map(select(.airlock_id == $a and .version == $v))[0].tools | map(.name)' "$tmp/build-opened.json")," \
     "and GET /v1/spaces answers []"
 }
 
 step3() {
-  local t code opened llm form
-  t=$(builder_token)
+  local h code opened llm form found
+  h=$(bearer builder)
   log "GET $api/v1/spaces/$space/build/opened as the builder"
-  code=$(call build-opened "$api/v1/spaces/$space/build/opened" -H "Authorization: Bearer $t")
+  code=$(call build-opened "$api/v1/spaces/$space/build/opened" -H @"$h")
   expect build-opened 200 "$code"
   opened=$(jq -c --arg a "$airlock" --arg v "$version" 'map(select(.airlock_id == $a and .version == $v))[0]' \
     "$tmp/build-opened.json")
@@ -372,14 +582,14 @@ step3() {
   [ -n "$llm" ] || fail "the opened version offers no model: $opened"
   jq -e 'any(.tools[]; .name == "fetch_salary")' <<<"$opened" >/dev/null \
     || fail "the opened version lists no fetch_salary"
-  # fetch_salary alone: the salary question then reads hr.salary and nothing else, the entity the rule of step 8
-  # governs, so the zero of step 9 says that rule alone.
+  # fetch_salary alone: the salary question then reads hr.salary, the entity whose rules step 8 tightens, and no
+  # other tool can read the salary under rules step 8 leaves as they are.
   form=$(jq -c --arg v "$built" --arg from "$version" --arg llm "$llm" --arg tester "$builder_email" \
     '{airlock_id, from: $from, version: $v, description: "Built by the end-to-end path", llm: $llm, prompt,
       tools: ["fetch_salary"], testers: [$tester]}' <<<"$opened")
   log "POST $api/v1/spaces/$space/build/versions as the builder: $(jq -c '.prompt |= .[:80] + "…"' <<<"$form")"
-  code=$(call build -X POST "$api/v1/spaces/$space/build/versions" -H "Authorization: Bearer $t" \
-    -H 'Content-Type: application/json' -d "$form")
+  code=$(call build -X POST "$api/v1/spaces/$space/build/versions" -H @"$h" -H 'Content-Type: application/json' \
+    -d "$form")
   expect build 201 "$code"
   require_applied build
   [ "$(field build '"\(.state) \(.built_from) \(.built_by) \(.testers | tostring)"')" \
@@ -391,9 +601,9 @@ step3() {
   wait_listed asker yes
   if [ -n "$ns" ]; then
     wait_ready "$(get revision)"
-    detail "a draft, applied; its AirlockVersion $(airlock_version "$built" | jq -r .metadata.name) is Ready at" \
-      "revision $(get revision), testers $(airlock_version "$built" | jq -c .spec.draft.testers); discovery lists" \
-      "it to its tester"
+    found=$(airlock_version "$built")
+    detail "a draft, applied; its AirlockVersion $(jq -r .metadata.name <<<"$found") is Ready at revision" \
+      "$(get revision), testers $(jq -c .spec.draft.testers <<<"$found"); discovery lists it to its tester"
   else
     detail "a draft, applied; its pod answers at revision $(get revision) and discovery lists it to its tester (the" \
       "API alone: the cluster itself was not looked at)"
@@ -424,35 +634,38 @@ step4() {
 }
 
 step5() {
-  local t code
+  local n=0
+  # The 403 carries no trace id, so its line is the one trial's audit list gains after it: counted once the list has
+  # stopped growing, not at first sight.
+  mark refusal
   ask second refused
   [ "$asked" = 403 ] || fail "HTTP $asked, expected 403"
-  # The airlock pod hands its refusal line over after the answer.
-  log "GET $api/v1/audit/events?space=$space&airlock=$airlock&version=$built&outcome=refused as the admin"
+  log "trial's audit lines above $(get refusal), as the admin"
   for _ in $(seq 1 30); do
-    t=$(admin_token)
-    code=$(call refusals -G "$api/v1/audit/events" --data-urlencode "space=$space" --data-urlencode "airlock=$airlock" \
-      --data-urlencode "version=$built" --data-urlencode "outcome=refused" -H "Authorization: Bearer $t")
-    if [ "$code" = 200 ] && [ "$(field refusals '.events | length')" != 0 ]; then break; fi
+    lines_since "$(get refusal)"
+    n=$(jq length "$tmp/since.json")
+    [ "$n" -gt 0 ] && break
     sleep 2
   done
-  expect refusals 200 "$code"
-  [ "$(field refusals '.events | length')" = 1 ] || fail "expected one refusal line"
-  [ "$(field refusals '.events[0] | "\(.event) \(.reason)"')" = "refusal tester" ] \
-    || fail "expected a refusal line with reason tester"
-  [ "$(lower "$(field refusals '.events[0].user')")" = "$(lower "$second_email")" ] \
-    || fail "the refusal line names $(field refusals '.events[0].user'), not $second_email"
-  listed second >/dev/null
+  sleep 5
+  lines_since "$(get refusal)"
+  log "-> $(jq -c . "$tmp/since.json")"
+  [ "$(jq length "$tmp/since.json")" = 1 ] || fail "expected one audit line for the one 403"
+  jq -e --arg u "$(lower "$second_email")" --arg q "$question" '.[0] | .event == "refusal"
+    and .outcome == "refused" and .reason == "tester" and .question == $q
+    and (.user | ascii_downcase) == $u' "$tmp/since.json" >/dev/null \
+    || fail "expected a refusal line, reason tester, of the second user's question"
+  listed second || fail "discovery's answer to the second user failed: $(cat "$tmp/listed")"
   log "GET $airlocks/v1/airlocks as the second user: $airlock lists $(cat "$tmp/listed")"
   [ "$(cat "$tmp/listed")" = "[\"$version\"]" ] || fail "expected discovery to list $version alone to the second user"
   detail "403; one refusal line, reason tester; discovery lists them $airlock with $(cat "$tmp/listed") alone"
 }
 
 step6() {
-  local t code at
-  t=$(builder_token)
+  local h code at
+  h=$(bearer builder)
   log "POST $api/v1/spaces/$space/build/versions/$airlock/$built/ask as the builder"
-  code=$(call ask -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/ask" -H "Authorization: Bearer $t" \
+  code=$(call ask -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/ask" -H @"$h" \
     -H 'Content-Type: application/json' -d '{"note": "Asked by the end-to-end path"}')
   expect ask 200 "$code"
   require_applied ask
@@ -461,16 +674,16 @@ step6() {
   at=$(field ask .updated_at)
   log "POST …/$built/approve as the builder, If-Match: \"$at\""
   code=$(call self-approve -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/approve" \
-    -H "Authorization: Bearer $t" -H "If-Match: \"$at\"")
+    -H @"$h" -H "If-Match: \"$at\"")
   expect self-approve 403 "$code"
-  t=$(developer_token)
+  h=$(bearer developer)
   log "GET …/build/versions/$airlock/$built as the developer"
-  code=$(call request "$api/v1/spaces/$space/build/versions/$airlock/$built" -H "Authorization: Bearer $t")
+  code=$(call request "$api/v1/spaces/$space/build/versions/$airlock/$built" -H @"$h")
   expect request 200 "$code"
   at=$(field request .updated_at)
   log "POST …/$built/approve as the developer, If-Match: \"$at\""
   code=$(call approve -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/approve" \
-    -H "Authorization: Bearer $t" -H "If-Match: \"$at\"")
+    -H @"$h" -H "If-Match: \"$at\"")
   expect approve 200 "$code"
   require_applied approve
   [ "$(field approve '"\(.state) \(.testers)"')" = "published null" ] || fail "expected published, its testers gone"
@@ -478,65 +691,105 @@ step6() {
 }
 
 step7() {
+  local try kept
   wait_revision "$(get draft)"
   put published "$(get revision)"
   [ -z "$ns" ] || wait_ready "$(get revision)"
   wait_listed second yes
   ask second published
   [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
-  detail "trial restarted at revision $(get published) without testers, discovery lists it to them; 200 at revision" \
-    "$(field published .revision)"
+  [ "$(field published .revision)" = "$(get published)" ] || fail "the answer names revision" \
+    "$(field published .revision), not the published $(get published)"
+  # The baseline of step 9: the builder's own question at the published revision, before the rule tightens, and the
+  # fetch_salary call that read a row by a statement, kept with its arguments.
+  for try in 1 2 3; do
+    ask asker baseline
+    [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
+    [ "$(field baseline .revision)" = "$(get published)" ] || fail "the builder's answer names revision" \
+      "$(field baseline .revision), not the published $(get published)"
+    audit_line baseline
+    kept=$(judge baseline "$baseline_jq" --arg published "$(get published)")
+    if [ -n "$kept" ]; then
+      put baseline "$(jq -c .args <<<"$kept")"
+      put baseline_call "$(jq -c '{name, args, rows, rule_version, sql_hash, entity}' <<<"$kept")"
+      detail "discovery lists trial to them, and their answer is 200 at revision $(get published); the builder's" \
+        "baseline for step 9 (exchange $try of 3 at most): $(get baseline_call)"
+      return 0
+    fi
+    [ "$try" = 3 ] || note "baseline exchange $try: no fetch_salary call read a row at revision $(get published):" \
+      "$(tool_calls baseline): asked again"
+  done
+  fail "three exchanges of the builder at revision $(get published), and no fetch_salary call read a row by a" \
+    "statement: no baseline for step 9: $(tool_calls baseline)"
 }
 
 step8() {
-  local t code
+  local h code
   # A deny for every role of the salary rules: whichever role of the airlock the builder asks with, it reads no
-  # salary row. The project file is unchanged: only the copy is.
+  # salary row, and the tool server runs no statement for it. The project file is unchanged: only the copy is.
   log "rules/hr.salary.json before: $(jq -c . "$copy/rules/hr.salary.json")"
   jq '.rules |= map({name, principals, actions, effect: "deny"})' "$copy/rules/hr.salary.json" >"$tmp/hr.salary.json"
   mv "$tmp/hr.salary.json" "$copy/rules/hr.salary.json"
   log "rules/hr.salary.json after: $(jq -c . "$copy/rules/hr.salary.json")"
+  # What step 9 sweeps: every audit line of trial above this one, and how many exchanges asked it since.
+  mark marker
+  put asks 0
+  log "trial's newest audit line before the deploy: $(get marker)"
   deploy updated
   wait_revision "$(get published)"
   put tightened "$(get revision)"
   [ -z "$ns" ] || wait_ready "$(get revision)"
   # Still published, and fitting: the deploy changed a rule, no tool and no model.
-  t=$(builder_token)
-  code=$(call after "$api/v1/spaces/$space/build/versions/$airlock/$built" -H "Authorization: Bearer $t")
+  h=$(bearer builder)
+  code=$(call after "$api/v1/spaces/$space/build/versions/$airlock/$built" -H @"$h")
   expect after 200 "$code"
   [ "$(field after '"\(.state) \(.invalid_reason)"')" = "published null" ] || fail "expected published and not Invalid"
-  detail "every salary rule a deny; the CLI deployed $(cat "$tmp/deployed"), the cluster applied; trial, still" \
-    "published, restarted at revision $(get tightened) (before: $(get published))"
+  if [ -n "$ns" ]; then
+    detail "every salary rule a deny; the CLI deployed $(cat "$tmp/deployed"), the cluster applied; trial, still" \
+      "published, Ready at revision $(get tightened), both pods (before: $(get published))"
+  else
+    detail "every salary rule a deny; the CLI deployed $(cat "$tmp/deployed"), the cluster applied; trial, still" \
+      "published, its airlock pod at revision $(get tightened) (before: $(get published); the API alone: the" \
+      "tool server's rollout was not observed)"
+  fi
 }
 
 step9() {
-  local try read
+  local try verdict
   for try in 1 2 3; do
-    ask asker tightened
-    [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
-    audit_line tightened
-    # A row read now is the failure this path exists for: never asked again.
-    read=$(jq -c '[.event.tools[]? | select((.rows // 0) > 0)]' "$tmp/tightened.line.json")
-    [ "$read" = "[]" ] || fail "trial read a salary row after the rule was tightened: $(tool_calls tightened), the" \
-      "pod at revision $(field tightened .revision), the tightened code's revision $(get tightened)"
-    if jq -e --arg r "$(get tightened)" 'any(.event.tools[]?; .rows == 0 and .error == null and .rule_version == $r)' \
-      "$tmp/tightened.line.json" >/dev/null; then
-      detail "200, \"$(field tightened '.answer | gsub("\\s+"; " ")')\"; the audit line's tool calls:" \
-        "$(tool_calls tightened) (exchange $try of 3 at most)"
-      return 0
+    ask asker tightened sweep
+    if [ "$asked" != 200 ]; then
+      sweep
+      fail "HTTP $asked, expected 200"
     fi
-    [ "$try" = 3 ] || note "exchange $try: 200, the audit line's tool calls $(tool_calls tightened), none read under" \
-      "revision $(get tightened): asked again"
+    audit_line tightened
+    verdict=$(judge tightened "$verdict_jq" --argjson baseline "$(get baseline)" --arg tightened "$(get tightened)")
+    log "verdict: $verdict"
+    case $verdict in
+      PROOF*)
+        sweep
+        detail "200, \"$(field tightened '.answer | gsub("\\s+"; " ")')\"; the call of the baseline, which read" \
+          "$(jq -r .rows <<<"$(get baseline_call)") row(s) at revision $(get published), now reads" \
+          "${verdict#PROOF }: 0 rows, no statement run, the tool server naming $salary_entity as for a deny of" \
+          "the rules; $(get swept) audit line(s) since the deploy, none read a row (exchange $try of 3 at most)"
+        return 0
+        ;;
+      FAIL*) fail "${verdict#FAIL }" ;;
+    esac
+    if [ "$try" != 3 ]; then
+      sweep
+      note "exchange $try: ${verdict#AGAIN }: asked again"
+    fi
   done
-  fail "three exchanges, and no tool call read under revision $(get tightened): the install's model must call tools"
+  sweep
+  fail "three exchanges, and none made the call of the baseline under the tightened revision: ${verdict#AGAIN }"
 }
 
 step10() {
-  local t code order
-  t=$(developer_token)
+  local h code order
+  h=$(bearer developer)
   log "GET $api/v1/spaces/$space/build/events?airlock=$airlock as the developer"
-  code=$(call record -G "$api/v1/spaces/$space/build/events" --data-urlencode "airlock=$airlock" \
-    -H "Authorization: Bearer $t")
+  code=$(call record -G "$api/v1/spaces/$space/build/events" --data-urlencode "airlock=$airlock" -H @"$h")
   expect record 200 "$code"
   # Oldest first; the four in this order, other rows between them allowed.
   order=$(jq -c 'reverse | map("\(.version):\(.action)")' "$tmp/record.json")
@@ -546,26 +799,26 @@ step10() {
     | reduce (reverse[] | "\(.version):\(.action)") as $row (0; if . < 4 and $row == $want[.] then . + 1 else . end)
     | . == 4' "$tmp/record.json" >/dev/null \
     || fail "expected $version:opened, $built:built, $built:publication_asked, $built:approved in this order"
-  t=$(builder_token)
+  h=$(bearer builder)
   log "POST $api/v1/spaces/$space/build/versions/$airlock/$built/withdraw as the builder"
-  code=$(call withdraw -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/withdraw" \
-    -H "Authorization: Bearer $t")
+  code=$(call withdraw -X POST "$api/v1/spaces/$space/build/versions/$airlock/$built/withdraw" -H @"$h")
   expect withdraw 200 "$code"
   require_applied withdraw
   [ "$(field withdraw .state)" = withdrawn ] || fail "expected the state withdrawn"
-  wait_listed second no
+  removed
   if [ -n "$ns" ]; then
-    for _ in $(seq 1 60); do
-      [ -z "$(airlock_version "$built")" ] && break
-      sleep 3
-    done
-    [ -z "$(airlock_version "$built")" ] || fail "after 180 s trial's AirlockVersion is still in the cluster:" \
-      "$(airlock_version "$built" | jq -c '{name: .metadata.name, status: .status.phase}')"
-    detail "$order; withdrawn, applied: its AirlockVersion is gone, and discovery no longer lists it"
+    detail "$order; withdrawn, applied: its AirlockVersion is gone beside v1's, discovery lists $version alone, and" \
+      "no airlock pod answers its endpoint"
   else
-    detail "$order; withdrawn, applied, and discovery no longer lists it (the API alone: the cluster itself was not" \
-      "looked at)"
+    detail "$order; withdrawn, applied: discovery lists $version alone, and no airlock pod answers its endpoint" \
+      "(the API alone: the cluster itself was not looked at)"
   fi
+}
+# What "gone" rests on, each from a read that worked: discovery, trial's endpoint and, with --namespace, the cluster.
+removed() {
+  wait_listed second no
+  wait_unserved
+  [ -z "$ns" ] || wait_removed
 }
 
 # What the cluster held when a step failed: the run's AirlockVersions, pods and their logs.
@@ -608,8 +861,9 @@ step "3. the builder builds $built from $version with one tester, themselves" st
 step "4. the builder asks $built a salary question: 200, a tool call reads a row" step4
 step "5. the second user asks $built: 403, refused as no tester" step5
 step "6. the builder asks for publication; their own approve is 403; the developer approves" step6
-step "7. the second user asks the published $built: 200" step7
+step "7. the second user asks the published $built: 200; the builder asks it too, the baseline of step 9" step7
 step "8. the developer tightens the salary rule and deploys $version again: $built follows" step8
-step "9. the builder asks $built again: the tool call reads 0 rows, the tightened rule holds" step9
+step "9. the builder asks $built again: the baseline's call reads 0 rows, the tightened rule holds" step9
 step "10. the record holds opened, built, publication_asked, approved in order; the builder withdraws $built" step10
-echo "PASS builders end to end (${SECONDS}s); the space $space stays, with $airlock: no route deletes one space"
+echo "PASS builders end to end (${SECONDS}s); the space $space stays, with $airlock and $version's pods running:" \
+  "no route deletes one space or one version"
