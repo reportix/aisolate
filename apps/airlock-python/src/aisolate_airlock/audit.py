@@ -336,7 +336,8 @@ class AuditLog:
         try:
             if line.get("grounding") is not None:
                 line = {**line, "grounding": strip_row_values(line["grounding"])}
-            text = jsonw.dumps(line)
+            # As the Java pod prints and buffers it: a lone surrogate in what was asked is a ?.
+            text = jsonw.utf8_text(jsonw.dumps(line))
             if self.stdout:
                 with self._lock:
                     self.out.write(text + "\n")

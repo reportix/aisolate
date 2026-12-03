@@ -339,7 +339,11 @@ name of more than 50,000 bytes of UTF-8, escapes decoded first, since Jackson re
 (`a-name-of-…`). Jackson checks a string's length (100,000,000 UTF-16 units) only where it reads the string, and it
 skips an ignored key's value unread, so no request reaches that limit: `message` holds 4,000 units at most and
 `conversation` 64 in both runtimes. Neither runtime bounds a request body's size (Tomcat's `maxPostSize` is for form
-posts; Starlette reads the whole body), and Jackson limits neither a document's length nor its tokens.
+posts; Starlette reads the whole body), and Jackson limits neither a document's length nor its tokens. A lone
+surrogate (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an ordinary exchange: the model is
+sent its escape (`\uD800`), as Jackson's UTF-8 generator writes it; the audit line on stdout and in the buffer, and
+the conversation's append, carry a `?` in its place, as Java encodes its text in UTF-8; a pod's own memory keeps it
+as asked.
 
 ## conversations/pod.json
 

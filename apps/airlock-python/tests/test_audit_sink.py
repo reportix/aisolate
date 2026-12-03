@@ -131,3 +131,22 @@ def test_given_ingest_and_stdout_when_recorded_then_line_alone_on_stdout_and_buf
     # Assert
     assert out.getvalue().startswith('{"ts":') and out.getvalue().endswith("}\n")
     assert [f.read_text() for f in tmp_path.iterdir()] == [out.getvalue().strip()]
+
+
+def test_given_a_question_with_a_lone_surrogate_when_recorded_then_a_question_mark_on_stdout_and_in_the_buffer(
+        tmp_path):
+    # Arrange: stdout as the pod has it, UTF-8 and strict, which cannot hold a lone surrogate
+    stdout = io.BytesIO()
+    out = io.TextIOWrapper(stdout, encoding="utf-8", errors="strict", write_through=True)
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", None, str(tmp_path), 1 << 20, True)
+    sink.dir.mkdir(exist_ok=True)
+    line = audit.refusal(datetime(2026, 10, 16, 20, 15, 30, 123000).astimezone(), None,
+                         "s", "a", "v", "r", "u@x", "c", None, "Is my \ud800 notice?", "role", 3)
+
+    # Act
+    audit.AuditLog(sink, stdout=True, out=out).record(line)
+
+    # Assert: as the Java pod encodes its text, String.getBytes(UTF_8): a ? in its place
+    printed = stdout.getvalue()
+    assert b'"question":"Is my ? notice?"' in printed
+    assert [f.read_bytes() for f in tmp_path.iterdir()] == [printed.strip()]

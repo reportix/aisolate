@@ -78,9 +78,9 @@ def _chat_request(body: bytes) -> tuple[str, str | None]:
     if not isinstance(request, dict):
         raise _BadRequest(MESSAGE_INVALID)
     message, conversation = _as_text(request.get("message")), _as_text(request.get("conversation"))
-    # Java's String.length counts UTF-16 units.
+    # Java's String.length counts UTF-16 units, a lone surrogate as one.
     if (not isinstance(message, str) or not java_strip(message)
-            or len(message.encode("utf-16-le")) // 2 > MAX_QUESTION_LENGTH):
+            or len(message.encode("utf-16-le", "surrogatepass")) // 2 > MAX_QUESTION_LENGTH):
         raise _BadRequest(MESSAGE_INVALID)
     # The whole value, ASCII alone: $ would take a newline at its end.
     if conversation is not None and (not isinstance(conversation, str) or ID.fullmatch(conversation) is None):

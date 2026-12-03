@@ -63,6 +63,21 @@ def loads(text: str):
     return json.loads(text, parse_float=decimal.Decimal)
 
 
+def utf8_text(text: str) -> str:
+    """The text as Java writes a String as UTF-8 (``String.getBytes``, its logger, ``BodyPublishers.ofString``): a lone
+    surrogate, which UTF-8 cannot hold, becomes ``?``."""
+    return _SURROGATE.sub("?", text)
+
+
+def utf8_body(value) -> bytes:
+    """A request body as Jackson's UTF-8 generator writes it: compact, non-ASCII as UTF-8, and a lone surrogate, which
+    UTF-8 cannot hold, as its escape (``\\uD800``)."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return _SURROGATE.sub(lambda m: "\\u%04X" % ord(m.group()), text).encode("utf-8")
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
 # The limits of Jackson 3.3.0's reader (StreamReadConstraints' defaults, which neither Java reader changes): no limit
 # on a document's length or its tokens. Each was measured on the Java airlock's chat request and on the answer
 # BackendConversations reads.

@@ -224,7 +224,8 @@ class BackendConversations:
             # somewhere other than the configured URL.
             async with httpx2.AsyncClient(timeout=httpx2.Timeout(wait, connect=self._connect), trust_env=False,
                                           follow_redirects=False) as http:
-                return await http.post(url, content=jsonw.dumps(body).encode("utf-8"),
+                # As BodyPublishers.ofString encodes Java's text: a lone surrogate in a question is a ?.
+                return await http.post(url, content=jsonw.utf8_text(jsonw.dumps(body)).encode("utf-8"),
                                        headers={"Authorization": f"Bearer {self._ingest_token()}", **headers,
                                                 "Content-Type": "application/json"})
 

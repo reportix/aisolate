@@ -716,6 +716,38 @@ async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends
     assert model.calls == []
 
 
+async def test_given_a_question_with_a_lone_surrogate_when_answered_then_a_question_mark_where_java_writes_text(
+        backend, ingest_token_file):
+    # Arrange
+    client, out = lab(Model("Three months."), backend, ingest_token_file)
+
+    # Act
+    body = b'{"message":"Is my \\ud800 notice?","conversation":"conversation-0016"}'
+    headers = {"Authorization": f"Bearer {ERIC}", "Content-Type": "application/json"}
+    events = streamed(await client.post("/v1/spaces/memory-lab/airlocks/keeper/versions/v1/chat", content=body,
+                                        headers=headers))
+
+    # Assert: an ordinary exchange; its line and its append carry ? where the Java pod's encoder writes one
+    assert events[-1][0] == "done"
+    [line] = lines(out)
+    assert (line["outcome"], line["question"]) == ("answered", "Is my ? notice?")
+    assert json.loads(backend.requests[-1][2])["question"] == "Is my ? notice?"
+
+
+@pytest.mark.parametrize(("surrogates", "status"), [(4000, 200), (4001, 400)], ids=["4000", "4001"])
+async def test_given_a_message_of_lone_surrogates_when_asked_then_each_counts_one_unit_of_its_length(
+        surrogates, status):
+    # Arrange
+    client, _ = harness(Model("Hello."), airlock=replace(AIRLOCK, tools=()))
+
+    # Act
+    response = await client.post(PATH, content=b'{"message":"' + b"\\ud800" * surrogates + b'"}',
+                                 headers={**GOOD, "Content-Type": "application/json", "Accept": "application/json"})
+
+    # Assert
+    assert response.status_code == status
+
+
 async def test_given_a_body_nested_far_past_the_reader_limit_when_asked_then_400_at_once(caplog):
     # Arrange: 100,000 levels, closed
     model = Model()
