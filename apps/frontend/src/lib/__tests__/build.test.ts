@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DRAFT_NOT_RUNNING,
   actionsOf,
+  actionsOnBuildPage,
+  canBuildAgain,
+  rebuildRefusal,
   buildProblems,
   formFrom,
   formOf,
@@ -136,6 +139,82 @@ describe("actionsOf", () => {
 
     // Assert
     expect(actions).toEqual([]);
+  });
+});
+
+describe("canBuildAgain", () => {
+  it.each([
+    ["its_opened_version_still_open", true, [openedOf()]],
+    ["its_opened_version_closed_since", false, [openedOf({ version: "v2" })]],
+    [
+      "a_version_of_that_name_open_in_another_airlock",
+      false,
+      [openedOf({ airlock_id: "acme-it" })],
+    ],
+    ["nothing_open", false, []],
+  ])("given_published_version_and_%s_when_asked_then_%s", (_, expected, opened) => {
+    // Arrange: trial follows v1 of acme-hr
+    const published = builtOf({ state: "published", testers: null });
+
+    // Act
+    const can = canBuildAgain(published, opened);
+
+    // Assert
+    expect(can).toBe(expected);
+  });
+});
+
+describe("actionsOnBuildPage", () => {
+  it.each([
+    ["still_open", ["try", "rebuild", "withdraw"], [openedOf()]],
+    // R10: the backend refuses a build from it once v1 is closed, so it is not offered.
+    ["closed_since", ["try", "withdraw"], []],
+  ])(
+    "given_published_version_whose_opened_version_is_%s_when_actions_asked_then_%j",
+    (_, expected, opened) => {
+      // Arrange
+      const published = builtOf({ state: "published", testers: null });
+
+      // Act
+      const actions = actionsOnBuildPage(published, "nora@example.com", "builder", opened);
+
+      // Assert
+      expect(actions).toEqual(expected);
+    },
+  );
+});
+
+describe("rebuildRefusal", () => {
+  it.each([
+    ["its_builders_published_version_whose_opened_version_is_open", {}, [openedOf()], null],
+    [
+      "its_builders_published_version_whose_opened_version_was_closed",
+      {},
+      [],
+      "v1, which trial follows, is not opened for building any more",
+    ],
+    // Reached by its address: what the backend refuses, in its words, before the editor is filled.
+    [
+      "another_builders_published_version",
+      { built_by: "guest@example.com" },
+      [openedOf()],
+      "trial is not a version of acme-hr opened for building",
+    ],
+    [
+      "its_builders_draft",
+      { state: "draft" as const },
+      [openedOf()],
+      "trial is not a version of acme-hr opened for building",
+    ],
+  ])("given_%s_when_built_from_then_why_not", (_, over, opened, expected) => {
+    // Arrange
+    const version = builtOf({ state: "published", testers: null, ...over });
+
+    // Act
+    const refusal = rebuildRefusal(version, "nora@example.com", opened);
+
+    // Assert
+    expect(refusal).toBe(expected);
   });
 });
 

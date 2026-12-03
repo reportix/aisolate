@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { api } from "@/lib/api";
-import { formFrom, rebuildFrom, splitErrors } from "@/lib/build";
+import { formFrom, rebuildFrom, rebuildRefusal, splitErrors } from "@/lib/build";
 import { useSave } from "@/lib/scope";
 import { useLoad } from "@/lib/useLoad";
 
@@ -27,17 +27,18 @@ export default function NewBuiltVersionPage() {
   const { data, banner: loadBanner } = useLoad(
     `${spaceId}/${airlockId}/${from}`,
     async (t) => {
-      const opened = (await api.build.opened(t, spaceId)).find(
-        (o) => o.airlock_id === airlockId && o.version === from,
-      );
+      const all = await api.build.opened(t, spaceId);
+      const opened = all.find((o) => o.airlock_id === airlockId && o.version === from);
       if (opened) return { opened, initial: formFrom(opened, me), rebuilt: false };
-      // Not opened, so a published version of the viewer's, or nothing to build from: in the
-      // backend's words for both, whatever the version is or is not.
-      const nothing = new Error(`${from} is not a version of ${airlockId} opened for building`);
+      // Not opened, so a published version of the viewer's whose opened version is still open, or
+      // nothing to build from: said in the backend's words before the editor is filled, whatever
+      // the version is or is not.
       const published = await api.build.get(t, spaceId, airlockId, from).catch((e) => {
-        throw e instanceof ApiError && e.status === 404 ? nothing : e;
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+        throw new Error(`${from} is not a version of ${airlockId} opened for building`);
       });
-      if (published.state !== "published") throw nothing;
+      const refusal = rebuildRefusal(published, me, all);
+      if (refusal) throw new Error(refusal);
       return { opened: published.opened, initial: rebuildFrom(published, me), rebuilt: true };
     },
     "Could not load the version to build from",

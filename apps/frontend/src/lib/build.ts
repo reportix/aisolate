@@ -84,6 +84,42 @@ export function actionsOf(v: BuiltVersion, me: string, role: BuildSpace["caller_
 }
 
 /**
+ * Whether a published version can still be built from again: while the opened version it follows,
+ * the same name in the same airlock, is among those the space has open (R10). Closed since, the
+ * backend refuses the build.
+ */
+export const canBuildAgain = (
+  v: Pick<BuiltVersion, "airlock_id" | "built_from">,
+  opened: OpenedVersion[],
+) => opened.some((o) => o.airlock_id === v.airlock_id && o.version === v.built_from);
+
+/**
+ * actionsOf on the Build page, which holds the space's opened versions: no new draft is offered
+ * from a published version whose opened version was closed since.
+ */
+export const actionsOnBuildPage = (
+  v: BuiltVersion,
+  me: string,
+  role: BuildSpace["caller_role"],
+  opened: OpenedVersion[],
+) => actionsOf(v, me, role).filter((a) => a !== "rebuild" || canBuildAgain(v, opened));
+
+/**
+ * Why a new draft cannot be built from `v`, in the backend's words, before its editor is filled:
+ * only a published version of `me`'s, while the opened version it follows is open. Null when it
+ * can.
+ */
+export function rebuildRefusal(v: BuiltVersion, me: string, opened: OpenedVersion[]) {
+  if (v.state !== "published" || !builtBy(v, me)) {
+    return `${v.version} is not a version of ${v.airlock_id} opened for building`;
+  }
+  if (!canBuildAgain(v, opened)) {
+    return `${v.built_from}, which ${v.version} follows, is not opened for building any more`;
+  }
+  return null;
+}
+
+/**
  * Where Try it opens: the sample chat on the version, by its airlock and name; null when the
  * AIsolate UI was built without the chat's address, or with one that is no URL.
  */

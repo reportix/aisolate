@@ -26,7 +26,7 @@ import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { VersionCounts } from "@/components/VersionCounts";
 import { api } from "@/lib/api";
-import { MOST_NOTE_CHARS, actionsOf, builtBy, chars, newBuildHref } from "@/lib/build";
+import { MOST_NOTE_CHARS, actionsOnBuildPage, builtBy, chars, newBuildHref } from "@/lib/build";
 import { env } from "@/lib/env";
 import { useSave } from "@/lib/scope";
 import { plainErrors } from "@/lib/text";
@@ -143,7 +143,7 @@ export default function BuildPage() {
               spaceId={space.id}
               // A developer and the admin read every builder's; this page lists the viewer's own.
               versions={versions.filter((v) => builtBy(v, me))}
-              actionsOf={(v) => actionsOf(v, me, space.caller_role)}
+              actionsOf={(v) => actionsOnBuildPage(v, me, space.caller_role, opened)}
               chatUrl={env.chatUrl}
               apiUrl={env.aisolateUrl}
               busy={busy}
