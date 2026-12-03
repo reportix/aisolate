@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatAnswer;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
+import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
 import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.airlock.infrastructure.stream.SseStream;
 import jakarta.servlet.http.HttpServletResponse;
@@ -56,6 +57,7 @@ public class ChatController {
 
   private final AirlockAdmissionService airlockAdmission;
   private final ExchangeManagerFactory managers;
+  private final ConversationsFactory conversations;
   private final AgentLoopService agentLoop;
   private final ExchangeTracing tracing;
   private final JsonMapper jsonMapper;
@@ -83,12 +85,16 @@ public class ChatController {
           AirlockDefinition airlock =
               airlockAdmission.admit(
                   spaceId, airlockId, version, jwt, request.message(), request.conversation());
+          // After the admission: a refused request opens nothing and sends the person's token
+          // nowhere.
+          OpenConversation conversation =
+              conversations.openFor(airlock, jwt, request.conversation());
           agentLoop.answerUserMessage(
               airlock,
               request.message(),
               managers.createFor(airlock, jwt),
               jwt.getClaimAsString("azp"),
-              OpenConversation.none(request.conversation()),
+              conversation,
               new SseStream(response, jsonMapper).open());
           return null;
         });
@@ -116,7 +122,7 @@ public class ChatController {
               request.message(),
               managers.createFor(airlock, jwt),
               jwt.getClaimAsString("azp"),
-              OpenConversation.none(request.conversation()));
+              conversations.openFor(airlock, jwt, request.conversation()));
         });
   }
 }

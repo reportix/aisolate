@@ -22,6 +22,7 @@ import org.springframework.util.unit.DataSize;
  * @param datasource the version's data sources as the controller renders them; a handler reaches
  *     one by id
  * @param audit where the audit lines go besides stdout
+ * @param conversations where an airlock that keeps conversations keeps them
  */
 @ConfigurationProperties("aisolate")
 public record AirlockProperties(
@@ -31,7 +32,8 @@ public record AirlockProperties(
     String version,
     @DefaultValue ToolServer toolServer,
     @DefaultValue List<DataSourceLogin> datasource,
-    @DefaultValue Audit audit) {
+    @DefaultValue Audit audit,
+    @DefaultValue Conversations conversations) {
 
   /**
    * @param url the backend's ingest; blank: none (a headless install), the lines go to stdout alone
@@ -48,6 +50,12 @@ public record AirlockProperties(
       @DefaultValue("64MB") DataSize bufferMax,
       @DefaultValue("true") boolean failClosed,
       @DefaultValue("true") boolean stdout) {}
+
+  /**
+   * @param url the backend's conversation endpoints, {@code …/v1/conversations}, called with the
+   *     audit's ingest token; blank: none, the pod's own memory
+   */
+  public record Conversations(String url) {}
 
   public record Config(String dir, String revision, String discoveryDir) {
 
