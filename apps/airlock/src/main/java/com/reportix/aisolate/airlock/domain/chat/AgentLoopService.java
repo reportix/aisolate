@@ -84,7 +84,9 @@ public class AgentLoopService {
    * Runs one exchange to completion and streams its events to {@code eventSink}. The response is
    * already committed when this runs, so a failure here can only become an {@code error} event;
    * nothing is thrown to the caller, but for an {@link OpenConversation} that breaks its contract:
-   * a bug, thrown where it shows, after the audit line.
+   * a bug, thrown where it shows. A view that is null or throws is thrown after the {@code error}
+   * event and the audit line; a {@code requested()} that throws is thrown before any event or line,
+   * since the line would name the conversation it cannot read.
    *
    * @param airlock the airlock the user talks to; {@link
    *     com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService} has already checked
@@ -123,8 +125,14 @@ public class AgentLoopService {
     try {
       // Outside runExchange's catch, so a seam that breaks its contract is thrown at its cause and
       // not turned into the exchange's own failure; inside this try, so the line is still written.
-      Conversation view =
-          Objects.requireNonNull(conversation.view(), "OpenConversation.view() returned null");
+      Conversation view;
+      try {
+        view = Objects.requireNonNull(conversation.view(), "OpenConversation.view() returned null");
+      } catch (RuntimeException broken) {
+        // The stream is committed: its client gets an end before the bug is thrown.
+        watched.accept(ChatEvent.Error.COULD_NOT_COMPLETE);
+        throw broken;
+      }
       runExchange(airlock, userMessage, manager, view, audit, started, watched);
     } finally {
       // The one place every outcome passes: streamed or collected, answered or failed.

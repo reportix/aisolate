@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -1897,8 +1898,27 @@ class AgentLoopServiceTest {
     assertThat(output.getAll()).doesNotContain("could not store");
   }
 
-  @Test
-  void givenAConversationWhoseViewIsNull_whenAsked_thenItFailsThereBeforeAnyHandlerWithItsLine() {
+  static Stream<Arguments> brokenViews() {
+    return Stream.of(
+        arguments(
+            named("null", (Supplier<Conversation>) () -> null),
+            NullPointerException.class,
+            "OpenConversation.view() returned null"),
+        arguments(
+            named(
+                "throws",
+                (Supplier<Conversation>)
+                    () -> {
+                      throw new IllegalStateException("the view broke");
+                    }),
+            IllegalStateException.class,
+            "the view broke"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("brokenViews")
+  void givenAConversationWhoseViewIsBroken_whenAsked_thenItFailsThereWithItsLineAndAnEnd(
+      Supplier<Conversation> view, Class<? extends Throwable> type, String message) {
     // Arrange: a seam that breaks its contract, and a memory that would read its view
     List<String> recalled = new ArrayList<>();
     handlers.memory(
@@ -1915,7 +1935,7 @@ class AgentLoopServiceTest {
         new RecordingConversation() {
           @Override
           public Conversation view() {
-            return null;
+            return view.get();
           }
         };
 
@@ -1926,10 +1946,10 @@ class AgentLoopServiceTest {
                 .answerUserMessage(
                     airlock("ollama", List.of()), "hi", MANAGER, CLIENT, broken, events::add));
 
-    // Assert: it fails where the view is taken, not in a handler; the admitted request has its line
-    assertThat(thrown)
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("OpenConversation.view() returned null");
+    // Assert: it fails where the view is taken, not in a handler; the admitted request has its
+    // line, and a streaming client its closing frame
+    assertThat(thrown).isInstanceOf(type).hasMessage(message);
+    assertThat(events).containsExactly(ChatEvent.Error.COULD_NOT_COMPLETE);
     assertThat(recalled).isEmpty();
     assertThat(model.prompts()).isEmpty();
     assertThat(audit.events())
