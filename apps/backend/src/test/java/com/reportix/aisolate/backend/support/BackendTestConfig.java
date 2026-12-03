@@ -15,6 +15,12 @@ public final class BackendTestConfig
   /** The key stored credentials are sealed with in the tests. */
   public static final String CREDENTIALS_KEY = "test-credentials-key-of-at-least-32-chars";
 
+  /** The master key every person's keys are wrapped under in the tests: the bytes 00 to 1f. */
+  public static final String AUDIT_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+  /** That master key's reference: the first 4 bytes of its SHA-256, in hex. */
+  public static final String AUDIT_KEY_REF = "630dcd29";
+
   @Override
   public void initialize(ConfigurableApplicationContext context) {
     TestPropertyValues.of(
@@ -26,6 +32,7 @@ public final class BackendTestConfig
             "aisolate.audit.ingest-port=0",
             "aisolate.audit.ingest-key=" + INGEST_KEY,
             "aisolate.credentials.key=" + CREDENTIALS_KEY,
+            "aisolate.audit.keys.master-key=" + AUDIT_KEY,
             // Test-only seed: the demo space and airlock the tests drive.
             "spring.flyway.locations=classpath:db/migration,classpath:db/migration-test")
         .applyTo(context);
