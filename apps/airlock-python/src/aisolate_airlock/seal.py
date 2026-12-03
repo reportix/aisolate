@@ -37,8 +37,11 @@ _MIN_BITS = 3072
 _KEY_ID = re.compile(r"pk_[0-9a-f]{16}")
 # The parts that are fields of the line, in the order they are sealed and written.
 _TEXT_FIELDS = ("question", "answer", "grounding")
+# The readable fields the additional authenticated data names, which a line must have as text: a missing one would be
+# bound as the empty name.
+_NAMES = ("space", "airlock", "version", "ts")
 # The readable fields every part is bound to, in the order its additional authenticated data names them.
-_BOUND_FIELDS = ("space", "airlock", "version", "ts", "trace_id")
+_BOUND_FIELDS = (*_NAMES, "trace_id")
 # SHA-256 for the digest and for MGF1 both, and no label, as the Java airlock wraps and as a KMS opens
 # (RSAES_OAEP_SHA_256): a line key wrapped any other way opens under neither.
 _OAEP_SHA_256 = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
@@ -46,7 +49,8 @@ _OAEP_SHA_256 = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes
 
 class SealingKey(NamedTuple):
     """A person's audit key as the backend answered it: the public half alone, which seals a line's text and cannot
-    open it. Made by :func:`sealing_key`, which is what refuses a key that is not one."""
+    open it. Made by :func:`sealing_key`, which is what refuses a key that is not one. A ``NamedTuple`` can be made
+    without it, which Java's record cannot, so :func:`seal` checks the key again before it uses it."""
 
     key_id: str
     public_key: RSAPublicKey
@@ -55,9 +59,10 @@ class SealingKey(NamedTuple):
 def sealing_key(key_id: str, spki: bytes) -> SealingKey:
     """``SealingKey.of``: ``spki`` is the key's DER ``SubjectPublicKeyInfo``, which the backend's answer carries as
     base64. ``ValueError`` for a key id that is not ``pk_`` and 16 hex digits, bytes that are not the
-    ``SubjectPublicKeyInfo`` of an RSA key, fewer than 3,072 bits."""
-    if not isinstance(key_id, str) or _KEY_ID.fullmatch(key_id) is None:
-        raise ValueError("key id: pk_ and 16 hex digits")
+    ``SubjectPublicKeyInfo`` of an RSA key, fewer than 3,072 bits; None for either, as an answer without it gives."""
+    if spki is None:
+        raise ValueError("public key: none")
+    _require_key_id(key_id)
     try:
         public_key = serialization.load_der_public_key(spki)
     except (ValueError, UnsupportedAlgorithm) as not_a_key:
@@ -68,13 +73,14 @@ def sealing_key(key_id: str, spki: bytes) -> SealingKey:
     if not isinstance(public_key, RSAPublicKey) or public_key.public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != spki:
         raise ValueError("public key: not an RSA key")
-    if public_key.key_size < _MIN_BITS:
-        raise ValueError("public key: RSA of at least 3,072 bits")
+    _require_size(public_key)
     return SealingKey(key_id, public_key)
 
 
 def clear(line: dict) -> dict:
-    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``client``, nothing else changed."""
+    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``client``, nothing else changed. ``ValueError``
+    for a line without ``client``, or one that already has ``text``; its message names the field."""
+    _require_place_for_text(line)
     marked = {}
     for name, value in line.items():
         marked[name] = value
@@ -93,15 +99,22 @@ def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urando
     ``random`` answers that many fresh random bytes: it is asked for the line key (32) first, then for one nonce (12)
     per part the line has, in the order question, answer, grounding, tools[0].args, tools[1].args, …
 
-    A line that cannot be sealed raises, and the message holds no key and no text: the type of a value that is not
-    JSON, the cipher's own refusal."""
-    line_key = random(_LINE_KEY_BYTES)
+    ``ValueError``, before any randomness is asked, for a key :func:`sealing_key` would refuse, a line :func:`clear`
+    would refuse, and one whose space, airlock, version or ts is missing or no text (the additional authenticated data
+    would bind an empty name); and for randomness of another size than asked. Its message names what, never a value, a
+    key or a byte. Any other failure raises too, and its message holds no key and no text either: the type of a value
+    that is not JSON, the cipher's own refusal."""
+    _require_usable(key)
+    _require_place_for_text(line)
+    for field in _NAMES:
+        _require_name(line, field)
+    line_key = _fresh(random, _LINE_KEY_BYTES, "the line key")
     aes = AESGCM(line_key)
     # What every part of this line is bound to; each adds its own name
     aad_of_line = "|".join([_SCHEME, *(_as_written(line, field) for field in _BOUND_FIELDS), key.key_id])
 
     def part(value, name: str) -> dict:
-        nonce = random(_NONCE_BYTES)
+        nonce = _fresh(random, _NONCE_BYTES, "a nonce")
         # AESGCM answers the ciphertext followed by the tag, which is what c holds
         return {"n": _base64(nonce),
                 "c": _base64(aes.encrypt(nonce, _canonical(value), _utf8(f"{aad_of_line}|{name}")))}
@@ -112,6 +125,47 @@ def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urando
     wrapped_key = key.public_key.encrypt(line_key, _OAEP_SHA_256)
     return {**_readable(line),
             "sealed": {"v": 1, "key_id": key.key_id, "wrapped_key": _base64(wrapped_key), "parts": parts}}
+
+
+def _require_key_id(key_id) -> None:
+    if not isinstance(key_id, str) or _KEY_ID.fullmatch(key_id) is None:
+        raise ValueError("key id: pk_ and 16 hex digits")
+
+
+def _require_size(public_key: RSAPublicKey) -> None:
+    if public_key.key_size < _MIN_BITS:
+        raise ValueError("public key: RSA of at least 3,072 bits")
+
+
+def _require_usable(key: SealingKey) -> None:
+    """What Java's record checks whenever one is made, and :func:`sealing_key` when it makes one."""
+    _require_key_id(key.key_id)
+    if not isinstance(key.public_key, RSAPublicKey):
+        raise ValueError("public key: not an RSA key")
+    _require_size(key.public_key)
+
+
+def _require_place_for_text(line: dict) -> None:
+    """``text`` goes after ``client``: without it there is no place for it, and a line that already has one was marked
+    before."""
+    if "client" not in line:
+        raise ValueError("the line has no client, which text follows")
+    if "text" in line:
+        raise ValueError("the line already has a text")
+
+
+def _require_name(line: dict, field: str) -> None:
+    value = line.get(field)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"the line's {field} is no text to bind")
+
+
+def _fresh(random: Callable[[int], bytes], size: int, what: str) -> bytes:
+    """Exactly ``size`` bytes: AES would take 16 or 24 as a weaker key, and GCM a nonce of 8 or more."""
+    fresh = random(size)
+    if not isinstance(fresh, (bytes, bytearray)) or len(fresh) != size:
+        raise ValueError(f"{what} needs {size} random bytes")
+    return bytes(fresh)
 
 
 def _readable(line: dict) -> dict:

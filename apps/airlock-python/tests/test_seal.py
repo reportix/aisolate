@@ -1,6 +1,7 @@
 """``AuditSealTest`` for the Python airlock: what a sealed line holds, that it opens to its text with the person's
 private key alone, and what does not open."""
 
+import base64
 import json
 import os
 from datetime import datetime
@@ -284,7 +285,8 @@ NOT_AUDIT_KEYS = {
     "a bare PKCS#1 key": lambda person: (KEY_ID, _as_rsa(_pkcs1(person.spki)), "public key: not an RSA key"),
     "a key of type RSASSA-PSS": lambda person: (KEY_ID, _as_rsa(_rsassa_pss(person.spki)),
                                                 "public key: not an RSA key"),
-    "the key id pk_1": lambda person: ("pk_1", person.spki, "key id: pk_ and 16 hex digits"),
+    # A backend's answer without public_key
+    "no bytes": lambda person: (KEY_ID, None, "public key: none"),
 }
 
 
@@ -300,3 +302,123 @@ def test_given_bytes_that_are_no_audit_key_when_taken_then_refused(case, person,
 
     # Assert
     assert str(refused.value) == refusal
+
+
+# The id is bound into every part's additional authenticated data between "|": an id of another shape could pass for
+# other fields, and None is a backend's answer without key_id.
+@pytest.mark.parametrize("key_id", [None, "pk_1", "pk_3f9c1e7a|2b04d18", "pk_3F9C1E7A52B04D18", "pk_3f9c1e7a52b04d181"])
+def test_given_an_id_that_is_no_key_id_when_taken_then_refused(key_id, person, key):
+    # Arrange: the person's own id and key are taken, so the refusal is of the id
+    assert seal.sealing_key(KEY_ID, person.spki) == key
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        seal.sealing_key(key_id, person.spki)
+
+    # Assert
+    assert str(refused.value) == "key id: pk_ and 16 hex digits"
+
+
+class Recorder:
+    """Randomness that remembers every byte it gave seal, as base64 and as hex, and every size it was asked."""
+
+    def __init__(self, random):
+        self.random = random
+        self.asked: list[int] = []
+        self.given: list[str] = []
+
+    def __call__(self, size: int):
+        self.asked.append(size)
+        fresh = self.random(size)
+        if fresh is not None:
+            self.given += [base64.b64encode(fresh).decode("ascii"), fresh.hex()]
+        return fresh
+
+
+def _sizes(*sizes: int):
+    """Randomness that answers these sizes in turn, whatever is asked: fresh bytes each."""
+    following = iter(sizes)
+    return lambda asked: os.urandom(next(following))
+
+
+def _without(field: str):
+    return lambda line: {name: value for name, value in line.items() if name != field}
+
+
+def _with(field: str, value):
+    return lambda line: {**line, field: value}
+
+
+def _key_of(key_id: str, public_key):
+    """The person's key made again without sealing_key, as a NamedTuple can be, with this id and, unless None, this
+    public key: so only seal's own checks stand in its way."""
+    return lambda key: seal.SealingKey(key_id, key.public_key if public_key is None else public_key)
+
+
+_RSA_2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key()
+_EC = ec.generate_private_key(ec.SECP256R1()).public_key()
+
+# What seal is given that it cannot use: the line changed, the key made around sealing_key, or the randomness; what
+# the refusal names; and whether randomness may have been asked before it, which only the randomness's own refusal may.
+WHAT_SEAL_CANNOT_USE = {
+    "a line key of 31 bytes": (None, None, _sizes(31), "the line key needs 32 random bytes", True),
+    "a nonce of 11 bytes": (None, None, _sizes(32, 11), "a nonce needs 12 random bytes", True),
+    "no randomness at all": (None, None, lambda size: None, "the line key needs 32 random bytes", True),
+    "a line without client": (_without("client"), None, None, "the line has no client, which text follows", False),
+    "a line that says its text": (_with("text", "clear"), None, None, "the line already has a text", False),
+    "no space": (_without("space"), None, None, "the line's space is no text to bind", False),
+    "a null airlock": (_with("airlock", None), None, None, "the line's airlock is no text to bind", False),
+    "a version that is no text": (_with("version", 1), None, None, "the line's version is no text to bind", False),
+    "an empty ts": (_with("ts", ""), None, None, "the line's ts is no text to bind", False),
+    "a key whose id is pk_1": (None, _key_of("pk_1", None), None, "key id: pk_ and 16 hex digits", False),
+    "a key that is no RSA key": (None, _key_of(KEY_ID, _EC), None, "public key: not an RSA key", False),
+    "an RSA-2048 key": (None, _key_of(KEY_ID, _RSA_2048), None, "public key: RSA of at least 3,072 bits", False),
+}
+
+
+@pytest.mark.parametrize("case", WHAT_SEAL_CANNOT_USE)
+def test_given_what_seal_cannot_use_when_sealed_then_refused_naming_it_without_text_or_key(case, person, key):
+    # Arrange: every byte seal is given is recorded, so none of them can hide in a message
+    change_line, change_key, random, refusal, may_ask = WHAT_SEAL_CANNOT_USE[case]
+    line = (change_line or (lambda line: line))(_exchange())
+    given_key = (change_key or (lambda key: key))(key)
+    recorder = Recorder(random or os.urandom)
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        seal.seal(line, given_key, recorder)
+
+    # Assert: the message names what, never a value; a line or a key that cannot be used is refused before any
+    # randomness is asked
+    assert str(refused.value) == refusal
+    secrets = [QUESTION, ANSWER, ARGUMENT, *recorder.given, base64.b64encode(person.spki).decode("ascii"),
+               str(key.public_key.public_numbers().n), format(key.public_key.public_numbers().n, "x")]
+    for failure in (refused.value, refused.value.__cause__, refused.value.__context__):
+        assert not any(secret in str(failure) for secret in secrets)
+    assert may_ask or recorder.asked == []
+
+
+@pytest.mark.parametrize(("change", "field"), [(_without("client"), "client"), (_with("text", "sealed"), "text")],
+                         ids=["a line without client", "a line that already says its text"])
+def test_given_a_line_clear_cannot_place_when_marked_clear_then_refused_naming_the_field(change, field):
+    # Arrange
+    line = change(_exchange())
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        seal.clear(line)
+
+    # Assert
+    assert field in str(refused.value)
+    assert QUESTION not in str(refused.value)
+
+
+def test_given_a_line_without_a_trace_id_when_sealed_then_its_parts_are_bound_to_the_empty_string(person, key):
+    # Arrange: where nothing traces the line has none, which is no reason to refuse it
+    line = _without("trace_id")(_exchange())
+
+    # Act
+    sealed = seal.seal(line, key)
+
+    # Assert
+    assert open_sealed({**sealed, "trace_id": None}, person.pkcs8)["question"] == jsonw.dumps(QUESTION)
