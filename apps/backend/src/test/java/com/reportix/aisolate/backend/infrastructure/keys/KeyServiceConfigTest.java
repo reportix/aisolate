@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.infrastructure.keys;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.reportix.aisolate.backend.domain.audit.NewKeyLimiter;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,7 @@ class KeyServiceConfigTest {
   void givenTheSecretProvider_whenBuilt_thenTheSecretKeyService() {
     // Arrange
     KeyServiceProperties properties =
-        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY);
+        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY, 60);
 
     // Act
     KeyService service = config.keyService(properties, NO_CLUSTER);
@@ -37,7 +38,7 @@ class KeyServiceConfigTest {
   void givenTheSecretProviderWithATrailingNewline_whenBuilt_thenAccepted() {
     // Arrange: a value read from a file comes with one, and the refusal would not show it
     KeyServiceProperties properties =
-        new KeyServiceProperties("secret\n", BackendTestConfig.AUDIT_KEY);
+        new KeyServiceProperties("secret\n", BackendTestConfig.AUDIT_KEY, 60);
 
     // Act
     KeyService service = config.keyService(properties, NO_CLUSTER);
@@ -51,7 +52,7 @@ class KeyServiceConfigTest {
   void givenAnotherProvider_whenBuilt_thenRefused(String provider) {
     // Arrange: a master key and no cluster, so nothing but the provider can refuse
     KeyServiceProperties properties =
-        new KeyServiceProperties(provider, BackendTestConfig.AUDIT_KEY);
+        new KeyServiceProperties(provider, BackendTestConfig.AUDIT_KEY, 60);
 
     // Act
     var built = assertThatThrownBy(() -> config.keyService(properties, NO_CLUSTER));
@@ -66,7 +67,7 @@ class KeyServiceConfigTest {
   @Test
   void givenTheMasterKeyAsTheProvider_whenBuilt_thenTheRefusalDoesNotCarryIt() {
     // Arrange: the two names differ by a suffix, so a key can be set under the wrong one
-    KeyServiceProperties properties = new KeyServiceProperties(BackendTestConfig.AUDIT_KEY, "");
+    KeyServiceProperties properties = new KeyServiceProperties(BackendTestConfig.AUDIT_KEY, "", 60);
 
     // Act
     var built = assertThatThrownBy(() -> config.keyService(properties, NO_CLUSTER));
@@ -80,7 +81,7 @@ class KeyServiceConfigTest {
   @Test
   void givenAClusterAndNoMasterKey_whenBuilt_thenRefused() {
     // Arrange
-    KeyServiceProperties properties = new KeyServiceProperties("secret", "");
+    KeyServiceProperties properties = new KeyServiceProperties("secret", "", 60);
     ClusterProperties cluster = new ClusterProperties("aisolate");
 
     // Act
@@ -96,7 +97,7 @@ class KeyServiceConfigTest {
   @Test
   void givenNoClusterAndNoMasterKey_whenBuilt_thenNotRefused() {
     // Arrange: the laptop, which starts without a master key
-    KeyServiceProperties properties = new KeyServiceProperties("secret", "");
+    KeyServiceProperties properties = new KeyServiceProperties("secret", "", 60);
 
     // Act
     KeyService service = config.keyService(properties, NO_CLUSTER);
@@ -105,11 +106,44 @@ class KeyServiceConfigTest {
     assertThat(service.provider()).isEqualTo("secret");
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void givenNewPerMinuteBelowOne_whenStarted_thenRefused(int newPerMinute) {
+    // Arrange: the provider and its master key as a backend starts with, so nothing but the limit
+    // can refuse
+    KeyServiceProperties properties =
+        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY, newPerMinute);
+
+    // Act
+    var built = assertThatThrownBy(() -> config.newKeyLimiter(properties));
+
+    // Assert
+    built
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("AISOLATE_AUDIT_KEYS_NEW_PER_MINUTE");
+  }
+
+  @Test
+  void givenNewPerMinuteOfOne_whenBuilt_thenALimiterOfOneNewKeyAMinute() {
+    // Arrange: the lowest limit a backend starts with
+    KeyServiceProperties properties =
+        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY, 1);
+
+    // Act
+    NewKeyLimiter limiter = config.newKeyLimiter(properties);
+    boolean first = limiter.tryAcquire("hr-acme/acme-hr");
+    boolean second = limiter.tryAcquire("hr-acme/acme-hr");
+
+    // Assert
+    assertThat(first).isTrue();
+    assertThat(second).isFalse();
+  }
+
   @Test
   void givenTheSettings_whenPrinted_thenWithoutTheMasterKey() {
     // Arrange
     KeyServiceProperties properties =
-        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY);
+        new KeyServiceProperties("secret", BackendTestConfig.AUDIT_KEY, 60);
 
     // Act
     String printed = properties.toString();
@@ -122,7 +156,7 @@ class KeyServiceConfigTest {
   void givenAMasterKeyAsTheProvider_whenPrinted_thenWithoutEitherValue() {
     // Arrange: a key set under the provider's name, beside the one under its own
     KeyServiceProperties properties =
-        new KeyServiceProperties(BackendTestConfig.AUDIT_KEY, ANOTHER_KEY);
+        new KeyServiceProperties(BackendTestConfig.AUDIT_KEY, ANOTHER_KEY, 60);
 
     // Act
     String printed = properties.toString();
