@@ -106,9 +106,13 @@ public record LlmFormDTO(
   }
 
   /**
-   * One message per problem, each naming its row and field: {@code llms[1].id: …}. A row's kept
-   * Secret counts as its keys: the caller has kept the stored one ({@link
-   * DataSourceSecrets#keepRefs}) or cleared it.
+   * One message per problem, each naming its row and field: {@code llms[1].id: …}. A row's {@code
+   * secret_ref} counts as its keys, however it was set: a space's or an airlock's save keeps the
+   * one the client sent, and an update gives a row without one the stored row's ({@link
+   * DataSourceSecrets#keepRefs}). {@link DataSourceSecrets#problems} then judges the name: with a
+   * cluster it refuses any but the stored row's, so any sent on a create ({@code secret_ref: not a
+   * Secret of this space}); without one, a name AIsolate would give the owner passes, as for an
+   * {@code openai} row.
    */
   public static List<String> validate(List<LlmFormDTO> rows) {
     return validate(rows, true);

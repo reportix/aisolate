@@ -25,7 +25,8 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  * @param code where an airlock's pods fetch its code; none without the AIsolate UI
  * @param scheduling the chart's {@code platform.scheduling}, a nodeSelector and tolerations on
  *     every pod rendered; none: the scheduler's choice
- * @param llms the chart's {@code platform.llms}: the models an airlock may name, by provider
+ * @param llms the chart's {@code platform.llms}, by provider: the Bedrock models a version may see,
+ *     whether defined on the Global, a space, an airlock or the version
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(

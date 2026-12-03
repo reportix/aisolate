@@ -23,8 +23,11 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
 
   /**
    * Amazon Bedrock, through its Converse API: its URL is the runtime endpoint, whose host names the
-   * AWS Region ({@link BedrockModels#region}), and its access keys are in its Secret, so it is
-   * defined on AIsolate, a space or an airlock, never on a version.
+   * AWS Region ({@link BedrockModels#region}), and its access keys are in a Secret: the loader
+   * refuses one without {@code secretRef} ({@link ConfigurationLoader}, the Python runtime's
+   * likewise). The backend's version form and its deploy refuse a version's own one, so it is
+   * defined on AIsolate, a space or an airlock; a hand-written AirlockVersion whose own one names a
+   * Secret loads.
    */
   public static final String BEDROCK = "bedrock";
 

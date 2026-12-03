@@ -194,10 +194,11 @@ main LLM, `null` while it names none) and `data_sources` (`{id, url, secretRef}`
 loader's exact lines, compared as a set. Pinned: the levels are the Global, the airlock's Space and the airlock; a
 nearer id replaces the farther entry whole; no Global reads as an empty one; one Global, named `aisolate`; an LLM
 entry needs a valid id (once per list), provider `ollama`, `openai` or `bedrock`, a url and a model, and may name its
-key's Secret (`secretRef`); a `bedrock` entry must name its Secret, which holds its access keys, so a version, which
-holds no credential, cannot define one, and its URL's host must name its AWS Region (`llm/bedrock.json`'s `regions`),
-both checked after the entry's other fields; `spec.llm` may be absent (the airlock runs nothing until `aisolate deploy`
-brings it) and must resolve when present.
+key's Secret (`secretRef`); a `bedrock` entry must name its Secret, which holds its access keys, a version's too (the
+backend's version form and deploy refuse a version's own Bedrock model; a hand-written AirlockVersion whose own one
+names a Secret loads), and its URL's host must name its AWS Region (`llm/bedrock.json`'s `regions`), both checked after
+the entry's other fields; `spec.llm` may be absent (the airlock runs nothing until `aisolate deploy` brings it) and
+must resolve when present.
 The URL rules (no credential, a host) stay Java's alone, as for data sources; the Region rule is both runtimes'.
 
 ## llm/errors.json
