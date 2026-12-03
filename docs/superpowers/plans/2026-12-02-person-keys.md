@@ -71,6 +71,36 @@ Where the designs are silent, this plan decides:
    no `platform.audit.keys.provider` value until plan F brings a second choice. Until then the backend refuses
    `aws-kms` at start.
 
+## As built
+
+The tasks below are the plan as it was approved. Execution settled these points, which the tasks leave open or state
+differently; where the two differ, the code and this list are right.
+
+- **The key service's refusals, in order:** a blank subject; a subject that is not well-formed Unicode; the purpose's
+  kind (creations only); no master key (`KeyServiceUnavailableException`); the master key's reference (`KEY_CHANGED`);
+  a wrapped key that is missing or shorter than a nonce and a tag (`DAMAGED`); the decryption, where a failed tag alone
+  is `DAMAGED`.
+- **A subject that is not well-formed Unicode is refused** with `IllegalArgumentException` by the key service, the
+  directory and the repository, through one check, `KeySubject.require`. The JDBC driver writes a lone surrogate as
+  `?`, so such a subject was answered the row of the person whose subject holds a `?` in its place.
+- **The master key** is decoded with the standard base64 alphabet, and surrounding whitespace is stripped.
+- **The provider** is stripped before it is compared. Its refusal names `AISOLATE_AUDIT_KEYS_PROVIDER` and does not
+  show the value, and `KeyServiceProperties.toString` prints neither the master key nor a provider it does not know: a
+  master key set under the provider's variable must not reach a log. `SecretKeyService.PROVIDER` is the one constant
+  for `secret`.
+- **`PersonKeyDirectory.getOrCreate` refuses a caller that holds a transaction** (`IllegalStateException`): a rollback
+  would remove a key that was already handed out. A caller takes the key before it opens its transaction. `find` and
+  `unwrap` work inside one.
+- **Tests beyond the tables:** `KeyServiceConfigStartTest` starts a small context from `application.properties` and
+  the variables an operator sets; the eight callers meet at a barrier inside the key service, so all eight create; the
+  table test has one case per `NOT NULL`; `BackendTestConfig.AUDIT_KEY_REF` is the test master key's reference.
+- **Documentation beyond Task 3's text:** `docs/security.md` says "no user directory" under Identity and names
+  `AISOLATE_AUDIT_KEY` in the two bullets on a Java deploy; two sentences of its section Person keys are more exact
+  than the block in Task 3; `docs/architecture.md` and `docs/install.md` name the key directory where they list what
+  the backend's database keeps.
+- **The chart** has a sixth render invariant: only the backend's Deployment names the Secret. Its README says the
+  master key is handed to the backend's pod alone, and that the controller's Role reads every Secret of the namespace.
+
 ## Review Focus
 
 1. **A master key written the wrong way** (a passphrase as for the credentials key, 31 or 33 bytes, not base64, a
@@ -202,7 +232,7 @@ Its tests, each for both purposes where it says "a wrapped key" (`@Parameterized
 | `givenAnAwkwardSubject_whenADataKeyIsCreated_thenItUnwrapsForThatSubjectAlone` | for each awkward subject below: it unwraps to 32 bytes for that subject and is `DAMAGED` for `SUBJECT` |
 | `givenABlankSubject_whenAKeyIsAsked_thenRefused` | `null`, `""` and `"  "`: each of the three operations throws `IllegalArgumentException` |
 | `givenAPurposeOfTheOtherKind_whenCreated_thenRefused` | `createKeyPair(SUBJECT, MEMORY)` and `createDataKey(SUBJECT, AUDIT_TEXT)` throw `IllegalArgumentException` |
-| `givenADataKeyThatDoesNotOpen_thenTheRefusalCarriesNoKey` | for the data key with its last byte flipped: the exception's message, and its cause's, contain neither the wrapped bytes nor the key's bytes, in hex or in base64 |
+| `givenADataKeyThatDoesNotOpen_whenRefused_thenTheRefusalCarriesNoKey` | for the data key with its last byte flipped: the exception's message, and its cause's, contain neither the wrapped bytes nor the key's bytes, in hex or in base64 |
 
 The awkward subjects, the first two because the additional authenticated data is joined with `|`:
 
@@ -237,7 +267,7 @@ void givenAKeyWrappedByTheFirstRelease_whenUnwrapped_thenItStillOpens() {
 
 | Test | Asserts |
 |---|---|
-| `givenTheSecretProvider_thenItsNameAndReference` | `provider()` is `"secret"`; a created key's `masterKeyRef` is `"630dcd29"` for `MASTER` and `"ae216c2e"` for `OTHER` |
+| `givenTheSecretProvider_whenAsked_thenItsNameAndReference` | `provider()` is `"secret"`; a created key's `masterKeyRef` is `"630dcd29"` for `MASTER` and `"ae216c2e"` for `OTHER` |
 | `givenADataKey_whenWrapped_thenNonceCiphertextAndTag` | `wrappedKey` has length 60 (12 + 32 + 16) |
 | `givenAMasterKeyThatIsNot32BytesInBase64_whenConstructed_thenRefused` | for `"test-credentials-key-of-at-least-32-chars"`, base64 of 31 bytes, base64 of 33 bytes and `"not base64 !"`: `IllegalStateException` whose message contains `AISOLATE_AUDIT_KEY` and does not contain the value |
 | `givenAMasterKeyWithATrailingNewline_whenConstructed_thenAccepted` | `new SecretKeyService(MASTER + "\n", false)` creates a key whose reference is `"630dcd29"` |
@@ -314,7 +344,7 @@ class KeyServiceConfig {
 | Test | Asserts |
 |---|---|
 | `givenTheSecretProvider_whenBuilt_thenTheSecretKeyService` | with `("secret", BackendTestConfig.AUDIT_KEY)` and no cluster: `provider()` is `"secret"` |
-| `givenAnotherProvider_whenBuilt_thenRefused` | for `"aws-kms"`, `"vault"`, `""` and `"SECRET"`: `IllegalStateException` containing `AISOLATE_AUDIT_KEYS_PROVIDER` |
+| `givenAnotherProvider_whenBuilt_thenRefused` | for `"aws-kms"`, `"hsm"`, `""` and `"SECRET"`: `IllegalStateException` containing `AISOLATE_AUDIT_KEYS_PROVIDER` |
 | `givenAClusterAndNoMasterKey_whenBuilt_thenRefused` | with `("secret", "")` and `new ClusterProperties("aisolate")`: `IllegalStateException` containing `AISOLATE_AUDIT_KEY` |
 
 - [ ] **Step 2: Run it to see it fail**
@@ -441,7 +471,7 @@ throw `KeyServiceUnavailableException`.
 | `givenTheKeyServiceIsDown_whenAPersonWithAKeyAsks_thenTheyAreServed` | after `directory.getOrCreate`, `new PersonKeyDirectory(repository, DOWN).getOrCreate` answers the same `keyId` |
 | `givenTheKeyServiceIsDown_whenANewPersonAsks_thenUnavailableAndNothingIsStored` | `new PersonKeyDirectory(repository, DOWN).getOrCreate` throws `KeyServiceUnavailableException`; `find` is empty |
 | `givenABlankSubject_whenAKeyIsAsked_thenRefused` | `null`, `""`, `"  "`: `IllegalArgumentException` from `find` and `getOrCreate` |
-| `givenARowThatBreaksTheTable_whenInserted_thenRefused` (`@ParameterizedTest`) | from one valid `memory` row, each change alone makes the `INSERT` throw `DataAccessException`: `purpose` `'other'`; a `public_key` of one byte; `purpose` `'audit-text'` with the empty `public_key`; `key_id` `'pk_XYZ'`; `provider` `'vault'`; an empty `wrapped_key`; an empty `subject`; an empty `master_key_ref`; and a second row with the same subject and purpose under another `key_id` |
+| `givenARowThatBreaksTheTable_whenInserted_thenRefused` (`@ParameterizedTest`) | from one valid `memory` row, each change alone makes the `INSERT` throw `DataAccessException`: `purpose` `'other'`; a `public_key` of one byte; `purpose` `'audit-text'` with the empty `public_key`; `key_id` `'pk_XYZ'`; `provider` `'hsm'`; an empty `wrapped_key`; an empty `subject`; an empty `master_key_ref`; and a second row with the same subject and purpose under another `key_id` |
 
 - [ ] **Step 3: Run it to see it fail**
 
