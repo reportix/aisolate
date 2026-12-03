@@ -193,7 +193,7 @@ ignored: plan E adds `answer`. In this order:
 | 1 | A bearer token is there | 401 `an ingest token is required` |
 | 2 | The ticket: well formed, its signature, not expired | 403 `ticket refused` |
 | 3 | The ingest token is the ticket's version's | 403 `forbidden` |
-| 4 | `at` is an instant; `question` is not blank and at most 16,384 bytes of UTF-8; `trace_id` null or a string | 400, the field's name |
+| 4 | `at` is an instant; `question` is not blank and at most 16,384 bytes of UTF-8; `trace_id` null or 32 lowercase hexadecimal characters (`[0-9a-f]{32}`, the audit line's) | 400, the field's name |
 | 5 | The airlock still keeps conversations | 409 `the airlock keeps no conversations` |
 | 6 | The ticket already stored | 200, its position; nothing more is done |
 | 7 | The person's memory key | 503 `key service unavailable` |
