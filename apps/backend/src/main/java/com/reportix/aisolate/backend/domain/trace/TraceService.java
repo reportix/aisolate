@@ -49,14 +49,12 @@ public class TraceService {
 
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
-   * @param q only exchanges whose question holds it, case ignored
    */
   public Page list(
       String space,
       List<String> spaces,
       String airlock,
       String version,
-      String q,
       String from,
       String to,
       String cursor,
@@ -64,7 +62,7 @@ public class TraceService {
     store();
     AuditService.Page page =
         audit.list(
-            space, spaces, airlock, version, null, null, null, q, null, from, to, cursor, limit);
+            space, spaces, airlock, version, null, null, null, null, from, to, cursor, limit);
     Map<Long, String> bodies =
         audit.bodies(page.events().stream().map(AuditRepository.Row::id).toList());
     return new Page(
@@ -88,7 +86,7 @@ public class TraceService {
     if (!TRACE_ID.matcher(traceId).matches()) throw unknown();
     AuditRepository.Row listed =
         audit
-            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, null, 1)
+            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, 1)
             .events()
             .stream()
             .findFirst()

@@ -45,6 +45,13 @@ public class AuditController {
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Figures(int sourced, int computed, int unsourced, int mismatch) {}
 
+  /**
+   * A line's readable part: never its text, which the line holds sealed, or in its body alone when
+   * stored before sealing.
+   *
+   * @param text {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param keyId the person's key the text is sealed with; null when clear
+   */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record SummaryDTO(
       long id,
@@ -60,7 +67,8 @@ public class AuditController {
       String client,
       String outcome,
       String reason,
-      String question,
+      String text,
+      String keyId,
       Figures figures,
       Integer inputTokens,
       Integer outputTokens,
@@ -90,7 +98,8 @@ public class AuditController {
           c.client(),
           c.outcome(),
           c.reason(),
-          c.question(),
+          c.textMode(),
+          c.keyId(),
           figures,
           c.inputTokens(),
           c.outputTokens(),
@@ -138,7 +147,6 @@ public class AuditController {
             user,
             outcome,
             traceId,
-            null,
             q,
             from,
             to,
