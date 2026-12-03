@@ -11,6 +11,7 @@ import static com.reportix.aisolate.backend.support.BuildLab.errors;
 import static com.reportix.aisolate.backend.support.BuildLab.form;
 import static com.reportix.aisolate.backend.support.BuildLab.versionsOf;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -125,9 +126,22 @@ class PublicationIntegrationTest {
   private final String auditor = lab.auditor;
   private final String andrew = lab.andrew;
 
+  /** A space where only the admin works: jasmine develops build-lab alone. */
+  private static final String OTHER_SPACE = "build-other";
+
+  /** The admin's part: the lab's space, and a second one jasmine does not develop. */
   @BeforeAll
-  void createTheSpace() {
+  void createTheSpaces() {
     lab.createTheSpace();
+    lab.created(
+        andrew,
+        "/v1/spaces",
+        """
+        {"id":"build-other","name":"Build other",
+         "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"}],
+        """
+            + lab.dataSource(OTHER_SPACE)
+            + "}");
   }
 
   @AfterEach
@@ -350,11 +364,7 @@ class PublicationIntegrationTest {
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer"));
     lab.stepped(guest, airlock, "summer", "ask", ASKED);
-    db.sql(
-            "UPDATE airlock_versions SET running_since = now() - interval '3 days' WHERE"
-                + " airlock_id = ? AND version = 'summer'")
-        .param(airlock)
-        .update();
+    ranForThreeDays(airlock, "summer");
 
     // Act
     HttpResponse<String> response = lab.step(jasmine, airlock, "summer", "refuse", REFUSED);
@@ -442,9 +452,11 @@ class PublicationIntegrationTest {
 
   @Test
   void givenAStoppedVersion_whenRestartedAtTheDraftLimit_then409() {
-    // Arrange: guest's stopped version, and three drafts guest runs, one of them a request
+    // Arrange: guest's version stopped after three days of running, and three drafts guest runs,
+    // one of them a request
     String airlock = lab.openedAirlock();
     lab.builtRow(airlock, "paused", "v1", GUEST, "stopped");
+    ranForThreeDays(airlock, "paused");
     lab.built(guest, form(airlock, "one"));
     lab.built(guest, form(airlock, "two"));
     lab.built(guest, form(airlock, "three"));
@@ -452,15 +464,19 @@ class PublicationIntegrationTest {
 
     // Act: at the limit; then again once one of the three was stopped
     HttpResponse<String> atTheLimit = lab.step(guest, airlock, "paused", "restart", null);
-    Built.State stateAtTheLimit = stateOf(airlock, "paused");
+    Built atTheLimitStored = versions.find(airlock, "paused").orElseThrow().built();
     lab.stepped(guest, airlock, "three", "stop", null);
     HttpResponse<String> afterOneStopped = lab.step(guest, airlock, "paused", "restart", null);
 
-    // Assert: the limit build checks, with nothing changed or recorded; a stopped one frees a place
+    // Assert: the limit build checks, with nothing changed or recorded; a stopped one frees a
+    // place, and the restart runs from now: its idle days count from it (C3)
     assertThat(atTheLimit.statusCode()).as(atTheLimit.body()).isEqualTo(409);
     assertThat(detail(atTheLimit)).isEqualTo(AT_THE_DRAFT_LIMIT);
-    assertThat(stateAtTheLimit).isEqualTo(Built.State.STOPPED);
+    assertThat(atTheLimitStored.state()).isEqualTo(Built.State.STOPPED);
+    assertThat(atTheLimitStored.runningSince()).isBefore(Instant.now().minus(2, ChronoUnit.DAYS));
     assertThat(afterOneStopped.statusCode()).as(afterOneStopped.body()).isEqualTo(200);
+    assertThat(versions.find(airlock, "paused").orElseThrow().built().runningSince())
+        .isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES));
     assertThat(actions(airlock, "paused")).containsExactly(Action.RESTARTED);
   }
 
@@ -571,6 +587,63 @@ class PublicationIntegrationTest {
     assertThat(stateOf(airlock, "paused")).isEqualTo(Built.State.STOPPED);
     assertThat(actions(airlock, "summer")).containsExactly(Action.BUILT);
     assertThat(events(airlock, "paused")).isEmpty();
+  }
+
+  // The space in the path is the one the caller was checked against: no step reaches a version of
+  // another space's airlock by naming it under one's own. A developer of build-lab would otherwise
+  // refuse or withdraw what build-other's people built, and a builder's own steps would count their
+  // drafts in the wrong space.
+  @Test
+  void givenVersionsOfAnotherSpace_whenEachStepReachesThemThroughTheCallersSpace_then404() {
+    // Arrange: build-other's airlock, opened by the admin, who builds a draft there and asks for
+    // its publication; beside it, the admin's versions in the state each other step starts from
+    String airlock = lab.deployedAirlock(OTHER_SPACE, andrew);
+    assertThat(lab.setOpened(andrew, OTHER_SPACE, airlock, "v1", true).statusCode()).isEqualTo(200);
+    HttpResponse<String> built = lab.build(andrew, OTHER_SPACE, form(airlock, "summer"));
+    assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
+    HttpResponse<String> asked = lab.step(andrew, OTHER_SPACE, airlock, "summer", "ask", ASKED);
+    assertThat(asked.statusCode()).as(asked.body()).isEqualTo(200);
+    String admin = "andrew@example.com";
+    lab.builtRow(airlock, "to-refuse", "v1", admin, "awaiting_approval");
+    lab.builtRow(airlock, "to-withdraw", "v1", admin, "published");
+    lab.builtRow(airlock, "to-stop", "v1", admin, "draft");
+    lab.builtRow(airlock, "to-restart", "v1", admin, "stopped");
+    lab.builtRow(airlock, "to-ask", "v1", admin, "draft");
+    Map<String, Built.State> before =
+        Map.of(
+            "summer", Built.State.AWAITING_APPROVAL,
+            "to-refuse", Built.State.AWAITING_APPROVAL,
+            "to-withdraw", Built.State.PUBLISHED,
+            "to-stop", Built.State.DRAFT,
+            "to-restart", Built.State.STOPPED,
+            "to-ask", Built.State.DRAFT);
+
+    // Act: through build-lab, which jasmine develops: she approves with what the admin's own
+    // reading names, refuses and withdraws; the admin, their builder, stops, restarts and asks
+    List<HttpResponse<String>> responses =
+        List.of(
+            lab.approve(jasmine, SPACE_ID, airlock, "summer", JSON.readTree(asked.body())),
+            lab.step(jasmine, SPACE_ID, airlock, "to-refuse", "refuse", REFUSED),
+            lab.step(jasmine, SPACE_ID, airlock, "to-withdraw", "withdraw", null),
+            lab.step(andrew, SPACE_ID, airlock, "to-stop", "stop", null),
+            lab.step(andrew, SPACE_ID, airlock, "to-restart", "restart", null),
+            lab.step(andrew, SPACE_ID, airlock, "to-ask", "ask", ASKED));
+
+    // Assert: each one the 404 of a version that does not exist, nothing changed, and nothing
+    // recorded but the admin's own steps in build-other
+    assertThat(responses)
+        .allSatisfy(response -> {
+          assertThat(response.statusCode()).as(response.body()).isEqualTo(404);
+          assertThat(detail(response)).isEqualTo("unknown version");
+        });
+    before.forEach(
+        (version, state) -> assertThat(stateOf(airlock, version)).as(version).isEqualTo(state));
+    assertThat(events.list(null, airlock, null, null, null))
+        .extracting(VersionEvent::space, VersionEvent::version, VersionEvent::action)
+        .containsExactly(
+            tuple(OTHER_SPACE, "summer", Action.PUBLICATION_ASKED),
+            tuple(OTHER_SPACE, "summer", Action.BUILT),
+            tuple(OTHER_SPACE, "v1", Action.OPENED));
   }
 
   // §8, and Review Focus 5: a developer withdraws what a builder can no longer reach.
@@ -716,7 +789,7 @@ class PublicationIntegrationTest {
 
     // Act: with what the reviewer read; then with what they read now
     HttpResponse<String> stale = lab.approve(jasmine, airlock, "summer", read);
-    Built afterTheRefusal = versions.find(airlock, "summer").orElseThrow().built();
+    Built afterTheStaleApproval = versions.find(airlock, "summer").orElseThrow().built();
     List<Action> recordedThen = actions(airlock, "summer");
     HttpResponse<String> reread = lab.approve(jasmine, airlock, "summer");
 
@@ -725,8 +798,8 @@ class PublicationIntegrationTest {
     assertThat(errors(stale))
         .containsExactly(
             "updated_at: Saved by someone else since you opened it; reload it and save again.");
-    assertThat(afterTheRefusal.state()).isEqualTo(Built.State.AWAITING_APPROVAL);
-    assertThat(afterTheRefusal.testers()).containsExactly(GUEST, "eric@example.com");
+    assertThat(afterTheStaleApproval.state()).isEqualTo(Built.State.AWAITING_APPROVAL);
+    assertThat(afterTheStaleApproval.testers()).containsExactly(GUEST, "eric@example.com");
     assertThat(recordedThen)
         .doesNotContain(Action.APPROVED)
         .first()
@@ -891,6 +964,15 @@ class PublicationIntegrationTest {
       case "refuse" -> REFUSED;
       default -> null;
     };
+  }
+
+  /** Backdates when the version started running, as three days of running would leave it. */
+  private void ranForThreeDays(String airlock, String version) {
+    db.sql(
+            "UPDATE airlock_versions SET running_since = now() - interval '3 days' WHERE"
+                + " airlock_id = ? AND version = ?")
+        .params(airlock, version)
+        .update();
   }
 
   private Built.State stateOf(String airlock, String version) {

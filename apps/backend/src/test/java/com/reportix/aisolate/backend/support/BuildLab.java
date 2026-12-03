@@ -369,7 +369,13 @@ public final class BuildLab {
    */
   public HttpResponse<String> step(
       String bearer, String airlock, String version, String step, String note) {
-    String path = versionsOf(SPACE_ID) + "/" + airlock + "/" + version + "/" + step;
+    return step(bearer, SPACE_ID, airlock, version, step, note);
+  }
+
+  /** {@link #step} through the space named, which need not be the airlock's own. */
+  public HttpResponse<String> step(
+      String bearer, String space, String airlock, String version, String step, String note) {
+    String path = versionsOf(space) + "/" + airlock + "/" + version + "/" + step;
     return note == null
         ? send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.noBody()), bearer)
         : post(bearer, path, JSON.writeValueAsString(Map.of("note", note)));
@@ -390,9 +396,14 @@ public final class BuildLab {
    */
   public HttpResponse<String> approve(
       String bearer, String airlock, String version, JsonNode readAt) {
+    return approve(bearer, SPACE_ID, airlock, version, readAt);
+  }
+
+  /** {@link #approve(String, String, String, JsonNode)} through the space named. */
+  public HttpResponse<String> approve(
+      String bearer, String space, String airlock, String version, JsonNode readAt) {
     HttpRequest.Builder request =
-        HttpRequest.newBuilder(
-                uri(versionsOf(SPACE_ID) + "/" + airlock + "/" + version + "/approve"))
+        HttpRequest.newBuilder(uri(versionsOf(space) + "/" + airlock + "/" + version + "/approve"))
             .POST(HttpRequest.BodyPublishers.noBody());
     if (readAt != null) {
       request.header("If-Match", "\"" + readAt.path("updated_at").asString() + "\"");
