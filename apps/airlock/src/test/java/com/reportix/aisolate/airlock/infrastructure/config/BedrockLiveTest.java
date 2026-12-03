@@ -197,7 +197,7 @@ class BedrockLiveTest {
     if (thrown != null) {
       problem = refused(thrown);
     } else if ("schema".equals(path)) {
-      problem = jsonWithText(text(reply.get())) ? null : "the answer was not JSON with text";
+      problem = notJsonWithText(text(reply.get()));
     } else {
       problem = StringUtils.hasText(text(reply.get())) ? null : "the answer in words was blank";
     }
@@ -334,18 +334,24 @@ class BedrockLiveTest {
   }
 
   /**
-   * Whether the answer is a JSON object whose text is a string; a fenced block's content counts.
+   * What keeps the answer from being a JSON object whose text is a string, without quoting it; null
+   * when nothing does. A fenced block's content counts.
    */
-  private static boolean jsonWithText(String said) {
+  private static String notJsonWithText(String said) {
     String body = said == null ? "" : said.strip();
     if (body.startsWith("```") && body.endsWith("```") && body.length() >= 6) {
       body = body.substring(3, body.length() - 3).strip();
       body = body.startsWith("json") ? body.substring(4).strip() : body;
     }
+    if (body.isEmpty()) {
+      return "the answer was blank";
+    }
     try {
-      return JSON.readTree(body).path("text").isString();
+      return JSON.readTree(body).path("text").isString()
+          ? null
+          : "the answer was JSON without text";
     } catch (JacksonException notJson) {
-      return false;
+      return "the answer was not JSON";
     }
   }
 

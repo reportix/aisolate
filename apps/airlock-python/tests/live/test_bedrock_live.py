@@ -124,17 +124,22 @@ def _verdict(region: str, model: str, case: str, problem: str | None, path: str 
     return problem
 
 
-def _json_with_text(said: str) -> bool:
-    """Whether the answer is a JSON object whose text is a string; a fenced block's content counts."""
+def _not_json_with_text(said: str) -> str | None:
+    """What keeps the answer from being a JSON object whose text is a string, without quoting it; None when nothing
+    does. A fenced block's content counts."""
     body = said.strip()
     if body.startswith("```") and body.endswith("```") and len(body) >= 6:
         body = body[3:-3].strip()
         body = body[4:].strip() if body.startswith("json") else body
+    if not body:
+        return "the answer was blank"
     try:
         parsed = json.loads(body)
     except ValueError:
-        return False
-    return isinstance(parsed, dict) and isinstance(parsed.get("text"), str)
+        return "the answer was not JSON"
+    if isinstance(parsed, dict) and isinstance(parsed.get("text"), str):
+        return None
+    return "the answer was JSON without text"
 
 
 @LIVE_PAIRS
@@ -211,8 +216,8 @@ async def test_given_the_answer_format_when_the_format_request_is_sent_then_json
 
     # Assert: the schema, or its refusal and the same request in words
     path = "words" if wire.schema_refused() else "schema"
-    if problem is None and path == "schema" and not _json_with_text(said):
-        problem = "the answer was not JSON with text"
+    if problem is None and path == "schema":
+        problem = _not_json_with_text(said)
     elif problem is None and path == "words" and not said.strip():
         problem = "the answer in words was blank"
     assert _verdict(region, model, "format", problem, path) is None
