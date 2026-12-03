@@ -7,7 +7,11 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
@@ -28,8 +32,13 @@ import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.handler.DefaultTracingObservationHandler;
 import io.micrometer.tracing.test.simple.SimpleSpan;
 import io.micrometer.tracing.test.simple.SimpleTracer;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -37,11 +46,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -122,6 +133,39 @@ class AgentLoopServiceTest {
         exchangeMaxDuration,
         tracing,
         new AuditLog(JsonMapper.builder().build(), meters));
+  }
+
+  @TempDir Path pod;
+
+  /**
+   * A pod with an ingest, which seals every line it prints. Its sink is never started, so the line
+   * waits in the buffer; its keys are never asked, since the exchange is handed its key.
+   */
+  private AgentLoopService sealingService() throws IOException {
+    Path token = Files.writeString(pod.resolve("token"), "the-ingest-token\n");
+    Path buffer = Files.createDirectories(pod.resolve("buffer"));
+    AuditSink sink =
+        new AuditSink(
+            URI.create("http://127.0.0.1:9/v1/audit/events"),
+            token,
+            buffer,
+            1024 * 1024,
+            true,
+            Duration.ofSeconds(1),
+            Duration.ofSeconds(1));
+    AuditKeys keys =
+        new AuditKeys(
+            URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system());
+    JsonMapper json = JsonMapper.builder().build();
+    return new AgentLoopService(
+        model,
+        "ollama",
+        tools,
+        handlers,
+        json,
+        Duration.ofMinutes(8),
+        tracing,
+        new AuditLog(json, meters, sink, true, keys, true));
   }
 
   /** Each cause arranges itself on the test and returns the service that meets it. */
@@ -1075,6 +1119,89 @@ class AgentLoopServiceTest {
     assertThat(output)
         .contains("model endpoint ollama failed with " + CREDENTIALS_REFUSED)
         .doesNotContain("ROW-SECRET-7731");
+  }
+
+  private static final String WALRUS_QUESTION = "What does the walrus clause say?";
+  private static final String WALRUS_ANSWER = "The walrus clause gives three months.";
+
+  /**
+   * A failure whose message quotes the exchange, as a parser's or a client's can, with a cause that
+   * quotes it too.
+   */
+  private static RuntimeException quotingTheExchange() {
+    return new IllegalStateException("could not handle " + WALRUS_QUESTION, quotingTheAnswer());
+  }
+
+  /** Made a frame deeper than the failure it causes, so it has a frame of its own to show. */
+  private static RuntimeException quotingTheAnswer() {
+    return new IllegalArgumentException("on the way to " + WALRUS_ANSWER);
+  }
+
+  static Stream<Arguments>
+      givenAFailureQuotingTheExchange_whenRun_thenTheLogNamesWhatFailedButHoldsNoText() {
+    return Stream.of(
+        arguments(
+            named(
+                "a handler raises it",
+                (Consumer<AgentLoopServiceTest>)
+                    test ->
+                        test.handlers.contextPreparation(
+                            "Quoting",
+                            1,
+                            (exchange, aisolate) -> {
+                              throw quotingTheExchange();
+                            })),
+            // A developer's handler never fails the exchange: its runner logs the type alone
+            List.of("handler Quoting failed at context_prep with IllegalStateException")),
+        arguments(
+            named(
+                "the model client raises it",
+                (Consumer<AgentLoopServiceTest>)
+                    test ->
+                        test.model.onCall(() -> {
+                          throw quotingTheExchange();
+                        })),
+            // Every type of the chain, each with where it was raised
+            List.of(
+                "exchange failed for hr-acme/acme-hr: java.lang.IllegalStateException\n\tat ",
+                "\n"
+                    + "Caused by: java.lang.IllegalArgumentException\n"
+                    + "\tat com.reportix.aisolate.airlock"
+                    + ".domain.chat.AgentLoopServiceTest.quotingTheAnswer(AgentLoopServiceTest.java:",
+                "\tat com.reportix.aisolate.airlock.domain.chat.AgentLoopServiceTest"
+                    + ".quotingTheExchange(AgentLoopServiceTest.java:")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenAFailureQuotingTheExchange_whenRun_thenTheLogNamesWhatFailedButHoldsNoText(
+      Consumer<AgentLoopServiceTest> failing, List<String> named, CapturedOutput output)
+      throws IOException {
+    // Arrange: a pod with an ingest, whose stdout line is sealed: text on stdout is the log's
+    tools.tool("read_records", args -> FakeToolClient.evidence(1, "own-record"));
+    model
+        .toolCall("read_records", "{}")
+        .answer(
+            "{\"text\":\""
+                + WALRUS_ANSWER
+                + "\",\"figures\":[],\"quotes\":[],\"dont_know\":false}");
+    failing.accept(this);
+
+    // Act
+    sealingService()
+        .answerUserMessage(
+            AIRLOCK,
+            WALRUS_QUESTION,
+            MANAGER,
+            CLIENT,
+            SealingKey.of(AuditBackendStub.KEY_ID, AuditBackendStub.publicKey()),
+            events::add);
+
+    // Assert: stdout is the SIEM's too; it says what failed and where, never what was said
+    assertThat(audit.events().getFirst().path("text").asString()).isEqualTo("sealed");
+    assertThat(output.getAll()).doesNotContain(WALRUS_QUESTION, WALRUS_ANSWER, "walrus");
+    named.forEach(fragment -> assertThat(output.getAll()).contains(fragment));
   }
 
   @Test

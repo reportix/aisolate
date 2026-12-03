@@ -16,9 +16,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /** The pod's side of the audit trail: in order, kept while the backend is away, bounded. */
 class AuditSinkTest {
@@ -109,6 +112,23 @@ class AuditSinkTest {
     // Assert: failing closed, the exchange already admitted is still kept
     assertThat(admits).isEqualTo(accepting);
     assertThat(kept).isEqualTo(keptOverTheBound);
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenABufferTheDiskRefuses_whenOffered_thenDroppedAndTheLogNamesTheFailuresTypeAlone(
+      CapturedOutput output) throws IOException {
+    // Arrange: never started, so the buffer's directory does not exist
+    sink = sink(1024 * 1024, true);
+
+    // Act
+    boolean kept = sink.offer("line");
+
+    // Assert: what is offered is on the path of an exchange, where a message is kept out of stdout
+    assertThat(kept).isFalse();
+    assertThat(output.getAll())
+        .contains("audit line 0 could not be buffered: NoSuchFileException")
+        .doesNotContain("0.tmp");
   }
 
   @Test

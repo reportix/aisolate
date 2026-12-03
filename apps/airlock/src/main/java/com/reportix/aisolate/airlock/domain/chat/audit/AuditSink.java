@@ -118,7 +118,8 @@ public class AuditSink implements AutoCloseable {
       Files.write(tmp, data);
       Files.move(tmp, dir.resolve(nameOf(sequence)), StandardCopyOption.ATOMIC_MOVE);
     } catch (IOException e) {
-      log.error("audit line {} could not be buffered", sequence, e);
+      // The type alone, as for any failure on the path of an exchange: stdout is the SIEM's too
+      log.error("audit line {} could not be buffered: {}", sequence, e.getClass().getSimpleName());
       return false;
     }
     bytes.addAndGet(data.length);
