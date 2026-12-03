@@ -157,11 +157,12 @@ export function rebuildRefusal(v: BuiltVersion, me: string, opened: OpenedVersio
 
 /**
  * Where a built version stands, in a sentence that says what can still change it and is true for
- * who reads it: its builder is told the steps that are theirs, while `opened`, the space's opened
- * versions, still holds the one it follows; a developer or the admin who did not build it, that
- * those steps are its builder's.
+ * who reads it: its builder is told the steps that are theirs, a developer or the admin who did not
+ * build it that those steps are its builder's. A published version is built from again only while
+ * `opened`, the space's opened versions, holds the one it follows (R10): once that one is closed,
+ * nobody can; with `opened` unread (null), the sentence holds either way.
  */
-export function stateSentence(v: BuiltVersion, me: string, opened: OpenedVersion[]): string {
+export function stateSentence(v: BuiltVersion, me: string, opened: OpenedVersion[] | null): string {
   const own = builtBy(v, me);
   switch (v.state) {
     case "draft":
@@ -171,12 +172,15 @@ export function stateSentence(v: BuiltVersion, me: string, opened: OpenedVersion
         ? "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again."
         : "It awaits approval, so it cannot be edited: a refusal returns it to its builder as a draft.";
     case "published":
-      if (!own) {
-        return "It is published, so it cannot be edited: only its builder builds a new draft from it.";
+      if (opened === null) {
+        return `It is published, so it cannot be edited: only its builder builds a new draft from it, and only while ${v.built_from} is opened for building.`;
       }
-      return canBuildAgain(v, opened)
+      if (!canBuildAgain(v, opened)) {
+        return `It is published, so it cannot be edited, and no new draft can be built from it: ${v.built_from}, which it follows, is not opened for building any more.`;
+      }
+      return own
         ? "It is published, so it cannot be edited: a change is a new draft built from it."
-        : `It is published, so it cannot be edited, and no new draft can be built from it: ${v.built_from}, which it follows, is not opened for building any more.`;
+        : "It is published, so it cannot be edited: only its builder builds a new draft from it.";
     case "stopped":
       return own
         ? "It is stopped, so it cannot be edited: restarting it makes it a draft again."
@@ -259,16 +263,31 @@ export const chars = (text: string) => [...text].length;
 export const MOST_NOTE_CHARS = 2000;
 
 /**
+ * Blank as the backend's Java `isBlank` reads it (Character.isWhitespace): the space separators
+ * but the three no-break ones, the line and paragraph separators, tab to carriage return, and the
+ * four information separators. JavaScript's `trim` would differ on both ends of that list.
+ */
+const BLANK = /^(?:(?![\u00a0\u2007\u202f])[\t-\r\u001c-\u001f\u2028\u2029\p{Zs}])*$/u;
+
+/**
  * What the backend would refuse in a note, in its words: none where one is `required` (a
  * refusal's; a blank one is none), or one longer than a note may be.
  */
 export function noteProblems(note: string, required: boolean): string[] {
-  if (required && !note.trim()) return ["note: required"];
+  if (required && BLANK.test(note)) return ["note: required"];
   const length = chars(note);
   return length > MOST_NOTE_CHARS
     ? [`note: at most ${MOST_NOTE_CHARS} characters, not ${length}`]
     : [];
 }
+
+/**
+ * What a note field shows under the note: what the backend refused of it when it refused it,
+ * else what the UI finds as it is typed but an empty required note, which every note starts as:
+ * it keeps the step waiting and is no error yet.
+ */
+export const noteErrorsShown = (refused: string[], note: string, required: boolean) =>
+  refused.length > 0 ? refused : noteProblems(note, required).filter((p) => p !== "note: required");
 
 /**
  * The editor's fields and their labels, in its order, by the backend's names but the name's, which

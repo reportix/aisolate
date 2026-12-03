@@ -3,7 +3,6 @@
 import {
   Banner,
   EmptyRow,
-  Field,
   Muted,
   Section,
   Table,
@@ -12,27 +11,19 @@ import {
   Th,
   Tr,
   buttonClass,
-  cx,
-  fieldClass,
 } from "@aisolate/ui";
 import Link from "next/link";
 import { useState } from "react";
 import { BuiltVersionTable, type Step } from "@/components/BuiltVersionTable";
 import { Confirm, ConfirmWithdraw } from "@/components/Confirm";
 import { MonoChips } from "@/components/Definition";
+import { NoteField } from "@/components/NoteField";
 import { PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { VersionCounts } from "@/components/VersionCounts";
 import { api } from "@/lib/api";
-import {
-  MOST_NOTE_CHARS,
-  actionsOnBuildPage,
-  builtBy,
-  chars,
-  newBuildHref,
-  settled,
-} from "@/lib/build";
+import { actionsOnBuildPage, builtBy, newBuildHref, noteProblems, settled } from "@/lib/build";
 import { env } from "@/lib/env";
 import { useSave } from "@/lib/scope";
 import { plainErrors } from "@/lib/text";
@@ -274,13 +265,11 @@ function Ask({
   onClose: () => void;
 }) {
   const [note, setNote] = useState("");
-  const length = chars(note);
-  const over = length > MOST_NOTE_CHARS;
   return (
     <Confirm
       title={`Ask for the publication of ${v.version}`}
       action="Ask for publication"
-      busy={busy || over}
+      busy={busy || noteProblems(note, false).length > 0}
       onConfirm={() => onStep("ask", note)}
       onCancel={onClose}
     >
@@ -289,27 +278,14 @@ function Ask({
         its testers and how many test exchanges ran. Until then it runs as a draft and cannot be
         edited.
       </p>
-      <Field
-        id="field-note"
+      {/* What the backend refuses of an ask, its note included, reads in the page's banner. */}
+      <NoteField
         label="Note for the reviewer"
-        optional
-        errors={over ? [`note: at most ${MOST_NOTE_CHARS} characters, not ${length}`] : []}
-      >
-        <textarea
-          id="field-note"
-          aria-invalid={over || undefined}
-          aria-describedby="field-note-error"
-          // Opened from a row, the panel takes the focus where the builder types.
-          autoFocus
-          rows={4}
-          className={cx(fieldClass, "resize-y")}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <p className="justify-self-end text-xs text-ink-tertiary tabular-nums">
-          {`${length} / ${MOST_NOTE_CHARS}`}
-        </p>
-      </Field>
+        required={false}
+        value={note}
+        refused={[]}
+        onChange={setNote}
+      />
     </Confirm>
   );
 }

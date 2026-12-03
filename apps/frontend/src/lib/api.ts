@@ -345,7 +345,7 @@ type Show = { banner: (message: string) => void; errors?: (errors: string[]) => 
 export const STALE = "Someone else changed this; reload to see their changes.";
 
 /** A save refused because another came between since its form was read (see ifMatch). */
-const stale = (e: ApiError) =>
+export const isStale = (e: ApiError) =>
   e.status === 412 || (e.status === 409 && e.errors.some((m) => /^(updated_at|revision):/.test(m)));
 
 /**
@@ -362,7 +362,7 @@ export function onApiError(e: unknown, fallback: string, show: Show): void {
     reportDown(e.kind);
     return;
   }
-  if (e instanceof ApiError && stale(e)) {
+  if (e instanceof ApiError && isStale(e)) {
     show.banner(STALE);
     return;
   }

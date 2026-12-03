@@ -1,13 +1,14 @@
 "use client";
 
-import { Banner, Button, Chip, Field, Section, cx, fieldClass } from "@aisolate/ui";
+import { Banner, Button, Chip, Section } from "@aisolate/ui";
 import { useState } from "react";
-import { type Action, MOST_NOTE_CHARS, chars, noteProblems, stateLabel } from "@/lib/build";
+import { type Action, noteProblems, stateLabel } from "@/lib/build";
 import { differences, type Compared } from "@/lib/differences";
 import { number } from "@/lib/text";
 import type { BuiltVersion } from "@/lib/types";
 import { Confirm } from "./Confirm";
 import { DefinitionRow, MonoChips } from "./Definition";
+import { NoteField } from "./NoteField";
 
 type Props = {
   /** The request as the reviewer reads it: an approval names this read, by its `updated_at`. */
@@ -50,7 +51,8 @@ export function PublicationReview({
     return offered ? `${id} — ${offered.model}` : `${id} — not offered any more`;
   };
   const steps = actions.filter((a) => a === "approve" || a === "refuse");
-  const openedSide = `${opened.version}, opened for building`;
+  // The answer says which version it follows, not whether that one is still open for building.
+  const openedSide = `${opened.version}, which it follows`;
   const builtSide = `${request.version}, to publish`;
 
   return (
@@ -112,7 +114,7 @@ export function PublicationReview({
 
       <Section
         title="Tools"
-        description={`Among those ${opened.version} lists: those this version keeps, and those its builder left out.`}
+        description={`The tools this version chose, then those ${opened.version} lists that its builder left out.`}
       >
         <dl className="divide-y divide-hairline">
           <DefinitionRow label="Kept">
@@ -204,21 +206,14 @@ type RefusalProps = {
   onCancel: () => void;
 };
 
-/**
- * Refusing: the note its builder reads, required and at most 2000 characters. Refuse waits for
- * one; a note too long says so as it is typed, as the backend would.
- */
+/** Refusing: the note its builder reads, required and at most 2000 characters; Refuse waits for one. */
 function Refusal({ version, busy, errors, onRefuse, onCancel }: RefusalProps) {
   const [note, setNote] = useState("");
-  const problems = noteProblems(note, true);
-  // An empty note is how every refusal starts: it keeps Refuse waiting, it is no error yet.
-  const shown = errors.length > 0 ? errors : problems.filter((p) => p !== "note: required");
-  const length = chars(note);
   return (
     <Confirm
       title={`Refuse ${version}`}
       action="Refuse"
-      busy={busy || problems.length > 0}
+      busy={busy || noteProblems(note, true).length > 0}
       onConfirm={() => onRefuse(note)}
       onCancel={onCancel}
     >
@@ -226,27 +221,13 @@ function Refusal({ version, busy, errors, onRefuse, onCancel }: RefusalProps) {
         Say why: it returns to its builder as a draft, with your note beside it, for them to change
         and ask again.
       </p>
-      <Field id="field-note" label="Why you refuse it" errors={shown}>
-        <textarea
-          id="field-note"
-          aria-invalid={shown.length > 0 || undefined}
-          aria-describedby="field-note-error"
-          // Opened from the Refuse button, the panel takes the focus where the reviewer types.
-          autoFocus
-          rows={4}
-          className={cx(fieldClass, "resize-y")}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <p
-          className={cx(
-            "justify-self-end text-xs tabular-nums",
-            length > MOST_NOTE_CHARS ? "text-error" : "text-ink-tertiary",
-          )}
-        >
-          {`${length} / ${MOST_NOTE_CHARS}`}
-        </p>
-      </Field>
+      <NoteField
+        label="Why you refuse it"
+        required
+        value={note}
+        refused={errors}
+        onChange={setNote}
+      />
     </Confirm>
   );
 }

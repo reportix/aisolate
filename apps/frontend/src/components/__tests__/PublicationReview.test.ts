@@ -70,6 +70,23 @@ describe("PublicationReview", () => {
     expect(html).toContain(">Refuse<");
   });
 
+  it("given_request_keeping_a_tool_its_opened_version_no_longer_lists_when_review_rendered_then_said_and_nothing_claimed_of_v1", () => {
+    // Arrange: a deploy of v1 took payslips away; whether v1 is still open, the answer does not say
+    const invalid = request({
+      tools: ["payslips", "contracts"],
+      invalid_reason: "tools: payslips is not a tool v1 offers",
+    });
+
+    // Act
+    const html = review({ request: invalid });
+
+    // Assert
+    expect(html).toMatch(/Kept[\s\S]*contracts[\s\S]*payslips[\s\S]*not offered any more/);
+    expect(html).toContain("v1, which it follows");
+    expect(html).not.toContain("opened for building");
+    expect(html).not.toContain("Among those");
+  });
+
   it("given_request_with_the_same_prompt_and_model_when_review_rendered_then_each_said_unchanged", () => {
     // Arrange
     const same = request({ prompt: "Answer from the contracts alone.", llm: "granite" });

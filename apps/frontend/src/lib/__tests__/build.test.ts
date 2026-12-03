@@ -6,6 +6,7 @@ import {
   actionsOnAirlockPage,
   actionsOnBuildPage,
   canBuildAgain,
+  noteErrorsShown,
   noteProblems,
   otherTesters,
   reviewActions,
@@ -253,6 +254,9 @@ describe("noteProblems", () => {
     // The backend reads a blank note as none.
     ["a_refusal_with_a_blank_note", "  \n ", true, ["note: required"]],
     ["a_refusal_with_a_note", "Say which contract you read.", true, []],
+    // Blank as Java's isBlank reads it: no-break spaces are text, the unit separator is space.
+    ["a_refusal_with_no_break_spaces_alone", "\u00a0\u2007\u202f", true, []],
+    ["a_refusal_with_separators_alone", "\u001c\u001f\u2028\u3000\v", true, ["note: required"]],
     ["a_request_without_a_note", "", false, []],
     // Counted in characters as the backend counts it: 4000 UTF-16 units, 2000 characters.
     ["a_note_of_2000_characters_outside_the_basic_plane", "𝔸".repeat(2000), true, []],
@@ -268,6 +272,28 @@ describe("noteProblems", () => {
 
     // Assert
     expect(problems).toEqual(expected);
+  });
+});
+
+describe("noteErrorsShown", () => {
+  it.each<[string, string[], string, boolean, string[]]>([
+    // Every refusal starts with an empty note: it keeps Refuse waiting and is no error yet.
+    ["an_empty_refusal_note_as_it_starts", [], "", true, []],
+    [
+      "a_note_too_long_as_it_is_typed",
+      [],
+      "a".repeat(2001),
+      false,
+      ["note: at most 2000 characters, not 2001"],
+    ],
+    // What the backend refused shows under the note, whatever the UI thought of it.
+    ["a_note_the_backend_refused_as_none", ["note: required"], "\u001f", true, ["note: required"]],
+  ])("given_%s_when_shown_then_its_errors", (_, refused, note, required, expected) => {
+    // Arrange / Act
+    const shown = noteErrorsShown(refused, note, required);
+
+    // Assert
+    expect(shown).toEqual(expected);
   });
 });
 
@@ -511,7 +537,13 @@ describe("sentForm", () => {
 });
 
 describe("stateSentence", () => {
-  it.each<[BuiltState, string, "v1_open" | "v1_closed", string]>([
+  const CLOSED =
+    "It is published, so it cannot be edited, and no new draft can be built from it: v1, which it follows, is not opened for building any more.";
+  // Without the space's opened versions, what is true whether v1 is open or not.
+  const UNREAD =
+    "It is published, so it cannot be edited: only its builder builds a new draft from it, and only while v1 is opened for building.";
+
+  it.each<[BuiltState, string, "v1_open" | "v1_closed" | "opened_versions_unread", string]>([
     ["draft", "its_builder", "v1_open", "It is a draft, and only its builder edits it."],
     ["draft", "a_developer", "v1_open", "It is a draft, and only its builder edits it."],
     [
@@ -539,13 +571,11 @@ describe("stateSentence", () => {
       "v1_open",
       "It is published, so it cannot be edited: a change is a new draft built from it.",
     ],
-    // R10: once v1 is closed the backend refuses a new draft from it.
-    [
-      "published",
-      "its_builder",
-      "v1_closed",
-      "It is published, so it cannot be edited, and no new draft can be built from it: v1, which it follows, is not opened for building any more.",
-    ],
+    // R10: once v1 is closed the backend refuses a new draft from it, to its builder as to anyone.
+    ["published", "its_builder", "v1_closed", CLOSED],
+    ["published", "a_developer", "v1_closed", CLOSED],
+    ["published", "its_builder", "opened_versions_unread", UNREAD],
+    ["published", "a_developer", "opened_versions_unread", UNREAD],
     [
       "published",
       "a_developer",
@@ -580,7 +610,7 @@ describe("stateSentence", () => {
         state,
         testers: state === "published" ? null : ["nora@example.com"],
       });
-      const opened = open === "v1_open" ? [openedOf()] : [];
+      const opened = { v1_open: [openedOf()], v1_closed: [], opened_versions_unread: null }[open];
 
       // Act
       const sentence = stateSentence(version, WHO[who][0], opened);

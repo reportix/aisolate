@@ -8,7 +8,7 @@ import { EntityLoading, PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { api } from "@/lib/api";
-import { actionsOf, formOf, splitErrors, stateLabel, stateSentence } from "@/lib/build";
+import { actionsOf, formOf, settled, splitErrors, stateLabel, stateSentence } from "@/lib/build";
 import { useSave } from "@/lib/scope";
 import { useLoad } from "@/lib/useLoad";
 
@@ -30,8 +30,15 @@ export default function BuiltVersionPage() {
     setBanner,
   } = useLoad(
     `${spaceId}/${airlockId}/${name}`,
-    // The space's opened versions say whether a new draft can still be built from a published one.
-    (t) => Promise.all([api.build.get(t, spaceId, airlockId, name), api.build.opened(t, spaceId)]),
+    async (t) => {
+      const [version, opened] = await Promise.all([
+        api.build.get(t, spaceId, airlockId, name),
+        // Whether a new draft can still be built from a published one; without it the version
+        // stands, and its sentence holds whether its opened version is open or not.
+        settled(api.build.opened(t, spaceId), "Could not read the opened versions"),
+      ]);
+      return { version, opened: "data" in opened ? opened.data : null };
+    },
     "Could not load the version",
   );
   const { errors, busy, save } = useSave(setBanner);
@@ -39,7 +46,7 @@ export default function BuiltVersionPage() {
 
   if (!loaded) return <EntityLoading banner={banner} width="w-32" rows={4} cols={1} />;
 
-  const [data, opened] = loaded;
+  const { version: data, opened } = loaded;
   const problem = banner ?? split.banner;
   // Only its builder edits it, and only as a draft; the role decides nothing here.
   const editable = actionsOf(data, me, "builder").includes("edit");
