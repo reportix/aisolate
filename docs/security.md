@@ -207,7 +207,7 @@ stored keys, and this version cannot wrap them again.
 
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
-never handed out, and nothing opens a sealed line yet. Nothing asks for the `memory` key yet. Planned: an airlock's
+never handed out, and AIsolate opens a sealed line for nobody yet. Nothing asks for the `memory` key yet. Planned: an airlock's
 memory of a conversation, on this directory.
 
 ## Pod isolation
@@ -330,7 +330,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403) or `error` |
 | `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients) or `client` (the `azp` is not admitted). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
-| `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools` `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. All three `null` when the call failed. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
+| `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. All three `null` when the call failed. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
 | `figures` | The answer's figures by provenance, `sourced`, `computed`, `unsourced` and `mismatch`, a table counting once ([Verification](verification.md)): counts, never a value. `null` when nothing was answered |
@@ -354,9 +354,10 @@ chains and counts on the readable fields, and an auditor sees who asked which ai
 which tools ran, without the conversation.
 
 - **The scheme.** Each line gets one random AES-256 key. Each sealed part is encrypted under it with AES-GCM and a
-  random 96-bit nonce of its own; the plain value of a part is its JSON value in canonical form (keys sorted, no
+  random 96-bit nonce of its own, and `c` is the ciphertext followed by the 128-bit tag; the plain value of a part is its JSON value in canonical form (keys sorted, no
   insignificant whitespace), as UTF-8. The line's key is wrapped with the public key of the person who asked,
-  RSA-3072 with OAEP and SHA-256 (`RSA-OAEP-256`), and the wrapped key goes on the line.
+  RSA-3072 with OAEP, SHA-256 for the digest and for MGF1 and an empty label (`RSA-OAEP-256`), and the wrapped key
+  goes on the line.
 - **The additional authenticated data** of a part is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>`, where `<part>` is `question`,
   `answer`, `grounding` or `tools[<i>].args` (`i` counts from 0) and a missing trace id is empty. A part copied to
@@ -373,8 +374,10 @@ which tools ran, without the conversation.
   refused with 400. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
-- **Nobody opens a sealed line yet.** Only the person's private key opens it, and nothing hands it out: the text
-  cannot be read until openings exist.
+- **AIsolate opens a sealed line for nobody yet.** Only the person's private key opens it, and neither the pod nor
+  any endpoint of the backend hands it out: the text cannot be read in AIsolate until openings exist. The private
+  half is wrapped under the master key, so whoever can unwrap a person's keys can open every line sealed for that
+  person ([Residual risks](#residual-risks)).
 
 ### What the trail proves, and what it does not
 
@@ -415,17 +418,23 @@ which tools ran, without the conversation.
 - An airlock's own code could ask the backend for keys for subjects that do not exist, since it holds the ingest
   token the request is made with. The backend makes at most `platform.audit.keys.newPerMinute` new keys a minute
   (default 60) for one airlock, over all its versions, and answers 429 beyond. The count is in memory, so each
-  backend replica counts its own. A key already made is never refused.
-- Who asked which airlock, and when, stays readable on a sealed line: the space, airlock and version, the user and
-  the client, the time, the outcome and its reason, the tools' names, data sources, row counts and hashes, a tool's
-  error, the figures' counts, the model, the tokens and the duration. A reader of the trail learns that a person
-  asked and what it cost, not what.
-- Until openings exist nobody reads sealed text: not the person who asked, an auditor or an admin. Lines stored before
-  sealing are in clear in the table and in every export, and a headless pod's stdout lines are clear.
+  backend replica counts its own. A key already made is never refused. Code that spends the airlock's minute makes
+  every new asker of all that airlock's versions get 503 for up to a minute, and the keys it made stay in
+  `person_keys`.
+- Who asked which airlock, and when, stays readable on a sealed line: the space, airlock, version and revision, the
+  user and the client, the time and the trace id, the outcome and its reason, the tools' names, data sources, row
+  counts and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures' counts, the model, the
+  tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
+  used, how it was judged and what it cost, not its words.
+- Until openings exist, AIsolate shows sealed text to nobody: not the person who asked, an auditor or an admin.
+  Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
+  backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
+  and in every export, and a headless pod's stdout lines are clear.
 - When an exchange fails unexpectedly, the pod logs the failure with its stack trace. An exception that a handler or
   a client raised and that quotes the text it was handling puts that text in the pod's own log, in clear. The
-  sealed line is unaffected; the log is as sensitive as the text, and the code that raises it is the airlock
-  developer's.
+  sealed line is unaffected. Such an exception can come from the airlock's handlers or from AIsolate's own code and
+  libraries (the grounding, the model and tool clients, their parsing): the pod's log is then as sensitive as the
+  text.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
@@ -461,8 +470,11 @@ which tools ran, without the conversation.
 - Both pods of an airlock receive the user and password of every data source the airlock resolves, and may reach
   each of their hosts. A beaten airlock pod can query the tools' tables as their read-only role, outside the
   rules.
-- Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster. TLS there is
-  the organisation's service mesh or certificates.
+- Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster, and so is the
+  pod's request to the backend's ingest port, where it asks a person's public key: nothing authenticates the
+  backend to the pod, so something that can answer in its place could hand the pod a key of its own and read the
+  lines sealed with it (it would already read the other hops in clear). TLS there is the organisation's service mesh
+  or certificates.
 - DNS tunnelling through kube-dns stays open; only Cilium's DNS rules or a CoreDNS without upstream forwarding
   close it.
 - Admission trusts the token's `email` as the identity provider issues it

@@ -77,7 +77,7 @@ provenance, never what they are. Spring Security makes no spans here: its spans 
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class, and no message: an exception's message may quote any of these.
 The question and the answer are in the audit line
-only, and there they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
+only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 
 ### In the AIsolate UI
 

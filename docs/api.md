@@ -363,15 +363,14 @@ One line with all it recorded, and its link in the chain:
 }
 ```
 
-
 `event` is the audit line as the airlock pod sent it, as stored, every field described in [Security, Audit
 trail](security.md#audit-trail) (the line above is a sealed one, `wrapped_key` and the grounding's ciphertext shortened
 with `…`). A sealed line has no `question`, `answer` or `grounding` and no `args` in its tools: they are
-in `sealed.parts`, ciphertext nobody can open yet. A line stored before sealing existed has no `text` and holds
+in `sealed.parts`, ciphertext that cannot be read in AIsolate yet. A line stored before sealing existed has no `text` and holds
 its parts in clear. The `grounding` of such a line holds the answer's `segments`, `figures`, `tables` and
 `quotes` in the shapes of [the chat endpoint](#the-chat-endpoint), less what the cells held: no `value`,
 `subject`, `period` or `unit` anywhere in it (the rows stay with the data; `display` is what the user was
-told), so the answer can be shown with where each figure came from; it is `null` for a refusal or an error. `hash` is
+told), so the answer can be shown with where each figure came from; it is `null` for a refusal, an error, or a line that predates it. `hash` is
 `sha256(prev_hash || canonical event)` in hex, `prev_hash` the hash of the airlock's line before it (64 zeros
 for the airlock's first). 404 `unknown audit event`.
 
@@ -466,7 +465,7 @@ Content-Type: application/json
 
 200 `{"key_id": "pk_00000000000000a1", "public_key": "MIIB…", "algorithm": "RSA-OAEP-256"}`: `public_key` is the key's
 DER SubjectPublicKeyInfo in base64, an RSA key of 3,072 bits, and `algorithm` how the pod wraps a line's key with it.
-A pod refuses any other algorithm and any other key. The statuses, in the order the backend decides them:
+A pod refuses any other algorithm and any other key. A body sent without `Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
 
 | Status | When |
 |---|---|
@@ -477,12 +476,13 @@ A pod refuses any other algorithm and any other key. The statuses, in the order 
 | 200 | The person has a key: it is answered whatever the limit and the key service say |
 | 429 | The person has no key and the airlock made its new keys of the last minute: `platform.audit.keys.newPerMinute`, default 60, [Configuration](configuration.md) |
 | 503 | The key service cannot make a key now |
+| 200 | The person had no key and one was made |
 
-The limit is per airlock, over all its versions, counts only the keys it makes and is kept in memory, so each
+The limit is per airlock, over all its versions, counts the attempts to make a key (a person who has one is never counted) and is kept in memory, so each
 backend replica counts its own. A creation the key service refuses (503) counts against the minute, and pods that ask
 at once for one new person each count one. Nothing in a refusal quotes the subject, the token or a key. A pod treats
-every answer but a usable 200 alike: the request is refused with 503 `audit unavailable`, or with
-`platform.audit.failClosed` off the exchange is answered and its line dropped ([Audit](audit.md#how-a-line-reaches-the-backend)).
+every answer but a usable 200 alike: with `platform.audit.failClosed` on, the default, the request is refused with 503 `audit unavailable`, or with
+it off the exchange is answered and its line dropped ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 ## The trace endpoints
 
@@ -592,7 +592,7 @@ Errors are RFC 9457 problem documents.
 | 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, or a calling client it does not admit; the reason goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)) |
 | 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own |
 | 409 | A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
-| 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. A 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had ([Audit](audit.md#how-a-line-reaches-the-backend)) |
+| 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. A 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or, with `platform.audit.failClosed` on, the default, the asker's key cannot be had ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 
 ## The deploy call
 

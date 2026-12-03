@@ -9,7 +9,7 @@ One report per organisation and period: one XBRL 2.1 instance, a `.xbrl` file (x
 each row a context of its own and the row's facts:
 
 - exchanges: one row per question put to an airlock, named by its space and airlock: who asked,
-  what, what the airlock answered, the outcome, the model, its tokens and the time it took.
+  what (not on a sealed line, which has no Question and no Answer), what the airlock answered, the outcome, the model, its tokens and the time it took.
 - tool calls: one row per tool call the airlock made for it: the tool, the data source, how many rows came back
   (never the rows themselves).
 - verifiers: one row per check run on the answer before it was given, and its verdict.

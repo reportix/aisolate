@@ -17,7 +17,7 @@ libraries only, never on another app; every library depends only on other librar
 | `apps/airlock` | Spring Boot, Spring AI, the MCP Java SDK as client | 8080, management 9464 | One airlock's endpoint: token, admission, the handlers of its code, the agent loop, grounding, the audit line, the SSE stream. No database of its own. Also the `validate` command and the discovery pods. |
 | `apps/tool-server` | Spring Boot, the MCP Java SDK as server | 8081, management 9464 | The MCP server of one airlock: its tool plugins, the gates, the rules compiled into one SELECT per call on the plugin's data source. |
 | `apps/controller` | Spring Boot, Java Operator SDK, fabric8 | 8082 | Watches `Global`, `Space` and `Airlock`, validates, renders the pod pair and everything around it, reports status. Generates the CRDs into `crds/` (`syncCrds`). |
-| `apps/backend` | Spring Boot, JDBC, Flyway, fabric8 | 8080 for the API, 8085 for the ingest | The AIsolate UI's API and the CLI's deploy endpoint; owns the schema; applies every save to the cluster; keeps the audit trail and serves the code to the pods. Only with `headless=false`. |
+| `apps/backend` | Spring Boot, JDBC, Flyway, fabric8 | 8080 for the API, 8085 for the ingest | The AIsolate UI's API and the CLI's deploy endpoint; owns the schema; applies every save to the cluster; keeps the audit trail, and serves the people's public keys and the code to the pods. Only with `headless=false`. |
 | `apps/cli` | picocli, GraalVM native image | — | `aisolate create`, `login`, `logout`, `build`, `deploy`; the four templates in Java and in Python. |
 | `apps/frontend` | Next.js, React, Tailwind | 3000 (3001 in development) | The AIsolate UI. Signs in with PKCE in the browser and calls the backend with the token. |
 | `apps/chat` | Next.js, React, Tailwind | 3000 | The sample chat client of the airlock endpoint: sign-in with PKCE, discovery, the SSE stream, the answer with its provenance. |
@@ -57,7 +57,7 @@ pass; a case that fails for one runtime is a divergence to fix, never a case to 
   collector; nothing else, in or out. A host on the proxy list is reached through the egress proxy, CONNECT only.
 - **The backend and the UI** exist only with `headless=false`. The backend keeps what the UI defines in its own
   PostgreSQL and applies it to the cluster after every write; its ingest port serves three things to pods and nothing
-  else, the audit ingest, the key endpoint an airlock pod asks a person's public key at and the code fetch. The UI runs in the browser against the backend's API.
+  else: the audit ingest, a person's public key for an airlock pod to seal audit text with, and the code fetch. The UI runs in the browser against the backend's API.
 - **Headless**, the organisation's pipeline applies the documents and creates the Secrets; the same controller
   renders the same pods.
 

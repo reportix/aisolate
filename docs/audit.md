@@ -8,7 +8,7 @@ audit report, an XBRL report built from those lines, of one exchange or of every
 **The audit record** is one JSON line per exchange and per refused request, written by the airlock pod. It says
 who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
-key of the person who asked, and nobody can open it yet ([Security, Sealed text](security.md#sealed-text)). An
+key of the person who asked, and AIsolate cannot show it yet ([Security, Sealed text](security.md#sealed-text)). An
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
@@ -33,7 +33,7 @@ with, and its lines say `"text": "clear"`.
    While the backend is away it retries, in order: no line overtakes another. The backend takes sealed lines only:
    a line that is not sealed is refused with 400.
 4. **Fail closed.** When the buffer is full, or the asker's key cannot be had (the backend does not answer, refuses
-   or answers no usable key), the pod refuses new questions with 503 `audit unavailable` until it can: no exchange
+   or answers no usable key), the pod refuses the request with 503 `audit unavailable` (for the key, only the request whose asker's key cannot be had; a failure is not kept, so the next request asks again): no exchange
    runs that the trail could not keep. An exchange already admitted is always kept. A pod with an ingest never
    writes a clear line instead. Chart value `platform.audit.failClosed` (default `true`); `false` keeps answering
    and drops the lines that do not fit or have no key, counted in `aisolate.audit.dropped`, which also counts a line
@@ -131,10 +131,10 @@ What each format holds of a line depends on whether it is sealed:
 | Format | A sealed line | A line stored before sealing |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The readable fields and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
+| PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
-No format holds sealed text in clear, and none can open it: the text cannot be read until openings exist. The report
+No format holds sealed text in clear: it cannot be read in AIsolate until openings exist. The report
 of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
 holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
 audit trail does.
