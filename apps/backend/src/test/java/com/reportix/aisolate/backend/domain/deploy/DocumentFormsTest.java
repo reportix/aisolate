@@ -242,6 +242,17 @@ class DocumentFormsTest {
                     "  llms:\n    - {id: qwen,", "  llms:\n    - {id: qwen, secretRef: other,")),
             "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.llms[0].secretRef is AIsolate's"
                 + " to set; give the model's API key in the AIsolate UI"),
+        // A Bedrock model has access keys, not an API key
+        arguments(
+            named(
+                "a Bedrock model Secret name on the airlock",
+                PROJECT.replace(
+                    "spec:\n  dataSources:",
+                    "spec:\n  llms:\n    - {id: nova, provider: bedrock, url:"
+                        + " \"https://bedrock-runtime.eu-central-1.amazonaws.com\", model:"
+                        + " \"eu.amazon.nova-micro-v1:0\", secretRef: other}\n  dataSources:")),
+            "aisolate.yaml: Airlock hr-assistant: spec.llms[0].secretRef is AIsolate's to set; give"
+                + " the model's access keys in the AIsolate UI"),
         arguments(
             named(
                 "a jar",

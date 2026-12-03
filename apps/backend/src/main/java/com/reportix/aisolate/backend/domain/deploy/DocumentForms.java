@@ -202,11 +202,18 @@ public final class DocumentForms {
     JsonNode llms = spec.path("llms");
     for (int i = 0; llms.isArray() && i < llms.size(); i++) {
       if (!llms.path(i).path("secretRef").asString("").isBlank()) {
+        // A Bedrock model has access keys, any other an API key.
+        String keys =
+            AirlockVersionDocument.BEDROCK.equals(llms.path(i).path("provider").asString(""))
+                ? "access keys"
+                : "API key";
         refused.add(
             where
                 + "spec.llms["
                 + i
-                + "].secretRef is AIsolate's to set; give the model's API key in the AIsolate UI");
+                + "].secretRef is AIsolate's to set; give the model's "
+                + keys
+                + " in the AIsolate UI");
       }
     }
   }
