@@ -250,6 +250,30 @@ def test_given_a_line_when_marked_clear_then_text_follows_client_and_the_rest_is
     assert line == as_built
 
 
+def _pkcs1(spki: bytes) -> bytes:
+    """The person's own key without its SubjectPublicKeyInfo: the modulus and the exponent alone."""
+    return serialization.load_der_public_key(spki).public_bytes(serialization.Encoding.DER,
+                                                                 serialization.PublicFormat.PKCS1)
+
+
+def _rsassa_pss(spki: bytes) -> bytes:
+    """The person's own key under the type RSASSA-PSS, which is for signatures: its algorithm identifier,
+    rsaEncryption with a NULL, replaced by id-RSASSA-PSS without parameters, as openssl writes such a key."""
+    rsa_encryption = bytes.fromhex("300d06092a864886f70d0101010500")
+    rsassa_pss = bytes.fromhex("300b06092a864886f70d01010a")
+    assert spki[4:19] == rsa_encryption
+    rest = rsassa_pss + spki[19:]
+    return bytes.fromhex("3082") + len(rest).to_bytes(2, "big") + rest
+
+
+def _as_rsa(public_key: bytes) -> bytes:
+    """The bytes, once the library is seen to read them as an RSA key of the scheme's size: so it is their form that
+    is refused, which the JDK refuses too, and not bytes that are no key."""
+    loaded = serialization.load_der_public_key(public_key)
+    assert isinstance(loaded, rsa.RSAPublicKey) and loaded.key_size == 3072
+    return public_key
+
+
 NOT_AUDIT_KEYS = {
     "an EC public key": lambda person: (KEY_ID, _spki(ec.generate_private_key(ec.SECP256R1()).public_key()),
                                         "public key: not an RSA key"),
@@ -257,6 +281,9 @@ NOT_AUDIT_KEYS = {
                                                                               key_size=2048).public_key()),
                                        "public key: RSA of at least 3,072 bits"),
     "eight random bytes": lambda person: (KEY_ID, os.urandom(8), "public key: not an RSA key"),
+    "a bare PKCS#1 key": lambda person: (KEY_ID, _as_rsa(_pkcs1(person.spki)), "public key: not an RSA key"),
+    "a key of type RSASSA-PSS": lambda person: (KEY_ID, _as_rsa(_rsassa_pss(person.spki)),
+                                                "public key: not an RSA key"),
     "the key id pk_1": lambda person: ("pk_1", person.spki, "key id: pk_ and 16 hex digits"),
 }
 

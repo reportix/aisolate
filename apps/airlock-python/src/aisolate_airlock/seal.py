@@ -54,15 +54,19 @@ class SealingKey(NamedTuple):
 
 def sealing_key(key_id: str, spki: bytes) -> SealingKey:
     """``SealingKey.of``: ``spki`` is the key's DER ``SubjectPublicKeyInfo``, which the backend's answer carries as
-    base64. ``ValueError`` for a key id that is not ``pk_`` and 16 hex digits, bytes that are no RSA key, fewer than
-    3,072 bits."""
+    base64. ``ValueError`` for a key id that is not ``pk_`` and 16 hex digits, bytes that are not the
+    ``SubjectPublicKeyInfo`` of an RSA key, fewer than 3,072 bits."""
     if not isinstance(key_id, str) or _KEY_ID.fullmatch(key_id) is None:
         raise ValueError("key id: pk_ and 16 hex digits")
     try:
         public_key = serialization.load_der_public_key(spki)
     except (ValueError, UnsupportedAlgorithm) as not_a_key:
         raise ValueError("public key: not an RSA key") from not_a_key
-    if not isinstance(public_key, RSAPublicKey):
+    # The library also reads a bare PKCS#1 key and a key of type RSASSA-PSS, which is for signatures, as an RSA key;
+    # the JDK, so the Java airlock, takes neither. A SubjectPublicKeyInfo has one DER, so the key the backend answers
+    # writes back to the bytes given, and those two do not
+    if not isinstance(public_key, RSAPublicKey) or public_key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != spki:
         raise ValueError("public key: not an RSA key")
     if public_key.key_size < _MIN_BITS:
         raise ValueError("public key: RSA of at least 3,072 bits")
