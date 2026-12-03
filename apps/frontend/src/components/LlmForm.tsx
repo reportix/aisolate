@@ -28,6 +28,15 @@ const NO_KEYS = { api_key: "", access_key_id: "", secret_access_key: "" };
 
 const BEDROCK_HELP = "Stored encrypted; an admin can see them from View.";
 
+/**
+ * Blank keys keep the stored Secret only while the provider and the URL stay as saved: with a new
+ * one the backend asks for the keys again, so the form says to leave them blank only then.
+ */
+export const keepsStoredKeys = (row: LlmInput, stored: LlmInput) =>
+  Boolean(row.secret_ref) &&
+  row.provider === stored.provider &&
+  row.url.trim() === stored.url.trim();
+
 /** One model of AIsolate, a space or an airlock: the id code and aisolate.yaml name, its server and model. */
 export function LlmForm({
   rows,
@@ -69,8 +78,9 @@ export function LlmForm({
   const providers = [...new Set([...Object.keys(PROVIDERS), rows[index].provider].filter(Boolean))];
   const keyed = row.provider === KEYED;
   const bedrock = row.provider === BEDROCK;
-  // A stored Secret keeps until a typed key replaces it.
-  const keeps = Boolean(row.secret_ref);
+  const keeps = keepsStoredKeys(row, rows[index]);
+  const model = problems.field(`${at}.model`).id;
+  const notice = bedrock && row.model.trim() ? residencyNotice(row.model.trim(), row.url) : "";
   const trimmed = (r: LlmInput): LlmInput => ({
     ...r,
     id: r.id.trim(),
@@ -138,29 +148,28 @@ export function LlmForm({
         {...problems.field(`${at}.model`)}
         label="Model"
         help={
-          bedrock ? (
-            <>
-              A model id or an inference profile id as Bedrock names it, for example
-              eu.anthropic.claude-haiku-5-5.
-              {row.model.trim() && (
-                <>
-                  {" "}
-                  <span>{residencyNotice(row.model.trim(), row.url)}</span>
-                </>
-              )}
-            </>
-          ) : (
-            "The model's name as the provider lists it, for example granite4.1:8b."
-          )
+          bedrock
+            ? "A model id or an inference profile id as Bedrock names it, for example eu.amazon.nova-micro-v1:0."
+            : "The model's name as the provider lists it, for example granite4.1:8b."
         }
       >
         <input
           {...problems.control(`${at}.model`)}
+          {...(bedrock
+            ? { "aria-describedby": `${model}-error ${model}-help ${model}-notice` }
+            : {})}
           spellCheck={false}
           className={fieldClass}
           value={row.model}
           onChange={(e) => set({ model: e.target.value })}
         />
+        {bedrock && (
+          // Where Bedrock processes the requests: shown, not behind the info button, and read out as
+          // the id changes.
+          <p id={`${model}-notice`} aria-live="polite" className="text-xs text-ink-secondary">
+            {notice}
+          </p>
+        )}
       </Field>
       {keyed && (
         <Field

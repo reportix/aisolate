@@ -69,7 +69,9 @@ the rules of [Credentials](security.md#credentials).
 
 **The keys are long-lived and need rotating.** They do not expire, and the developer's code in the airlock pod can
 read its environment. Create an IAM user for AIsolate alone, give it the policy below and nothing else, and rotate
-its access key on a schedule; the new pair is typed on the model's form and the old one deleted in IAM.
+its access key on a schedule; the new pair is typed on the model's form and the old one deleted in IAM. On an edit,
+leaving both key fields blank keeps the stored pair only while the model's provider and URL stay as saved, and the
+form says so only then; a new provider or URL asks for the keys again.
 
 The policy allows `bedrock:InvokeModel` and nothing else, on the inference profiles the models name and on the
 foundation models behind them. A profile routes a request to several Regions, and Bedrock checks the permission on
@@ -137,7 +139,8 @@ The codes and providers AIsolate knows were measured on 2026-12-02:
 An id outside the lists is unknown. A list that has fallen behind therefore refuses a model when the setting
 restricts, and never admits one wrongly.
 
-**The notice.** The model's form in the AIsolate UI and the deploy's output say which of the four a model id is:
+**The notice.** The model's form in the AIsolate UI, under the model as it is typed, and the deploy's output say
+which of the four a model id is:
 
 | Kind | Notice |
 |---|---|

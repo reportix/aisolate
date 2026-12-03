@@ -3,7 +3,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { LlmInput } from "@/lib/types";
-import { LlmForm } from "../LlmForm";
+import { LlmForm, keepsStoredKeys } from "../LlmForm";
 import { LlmTable, llmView } from "../LlmTable";
 import { SessionProvider } from "../Session";
 
@@ -54,6 +54,31 @@ const form = (row: LlmInput) =>
       }),
     ),
   );
+
+/**
+ * The markup split in two: each help tooltip, shown only once its info button is used, and the rest,
+ * what shows without it.
+ */
+const tooltips = (html: string) => {
+  const cut: string[] = [];
+  let rest = html;
+  for (let start; (start = rest.search(/<span[^>]*role="tooltip"/)) >= 0;) {
+    const tag = /<(\/?)span\b[^>]*>/g;
+    tag.lastIndex = start;
+    let depth = 0;
+    let end = rest.length;
+    for (let m; (m = tag.exec(rest));) {
+      depth += m[1] ? -1 : 1;
+      if (depth === 0) {
+        end = tag.lastIndex;
+        break;
+      }
+    }
+    cut.push(rest.slice(start, end));
+    rest = rest.slice(0, start) + rest.slice(end);
+  }
+  return { cut, rest };
+};
 
 const labels = (html: string) => [...html.matchAll(/<label[^>]*>([^<]+)/g)].map((m) => m[1].trim());
 const options = (html: string) =>
@@ -129,19 +154,22 @@ describe("LlmForm", () => {
     );
   });
 
-  it("givenABedrockModelId_whenShown_thenItsResidencyNotice", () => {
+  it("givenABedrockModelId_whenShown_thenItsResidencyNoticeUnderTheFieldNotInItsHelp", () => {
     // Arrange
     const shown = { ...BEDROCK, model: "amazon.nova-micro-v1:0" };
+    const notice =
+      "amazon.nova-micro-v1:0 is a model id: requests are processed in the Region of its URL, eu-central-1.";
 
     // Act
-    const html = form(shown);
+    const { cut, rest } = tooltips(form(shown));
 
-    // Assert
-    expect(html).toContain(
-      "A model id or an inference profile id as Bedrock names it, for example eu.anthropic.claude-haiku-5-5.",
+    // Assert: the notice shows, and is read out as it changes; the help keeps the generic sentence
+    expect(cut.join()).not.toContain(notice);
+    expect(cut.join()).toContain(
+      "A model id or an inference profile id as Bedrock names it, for example eu.amazon.nova-micro-v1:0.",
     );
-    expect(html).toContain(
-      "amazon.nova-micro-v1:0 is a model id: requests are processed in the Region of its URL, eu-central-1.",
+    expect(rest).toMatch(
+      new RegExp(`<p[^>]*aria-live="polite"[^>]*>${notice.replace(/[.:]/g, "\\$&")}</p>`),
     );
   });
 
@@ -156,6 +184,31 @@ describe("LlmForm", () => {
     expect(html).not.toContain("requests are processed");
     expect(html).not.toContain("AIsolate can place");
   });
+
+  it.each([
+    ["TheStoredProviderAndUrl", {}, true],
+    [
+      "TheStoredUrlWithSpaces",
+      { url: " https://bedrock-runtime.eu-central-1.amazonaws.com " },
+      true,
+    ],
+    ["ANewUrl", { url: "https://bedrock-runtime.us-east-1.amazonaws.com" }, false],
+    ["ANewProvider", { provider: "openai" }, false],
+    ["NoStoredSecret", { secret_ref: "" }, false],
+  ])(
+    "given%s_whenTheKeysAreAskedFor_thenLeavingThemBlankKeepsTheSecretOnlyWhileProviderAndUrlStay",
+    (_, change, keeps) => {
+      // Arrange: the backend asks for the keys again with a new provider or a new url
+      const stored = { ...BEDROCK, secret_ref: "aisolate-llm-claude-a1b2c3" };
+      const edited = { ...stored, ...change };
+
+      // Act
+      const kept = keepsStoredKeys(edited, stored);
+
+      // Assert
+      expect(kept).toBe(keeps);
+    },
+  );
 
   it("givenAStoredProviderTheListLacks_whenShown_thenItStaysListedByItsId", () => {
     // Arrange
