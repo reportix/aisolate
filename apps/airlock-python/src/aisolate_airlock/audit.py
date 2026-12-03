@@ -312,7 +312,9 @@ class AuditSink:
         if response.status_code in (200, 201):
             return "taken"
         if response.status_code == 400:
-            # Never acceptable, so never retried: it would hold back every line after it.
+            # Never acceptable, so never retried: it would hold back every line after it. It leaves the trail as a
+            # dropped line does, so it is counted as one: the log alone alerts nobody.
+            DROPPED.inc()
             log.error("audit line %s refused by the backend: %s", file.name, response.text)
             return "refused"
         log.warning("audit ingest answered %d; retrying", response.status_code)

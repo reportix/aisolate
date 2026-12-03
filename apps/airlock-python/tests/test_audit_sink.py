@@ -64,6 +64,7 @@ def test_given_ingest_away_then_back_when_lines_offered_then_delivered_in_order_
     ingest = Ingest(503, 503)
     sink = audit.AuditSink(ingest.url, str(token), str(tmp_path / "buffer"), 1 << 20, True, 0.01, 0.05)
     sink.start()
+    dropped = audit.DROPPED._value.get()
 
     # Act
     for n in range(3):
@@ -73,21 +74,27 @@ def test_given_ingest_away_then_back_when_lines_offered_then_delivered_in_order_
     assert _until(lambda: len(ingest.received) == 3)
     assert ingest.received == [("Bearer code-token", f'{{"n":{n}}}'.encode()) for n in range(3)]
     assert _until(lambda: sink.bytes == 0 and not list((tmp_path / "buffer").iterdir()))
+    # Retried, so kept: nothing was dropped
+    assert audit.DROPPED._value.get() == dropped
     sink.close()
 
 
-def test_given_line_refused_with_400_when_sent_then_dropped_and_the_next_goes_on(tmp_path, token):
+def test_given_line_refused_with_400_when_sent_then_dropped_counted_and_the_next_goes_on(tmp_path, token, caplog):
     # Arrange
     ingest = Ingest(400)
     sink = audit.AuditSink(ingest.url, str(token), str(tmp_path), 1 << 20, True, 0.01, 0.05)
     sink.start()
+    dropped = audit.DROPPED._value.get()
 
     # Act
     sink.offer('{"n":0}')
     sink.offer('{"n":1}')
 
-    # Assert
+    # Assert: a 400 is never retried, it would hold back every line behind it; the line left the trail, so it counts
+    # as one the pod dropped, and the log still says which
     assert _until(lambda: [body for _, body in ingest.received] == [b'{"n":1}'])
+    assert audit.DROPPED._value.get() == dropped + 1
+    assert "refused by the backend" in caplog.text
     sink.close()
 
 
