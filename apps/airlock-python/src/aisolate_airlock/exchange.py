@@ -565,7 +565,9 @@ class AgentLoop:
                                   emit: Callable[[dict], None], bearer: str, exchange_span=None) -> None:
         began = datetime.now(UTC)
         started = time.monotonic()
-        exchange_audit = audit.ExchangeAudit(airlock, manager.principal.email or manager.principal.sub, client, message)
+        # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
+        asked_by = manager.principal.email if manager.principal.email is not None else manager.principal.sub
+        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, message)
 
         def watched(event: dict) -> None:
             exchange_audit.accept(event)

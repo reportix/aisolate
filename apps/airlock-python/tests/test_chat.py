@@ -163,16 +163,18 @@ async def test_given_draft_when_tester_asks_then_admitted():
     assert [line["event"] for line in lines(out)] == ["exchange"]
 
 
-@pytest.mark.parametrize(("claims", "testers", "reason"), [
-    ({"email": "eric@example.com", "realm_access": {"roles": ["intern"]}}, ("eric@example.com",), "role"),
-    ({"email": "eric@example.com", "azp": "n8n"}, ("eric@example.com",), "client"),
-    ({"email": None, "azp": "knime"}, ("eric@example.com",), "tester"),
-    ({"email": None}, ("eric@example.com",), "tester"),
-    ({"email": ""}, ("eric@example.com",), "tester"),
-    ({"email": "eric@example.com"}, (), "tester"),
+@pytest.mark.parametrize(("claims", "testers", "reason", "user"), [
+    ({"email": "eric@example.com", "realm_access": {"roles": ["intern"]}}, ("eric@example.com",), "role",
+     "eric@example.com"),
+    ({"email": "eric@example.com", "azp": "n8n"}, ("eric@example.com",), "client", "eric@example.com"),
+    ({"email": None, "azp": "knime"}, ("eric@example.com",), "tester", "u-1"),
+    ({"email": None}, ("eric@example.com",), "tester", "u-1"),
+    ({"email": ""}, ("eric@example.com",), "tester", ""),
+    ({"email": "eric@example.com"}, (), "tester", "eric@example.com"),
 ], ids=["a tester without the role", "a tester from another client", "the machine client", "no e-mail", "an empty e-mail",
         "a draft nobody can ask"])
-async def test_given_draft_when_asked_then_the_airlock_decides_first_and_its_testers_after(claims, testers, reason):
+async def test_given_draft_when_asked_then_the_airlock_decides_first_and_its_testers_after(claims, testers, reason,
+                                                                                         user):
     # Arrange: knime is the airlock's machine client, admitted by its client id alone where the version is no draft
     model = Model()
     client, out = harness(model, verifier=Verifier(**claims), airlock=replace(DRAFT, clients=("knime",), testers=testers))
@@ -180,10 +182,29 @@ async def test_given_draft_when_asked_then_the_airlock_decides_first_and_its_tes
     # Act
     response = await client.post(DRAFT_PATH, json=ASK, headers=GOOD)
 
-    # Assert
+    # Assert: the line names the e-mail claim as sent, an empty one too, and the sub only of a token without one
     assert response.status_code == 403
-    assert [line["reason"] for line in lines(out)] == [reason]
+    assert [(line["reason"], line["user"]) for line in lines(out)] == [(reason, user)]
     assert model.calls == []
+
+
+@pytest.mark.parametrize(("claims", "user"), [
+    ({"email": "Eric@Example.com"}, "Eric@Example.com"),
+    ({"email": ""}, ""),
+    ({"email": None, "azp": "knime", "sub": "sa-1"}, "sa-1"),
+], ids=["an e-mail, its case kept", "an empty e-mail", "no e-mail: the machine client's sub"])
+async def test_given_admitted_token_when_answered_then_the_exchange_line_names_its_email_as_sent(claims, user):
+    # Arrange: the airlock admits by role, so a token whose e-mail claim is the empty string is answered; the
+    # schema's user is the claim as sent, and Java writes it so (AgentLoopService)
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY), verifier=Verifier(**claims),
+                          airlock=replace(AIRLOCK, clients=("knime",)))
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert
+    assert response.status_code == 200
+    assert [(line["event"], line["user"]) for line in lines(out)] == [("exchange", user)]
 
 
 @pytest.mark.parametrize(("path", "body", "status", "detail"), [

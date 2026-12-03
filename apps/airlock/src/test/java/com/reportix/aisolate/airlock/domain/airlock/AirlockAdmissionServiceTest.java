@@ -426,6 +426,24 @@ class AirlockAdmissionServiceTest {
   }
 
   @Test
+  void givenDraft_whenATokenWithAnEmptyEmailAsks_thenTheRefusalLineNamesTheEmailAsSent() {
+    // Arrange: the token has an e-mail claim, the empty string. The schema's user is the claim as
+    // sent and the sub only of a token without one; the Python airlock writes the same.
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt emptyEmail = jwt(token("", "employee"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> admission.admit("hr-acme", "hr-assistant", "trial", emptyEmail, "q"));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines()).hasSize(1);
+    assertThat(audit.events().getFirst().path("reason").asString()).isEqualTo("tester");
+    assertThat(audit.lines().getFirst()).contains("\"user\":\"\",");
+  }
+
+  @Test
   void givenDraft_whenItsTesterAsks_thenAdmitted() {
     // Arrange: eric holds the airlock's own role and is the draft's tester
     AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);

@@ -124,8 +124,10 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 tracing.tag(span, "aisolate.admitted", False)
                 tracing.tag(span, "aisolate.reason", reason)
                 tracing.tag(exchange_span, "aisolate.outcome", "refused")
+                # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
+                asked_by = user.email if user.email is not None else user.sub
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
-                                               airlock.revision, user.email or user.sub, user.azp, question, reason,
+                                               airlock.revision, asked_by, user.azp, question, reason,
                                                int((time.monotonic() - started) * 1000)))
                 # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
                 who = {"role": f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}",
