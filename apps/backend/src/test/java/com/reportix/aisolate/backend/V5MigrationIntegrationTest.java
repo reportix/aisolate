@@ -26,7 +26,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  * halves, opened, with code of its own, in no state of the five, or following no version of its
  * airlock.
  */
-class V6MigrationIntegrationTest {
+class V5MigrationIntegrationTest {
 
   /** The migration's name: its number may change before the branch merges, its name does not. */
   private static final String MIGRATION = "builders";
@@ -45,7 +45,7 @@ class V6MigrationIntegrationTest {
 
   @BeforeAll
   static void migrateWithAVersionToBuildFrom() throws SQLException {
-    migrated = freshDatabase("v6_migration_rows");
+    migrated = freshDatabase("v5_migration_rows");
     migrate(migrated, versionOf(migrated, MIGRATION, 0));
     execute(
         migrated,
@@ -61,7 +61,7 @@ class V6MigrationIntegrationTest {
   @Test
   void givenVersionsFromBeforeBuilders_whenMigrated_thenNotOpenedAndNotBuilt() throws SQLException {
     // Arrange: one version a deploy brought with its code, one saved in the UI
-    String url = freshDatabase("v6_migration");
+    String url = freshDatabase("v5_migration");
     migrate(url, versionOf(url, MIGRATION, -1));
     execute(
         url,
