@@ -25,6 +25,7 @@ from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages
 from aisolate_airlock.grounding import number as grounding_number
 from aisolate_airlock.llm import ModelUnavailable
 from aisolate_airlock.mcp_client import ToolCallFailedException
+from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.exchange")
 
@@ -558,7 +559,12 @@ class AgentLoop:
         self.max_duration = max_duration
 
     async def answer_user_message(self, airlock: Airlock, message: str, manager, client: str | None,
-                                  emit: Callable[[dict], None], bearer: str, exchange_span=None) -> None:
+                                  emit: Callable[[dict], None], bearer: str, exchange_span=None,
+                                  sealing_key: SealingKey | None = None) -> None:
+        """``sealing_key`` is the asker's key admission took, which the exchange's audit line is sealed with; never
+        asked again here, so the line is sealed and kept whatever happens to the cache or the backend while the
+        exchange runs. None on a pod that does not seal, and on one whose key could not be had without failing closed:
+        the line is then dropped and counted."""
         began = datetime.now(UTC)
         started = time.monotonic()
         exchange_audit = audit.ExchangeAudit(airlock, manager.principal.email or manager.principal.sub, client, message)
@@ -575,7 +581,7 @@ class AgentLoop:
                 tracing.tag(exchange_span, "aisolate.outcome", line["outcome"])
                 for key, value in (line["figures"] or {}).items():
                     tracing.tag(exchange_span, f"aisolate.figures.{key}", value)
-            self.audit_log.record(line)
+            self.audit_log.record(line, sealing_key)
 
     async def _run(self, airlock, message, manager, exchange_audit, started, emit, bearer) -> None:
         if self.model is None or self.model.provider != airlock.model:
@@ -618,9 +624,11 @@ class AgentLoop:
             exchange.give_up()
             raise
 
-    async def collect_answer(self, airlock, message, manager, client, bearer, exchange_span=None) -> dict:
+    async def collect_answer(self, airlock, message, manager, client, bearer, exchange_span=None,
+                             sealing_key: SealingKey | None = None) -> dict:
         events: list[dict] = []
-        await self.answer_user_message(airlock, message, manager, client, events.append, bearer, exchange_span)
+        await self.answer_user_message(airlock, message, manager, client, events.append, bearer, exchange_span,
+                                       sealing_key)
         return chat_answer(events, airlock.revision, tracing.trace_id(exchange_span))
 
 

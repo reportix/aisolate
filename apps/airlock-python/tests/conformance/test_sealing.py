@@ -3,12 +3,14 @@ airlock must seal byte for byte, and one wrap of the line key by each runtime, w
 
 import base64
 import copy
+import json
 from collections import deque
 
+import jsonschema
 import pytest
 
 from aisolate_airlock import jsonw, seal
-from conftest import read_case
+from conftest import conformance_dir, read_case
 from support import TAMPERS, DoesNotOpen, line_key, open_sealed, tampered
 
 # The wrap this runner's own runtime made; the file holds the Java airlock's beside it.
@@ -17,6 +19,7 @@ RUNTIME = "python"
 TAMPERED = "java"
 
 VECTORS = read_case("audit", "sealing.json")
+SCHEMA = json.loads((conformance_dir() / "audit" / "audit-event.schema.json").read_text(encoding="utf-8"))
 CASES = VECTORS["cases"]
 IDS = [case["id"] for case in CASES]
 KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]["public_key"]))
@@ -99,6 +102,18 @@ def test_given_a_case_when_its_line_is_opened_with_either_runtimes_wrap_then_the
 
     # Assert: every part the line has, and no other
     assert {part: jsonw.loads(text) for part, text in opened.items()} == _parts(case["line"])
+
+
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_the_schema(case):
+    # Arrange: the schema requires the wrap, which the case leaves out: this runtime's is put back
+    line = _sealed(case, RUNTIME)
+
+    # Act
+    written = json.loads(jsonw.dumps(line))
+
+    # Assert
+    jsonschema.validate(written, SCHEMA)
 
 
 @pytest.mark.parametrize("tamper", TAMPERS)

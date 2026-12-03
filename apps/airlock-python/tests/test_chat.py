@@ -3,10 +3,11 @@ from dataclasses import replace
 
 import jsonschema
 import pytest
-from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, Model, ModelUnavailable, Reply,
-                     ToolCallFailedException, Tools, Verifier, frames, harness, lines, tool_call)
+from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend, Model, ModelUnavailable, Reply,
+                     ToolCallFailedException, Tools, Verifier, frames, harness, lines, open_sealed, tool_call)
 
 from aisolate_airlock import audit, prompts
+from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE
 from conftest import SPANS, conformance_dir
 
@@ -149,17 +150,124 @@ async def test_given_unknown_airlock_or_bad_message_when_asked_then_problem_and_
     assert out.getvalue() == ""
 
 
-async def test_given_full_buffer_failing_closed_when_asked_then_503_before_admission(tmp_path):
-    # Arrange
-    sink = audit.AuditSink("http://backend:8085/v1/audit/events", None, str(tmp_path), 0, True)
-    client, out = harness(Model(), sink=sink, verifier=Verifier(email="ivy@other.example"))
+@pytest.fixture
+def backend():
+    stub = AuditBackend()
+    yield stub
+    stub.close()
+
+
+def _sealing(backend, tmp_path, max_bytes: int = 1 << 20, fail_closed: bool = True) -> tuple[audit.AuditSink, AuditKeys]:
+    """A pod with an ingest, its keys asked of the stub. Nothing sends, so the buffer keeps lines."""
+    token = tmp_path / "token"
+    token.write_text("the-ingest-token\n")
+    sink = audit.AuditSink(backend.ingest_url, str(token), str(tmp_path / "buffer"), max_bytes, fail_closed)
+    sink.dir.mkdir()
+    return sink, AuditKeys(backend.keys_url, str(token))
+
+
+async def test_given_a_full_buffer_when_asked_then_unavailable_before_any_key_is_asked(backend, tmp_path):
+    # Arrange: failing closed, and the buffer holds nothing more
+    sink, keys = _sealing(backend, tmp_path, max_bytes=0)
+    model = Model()
+    client, out = harness(model, sink=sink, keys=keys, verifier=Verifier(email="ivy@other.example"))
 
     # Act
     response = await client.post(PATH, json=ASK, headers=GOOD)
 
-    # Assert
+    # Assert: an admitted question's line could not be kept, so its key is not worth asking
     assert (response.status_code, response.json()["detail"]) == (503, "audit unavailable")
+    assert backend.key_requests == []
+    assert (out.getvalue(), model.calls) == ("", [])
+
+
+async def test_given_an_unknown_airlock_when_asked_then_not_found_before_any_key_is_asked(backend, tmp_path):
+    # Arrange: a 404 writes no line, so it needs no key
+    sink, keys = _sealing(backend, tmp_path)
+    client, out = harness(Model(), sink=sink, keys=keys)
+
+    # Act
+    response = await client.post("/v1/spaces/acme/airlocks/sales/versions/v1/chat", json=ASK, headers=GOOD)
+
+    # Assert
+    assert (response.status_code, response.json()["detail"]) == (404, "unknown airlock")
+    assert backend.key_requests == []
     assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(("verifier", "airlock", "sub"), [
+    (Verifier(), AIRLOCK, "u-1"),
+    (Verifier(email=None, azp="knime", sub="sa-1"), replace(AIRLOCK, clients=("knime",)), "sa-1"),
+], ids=["a person with an e-mail", "a machine client"])
+async def test_given_a_person_when_admitted_then_the_key_of_their_sub_is_asked(verifier, airlock, sub, backend,
+                                                                               tmp_path):
+    # Arrange
+    sink, keys = _sealing(backend, tmp_path)
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY), verifier=verifier,
+                          airlock=airlock, sink=sink, keys=keys)
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: the person is the token's sub, never the e-mail, which can change hands; their key seals the line
+    assert response.status_code == 200
+    [request] = backend.key_requests
+    assert json.loads(request.body) == {"space": "acme", "airlock": "hr", "version": "v1", "subject": sub}
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["text"], line["sealed"]["key_id"]) == ("sealed", AuditBackend.KEY_ID)
+
+
+@pytest.mark.parametrize("role", ["employee", "intern"], ids=["admitted", "refused"])
+async def test_given_no_key_and_fail_closed_when_asked_then_audit_unavailable_and_no_line(role, backend, tmp_path):
+    # Arrange: employee would be admitted, intern refused; the backend makes no key now
+    backend.answer_keys(503, "")
+    sink, keys = _sealing(backend, tmp_path)
+    model = Model()
+    client, out = harness(model, sink=sink, keys=keys, verifier=Verifier(realm_access={"roles": [role]}))
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: refused before the role is looked at, and no line, sealed or clear
+    assert (response.status_code, response.json()["detail"]) == (503, "audit unavailable")
+    assert len(backend.key_requests) == 1
+    assert (out.getvalue(), list(sink.dir.iterdir()), model.calls) == ("", [], [])
+
+
+async def test_given_a_refused_role_when_asked_then_its_refusal_is_sealed(backend, tmp_path):
+    # Arrange: a valid token, so the person is known and the refusal sealed for them
+    sink, keys = _sealing(backend, tmp_path)
+    client, out = harness(Model(), sink=sink, keys=keys, verifier=Verifier(realm_access={"roles": ["intern"]}))
+
+    # Act
+    response = await client.post(PATH, json={"message": "What does Eric earn?"}, headers=GOOD)
+
+    # Assert
+    assert (response.status_code, response.json()["detail"]) == (403, "forbidden")
+    assert "What does Eric earn?" not in out.getvalue()
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["text"], line["outcome"]) == ("sealed", "refused")
+    assert open_sealed(line, AuditBackend.private_key())["question"] == '"What does Eric earn?"'
+
+
+async def test_given_no_key_and_not_failing_closed_when_a_role_is_refused_then_forbidden_and_the_line_is_dropped(
+        backend, tmp_path):
+    # Arrange
+    backend.answer_keys(503, "")
+    sink, keys = _sealing(backend, tmp_path, fail_closed=False)
+    client, out = harness(Model(), sink=sink, keys=keys, fail_closed=False,
+                          verifier=Verifier(realm_access={"roles": ["intern"]}))
+    dropped = audit.DROPPED._value.get()
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: the refusal stands; its line is dropped and counted, never written in clear
+    assert (response.status_code, response.json()["detail"]) == (403, "forbidden")
+    assert (out.getvalue(), list(sink.dir.iterdir())) == ("", [])
+    assert audit.DROPPED._value.get() == dropped + 1
 
 
 async def test_given_model_invents_a_tool_when_answering_then_told_it_is_not_available_and_no_frame():

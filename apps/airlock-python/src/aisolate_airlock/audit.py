@@ -1,6 +1,7 @@
 """The audit trail: one line per exchange and per refusal (``AuditEvent``, ``ExchangeAudit``), on
 stdout and handed to the backend's ingest through an ordered on-disk buffer (``AuditLog``,
-``AuditSink``); the pod's metrics are counted from the same lines."""
+``AuditSink``), its text sealed with the asker's key on a pod with an ingest; the pod's metrics are
+counted from the same lines."""
 
 from __future__ import annotations
 
@@ -16,9 +17,11 @@ from pathlib import Path
 import httpx2
 from prometheus_client import Counter, Gauge, Histogram
 
-from aisolate_airlock import jsonw, prompts
+from aisolate_airlock import jsonw, prompts, seal
 from aisolate_airlock.answer_format import java_strip
+from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
 from aisolate_airlock.grounding import number, plain
+from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.audit")
 
@@ -316,35 +319,85 @@ class AuditSink:
         return "retry"
 
 
-class AuditLog:
-    """Each line to stdout (unless off; always without an ingest) and to the sink; metrics from it."""
+def _java(value) -> str:
+    """A value as SLF4J writes it into the Java airlock's log: null for None."""
+    return "null" if value is None else str(value)
 
-    def __init__(self, sink: AuditSink, stdout: bool = True, out=None):
+
+class AuditLog:
+    """Each line to stdout (unless off; always without an ingest) and to the sink; metrics from it.
+
+    A pod with an ingest seals: every line it writes, wherever it goes, has its text sealed with the asker's key
+    (:func:`seal.seal`), which admission took through :meth:`sealing_key`. Without that key it writes nothing and
+    counts the drop: a sealing pod never writes a clear line. A pod without an ingest has no backend to have a key from,
+    so its lines say ``"text":"clear"``. Which of the two it is comes from its own configuration alone, never from a
+    caller.
+
+    The metrics are counted from the line whether it was written or dropped; ``aisolate_audit_dropped`` counts the
+    lines not kept."""
+
+    def __init__(self, sink: AuditSink, stdout: bool = True, out=None, keys: AuditKeys | None = None,
+                 fail_closed: bool = True):
+        """``keys`` are the asker's keys, enabled exactly when the sink is: ``ValueError`` for an ingest without keys,
+        or keys without an ingest. ``fail_closed`` is ``platform.audit.failClosed``: when the key cannot be had, refuse
+        the request (True) or answer it and drop its line (False)."""
+        if sink.enabled != (keys is not None and keys.enabled):
+            raise ValueError("a pod with an ingest seals: its keys go with it")
         self.sink = sink
         self.stdout = stdout or not sink.enabled
         self.out = out or sys.stdout
+        self.keys = keys
+        self.fail_closed = fail_closed
         self._lock = threading.Lock()
 
     def accepting(self) -> bool:
         return self.sink.accepting()
 
-    def record(self, line: dict) -> None:
-        """Never raises: the exchange is over, and a line that cannot be written must not undo it."""
+    def sealing_key(self, space: str, airlock: str, version: str, subject: str) -> SealingKey | None:
+        """None when this pod does not seal, and when the key cannot be had and the pod does not fail closed;
+        ``AuditKeyUnavailable`` when it does. ``subject`` is the token's ``sub``: the person the line is sealed for.
+        Blocking, as :meth:`AuditKeys.key_of` is."""
+        if not self.sink.enabled:
+            return None
         try:
-            if line.get("grounding") is not None:
-                line = {**line, "grounding": strip_row_values(line["grounding"])}
-            text = jsonw.dumps(line)
-            if self.stdout:
-                with self._lock:
-                    self.out.write(text + "\n")
-                    self.out.flush()
-            if not self.sink.offer(text):
-                DROPPED.inc()
-                log.error("audit line for %s/%s dropped: the buffer is full", line["space"], line["airlock"])
-        except Exception as e:  # noqa: BLE001 - the pod's log names the request, never what was said
-            log.error("audit line for %s/%s could not be written: %s", line.get("space"), line.get("airlock"),
-                      type(e).__name__)
+            return self.keys.key_of(space, airlock, version, subject)
+        except AuditKeyUnavailable as unavailable:
+            # Names the version, never the person
+            log.warning("no audit key for an asker of %s/%s/%s (%s): %s", space, airlock, version, unavailable,
+                        "the request is refused" if self.fail_closed else "its line will be dropped")
+            if self.fail_closed:
+                raise
+            return None
+
+    def record(self, line: dict, key: SealingKey | None = None) -> None:
+        """A sealing pod: sealed with ``key``; without one, nothing is written and ``aisolate_audit_dropped`` counts it.
+        Any other pod: the clear line, whatever ``key`` is.
+
+        Never raises: the exchange is over, and a line that cannot be written must not undo it. A line that cannot be
+        built or sealed is dropped and counted like one without a key, never written in clear instead."""
+        try:
+            if self.sink.enabled and key is None:
+                self._drop(line, "no audit key for its asker")
+            else:
+                if line.get("grounding") is not None:
+                    line = {**line, "grounding": strip_row_values(line["grounding"])}
+                text = jsonw.dumps(seal.seal(line, key) if self.sink.enabled else seal.clear(line))
+                if self.stdout:
+                    with self._lock:
+                        self.out.write(text + "\n")
+                        self.out.flush()
+                if not self.sink.offer(text):
+                    self._drop(line, "the buffer is full")
+        except Exception as unwritable:  # noqa: BLE001 - whatever failed, the line is dropped and counted
+            # The type alone, never a traceback: a message could quote what was said
+            self._drop(line, f"it could not be written ({type(unwritable).__name__})")
         self._count(line)
+
+    @staticmethod
+    def _drop(line: dict, why: str) -> None:
+        """The pod's own log, not the trail: names the request, never what was said."""
+        DROPPED.inc()
+        log.error("audit line for %s/%s dropped: %s", _java(line.get("space")), _java(line.get("airlock")), why)
 
     @staticmethod
     def _count(line: dict) -> None:

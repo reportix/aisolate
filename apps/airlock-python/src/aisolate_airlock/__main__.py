@@ -16,6 +16,7 @@ from aisolate_runtime.identity import TokenVerifier
 
 from aisolate_airlock import audit
 from aisolate_airlock.app import Settings, create_app
+from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
 from aisolate_airlock.exchange import AgentLoop, Airlock, resolve_handlers
 from aisolate_airlock import llm
 from aisolate_airlock.mcp_client import ToolServer
@@ -77,15 +78,19 @@ def main(env=os.environ) -> None:
         telemetry.setup("aisolate-airlock")
         read_timeout = seconds(env.get("AISOLATE_MODEL_READ_TIMEOUT") or "90s")
         main_llm, llms = llm.catalog(env, read_timeout)
+        fail_closed = (env.get("AISOLATE_AUDIT_FAIL_CLOSED") or "true").lower() == "true"
         sink = audit.AuditSink(env.get("AISOLATE_AUDIT_URL"), env.get("AISOLATE_AUDIT_TOKEN_FILE"),
                                env.get("AISOLATE_AUDIT_BUFFER_DIR") or "/var/lib/aisolate/audit",
-                               size(env.get("AISOLATE_AUDIT_BUFFER_MAX") or "64MB"),
-                               (env.get("AISOLATE_AUDIT_FAIL_CLOSED") or "true").lower() == "true")
+                               size(env.get("AISOLATE_AUDIT_BUFFER_MAX") or "64MB"), fail_closed)
+        # The asker's keys, on the ingest's port with its token: exactly when there is an ingest, since a pod with one
+        # seals every line
+        keys = AuditKeys(keys_url_of(sink.url), env.get("AISOLATE_AUDIT_TOKEN_FILE")) if sink.enabled else None
         sink.start()
     except Exception as failed:  # noqa: BLE001 - no partial configuration is ever served
         log.error("the airlock cannot start: %s", failed)
         sys.exit(1)
-    audit_log = audit.AuditLog(sink, (env.get("AISOLATE_AUDIT_STDOUT") or "true").lower() == "true")
+    audit_log = audit.AuditLog(sink, (env.get("AISOLATE_AUDIT_STDOUT") or "true").lower() == "true", keys=keys,
+                               fail_closed=fail_closed)
     agent = AgentLoop(llms[main_llm], ToolServer(env.get("AISOLATE_TOOL_SERVER_URL") or "http://localhost:8081/mcp"),
                       handlers, audit_log, seconds(env.get("AISOLATE_EXCHANGE_MAX_DURATION") or "8m"))
     app = create_app(airlock, agent, verifier, audit_log,
