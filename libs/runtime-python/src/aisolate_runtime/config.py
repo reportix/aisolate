@@ -216,7 +216,23 @@ def revision_of_documents(keyed: Mapping[str, bytes]) -> str:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """A key written twice is refused: it would otherwise load its last value, silently."""
+    """A key written twice is refused: it would otherwise load its last value, silently.
+
+    So is a file that holds a next line, a line separator or a paragraph separator as itself, not as
+    its escape. This reader's YAML 1.1 ends a line at each; Java's YAML 1.2, which wrote the file,
+    reads a character. What follows one would be read here as lines of the document, so a draft's
+    prompt could end its document before ``spec.draft`` and be served as a version that is no draft.
+    The revision cannot tell: it is a hash of the file's bytes, not of what was read from them."""
+
+    _LINE_BREAK_ONLY_HERE = re.compile("[\x85\u2028\u2029]")
+
+    def check_printable(self, data: str) -> None:
+        super().check_printable(data)
+        if found := self._LINE_BREAK_ONLY_HERE.search(data):
+            position = self.index + (len(self.buffer) - self.pointer) + found.start()
+            raise yaml.reader.ReaderError(
+                self.name, position, ord(found.group()), "unicode",
+                "a line break to this reader, none to the controller that wrote the file")
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen = set()

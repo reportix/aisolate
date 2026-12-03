@@ -297,6 +297,64 @@ def test_given_testers_admission_tells_apart_when_loaded_then_each_kept_as_writt
     assert version.testers == testers
 
 
+DRAFT = next(release for release in RENDERED["releases"] if release.get("testers"))
+PROMPT = "    You are the Acme HR assistant. All amounts are in EUR.\n"
+NO_DRAFT = ("  tools:", "  - read_records", "  jar:", "    digest: sha256:" + "0" * 64, "    tools:",
+            "    - read_records", "--- |")
+# Where the character stands, as what the canonical file holds and what it holds instead. In the
+# first the prompt goes on, to a reader that ends a line at the character, as the rest of a version
+# that is no draft, and its last line opens a second document, text, that takes every line after
+# it: the tools, the jar and the draft.
+LINE_BREAK_PLACES = {
+    "a prompt that ends the document before its draft": lambda line_break: (
+        PROMPT, "    You are the Acme HR assistant." + line_break + line_break.join(NO_DRAFT) + "\n"),
+    "the end of a prompt's line": lambda line_break: (PROMPT, PROMPT[:-1] + line_break + "\n"),
+    "the end of a tester": lambda line_break: ("    - nora@example.com\n", f"    - nora@example.com{line_break}\n"),
+}
+
+
+@pytest.mark.parametrize("line_break", ["\u0085", "\u2028", "\u2029"],
+                         ids=["next line", "line separator", "paragraph separator"])
+@pytest.mark.parametrize("place", LINE_BREAK_PLACES.values(), ids=LINE_BREAK_PLACES.keys())
+def test_given_line_break_java_reads_as_a_character_when_loaded_then_refused_naming_it(
+        tmp_path: Path, place: Any, line_break: str) -> None:
+    # Arrange: a draft as Java's canonical form writes it, the character raw (taken by running it).
+    # YAML 1.1 ends a line at it and Java's YAML 1.2 does not, so this reader would read another
+    # document than the one written: other testers, or no draft at all, which answers everyone its
+    # airlock admits. The revision, a hash of the file's bytes, cannot tell.
+    files = dict(DRAFT["files"])
+    canonical, written = place(line_break)
+    assert canonical in files[VERSION_FILE]
+    version_file = files.pop(VERSION_FILE).replace(canonical, written, 1)
+    directory = _write(tmp_path / "c", files)
+    (directory / VERSION_FILE).write_bytes(version_file.encode())
+
+    # Act
+    with pytest.raises(ConfigurationError) as refused:
+        config.load(directory, None)
+
+    # Assert
+    assert refused.value.problems == [
+        f"{VERSION_FILE}: unacceptable character #x{ord(line_break):04x}: "
+        "a line break to this reader, none to the controller that wrote the file"]
+
+
+@pytest.mark.parametrize(("escape", "character"), [("\\N", "\u0085"), ("\\L", "\u2028"), ("\\P", "\u2029")])
+def test_given_the_same_line_break_escaped_when_loaded_then_read_as_the_character(
+        tmp_path: Path, escape: str, character: str) -> None:
+    # Arrange: an escape is the character to both readers and a line break to neither; it is how
+    # Java writes a next line in double quotes
+    files = dict(DRAFT["files"])
+    files[VERSION_FILE] = files[VERSION_FILE].replace('description: "Pay from', f'description: "Pay{escape} from', 1)
+
+    # Act
+    version = config.load(_write(tmp_path / "c", files), None).version("hr-assistant", "v1")
+
+    # Assert
+    assert version.description == f"Pay{character} from the tools, policies from the HR documents."
+    assert version.testers == ("eric@example.com", "nora@example.com")
+
+
 # Each row is what Java's Names.emailProblems answers for the same list, taken by running it.
 @pytest.mark.parametrize(
     ("emails", "expected"),
