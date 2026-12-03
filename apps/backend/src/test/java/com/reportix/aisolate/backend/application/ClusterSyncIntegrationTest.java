@@ -710,6 +710,33 @@ class ClusterSyncIntegrationTest {
 
   @Test
   @Order(18)
+  void givenSpaceOpenAiModelWithAKey_whenMadeBedrockAtTheSameUrl_thenItsKeysAreAskedForAgain() {
+    // Arrange: an OpenAI-compatible model on Bedrock's own endpoint, its API key in a Secret
+    JsonNode space = JSON.readTree(admin("GET", SPACE_PATH, "", null).body());
+    ((ArrayNode) space.path("llms"))
+        .insertObject(0)
+        .put("id", "mantle")
+        .put("provider", "openai")
+        .put("url", "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1")
+        .put("model", "openai.gpt-oss-20b-1:0")
+        .put("api_key", "bedrock-api-k3y");
+    HttpResponse<String> saved = put(SPACE_PATH, JSON.writeValueAsString(space));
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    JsonNode switched = JSON.readTree(saved.body());
+    ((ObjectNode) switched.path("llms").get(0)).put("provider", "bedrock");
+
+    // Act: the same URL and no keys, so the row would keep a Secret holding an API key alone
+    HttpResponse<String> refused = put(SPACE_PATH, JSON.writeValueAsString(switched));
+
+    // Assert
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(refused.body()).path("errors").valueStream().map(JsonNode::asString))
+        .containsExactly("llms[0].access_key_id: required again with a new provider");
+    assertThat(refused.body()).doesNotContain("bedrock-api-k3y");
+  }
+
+  @Test
+  @Order(19)
   void givenTwoSpaces_whenResyncAllRuns_thenTheGlobalIsWrittenOnce() throws InterruptedException {
     // Arrange: a second space beside cluster-lab, and the mock's request log emptied
     String secondSpace =
@@ -737,7 +764,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(19)
+  @Order(20)
   void givenClusterRefusesTheSecret_whenAirlockCreatedWithALogin_thenNoRowNoResourceNoSecret()
       throws InterruptedException {
     // Arrange: the Airlock resource is created, its Secret refused as a full quota refuses it; a
@@ -777,7 +804,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(20)
+  @Order(21)
   void givenClusterRefusesTheKeysSecret_whenCreatedWithALoginAndAKey_thenTheLoginsSecretGoesToo()
       throws InterruptedException {
     // Arrange: the login's Secret taken, the key's refused. The mock matches by method and path
@@ -819,7 +846,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(21)
+  @Order(22)
   void givenApiServerGone_whenDeployed_thenCredentialsRefusedElseStoredAndReportedNotApplied() {
     // Arrange: the database is the source of truth; the cluster is reported, never required, but
     // credentials have nowhere to go without it

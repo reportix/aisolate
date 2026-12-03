@@ -40,7 +40,7 @@ from your workflow](integrate.md).
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
 | `GET /llms`, `GET /llms/{id}` | backend | admin, developer of any space | The global LLMs, every space's unless a nearer level defines the same id: `[{id, provider, url, model, secret_ref, updated_at}]`, sorted by id, `secret_ref` naming the Secret of an OpenAI-compatible one's API key or of a Bedrock one's access key, null without; one, or 404 `no model named granite` |
-| `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key, access_key_id, secret_access_key}` (409 `id: a model granite already exists`), `provider` `ollama`, `openai` or `bedrock`; an `openai` one's `api_key`, optional, or a `bedrock` one's `access_key_id` and `secret_access_key`, both required, write-only (an admin may reveal them), become the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and keys, the id fixed, the stored keys kept while the `url` stays; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
+| `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key, access_key_id, secret_access_key}` (409 `id: a model granite already exists`), `provider` `ollama`, `openai` or `bedrock`; an `openai` one's `api_key`, optional, or a `bedrock` one's `access_key_id` and `secret_access_key`, both required, write-only (an admin may reveal them), become the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and keys, the id fixed, the stored keys kept while the `provider` and the `url` stay; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
 | `GET /data-sources`, `GET /data-sources/{id}` | backend | admin, developer of any space | The global data sources: `[{id, url, secret_ref, updated_at}]`, sorted by id; one, or 404 |
 | `POST /data-sources`, `PUT /data-sources/{id}`, `DELETE /data-sources/{id}` | backend | admin | Rows `{id, url, username, password}` as a space's data sources, the Secret `aisolate-ds-<id>-<6 chars>`; 409 `id: a data source hr already exists`; a delete is 400 when a version's code reads it and nothing nearer defines it |
 | `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key or data source login in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
@@ -94,9 +94,10 @@ admin reads them back. A `bedrock` row needs both keys, or neither and the Secre
 (`llms[0].access_key_id: required` and `llms[0].secret_access_key: required`; `llms[0].secret_access_key: required
 with access_key_id` or `llms[0].access_key_id: required with secret_access_key` for one without the other), and takes
 no API key (`llms[0].api_key: a Bedrock model takes an access key, not an API key`); no other row takes an access key
-(`llms[0].access_key_id: only a Bedrock model takes an access key`). A row keeps its keys while its `url` stays
-(`llms[0].api_key: required again with a new url` otherwise; `llms[0].access_key_id: …` for a Bedrock one), an
-`ollama` row names none (`llms[0].api_key: an Ollama model takes no API key`), and a version's rows take none
+(`llms[0].access_key_id: only a Bedrock model takes an access key`). A row keeps its keys while its `provider` and
+its `url` stay, as a Secret of another provider holds other keys (`llms[0].api_key: required again with a new
+provider` and `llms[0].api_key: required again with a new url` otherwise; `llms[0].access_key_id: …` for a Bedrock
+one), an `ollama` row names none (`llms[0].api_key: an Ollama model takes no API key`), and a version's rows take none
 (`llms[0].api_key: a version's model takes no API key`), so a version defines no Bedrock model: `llms[0].provider: a
 version's model takes no credential, and a Bedrock model needs its access keys; define it on its airlock`.
 
@@ -575,7 +576,10 @@ Then the file. It refuses (400):
   UI`;
 - an `Airlock` of another airlock, `aisolate.yaml: Airlock <name>: metadata.name must be the AirlockVersion's
   spec.airlock, hr-contracts`, or with a space, `aisolate.yaml: Airlock hr-contracts: spec.space is
-  AISOLATE_SPACE's to set; leave it out`; then, in the loader's words, an unknown field or a value it refuses;
+  AISOLATE_SPACE's to set; leave it out`; then, in the loader's words, an unknown field or a value it refuses,
+  among them a Bedrock model the airlock does not already hold with its keys, which are typed in the AIsolate UI
+  alone (`aisolate.yaml: Airlock hr-contracts: spec.llms[0].secretRef is required: a Bedrock model's access keys
+  are in its Secret, so it is defined on AIsolate, a space or an airlock`);
 - `aisolate.yaml: AirlockVersion <name>: spec.airlock is required`; then, in the loader's words, a
   `spec.version` that breaks the [version name](documents.md#names-ids-and-revision) rule and
   `aisolate.yaml: AirlockVersion <name>: metadata.name must be hr-contracts-v1`;
@@ -600,7 +604,9 @@ stored one (a field it leaves out keeps what the AIsolate UI set; nothing differ
 document the airlock stays as it is), and a new `spec.version` creates the version and an existing one, created in
 the AIsolate UI or by an earlier deploy, is updated in place with the new code, stages, prompt, main LLM and LLMs of
 the project and a new revision; its description becomes the project's `spec.description`, blank when the project
-has none, whatever the AIsolate UI saved; each data source's credentials become a Secret; the space is applied.
+has none, whatever the AIsolate UI saved; each data source's credentials become a Secret; a model the `Airlock`
+lists keeps the keys the AIsolate UI gave the airlock's model of its id while its provider and its URL stay
+(`Airlock hr-contracts: llms[0].access_key_id: required again with a new url` otherwise); the space is applied.
 Nothing is deleted: a project that names another version adds one beside the first.
 
 The response carries `airlock: {id, name, created}`, `version: {version, created, revision, endpoint}`,

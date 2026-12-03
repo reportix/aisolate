@@ -150,7 +150,10 @@ builder. The deploy refuses code whose rule sets do not parse or sit anywhere bu
 named `<airlock>-<version>`, with the version's name (`spec.version: v1`), its description and the three stages:
 the LLM that answers by its id (`spec.llm: gpt`) with the `prompt` and `tools` under `spec`. It holds no
 credential: the LLMs and the data sources its code reads by id are the admin's, for all of AIsolate, on the
-space or on the airlock. Who may ask: the space lists its roles in the AIsolate UI, the airlock its own and its
+space or on the airlock. A model the `Airlock` lists keeps the keys typed for the airlock's model of its id in the
+AIsolate UI, while its provider and its URL stay; a Bedrock model needs them, so the deploy refuses one the airlock
+does not hold with its keys yet ([The deploy call](api.md#the-deploy-call)). Who may ask: the space lists its
+roles in the AIsolate UI, the airlock its own and its
 callers, in the file or in the AIsolate UI; a version has no access of its own. The file as the template writes
 it, and what the deploy checks, are in [The project file](documents.md#the-project-file). A version created in
 the AIsolate UI has a name, a description and no code; the deploy fills its code, stages, LLM, prompt and

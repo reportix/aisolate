@@ -20,6 +20,8 @@ import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import tools.jackson.databind.json.JsonMapper;
@@ -99,6 +101,28 @@ class DataSourceSecretsTest {
 
     // Assert
     assertThat(errors).containsExactly("llms[0].api_key: required again with a new url");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "openai,bedrock,llms[0].access_key_id: required again with a new provider",
+    "bedrock,openai,llms[0].api_key: required again with a new provider"
+  })
+  void givenAClusterAndAModelsKeptSecretWithANewProvider_whenSaved_thenItsKeysAreAskedAgain(
+      String before, String after, String expected) {
+    // Arrange: Bedrock's own endpoint serves both; the Secret holds the keys of the provider they
+    // were typed for, which the other one's pod could not read
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1";
+    LlmFormDTO stored = new LlmFormDTO("m", before, url, "m", "p-llm-m-abc123", null, null, null);
+    LlmFormDTO switched = new LlmFormDTO("m", after, url, "m", "p-llm-m-abc123", null, null, null);
+
+    // Act
+    List<String> errors =
+        withCluster.problems(
+            DataSourceSecrets.Owner.ofSpace("p"), List.of(switched), List.of(stored));
+
+    // Assert
+    assertThat(errors).containsExactly(expected);
   }
 
   @Test

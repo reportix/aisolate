@@ -337,6 +337,62 @@ class DocumentFormsTest {
     assertThat(form.dataSources().getFirst().password()).isEqualTo("s3cret");
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "hr-acme-hr-assistant-llm-claude-ab12cd|hr-acme-hr-assistant-llm-claude-ab12cd",
+        // The admin has not given the model its keys in the AIsolate UI: the loader's own rule
+        "''|aisolate.yaml: Airlock hr-assistant: spec.llms[0].secretRef is required: a Bedrock"
+            + " model's access keys are in its Secret, so it is defined on AIsolate, a space or an"
+            + " airlock"
+      })
+  void
+      givenAirlockDocumentListingABedrockModel_whenToAirlockForm_thenTheStoredSecretKeptElseRefused(
+          String storedRef, String expected) {
+    // Arrange: the stored airlock's model of that id, with its Secret, or no such model
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    String model = "eu.anthropic.claude-haiku-4-5-20251001-v1:0";
+    Airlock stored =
+        new Airlock(
+            "hr-assistant",
+            "hr-acme",
+            1,
+            0,
+            "seed",
+            null,
+            null,
+            null,
+            STORED_FORM.withLlms(
+                storedRef.isEmpty()
+                    ? List.of()
+                    : List.of(LlmFormDTO.of(new Llm("claude", "bedrock", url, model, storedRef)))));
+    DocumentForms.Project project =
+        DocumentForms.scan(
+            PROJECT.replace(
+                "spec:\n  dataSources:",
+                "spec:\n  llms:\n    - {id: claude, provider: bedrock, url: \""
+                    + url
+                    + "\", model: \""
+                    + model
+                    + "\"}\n  dataSources:"),
+            VARIABLES);
+
+    // Act: the model's Secret as the form keeps it, or the refusal
+    List<String> outcome;
+    try {
+      outcome =
+          DocumentForms.toAirlockForm(project, SPACE, stored).llms().stream()
+              .map(LlmFormDTO::secretRef)
+              .toList();
+    } catch (InvalidFormException refused) {
+      outcome = refused.getErrors();
+    }
+
+    // Assert: a kept Secret is the save's to check against the model's URL and provider
+    assertThat(outcome).containsExactly(expected);
+  }
+
   static Stream<Arguments> givenDocumentWithAnUnknownField_whenParsed_thenTheLoaderRefusesIt() {
     return Stream.of(
         arguments(

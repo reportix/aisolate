@@ -327,6 +327,52 @@ class DeployIntegrationTest {
   }
 
   @Test
+  @Order(25)
+  void givenAirlockFromTheUiWithABedrockModel_whenTheFileListsIt_thenSavedKeepingItsSecret() {
+    // Arrange: the AIsolate UI gave the airlock's model its keys (no cluster here: a Secret name
+    // the airlock would give); the file lists the model as a project can, with no Secret, and
+    // renames the airlock, so the deploy saves it
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    String model = "anthropic.claude-haiku-4-5-20251001-v1:0";
+    String secretRef = "deploy-notice-kept-bedrock-llm-sonnet-abc123";
+    create(
+        "/v1/spaces/deploy-notice/airlocks",
+        """
+        {"id":"kept-bedrock","name":"Kept Bedrock",
+         "llms":[{"id":"sonnet","provider":"bedrock","url":"%s","model":"%s","secret_ref":"%s"}]}
+        """
+            .formatted(url, model, secretRef));
+    String documents =
+        airlockOf(
+                "kept-bedrock",
+                "  displayName: Kept\n  llms:\n    - {id: sonnet, provider: bedrock, url: \""
+                    + url
+                    + "\", model: \""
+                    + model
+                    + "\"}\n")
+            + versionOf("kept-bedrock");
+
+    // Act
+    HttpResponse<String> response =
+        deploy(jasmine, "/v1/spaces/deploy-notice/deploy", PROJECT_JAR, documents);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = JSON.readTree(response.body());
+    assertThat(body.path("airlock").path("updated").asBoolean()).isTrue();
+    assertThat(strings(body.path("notices")))
+        .containsExactly(
+            "model claude: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile:"
+                + " requests are processed in one of the Regions of its geography, eu.",
+            "model sonnet: anthropic.claude-haiku-4-5-20251001-v1:0 is a model id: requests are"
+                + " processed in the Region of its URL, eu-central-1.");
+    JsonNode airlock =
+        JSON.readTree(get(jasmine, "/v1/spaces/deploy-notice/airlocks/kept-bedrock").body());
+    assertThat(airlock.path("name").asString()).isEqualTo("Kept");
+    assertThat(airlock.path("llms").path(0).path("secret_ref").asString()).isEqualTo(secretRef);
+  }
+
+  @Test
   @Order(6)
   void givenJarAndProjectFile_whenDeploy_then200WithAirlockVersionJarAndNoWarning() {
     // Arrange / Act

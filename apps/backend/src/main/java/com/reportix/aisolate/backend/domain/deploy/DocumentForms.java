@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.deploy;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
@@ -215,7 +216,10 @@ public final class DocumentForms {
    * Space: each field the document writes replaces the stored airlock's, a field it leaves out
    * keeps it, so roles added in the UI survive a document without roles. A new airlock starts with
    * its id as its name and the default callers. Each data source lands with the credentials the
-   * split took out; the Secret names are the server's.
+   * split took out; the Secret names are the server's. A Bedrock model keeps the Secret the stored
+   * airlock's model of its id names, as the save keeps any model's ({@link
+   * DataSourceSecrets#keepRefs}), which then asks for the keys again when its provider or its URL
+   * changed; without one the loader refuses it, as the keys are typed in the AIsolate UI alone.
    *
    * @param stored the airlock in the space; null when the deploy creates it
    * @throws InvalidFormException every loader problem, verbatim
@@ -229,6 +233,9 @@ public final class DocumentForms {
     ObjectNode access = spec.path("access") instanceof ObjectNode a ? a : spec.putObject("access");
     if (!access.has("callers")) {
       access.putArray("callers").add("*");
+    }
+    if (stored != null) {
+      keepBedrockSecrets(spec, stored.llms());
     }
     Map<String, String> files = new LinkedHashMap<>();
     files.put(STORED, ConfigurationLoader.toYaml(List.of(Documents.toSpace(space))));
@@ -256,6 +263,24 @@ public final class DocumentForms {
         written.has("dataSources")
             ? rows(project.airlock(), parsed.spec().dataSources(), project.credentials())
             : base.dataSources());
+  }
+
+  /**
+   * Names in each Bedrock model of the document the Secret of the stored model of its id, so the
+   * loader, which wants a Bedrock model's Secret, sees the one the save will keep.
+   */
+  private static void keepBedrockSecrets(ObjectNode spec, List<LlmFormDTO> stored) {
+    Map<String, String> refs = new LinkedHashMap<>();
+    stored.stream()
+        .filter(row -> !row.secretRef().isEmpty())
+        .forEach(row -> refs.putIfAbsent(row.id(), row.secretRef()));
+    for (JsonNode llm : spec.path("llms")) {
+      if (llm instanceof ObjectNode entry
+          && AirlockVersionDocument.BEDROCK.equals(entry.path("provider").asString(""))
+          && refs.containsKey(entry.path("id").asString(""))) {
+        entry.put("secretRef", refs.get(entry.path("id").asString("")));
+      }
+    }
   }
 
   /**
