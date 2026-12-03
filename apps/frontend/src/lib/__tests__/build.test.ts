@@ -1,0 +1,343 @@
+import { describe, expect, it } from "vitest";
+import {
+  DRAFT_NOT_RUNNING,
+  actionsOf,
+  buildProblems,
+  formFrom,
+  formOf,
+  notTakenNotice,
+  rebuildFrom,
+  splitErrors,
+  stateLabel,
+  tryItUrl,
+  type Action,
+} from "../build";
+import { NOT_APPLIED } from "../notice";
+import type { BuildSpace, BuiltState } from "../types";
+import { builtOf, openedOf } from "./airlock.fixture";
+
+/** Who asks, by their e-mail and their role in the space; nora built the version. */
+const WHO: Record<string, [string, BuildSpace["caller_role"]]> = {
+  its_builder: ["nora@example.com", "builder"],
+  another_builder: ["guest@example.com", "builder"],
+  a_developer: ["jasmine@example.com", "developer"],
+  the_admin: ["andrew@example.com", "admin"],
+  its_builder_a_developer: ["nora@example.com", "developer"],
+};
+
+describe("stateLabel", () => {
+  it.each<[BuiltState, string | null, string]>([
+    ["draft", null, "Draft"],
+    ["awaiting_approval", null, "Awaiting approval"],
+    ["published", null, "Published"],
+    ["stopped", null, "Stopped"],
+    ["withdrawn", null, "Withdrawn"],
+    ["published", "tools: holidays is not a tool v1 offers", "Invalid · Published"],
+    ["draft", "llm: gpt is v1's own model", "Invalid · Draft"],
+  ])("given_%s_version_with_reason_%s_when_labelled_then_%s", (state, reason, expected) => {
+    // Arrange
+    const version = { state, invalid_reason: reason };
+
+    // Act
+    const label = stateLabel(version);
+
+    // Assert
+    expect(label).toBe(expected);
+  });
+});
+
+describe("actionsOf", () => {
+  it.each<[string, string, Action[]]>([
+    ["draft", "its_builder", ["edit", "try", "ask", "stop", "withdraw"]],
+    ["invalid_draft", "its_builder", ["edit", "try", "stop", "withdraw"]],
+    ["awaiting_approval", "its_builder", ["try", "stop", "withdraw"]],
+    ["invalid_awaiting_approval", "its_builder", ["try", "stop", "withdraw"]],
+    ["published", "its_builder", ["try", "rebuild", "withdraw"]],
+    ["invalid_published", "its_builder", ["try", "rebuild", "withdraw"]],
+    ["stopped", "its_builder", ["restart", "withdraw"]],
+    ["invalid_stopped", "its_builder", ["restart", "withdraw"]],
+    ["withdrawn", "its_builder", []],
+    ["invalid_withdrawn", "its_builder", []],
+    ["draft", "another_builder", []],
+    ["invalid_draft", "another_builder", []],
+    ["awaiting_approval", "another_builder", []],
+    ["invalid_awaiting_approval", "another_builder", []],
+    ["published", "another_builder", []],
+    ["invalid_published", "another_builder", []],
+    ["stopped", "another_builder", []],
+    ["invalid_stopped", "another_builder", []],
+    ["withdrawn", "another_builder", []],
+    ["invalid_withdrawn", "another_builder", []],
+    ["draft", "a_developer", ["withdraw"]],
+    ["invalid_draft", "a_developer", ["withdraw"]],
+    ["awaiting_approval", "a_developer", ["approve", "refuse", "withdraw"]],
+    ["invalid_awaiting_approval", "a_developer", ["refuse", "withdraw"]],
+    ["published", "a_developer", ["withdraw"]],
+    ["invalid_published", "a_developer", ["withdraw"]],
+    ["stopped", "a_developer", ["withdraw"]],
+    ["invalid_stopped", "a_developer", ["withdraw"]],
+    ["withdrawn", "a_developer", []],
+    ["invalid_withdrawn", "a_developer", []],
+    ["draft", "the_admin", ["withdraw"]],
+    ["invalid_draft", "the_admin", ["withdraw"]],
+    ["awaiting_approval", "the_admin", ["approve", "refuse", "withdraw"]],
+    ["invalid_awaiting_approval", "the_admin", ["refuse", "withdraw"]],
+    ["published", "the_admin", ["withdraw"]],
+    ["invalid_published", "the_admin", ["withdraw"]],
+    ["stopped", "the_admin", ["withdraw"]],
+    ["invalid_stopped", "the_admin", ["withdraw"]],
+    ["withdrawn", "the_admin", []],
+    ["invalid_withdrawn", "the_admin", []],
+    // A developer may publish a version they built themselves (R11): both rows of C3 hold.
+    ["draft", "its_builder_a_developer", ["edit", "try", "ask", "stop", "withdraw"]],
+    [
+      "awaiting_approval",
+      "its_builder_a_developer",
+      ["try", "stop", "approve", "refuse", "withdraw"],
+    ],
+  ])("given_%s_version_and_%s_when_actions_asked_then_%j", (state, who, expected) => {
+    // Arrange
+    const invalid = state.startsWith("invalid_");
+    const version = builtOf({
+      state: state.replace(/^invalid_/, "") as BuiltState,
+      invalid_reason: invalid ? "tools: holidays is not a tool v1 offers" : null,
+    });
+    const [me, role] = WHO[who];
+
+    // Act
+    const actions = actionsOf(version, me, role);
+
+    // Assert
+    expect(actions).toEqual(expected);
+  });
+
+  it("given_builder_email_written_in_another_case_when_actions_asked_then_its_own", () => {
+    // Arrange: the backend stores the builder lower-cased; the token may carry capitals
+    const version = builtOf({ built_by: "nora@example.com" });
+
+    // Act
+    const actions = actionsOf(version, "Nora@Example.COM", "builder");
+
+    // Assert
+    expect(actions).toEqual(["edit", "try", "ask", "stop", "withdraw"]);
+  });
+
+  it("given_builder_email_with_a_letter_that_only_looks_the_same_when_actions_asked_then_not_its_own", () => {
+    // Arrange: only A to Z fold (R5); a dotless ı is never an i
+    const version = builtOf({ built_by: "nıra@example.com" });
+
+    // Act
+    const actions = actionsOf(version, "nira@example.com", "builder");
+
+    // Assert
+    expect(actions).toEqual([]);
+  });
+});
+
+describe("formFrom", () => {
+  it("given_opened_version_whose_model_is_its_own_when_form_made_then_no_model_picked", () => {
+    // Arrange: the backend sends "" for a model the opened version defines itself
+    const opened = openedOf({ llm: "" });
+
+    // Act
+    const form = formFrom(opened, "nora@example.com");
+
+    // Assert
+    expect(form).toEqual({
+      airlock_id: "acme-hr",
+      from: "v1",
+      version: "",
+      description: "",
+      llm: "",
+      prompt: "Answer from the contracts alone.",
+      tools: ["contracts", "holidays"],
+      testers: ["nora@example.com"],
+    });
+  });
+
+  it("given_opened_version_with_a_model_offered_when_form_made_then_that_model_picked", () => {
+    // Arrange
+    const opened = openedOf({ llm: "gpt" });
+
+    // Act
+    const form = formFrom(opened, "nora@example.com");
+
+    // Assert
+    expect(form.llm).toBe("gpt");
+  });
+
+  it("given_published_version_when_built_again_then_its_choices_and_its_name_as_from", () => {
+    // Arrange
+    const published = builtOf({
+      state: "published",
+      testers: null,
+      llm: "gpt",
+      prompt: "Answer in one line.",
+      tools: ["holidays"],
+    });
+
+    // Act
+    const form = rebuildFrom(published, "nora@example.com");
+
+    // Assert
+    expect(form).toEqual({
+      airlock_id: "acme-hr",
+      from: "trial",
+      version: "",
+      description: "",
+      llm: "gpt",
+      prompt: "Answer in one line.",
+      tools: ["holidays"],
+      testers: ["nora@example.com"],
+    });
+  });
+});
+
+describe("formOf", () => {
+  it.each([
+    ["draft", ["nora@example.com", "eric@example.com"], ["nora@example.com", "eric@example.com"]],
+    // Published, it has no testers: its builder stands for them, as the backend would add them.
+    ["published", null, ["nora@example.com"]],
+  ] as const)(
+    "given_%s_version_when_its_form_read_then_what_it_holds",
+    (state, testers, expected) => {
+      // Arrange
+      const version = builtOf({ state, testers: testers && [...testers], description: "Briefer" });
+
+      // Act
+      const form = formOf(version);
+
+      // Assert
+      expect(form).toEqual({
+        airlock_id: "acme-hr",
+        from: "v1",
+        version: "trial",
+        description: "Briefer",
+        llm: "granite",
+        prompt: "Answer from the contracts alone, briefly.",
+        tools: ["contracts"],
+        testers: expected,
+      });
+    },
+  );
+});
+
+describe("splitErrors", () => {
+  it("given_a_refused_save_when_split_then_the_fields_to_the_editor_and_the_rest_to_the_banner", () => {
+    // Arrange
+    const errors = [
+      "version: the name trial is taken",
+      "prompt: at most 8000 characters, not 8001",
+      "state: you run 3 drafts in this space, the most a builder may (platform.builder.maxDrafts)",
+      "from: v1 is not a version of acme-hr opened for building",
+    ];
+
+    // Act
+    const split = splitErrors(errors);
+
+    // Assert: the backend's version is the editor's name
+    expect(split).toEqual({
+      fields: ["name: the name trial is taken", "prompt: at most 8000 characters, not 8001"],
+      banner:
+        "you run 3 drafts in this space, the most a builder may (platform.builder.maxDrafts) v1 is not a version of acme-hr opened for building",
+    });
+  });
+
+  it("given_errors_of_fields_alone_when_split_then_no_banner", () => {
+    // Arrange / Act
+    const split = splitErrors(["llm: pick the model that answers"]);
+
+    // Assert
+    expect(split).toEqual({ fields: ["llm: pick the model that answers"], banner: null });
+  });
+});
+
+describe("tryItUrl", () => {
+  it("given_no_chat_url_when_try_it_asked_then_null", () => {
+    // Arrange
+    const version = builtOf();
+
+    // Act
+    const url = tryItUrl(undefined, version);
+
+    // Assert
+    expect(url).toBeNull();
+  });
+
+  it("given_chat_url_when_try_it_asked_then_airlock_and_version_in_the_query", () => {
+    // Arrange
+    const version = builtOf({ airlock_id: "acme-hr", version: "trial" });
+
+    // Act
+    const url = tryItUrl("https://chat.example.com", version);
+
+    // Assert
+    expect(url).toBe("https://chat.example.com/?airlock=acme-hr&version=trial");
+  });
+
+  it("given_chat_url_and_names_to_encode_when_try_it_asked_then_both_values_url_encoded", () => {
+    // Arrange: the names never hold these today; a value is still never read as two
+    const version = builtOf({ airlock_id: "a&b", version: "c d" });
+
+    // Act
+    const url = tryItUrl("https://chat.example.com/", version);
+
+    // Assert
+    expect(url).toBe("https://chat.example.com/?airlock=a%26b&version=c+d");
+  });
+});
+
+describe("buildProblems", () => {
+  const form = () => ({ ...formFrom(openedOf(), "nora@example.com"), version: "trial" });
+
+  it.each([
+    ["fits", {}, false, []],
+    ["without_a_name", { version: "" }, false, ["name: required"]],
+    ["with_a_fixed_name_it_does_not_check", { version: "" }, true, []],
+    ["without_a_model", { llm: "" }, false, ["llm: pick the model that answers"]],
+    [
+      "with_a_prompt_over_the_limit",
+      { prompt: "a".repeat(8001) },
+      false,
+      ["prompt: at most 8000 characters, not 8001"],
+    ],
+    // Counted in code points, as the backend counts: 8000 of them are 16000 UTF-16 units here.
+    ["with_a_prompt_at_the_limit_in_another_script", { prompt: "𝔸".repeat(8000) }, false, []],
+    [
+      "with_a_tester_who_is_no_email",
+      { testers: ["nora@example.com", "eric"] },
+      false,
+      ["testers: eric is no e-mail"],
+    ],
+  ])("given_build_form_%s_when_checked_then_its_problems", (_, over, nameFixed, expected) => {
+    // Arrange
+    const checked = { ...form(), ...over };
+
+    // Act
+    const problems = buildProblems(checked, 8000, nameFixed);
+
+    // Assert
+    expect(problems).toEqual(expected);
+  });
+});
+
+describe("notTakenNotice", () => {
+  it.each([
+    ["definition-drops-draft", DRAFT_NOT_RUNNING],
+    [null, NOT_APPLIED],
+    ["another-word", NOT_APPLIED],
+  ])("given_cluster_reason_%s_when_a_write_was_not_taken_then_its_sentence", (reason, expected) => {
+    // Arrange / Act
+    const notice = notTakenNotice(reason);
+
+    // Assert
+    expect(notice).toBe(expected);
+  });
+
+  it("given_the_draft_kept_out_when_said_then_the_sentence_the_page_says", () => {
+    // Arrange / Act / Assert: the words a builder reads, verbatim
+    expect(DRAFT_NOT_RUNNING).toBe(
+      "Saved, but this draft is not running: the cluster's definition of AirlockVersion is older than this AIsolate and would open the draft to everyone its airlock admits. Ask the admin to apply this release's definitions, then save again.",
+    );
+  });
+});

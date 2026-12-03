@@ -150,6 +150,10 @@ describe("trailOf", () => {
     ],
     ["/audit", [["Audit"]], false],
     ["/audit/1042", [["Audit", "/audit"], ["Event 1042"]], false],
+    ["/builder", [["Build"]], false],
+    ["/builder/acme/new", [["Build", "/builder"], ["New version"]], false],
+    // A builder reaches no space or airlock page: the version's name ends the trail.
+    ["/builder/acme/hr/trial", [["Build", "/builder"], ["trial"]], false],
   ])("givenPath_%s_whenTrailOf_thenItsCrumbs", (path, crumbs, heading) => {
     // Arrange / Act
     const trail = trailOf(path, overview);

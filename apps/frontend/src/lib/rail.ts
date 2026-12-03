@@ -176,9 +176,10 @@ export type Trail = { crumbs: Crumb[]; heading: boolean };
 
 /**
  * The top bar's trail for a path, read from it as the rail is: Spaces › space [› Airlocks ›
- * airlock [› version]] › section › form, or AIsolate's Models or Data sources › form; names from
- * the overview, ids until it arrives. Every page but the dashboard has a title of its own, so only
- * the dashboard's crumb is its heading. A trace's crumb is its id cut to its ends, as its title.
+ * airlock [› version]] › section › form, AIsolate's Models or Data sources › form, or Build ›
+ * version; names from the overview, ids until it arrives. Every page but the dashboard has a title
+ * of its own, so only the dashboard's crumb is its heading. A trace's crumb is its id cut to its
+ * ends, as its title.
  */
 export function trailOf(pathname: string, overview: Overview | null): Trail {
   const [root, spaceId, ...rest] = pathname.split("/").filter(Boolean);
@@ -206,6 +207,12 @@ export function trailOf(pathname: string, overview: Overview | null): Trail {
   }
   if (root === "llms" || root === "data-sources") {
     return sectionTrail([], "", root, spaceId ? [spaceId, ...rest] : []);
+  }
+  if (root === "builder") {
+    // A builder reaches no space or airlock page, so none is a crumb: Build, then the version.
+    if (!spaceId) return { crumbs: [{ label: "Build" }], heading: false };
+    const last = rest[0] === "new" ? "New version" : (rest[1] ?? spaceId);
+    return { crumbs: [{ label: "Build", href: "/builder" }, { label: last }], heading: false };
   }
   if (root !== "spaces") return { crumbs: [{ label: "Dashboard" }], heading: true };
   if (!spaceId) return { crumbs: [{ label: "Spaces" }], heading: false };

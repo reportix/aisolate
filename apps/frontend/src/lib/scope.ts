@@ -2,8 +2,9 @@
 
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, clusterTookLastWrite, onApiError } from "./api";
+import { api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError } from "./api";
 import { getAccessToken } from "./auth";
+import { notTakenNotice } from "./build";
 import { notAppliedPath, setNotAppliedOn } from "./notice";
 import { catalogOf } from "./resolve";
 import { mayChange } from "./roles";
@@ -73,8 +74,8 @@ export const airlockFormOf = (a: Airlock) => pick<AirlockForm>(a, emptyAirlockFo
 /**
  * One write: busy meanwhile, the banner and errors cleared, the rail reloaded after. `done` gets
  * the saved entity; a path it returns is where the page goes, with busy left on so a second click
- * cannot save twice, and where a save not yet in effect says so. `toField` renames a backend
- * error's field to the form's.
+ * cannot save twice, and where a save not yet in effect says so (and why, for a draft the cluster
+ * would not keep to its testers). `toField` renames a backend error's field to the form's.
  */
 export function useSave(setBanner: (m: string | null) => void, toField = (e: string) => e) {
   const router = useRouter();
@@ -91,7 +92,10 @@ export function useSave(setBanner: (m: string | null) => void, toField = (e: str
     setErrors([]);
     try {
       const next = done(await write(await getAccessToken()));
-      setNotAppliedOn(notAppliedPath(clusterTookLastWrite(), next, pathname));
+      setNotAppliedOn(
+        notAppliedPath(clusterTookLastWrite(), next, pathname),
+        notTakenNotice(clusterReasonOfLastWrite()),
+      );
       reloadOverview();
       if (next) return router.push(next);
     } catch (e) {

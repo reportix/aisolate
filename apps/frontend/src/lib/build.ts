@@ -1,0 +1,207 @@
+import { NOT_APPLIED } from "./notice";
+import { plainErrors } from "./text";
+import type { BuildForm, BuildSpace, BuiltState, BuiltVersion, OpenedVersion } from "./types";
+import { validateVersion } from "./validate";
+
+/** What a building page offers on a built version: C3's steps, and Try it and building again. */
+export type Action =
+  "edit" | "try" | "ask" | "stop" | "restart" | "withdraw" | "rebuild" | "approve" | "refuse";
+
+const STATES: Record<BuiltState, string> = {
+  draft: "Draft",
+  awaiting_approval: "Awaiting approval",
+  published: "Published",
+  stopped: "Stopped",
+  withdrawn: "Withdrawn",
+};
+
+/** Where a built version stands, `Invalid · Published` while it runs nothing for a reason. */
+export function stateLabel(v: Pick<BuiltVersion, "state" | "invalid_reason">): string {
+  return v.invalid_reason ? `Invalid · ${STATES[v.state]}` : STATES[v.state];
+}
+
+/**
+ * The letters A to Z lower-cased and nothing else, as the backend compares e-mails (R5): full
+ * lower-casing would fold letters that only look the same into one person.
+ */
+const lowerAscii = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/** Whether two e-mails are one person's, as admission tells them apart. */
+export const sameEmail = (a: string, b: string) => lowerAscii(a) === lowerAscii(b);
+
+/** Whether `me` built it: the backend stores its builder lower-cased, a token may not be. */
+export const builtBy = (v: Pick<BuiltVersion, "built_by">, me: string) =>
+  me !== "" && sameEmail(v.built_by, me);
+
+// Each list in the order the pages show them: the destructive step last.
+const ORDER: Action[] = [
+  "edit",
+  "try",
+  "ask",
+  "stop",
+  "restart",
+  "rebuild",
+  "approve",
+  "refuse",
+  "withdraw",
+];
+
+/** C3's steps its builder takes, by state. */
+const OWN: Record<BuiltState, Action[]> = {
+  draft: ["edit", "try", "ask", "stop", "withdraw"],
+  awaiting_approval: ["try", "stop", "withdraw"],
+  published: ["try", "rebuild", "withdraw"],
+  stopped: ["restart", "withdraw"],
+  withdrawn: [],
+};
+
+/** C3's steps a developer of the space and the admin take on any built version, by state. */
+const REVIEW: Record<BuiltState, Action[]> = {
+  draft: ["withdraw"],
+  awaiting_approval: ["approve", "refuse", "withdraw"],
+  published: ["withdraw"],
+  stopped: ["withdraw"],
+  withdrawn: [],
+};
+
+/**
+ * What `me`, in `role`, may do to a built version: its builder's steps, and a developer's or the
+ * admin's, both for a developer's own (R11). An Invalid version is neither asked for nor approved.
+ * Another builder's is nothing: the backend answers it as a version that does not exist.
+ */
+export function actionsOf(v: BuiltVersion, me: string, role: BuildSpace["caller_role"]): Action[] {
+  const allowed = new Set([
+    ...(builtBy(v, me) ? OWN[v.state] : []),
+    ...(role === "builder" ? [] : REVIEW[v.state]),
+  ]);
+  if (v.invalid_reason) {
+    allowed.delete("ask");
+    allowed.delete("approve");
+  }
+  return ORDER.filter((a) => allowed.has(a));
+}
+
+/**
+ * Where Try it opens: the sample chat on the version, by its airlock and name; null when the
+ * AIsolate UI was built without the chat's address, or with one that is no URL.
+ */
+export function tryItUrl(chatUrl: string | undefined, v: BuiltVersion): string | null {
+  if (!chatUrl) return null;
+  let url: URL;
+  try {
+    url = new URL(chatUrl);
+  } catch {
+    return null;
+  }
+  url.searchParams.set("airlock", v.airlock_id);
+  url.searchParams.set("version", v.version);
+  return url.toString();
+}
+
+/**
+ * A new version built from an opened one: a copy of its prompt, its model and the tools it lists,
+ * the builder its one tester. Its model stays unpicked when it is none a built version may pick:
+ * the opened version's own, which the backend sends as "".
+ */
+export function formFrom(opened: OpenedVersion, me: string): BuildForm {
+  return {
+    airlock_id: opened.airlock_id,
+    from: opened.version,
+    version: "",
+    description: "",
+    llm: opened.models.some((m) => m.id === opened.llm) ? opened.llm : "",
+    prompt: opened.prompt,
+    tools: opened.tools.map((t) => t.name),
+    testers: [me],
+  };
+}
+
+/**
+ * A new draft from a published version its builder built: a copy of its prompt, model and tools,
+ * built from it by name; the backend has it follow the same opened version.
+ */
+export const rebuildFrom = (published: BuiltVersion, me: string): BuildForm => ({
+  ...formFrom(published.opened, me),
+  from: published.version,
+  llm: published.llm,
+  prompt: published.prompt,
+  tools: [...published.tools],
+});
+
+/**
+ * Where a new version is built: from an opened version, or from a published one its builder built,
+ * both named by airlock and name.
+ */
+export const newBuildHref = (spaceId: string, airlockId: string, from: string) =>
+  `/builder/${spaceId}/new?${new URLSearchParams({ airlock: airlockId, from })}`;
+
+/** A built version's form as stored: what its editor starts from, its builder its tester at least. */
+export const formOf = (v: BuiltVersion): BuildForm => ({
+  airlock_id: v.airlock_id,
+  from: v.built_from,
+  version: v.version,
+  description: v.description,
+  llm: v.llm,
+  prompt: v.prompt,
+  tools: [...v.tools],
+  testers: v.testers ? [...v.testers] : [v.built_by],
+});
+
+/** A text's length as the backend counts a prompt and a note: in code points, not UTF-16 units. */
+export const chars = (text: string) => [...text].length;
+
+/** The most characters a note to a reviewer, or a reviewer's note, holds. */
+export const MOST_NOTE_CHARS = 2000;
+
+/**
+ * The editor's fields and their labels, in its order, by the backend's names but the name's, which
+ * the backend calls `version`.
+ */
+export const EDITOR_FIELDS: Record<string, string> = {
+  name: "Name",
+  description: "Description",
+  llm: "Model",
+  prompt: "Prompt",
+  tools: "Tools",
+  testers: "Testers",
+};
+
+/**
+ * A refused save's errors: those of the editor's fields go under them, the rest (`state`, a limit;
+ * `from`, a version closed since) name no field of the form and go to the banner, as one sentence.
+ */
+export function splitErrors(errors: string[]): { fields: string[]; banner: string | null } {
+  const named = errors.map((e) => e.replace(/^version:/, "name:"));
+  const fields = named.filter((e) => Object.hasOwn(EDITOR_FIELDS, e.slice(0, e.indexOf(":"))));
+  const rest = named.filter((e) => !fields.includes(e));
+  return { fields, banner: rest.length > 0 ? plainErrors(rest) : null };
+}
+
+/**
+ * What the editor finds wrong before it saves, keyed by its fields and in the backend's words: the
+ * name of a new version, a model picked, the prompt's length, each tester an e-mail.
+ */
+export function buildProblems(form: BuildForm, maxPromptChars: number, nameFixed: boolean) {
+  const problems = nameFixed ? [] : validateVersion(form.version);
+  if (!form.llm) problems.push("llm: pick the model that answers");
+  const length = chars(form.prompt);
+  if (length > maxPromptChars) {
+    problems.push(`prompt: at most ${maxPromptChars} characters, not ${length}`);
+  }
+  for (const tester of form.testers) {
+    if (!/^[^\s@]+@[^\s@]+$/.test(tester)) problems.push(`testers: ${tester} is no e-mail`);
+  }
+  return problems;
+}
+
+/** Said after a building write when the cluster would not keep the draft to its testers. */
+export const DRAFT_NOT_RUNNING =
+  "Saved, but this draft is not running: the cluster's definition of AirlockVersion is older than this AIsolate and would open the draft to everyone its airlock admits. Ask the admin to apply this release's definitions, then save again.";
+
+/**
+ * What a page says after a write the cluster did not take, by the backend's word for why
+ * (`clusterReasonOfLastWrite`): the draft's sentence for a cluster that would not keep a draft to
+ * its testers, the sentence of every other page for anything else.
+ */
+export const notTakenNotice = (reason: string | null) =>
+  reason === "definition-drops-draft" ? DRAFT_NOT_RUNNING : NOT_APPLIED;
