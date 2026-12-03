@@ -1,6 +1,9 @@
 import type { AuditDetail, AuditSummary, ChainStatus } from "../audit";
 
-/** Elena asks the Acme HR airlock for her salary; shaped as docs/api.md's audit endpoints answer. */
+/**
+ * Elena asks the Acme HR airlock for her salary; shaped as docs/api.md's audit endpoints answer. A
+ * line stored before sealing: the migration marked it clear, and its text stayed on it.
+ */
 export const summary: AuditSummary = {
   id: 1042,
   received_at: "2026-10-18T09:12:03.120Z",
@@ -15,7 +18,8 @@ export const summary: AuditSummary = {
   client: "acme-chat",
   outcome: "answered",
   reason: null,
-  question: "What is my gross salary?",
+  text: "clear",
+  key_id: null,
   figures: { sourced: 1, computed: 0, unsourced: 1, mismatch: 0 },
   input_tokens: 1840,
   output_tokens: 212,
@@ -117,6 +121,74 @@ export const detail: AuditDetail = {
       output_tokens: 212,
     },
     duration_ms: 6114,
+  },
+};
+
+/**
+ * Elena asks again, after sealing: her question, the answer, its grounding and the first call's
+ * arguments are in `sealed` alone. The second call could not reach its data source, so it recorded
+ * no arguments and its part is null.
+ */
+export const sealedDetail: AuditDetail = {
+  id: 1043,
+  received_at: "2026-10-18T09:14:28.410Z",
+  prev_hash: detail.hash,
+  hash: "7d4e".padEnd(64, "2"),
+  event: {
+    ts: "2026-10-18T09:14:21.512Z",
+    event: "exchange",
+    trace_id: "0af7651916cd43dd8448eb211c80319c",
+    space: "acme",
+    airlock: "hr",
+    version: "v1",
+    revision: "7b2280eab4b5",
+    user: "elena@example.com",
+    client: "acme-chat",
+    text: "sealed",
+    outcome: "answered",
+    reason: null,
+    tools: [
+      {
+        name: "read_my_records",
+        data_source: "hr",
+        rows: 1,
+        rule_version: "1.7b2280eab4b5",
+        sql_hash: "3f9a1c0d2b7e",
+        rows_hash: "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+        error: null,
+      },
+      {
+        name: "read_records",
+        data_source: "hr",
+        rows: null,
+        rule_version: null,
+        sql_hash: null,
+        rows_hash: null,
+        error: "unreachable",
+      },
+    ],
+    evidence: ["ev-1"],
+    verifiers: [{ name: "FigureVerifier", verdict: "PASS" }],
+    figures: { sourced: 1, computed: 0, unsourced: 0, mismatch: 0 },
+    model: {
+      provider: "ollama",
+      name: "qwen3.6:27b-q4_K_M",
+      calls: 3,
+      input_tokens: 2410,
+      output_tokens: 188,
+    },
+    duration_ms: 7380,
+    sealed: {
+      v: 1,
+      key_id: "pk_00000000000000a1",
+      wrapped_key: "OG4Zp9yBIE7+e3cSoQ9nCbPsFkpwO51NMA7oX/b2jWqCPCOIV2EtCfDTmf1cOzml",
+      parts: {
+        question: { n: "35q+d3wU6T1viZyd", c: "q0Fh2b7XcN4mWv9sJ1kYtR8eLz3uPa6g" },
+        answer: { n: "Xvq7DTDjxGBAM7Cv", c: "h5Jt0nQe8YwK2vRb4LmXs9Ud1Zc7Fo3i" },
+        grounding: { n: "m2Pq9sLc4VxN8bTe", c: "Wk3rT9yLp1Hs6Qa0Ze8Nv5Mb2Xc7Ju4d" },
+        tools: [{ n: "Rb8sKe2Lw9Tq5Vn1", c: "Gy4uN7cPq2Xs9Lt1Wd6Rm3Hz8Ke5Fa0b" }, null],
+      },
+    },
   },
 };
 

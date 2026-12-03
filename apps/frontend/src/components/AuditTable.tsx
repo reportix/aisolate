@@ -42,11 +42,7 @@ export function AuditTable({ events }: { events: AuditSummary[] }) {
         {events.map((e) => (
           <Tr key={e.id} link>
             <Td className={pad}>
-              <Link
-                href={`/audit/${e.id}`}
-                className={rowLinkClass}
-                title={e.question ?? undefined}
-              >
+              <Link href={`/audit/${e.id}`} className={rowLinkClass}>
                 <time dateTime={e.ts} title={`${utc(e.ts)} UTC`}>
                   {utc(e.ts).slice(0, 16)}
                 </time>
