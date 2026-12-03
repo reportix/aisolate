@@ -30,7 +30,9 @@ import org.springframework.web.bind.annotation.RestController;
  * no developer reaches, and the only ones that name the checks admitting one ({@link
  * Access#BUILDER}, {@link Access#RECORD_READER}). The check admits to the space; which of its built
  * versions a caller reads and saves is {@link BuildService}'s to decide, by who built each. Every
- * write is applied to the cluster before it answers ({@link ClusterHeader}).
+ * write is applied to the cluster before it answers, and the answer says whether it was, and why
+ * not when a draft was kept out of a cluster that would not keep it to its testers ({@link
+ * ClusterHeader}).
  */
 @RestController
 @RequestMapping("/v1")
@@ -89,7 +91,7 @@ public class BuildController {
   public ResponseEntity<BuiltVersionDTO> build(
       @PathVariable String spaceId, @RequestBody BuildFormDTO form) {
     BuiltVersionDTO built = buildService.build(spaceId, form);
-    return ClusterHeader.synced(clusterSync, HttpStatus.CREATED, spaceId, built);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.CREATED, spaceId, built);
   }
 
   /** One built version; another builder's is answered as one that does not exist. */
@@ -110,6 +112,6 @@ public class BuildController {
       @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch,
       @RequestBody BuildFormDTO form) {
     BuiltVersionDTO saved = buildService.save(spaceId, airlockId, version, form, ifMatch);
-    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, saved);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, saved);
   }
 }

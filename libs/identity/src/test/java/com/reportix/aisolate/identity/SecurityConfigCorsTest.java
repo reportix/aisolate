@@ -63,6 +63,15 @@ class SecurityConfigCorsTest {
     assertThat(cors.getExposedHeaders()).contains("AIsolate-Cluster");
   }
 
+  @Test
+  void givenABuildersSave_whenItsAnswerIsRead_thenWhyItWasNotAppliedIsExposed() {
+    // Arrange / Act
+    CorsConfiguration cors = corsFor("/v1/spaces/acme/build/versions/hr/summer");
+
+    // Assert: unexposed, the Build page could not read why its draft runs nowhere
+    assertThat(cors.getExposedHeaders()).contains("AIsolate-Cluster", "AIsolate-Cluster-Reason");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"GET", "POST", "PUT", "DELETE"})
   void givenAMethodTheUiUses_whenItsPreflightIsChecked_thenTheMethodIsAllowed(String method) {

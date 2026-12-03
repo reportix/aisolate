@@ -24,6 +24,8 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.http.RecordedRequest;
+import io.fabric8.mockwebserver.utils.BodyProvider;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -47,6 +49,16 @@ class ClusterSyncServiceTest {
 
   private static final String VERSIONS =
       "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions";
+
+  /** What the client adds to a write the API server is to try and not store. */
+  private static final String DRY_RUN = "?dryRun=All";
+
+  /** The create of v1, the developer's version: no draft, so written without being tried. */
+  private static final String V1_CREATED = "POST " + VERSIONS;
+
+  private static final String DROPS_DRAFT =
+      "the cluster's AirlockVersion definition is older than this backend and drops spec.draft:"
+          + " apply this release's CRDs, then save again";
 
   /** The AirlockVersion of the version summer, which guest built from v1 of hr-contracts. */
   private static final String BUILT = "hr-contracts-summer";
@@ -86,6 +98,9 @@ class ClusterSyncServiceTest {
   private final AirlockRepository airlocks = mock(AirlockRepository.class);
   private final AirlockVersionRepository versions = mock(AirlockVersionRepository.class);
   private final GlobalRepository globals = mock(GlobalRepository.class);
+
+  /** How many of the requests this test's cluster received the test has read. */
+  private int read;
 
   private static GenericKubernetesResource space(String resourceVersion) {
     GenericKubernetesResource space = new GenericKubernetesResource();
@@ -134,6 +149,7 @@ class ClusterSyncServiceTest {
   void
       givenAStoppedBuiltVersionStillInTheCluster_whenTheSpaceIsApplied_thenItsAirlockVersionIsDeleted() {
     // Arrange: applied while it was a draft, stopped since
+    theClusterTriesTheDraft("created", RecordedRequest::getUtf8Body);
     ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
     Cluster whileADraft = sync.sync("hr-acme");
     boolean ranBefore = inCluster(BUILT) != null;
@@ -172,17 +188,114 @@ class ClusterSyncServiceTest {
 
   // Review Focus 1. Helm installs a chart's CRDs on the first install only, so an upgraded install
   // may keep the AirlockVersion definition of before drafts. Such an API server prunes spec.draft
-  // in silence, and the draft would answer everyone its airlock admits.
+  // in silence, and the draft would answer everyone its airlock admits. It must never be stored
+  // so, not even until a delete: the backend asks first, with a dry run.
   @ParameterizedTest
   @ValueSource(strings = {"created", "updated"})
   void
       givenAClusterThatDropsSpecDraft_whenADraftIsApplied_thenTheResourceIsDeletedAndTheSyncFailsSayingWhy(
           String how) throws InterruptedException {
-    // Arrange: an API server that answers a write of an AirlockVersion without its spec.draft.
-    // Created: the draft is new to the cluster. Updated: the cluster holds it without the block,
-    // as an apply whose delete failed would have left it
+    // Arrange: an API server that answers a draft without its spec.draft. Created: the draft is
+    // new to the cluster. Updated: the cluster holds an earlier state of the same version
+    theClusterTriesTheDraft(how, ClusterSyncServiceTest::withoutDraft);
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the draft was tried and never written: the one create the cluster was to store is
+    // v1's. What the cluster held of the draft is gone, and the caller is told what to do
+    List<String> asked = askedOfTheVersions();
+    assertThat(asked).startsWith(v1ThenTried(how).toArray(String[]::new));
+    assertThat(asked)
+        .filteredOn(ClusterSyncServiceTest::isAStoredWrite)
+        .containsExactly(V1_CREATED);
+    assertThat(inCluster("hr-contracts-v1")).isNotNull();
+    assertThat(inCluster(BUILT)).isNull();
+    assertThat(outcome).isEqualTo(Cluster.failed(DROPS_DRAFT));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"guest@example.com,eric@example.com", ""})
+  void givenAClusterThatKeepsSpecDraft_whenADraftIsApplied_thenApplied(String testers)
+      throws InterruptedException {
+    // Arrange: its testers, or none at all, which is a draft nobody can ask and still a draft
+    List<String> sent = testers.isEmpty() ? List.of() : List.of(testers.split(","));
+    theClusterTriesTheDraft("created", RecordedRequest::getUtf8Body);
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, sent));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: tried, then written: one more request than a version that is no draft
+    assertThat(askedOfTheVersions()).isEqualTo(v1ThenTried("created", "POST " + VERSIONS));
+    assertThat(outcome).isEqualTo(Cluster.ok());
+    List<String> stored = inCluster(BUILT).get("spec", "draft", "testers");
+    assertThat(stored).isEqualTo(sent);
+  }
+
+  // What most syncs meet: the draft is in the cluster already. The update is tried over the
+  // version just read and written over the same, so here too the dry run is one more request.
+  @Test
+  void givenADraftTheClusterHoldsAlready_whenAppliedAgain_thenTriedAndUpdatedOverWhatWasRead()
+      throws InterruptedException {
+    // Arrange
+    theClusterTriesTheDraft("updated", RecordedRequest::getUtf8Body);
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the read serves the dry run and the write
+    assertThat(askedOfTheVersions())
+        .isEqualTo(v1ThenTried("updated", "PUT " + VERSIONS + "/" + BUILT));
+    assertThat(outcome).isEqualTo(Cluster.ok());
+    List<String> stored = inCluster(BUILT).get("spec", "draft", "testers");
+    assertThat(stored).isEqualTo(TESTERS);
+  }
+
+  // The controller writes the draft's status whenever it likes. A write over a version that is
+  // no longer the latest is refused, and the draft is tried and written again over the latest.
+  @Test
+  void givenAStatusWriteBeforeTheUpdateArrives_whenADraftIsApplied_thenTriedAgainAndApplied()
+      throws InterruptedException {
+    // Arrange: the update is refused once, as one over a version replaced since it was read
+    theClusterTriesTheDraft("updated", RecordedRequest::getUtf8Body);
+    server
+        .expect()
+        .put()
+        .withPath(VERSIONS + "/" + BUILT)
+        .andReturn(409, conflict("Conflict"))
+        .once();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: all of it twice, the dry run included
+    List<String> asked = v1ThenTried("updated", "PUT " + VERSIONS + "/" + BUILT);
+    asked.addAll(asked.subList(1, asked.size()));
+    assertThat(askedOfTheVersions()).isEqualTo(asked);
+    assertThat(outcome).isEqualTo(Cluster.ok());
+    List<String> stored = inCluster(BUILT).get("spec", "draft", "testers");
+    assertThat(stored).isEqualTo(TESTERS);
+  }
+
+  // The second line. The dry run and the write are two requests, and the definition can change
+  // between them (the CRDs replaced while the backend runs): what the API server stored is read
+  // too, and a draft stored without its testers is taken away at once.
+  @ParameterizedTest
+  @ValueSource(strings = {"created", "updated"})
+  void
+      givenADefinitionThatChangesBetweenTheDryRunAndTheApply_whenADraftIsApplied_thenDeletedAndTheSyncFails(
+          String how) throws InterruptedException {
+    // Arrange: the dry run comes back whole, the write that follows it without spec.draft
+    theClusterTriesTheDraft(how, RecordedRequest::getUtf8Body);
     if (how.equals("updated")) {
-      create(BUILT);
       server
           .expect()
           .put()
@@ -198,37 +311,114 @@ class ClusterSyncServiceTest {
           .always();
     }
     ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+    received();
 
     // Act
     Cluster outcome = sync.sync("hr-acme");
 
-    // Assert: the last thing the backend asked of the cluster is to take the draft away, and the
-    // caller is told what to do about it
-    RecordedRequest last = server.getLastRequest();
-    assertThat(last.getMethod()).isEqualTo("DELETE");
-    assertThat(last.getPath()).isEqualTo(VERSIONS + "/" + BUILT);
-    assertThat(inCluster(BUILT)).isNull();
-    assertThat(outcome)
+    // Assert: tried, written, and the last thing asked of the cluster is to take the draft away
+    assertThat(askedOfTheVersions())
         .isEqualTo(
-            Cluster.failed(
-                "the cluster's AirlockVersion definition is older than this backend and drops"
-                    + " spec.draft: apply this release's CRDs, then save again"));
+            v1ThenTried(
+                how,
+                how.equals("updated") ? "PUT " + VERSIONS + "/" + BUILT : "POST " + VERSIONS,
+                "DELETE " + VERSIONS + "/" + BUILT));
+    assertThat(inCluster(BUILT)).isNull();
+    assertThat(outcome).isEqualTo(Cluster.failed(DROPS_DRAFT));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"guest@example.com,eric@example.com", ""})
-  void givenAClusterThatKeepsSpecDraft_whenADraftIsApplied_thenApplied(String testers) {
-    // Arrange: its testers, or none at all, which is a draft nobody can ask and still a draft
-    List<String> sent = testers.isEmpty() ? List.of() : List.of(testers.split(","));
-    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, sent));
+  // Only a draft is tried first. Every other document costs the cluster what it always did.
+  @Test
+  void givenDocumentsWithoutADraft_whenTheSpaceIsApplied_thenASingleRequestEachAsBefore()
+      throws InterruptedException {
+    // Arrange: a developer's version and a published one built from it, new to the cluster
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.PUBLISHED, TESTERS));
+    received();
 
     // Act
     Cluster outcome = sync.sync("hr-acme");
 
-    // Assert
+    // Assert: the Global, the Space, the Airlock and the two versions, a create each
     assertThat(outcome).isEqualTo(Cluster.ok());
-    List<String> stored = inCluster(BUILT).get("spec", "draft", "testers");
-    assertThat(stored).isEqualTo(sent);
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .containsExactly(
+            "POST /apis/aisolate.dev/v1/namespaces/aisolate/globals",
+            "POST " + PATH,
+            "POST /apis/aisolate.dev/v1/namespaces/aisolate/airlocks",
+            "POST " + VERSIONS,
+            "POST " + VERSIONS);
+  }
+
+  /**
+   * What the API server answers when the draft is tried: {@code answer} over the resource sent, and
+   * nothing stored. Said by each test, since the mock stores a dry run as it stores a write.
+   *
+   * @param how created: the draft is new to the cluster; updated: the cluster holds an earlier
+   *     state of the version, so the create is refused and an update is tried
+   */
+  private void theClusterTriesTheDraft(String how, BodyProvider<Object> answer) {
+    if (how.equals("updated")) {
+      create(BUILT);
+      server
+          .expect()
+          .post()
+          .withPath(VERSIONS + DRY_RUN)
+          .andReturn(409, conflict("AlreadyExists"))
+          .always();
+      server
+          .expect()
+          .put()
+          .withPath(VERSIONS + "/" + BUILT + DRY_RUN)
+          .andReply(200, answer)
+          .always();
+    } else {
+      server.expect().post().withPath(VERSIONS + DRY_RUN).andReply(201, answer).always();
+    }
+  }
+
+  /**
+   * What a sync of v1 and the draft asks about AirlockVersions: v1's create, what trying the draft
+   * asks before anything of it is written, then {@code after}.
+   */
+  private static List<String> v1ThenTried(String how, String... after) {
+    List<String> asked = new ArrayList<>(List.of(V1_CREATED, "POST " + VERSIONS + DRY_RUN));
+    if (how.equals("updated")) {
+      // Refused, since the cluster holds the version: read, and an update tried over what was read
+      asked.add("GET " + VERSIONS + "/" + BUILT);
+      asked.add("PUT " + VERSIONS + "/" + BUILT + DRY_RUN);
+    }
+    asked.addAll(List.of(after));
+    return asked;
+  }
+
+  /** Whether the request, as its method and path, is a create or an update the cluster stores. */
+  private static boolean isAStoredWrite(String request) {
+    return (request.startsWith("POST ") || request.startsWith("PUT "))
+        && !request.endsWith(DRY_RUN);
+  }
+
+  /** The requests this test's cluster received since the last call, in the order they came. */
+  private List<RecordedRequest> received() throws InterruptedException {
+    List<RecordedRequest> requests = new ArrayList<>();
+    for (int count = server.getRequestCount(); read < count; read++) {
+      requests.add(server.takeRequest());
+    }
+    return requests;
+  }
+
+  /**
+   * Those of them about AirlockVersions, each as its method and path. Whose create one is, the
+   * order tells: the mock keeps no body of a request it has answered.
+   */
+  private List<String> askedOfTheVersions() throws InterruptedException {
+    return received().stream()
+        .map(ClusterSyncServiceTest::line)
+        .filter(request -> request.contains(VERSIONS))
+        .toList();
+  }
+
+  private static String line(RecordedRequest request) {
+    return request.getMethod() + " " + request.getPath();
   }
 
   /** The request's resource as an API server that knows no spec.draft answers it. */

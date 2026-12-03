@@ -32,6 +32,8 @@ import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
+import io.fabric8.mockwebserver.http.RecordedRequest;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -76,7 +78,9 @@ import tools.jackson.databind.node.ObjectNode;
  * save that would take it away, as any version's is. jasmine develops build-lab; guest builds in
  * it. Each test deploys an airlock of its own.
  */
-// The mock extension first: it hands out the client the backend applies with.
+// The mock extension first: it hands out the client the backend applies with. Its store takes a
+// dry run as it takes a write, so what a draft's dry run asks of the cluster, and in which order,
+// is ClusterSyncServiceTest's to check: here, what a caller is answered and what the cluster holds.
 @EnableKubernetesMockClient(crud = true)
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -96,6 +100,7 @@ import tools.jackson.databind.node.ObjectNode;
 class BuiltVersionClusterIntegrationTest {
 
   static KubernetesClient client; // injected by the mock server extension
+  static KubernetesMockServer server;
 
   @TestConfiguration
   static class MockCluster {
@@ -119,6 +124,10 @@ class BuiltVersionClusterIntegrationTest {
           .withPlural("airlockversions")
           .withNamespaced(true)
           .build();
+
+  /** Where the backend asks the API server to try an AirlockVersion's create and not store it. */
+  private static final String TRIED =
+      "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions?dryRun=All";
 
   private static final List<String> BOTH_TOOLS = List.of("read_records", "export_payslips");
 
@@ -179,6 +188,12 @@ class BuiltVersionClusterIntegrationTest {
   @AfterEach
   void stopWhatRunsInTheSharedSpace() {
     lab.stopWhatRunsInTheSharedSpace();
+  }
+
+  // What one test tells the API server to answer never reaches the next.
+  @AfterEach
+  void forgetWhatTheClusterWasToldToAnswer() {
+    server.clearExpectations();
   }
 
   @Test
@@ -531,6 +546,92 @@ class BuiltVersionClusterIntegrationTest {
     assertThat(modelsOf(lab.get(jasmine, path))).contains("qwen");
   }
 
+  // Review Focus 1 as a builder meets it. The draft is saved and runs nowhere, and the answer says
+  // why with a fixed word, for the Build page to put into a sentence. The failure's text stays in
+  // the backend's log: a builder is told nothing else of the cluster.
+  @Test
+  void givenAClusterThatDropsSpecDraft_whenADraftIsBuiltAndSaved_thenBothAnswerNotAppliedAndWhy() {
+    // Arrange: an API server whose definition of AirlockVersion knows no spec.draft
+    String airlock = lab.openedAirlock();
+    server
+        .expect()
+        .post()
+        .withPath(TRIED)
+        .andReply(201, BuiltVersionClusterIntegrationTest::withoutDraft)
+        .always();
+
+    // Act
+    HttpResponse<String> built = lab.build(guest, SPACE_ID, form(airlock, "summer"));
+    HttpResponse<String> saved =
+        lab.save(guest, form(airlock, "summer").withTools(BOTH_TOOLS), null);
+
+    // Assert: both are stored, and neither put the draft in the cluster
+    assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(List.of(built, saved))
+        .allSatisfy(answer -> {
+          assertThat(answer.headers().firstValue("AIsolate-Cluster")).hasValue("not applied");
+          assertThat(answer.headers().firstValue("AIsolate-Cluster-Reason"))
+              .hasValue("definition-drops-draft");
+        });
+    assertThat(inCluster(airlock, "summer")).isNull();
+  }
+
+  @Test
+  void
+      givenAClusterThatKeepsSpecDraft_whenADraftIsBuiltAndSaved_thenBothAnswerAppliedAndNoReason() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+
+    // Act
+    HttpResponse<String> built = lab.build(guest, SPACE_ID, form(airlock, "summer"));
+    HttpResponse<String> saved =
+        lab.save(guest, form(airlock, "summer").withTools(BOTH_TOOLS), null);
+
+    // Assert
+    assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(List.of(built, saved))
+        .allSatisfy(answer -> {
+          assertThat(answer.headers().firstValue("AIsolate-Cluster")).hasValue("applied");
+          assertThat(answer.headers().firstValue("AIsolate-Cluster-Reason")).isEmpty();
+        });
+    assertThat(inCluster(airlock, "summer")).isNotNull();
+  }
+
+  // The word is for the one failure a Build page explains. Any other failure is answered as it
+  // always was, on the building routes and on the developers'.
+  @ParameterizedTest
+  @ValueSource(strings = {"a draft, by its builder", "the airlock, by its developer"})
+  void givenAClusterThatFailsForAnotherCause_whenSaved_thenNotAppliedAndNoReason(String what) {
+    // Arrange: the draft runs; then the API server refuses the space's update once, as it would
+    // a backend that lost the right to it. A 5xx would not do: the client tries it again
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    server
+        .expect()
+        .put()
+        .withPath("/apis/aisolate.dev/v1/namespaces/aisolate/spaces/" + SPACE_ID)
+        .andReturn(403, "{}")
+        .once();
+    String airlockBody = AIRLOCK.formatted(airlock).strip();
+
+    // Act
+    HttpResponse<String> saved =
+        what.startsWith("a draft")
+            ? lab.save(guest, form(airlock, "summer").withTools(BOTH_TOOLS), null)
+            : lab.put(
+                jasmine,
+                SPACE + "/airlocks/" + airlock,
+                airlockBody.substring(0, airlockBody.length() - 1)
+                    + ",\"description\":\"Saved while the cluster refuses.\",\"callers\":[\"*\"]}");
+
+    // Assert
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(saved.headers().firstValue("AIsolate-Cluster")).hasValue("not applied");
+    assertThat(saved.headers().firstValue("AIsolate-Cluster-Reason")).isEmpty();
+  }
+
   // R12: a deploy whose file rewrites the airlock. It is refused whole, as for any version: Invalid
   // is for code that no longer fits, and the catalogue has its own answer. A deploy that takes a
   // tool away as well is refused the same way, since the airlock is saved before the version: the
@@ -808,6 +909,13 @@ class BuiltVersionClusterIntegrationTest {
   /** The names a resource lists at a path, typed where they are read: the cluster's are not. */
   private static List<String> names(GenericKubernetesResource resource, Object... path) {
     return resource.get(path);
+  }
+
+  /** The request's resource as an API server that knows no spec.draft answers it. */
+  private static String withoutDraft(RecordedRequest request) {
+    ObjectNode resource = (ObjectNode) JSON.readTree(request.getUtf8Body());
+    ((ObjectNode) resource.path("spec")).remove("draft");
+    return JSON.writeValueAsString(resource);
   }
 
   /** The version's AirlockVersion as the cluster holds it; null when it holds none. */
