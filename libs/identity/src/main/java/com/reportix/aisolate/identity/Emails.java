@@ -1,12 +1,15 @@
 package com.reportix.aisolate.identity;
 
 /**
- * How AIsolate folds an e-mail before it compares or stores it: the one place Java does it. The
- * letters {@code A} to {@code Z} become {@code a} to {@code z} and nothing else changes, so the
- * Python runtimes, which fold the same 26 letters, hold the same two e-mails for one person on
- * every input. Lower-casing by the language's own tables does not give that: the tables are not the
- * same from one language to the other, and they fold letters that only look like a plain one into
- * it.
+ * How AIsolate folds an e-mail before it compares or stores it. The letters {@code A} to {@code Z}
+ * become {@code a} to {@code z} and nothing else changes, so the Python runtimes, which fold the
+ * same 26 letters, hold the same two e-mails for one person on every input. Lower-casing by the
+ * language's own tables does not give that: the tables are not the same from one language to the
+ * other, and they fold letters that only look like a plain one into it.
+ *
+ * <p>The rule is written twice in Java: here, and in the config library's {@code Names}, which
+ * tells an e-mail listed twice by it and keeps its own copy of this fold because neither library
+ * depends on the other. A change to one is a change to both.
  */
 public final class Emails {
 

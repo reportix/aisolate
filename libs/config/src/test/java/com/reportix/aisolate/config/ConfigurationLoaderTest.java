@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -766,6 +769,52 @@ class ConfigurationLoaderTest {
     assertThatThrownBy(() -> ConfigurationLoader.parse(files))
         .isInstanceOf(ConfigurationException.class)
         .hasMessageContaining(problem);
+  }
+
+  static Stream<Arguments> testerPairs() {
+    return Stream.of(
+        arguments(
+            named(
+                "two that differ in the letters A to Z",
+                List.of("eric@example.com", "ERIC@example.com")),
+            List.of(
+                "airlock-versions.yaml: AirlockVersion hr-assistant-v1: spec.draft.testers lists"
+                    + " eric@example.com twice")),
+        // Admission folds no other letter, so it holds each of these pairs for two testers
+        arguments(
+            named(
+                "two that differ in a capital with an accent",
+                List.of("jos\u00e9@example.com", "jos\u00c9@example.com")),
+            List.of()),
+        arguments(
+            named(
+                "two that differ in the Kelvin sign for a k",
+                List.of("erik@example.com", "eri\u212a@example.com")),
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("testerPairs")
+  void givenDraftWithTwoTesters_whenLoaded_thenARepeatIsToldByTheLettersAToZAlone(
+      List<String> testers, List<String> expected) throws IOException {
+    // Arrange: a list admission reads as two testers must load as two, in both languages
+    Map<String, String> files = withDraft("draft: {testers: " + testers + "}");
+    Configuration loaded = null;
+    List<String> problems = List.of();
+
+    // Act
+    try {
+      loaded = ConfigurationLoader.parse(files);
+    } catch (ConfigurationException refused) {
+      problems = refused.problems();
+    }
+
+    // Assert: a pair that loads keeps both entries as they were written
+    assertThat(problems).isEqualTo(expected);
+    if (expected.isEmpty()) {
+      assertThat(loaded.airlockVersions().get("hr-assistant-v1").spec().draftTesters())
+          .isEqualTo(testers);
+    }
   }
 
   @ParameterizedTest
