@@ -825,7 +825,7 @@ export const isSealed = (e: { text?: TextMode }) => e.text === "sealed";
 What execution settled or changed against the tasks above. The merge request's description holds every ruling with
 its cost, and every item left for later.
 
-**Beyond the tasks, each found by a review of this work**
+**Beyond the tasks, found by a review of this work or by its first pipeline**
 
 - **A name with a slash is no version's** (Task 3). `AuditIngestToken.matches` and `matchesCode` refuse a space,
   airlock or version that holds a slash. Before, a version's code token passed as the ingest token of the names
@@ -836,6 +836,11 @@ its cost, and every item left for later.
   the present master key did not wrap, and a WARN naming the key id when such a key is served. The key stays served.
 - **A line the backend refuses for good counts as dropped**, in both sinks.
 - **The key client has shared cases**, `conformance/cases/audit/keys.json`, run by both runners.
+- **A pod seals only with a key whose public exponent is 65537**, in both runtimes: another is refused when the key
+  is taken, and again by `seal` before it asks for any randomness. A JVM offers a key to every security provider
+  registered in it, and with one registered after the JDK's own, as the pipeline's test JVM has, `seal` wrapped the
+  line key under a key of the exponent 1, which encrypts nothing. `keys.json` holds a key of the exponent 3 and one of
+  the exponent 1.
 
 **Decisions as they ended**
 
@@ -868,6 +873,8 @@ its cost, and every item left for later.
 - The AIsolate UI shows the sealed sentence and the key id, and keeps the Question, Answer and Tools sections for
   opened text. It has no "Request opening".
 - `PersonKeyDirectory.unwrap` has no caller yet.
+- A key service of another kind must make its pairs with the public exponent 65537: a pod takes no other, and
+  `KeyServiceContractTest` holds it for every implementation.
 
 **Models.** The plan and Tasks 1 to 3 ran on Fable 5.2. From Task 4 on, implementers and reviewers ran on Opus 5.5,
 with Sonnet 5.5 for Task 8 and the first pass of Task 9, by the owner's instruction during the run.
