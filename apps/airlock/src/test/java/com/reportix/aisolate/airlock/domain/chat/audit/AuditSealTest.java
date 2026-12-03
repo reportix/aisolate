@@ -1,0 +1,393 @@
+package com.reportix.aisolate.airlock.domain.chat.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+
+import com.reportix.aisolate.airlock.support.SealOpener;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.function.IntFunction;
+import java.util.stream.Stream;
+import javax.crypto.BadPaddingException;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.IntNode;
+import tools.jackson.databind.node.ObjectNode;
+
+class AuditSealTest {
+
+  /** The rows of the tamper table of {@code conformance/README.md}, audit/sealing.json, by id. */
+  static final List<String> TAMPERS =
+      List.of(
+          "ciphertext-flipped",
+          "tag-flipped",
+          "nonce-flipped",
+          "part-moved-within-the-line",
+          "sealed-moved-to-another-line",
+          "space-changed",
+          "airlock-changed",
+          "version-changed",
+          "ts-changed",
+          "trace-id-changed",
+          "key-id-changed",
+          "wrapped-key-flipped",
+          "another-persons-key");
+
+  /** As the pod's own mapper builds the line: nothing configured. */
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private static final IntFunction<byte[]> FRESH =
+      size -> {
+        byte[] bytes = new byte[size];
+        RANDOM.nextBytes(bytes);
+        return bytes;
+      };
+
+  private static final String KEY_ID = "pk_3f9c1e7a52b04d18";
+  private static final String ANOTHER_KEY_ID = "pk_00000000000000b2";
+  private static final String QUESTION = "What is my gross salary?";
+  private static final String ANSWER = "Your gross salary is 78,000 EUR.";
+  private static final String ARGUMENT = "hr.compensation";
+
+  private static final Map<String, Object> GROUNDING =
+      Map.of(
+          "segments",
+          List.of(Map.of("text", ANSWER)),
+          "figures",
+          List.of(),
+          "tables",
+          List.of(),
+          "quotes",
+          List.of());
+
+  private static KeyPair person;
+
+  /** The tamper {@code another-persons-key} needs a second pair of the scheme's size. */
+  private static KeyPair anotherPerson;
+
+  private static SealingKey key;
+
+  @BeforeAll
+  static void makeTheKeys() throws Exception {
+    KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+    rsa.initialize(3072);
+    person = rsa.generateKeyPair();
+    anotherPerson = rsa.generateKeyPair();
+    key = SealingKey.of(KEY_ID, person.getPublic().getEncoded());
+  }
+
+  @Test
+  void givenALine_whenSealed_thenItHoldsNoTextAndOpensToIt() throws Exception {
+    // Arrange
+    ObjectNode line = exchange();
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line, key, FRESH);
+
+    // Assert
+    assertThat(sealed.get("text").asString()).isEqualTo("sealed");
+    assertThat(sealed.propertyNames()).doesNotContain("question", "answer", "grounding");
+    assertThat(sealed.get("tools"))
+        .hasSize(1)
+        .allSatisfy(tool -> assertThat(tool.propertyNames()).doesNotContain("args"));
+    assertThat(sealed.get("sealed").get("v")).isEqualTo(IntNode.valueOf(1));
+    assertThat(sealed.get("sealed").get("key_id").asString()).isEqualTo(KEY_ID);
+    assertThat(JSON.writeValueAsString(sealed)).doesNotContain(QUESTION, ANSWER, ARGUMENT);
+    Map<String, String> opened = SealOpener.open(sealed, person.getPrivate().getEncoded());
+    assertThat(opened.keySet()).containsExactly("question", "answer", "grounding", "tools[0].args");
+    assertThat(JSON.readTree(opened.get("question"))).isEqualTo(line.get("question"));
+    assertThat(JSON.readTree(opened.get("answer"))).isEqualTo(line.get("answer"));
+    assertThat(JSON.readTree(opened.get("grounding"))).isEqualTo(line.get("grounding"));
+    assertThat(JSON.readTree(opened.get("tools[0].args")))
+        .isEqualTo(line.get("tools").get(0).get("args"));
+  }
+
+  @Test
+  void givenALine_whenSealed_thenItsKeysAreInWireOrder() {
+    // Arrange
+    ObjectNode line = exchange();
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line, key, FRESH);
+
+    // Assert: the readable fields together at the front, as a SIEM reads the line
+    assertThat(names(sealed))
+        .containsExactly(
+            "ts",
+            "event",
+            "trace_id",
+            "space",
+            "airlock",
+            "version",
+            "revision",
+            "user",
+            "client",
+            "text",
+            "outcome",
+            "reason",
+            "tools",
+            "evidence",
+            "verifiers",
+            "figures",
+            "model",
+            "duration_ms",
+            "sealed");
+    assertThat(names(sealed.get("tools").get(0)))
+        .containsExactly(
+            "name", "data_source", "rows", "rule_version", "sql_hash", "rows_hash", "error");
+    assertThat(names(sealed.get("sealed"))).containsExactly("v", "key_id", "wrapped_key", "parts");
+    assertThat(names(sealed.get("sealed").get("parts")))
+        .containsExactly("question", "answer", "grounding", "tools");
+    assertThat(names(sealed.get("sealed").get("parts").get("question"))).containsExactly("n", "c");
+  }
+
+  @Test
+  void givenALine_whenSealedTwice_thenNothingRepeats() {
+    // Arrange
+    ObjectNode line = exchange();
+
+    // Act
+    JsonNode first = AuditSeal.seal(line, key, FRESH).get("sealed");
+    JsonNode second = AuditSeal.seal(line, key, FRESH).get("sealed");
+
+    // Assert: a fresh line key, wrapped afresh, and a fresh nonce for every part
+    assertThat(first.get("wrapped_key")).isNotEqualTo(second.get("wrapped_key"));
+    List<JsonNode> firstParts = parts(first);
+    List<JsonNode> secondParts = parts(second);
+    assertThat(firstParts).hasSize(4).hasSameSizeAs(secondParts);
+    for (int i = 0; i < firstParts.size(); i++) {
+      assertThat(firstParts.get(i).get("n")).isNotEqualTo(secondParts.get(i).get("n"));
+      assertThat(firstParts.get(i).get("c")).isNotEqualTo(secondParts.get(i).get("c"));
+    }
+  }
+
+  @Test
+  void givenALineWithoutAnAnswer_whenSealed_thenThatPartIsAbsent() {
+    // Arrange: the model never answered and no tool was called
+    ObjectNode line = line("4bf92f3577b34da6a3ce929d0e0e4736", null, null, List.of());
+
+    // Act
+    JsonNode parts = AuditSeal.seal(line, key, FRESH).get("sealed").get("parts");
+
+    // Assert
+    assertThat(names(parts)).containsExactly("question", "tools");
+    assertThat(parts.get("tools").isArray()).isTrue();
+    assertThat(parts.get("tools")).isEmpty();
+  }
+
+  @Test
+  void givenAFailedCallBetweenTwo_whenSealed_thenItsEntryIsNull() throws Exception {
+    // Arrange: a failed call records no arguments, and the third ran with none
+    ObjectNode line =
+        line(
+            "4bf92f3577b34da6a3ce929d0e0e4736",
+            ANSWER,
+            GROUNDING,
+            List.of(ran(Map.of("entity", ARGUMENT)), failed(), ran(Map.of())));
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line, key, FRESH);
+
+    // Assert: every call keeps its place
+    JsonNode tools = sealed.get("sealed").get("parts").get("tools");
+    assertThat(tools).hasSize(3);
+    assertThat(names(tools.get(0))).containsExactly("n", "c");
+    assertThat(tools.get(1).isNull()).isTrue();
+    assertThat(names(tools.get(2))).containsExactly("n", "c");
+    assertThat(sealed.get("tools").get(1).get("error").asString()).isEqualTo("login_refused");
+    Map<String, String> opened = SealOpener.open(sealed, person.getPrivate().getEncoded());
+    assertThat(opened.keySet())
+        .containsExactly("question", "answer", "grounding", "tools[0].args", "tools[2].args");
+    assertThat(opened.get("tools[2].args")).isEqualTo("{}");
+  }
+
+  static Stream<String> tampers() {
+    return TAMPERS.stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tampers")
+  void givenASealedLine_whenTampered_thenItDoesNotOpen(String tamper) throws Exception {
+    // Arrange: the line opens as sealed, so only the tamper can be what stops it
+    ObjectNode sealed = AuditSeal.seal(exchange(), key, FRESH);
+    ObjectNode elsewhere = AuditSeal.seal(line(null, ANSWER, GROUNDING, List.of()), key, FRESH);
+    assertThat(SealOpener.open(sealed, person.getPrivate().getEncoded())).isNotEmpty();
+    ObjectNode tampered = tampered(tamper, sealed, elsewhere, ANOTHER_KEY_ID);
+    KeyPair opener = tamper.equals("another-persons-key") ? anotherPerson : person;
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> SealOpener.open(tampered, opener.getPrivate().getEncoded()));
+
+    // Assert: refused by the cipher, not for a key or a line that could not be read
+    assertThat(thrown).isInstanceOf(BadPaddingException.class);
+  }
+
+  @Test
+  void givenALine_whenMarkedClear_thenTextFollowsClientAndTheRestIsUntouched() {
+    // Arrange
+    ObjectNode line = exchange();
+    ObjectNode asBuilt = line.deepCopy();
+
+    // Act
+    ObjectNode clear = AuditSeal.clear(line);
+
+    // Assert: the text stays in its place, tool arguments included
+    List<String> expected = names(asBuilt);
+    expected.add(expected.indexOf("client") + 1, "text");
+    assertThat(names(clear)).isEqualTo(expected);
+    assertThat(clear.get("text").asString()).isEqualTo("clear");
+    assertThat(names(asBuilt))
+        .allSatisfy(name -> assertThat(clear.get(name)).isEqualTo(asBuilt.get(name)));
+    assertThat(names(clear.get("tools").get(0))).isEqualTo(names(asBuilt.get("tools").get(0)));
+  }
+
+  static Stream<Arguments> notAuditKeys() throws Exception {
+    KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
+    ec.initialize(256);
+    KeyPairGenerator rsa2048 = KeyPairGenerator.getInstance("RSA");
+    rsa2048.initialize(2048);
+    return Stream.of(
+        arguments(named("an EC public key", KEY_ID), ec.generateKeyPair().getPublic().getEncoded()),
+        arguments(
+            named("an RSA-2048 key", KEY_ID), rsa2048.generateKeyPair().getPublic().getEncoded()),
+        arguments(named("eight random bytes", KEY_ID), FRESH.apply(8)),
+        arguments(named("the key id pk_1", "pk_1"), person.getPublic().getEncoded()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("notAuditKeys")
+  void givenBytesThatAreNoAuditKey_whenTaken_thenRefused(String keyId, byte[] publicKey) {
+    // Arrange: the person's own id and key are taken, so each refusal is of what the case changed
+    assertThat(SealingKey.of(KEY_ID, person.getPublic().getEncoded())).isEqualTo(key);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> SealingKey.of(keyId, publicKey));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /**
+   * A copy of a sealed line after one row of the tamper table. {@code elsewhere} is another sealed
+   * line, onto whose readable fields the seal is moved; {@code anotherKeyId} names another person's
+   * key. {@code another-persons-key} changes nothing here: there it is the private key that is
+   * another's.
+   */
+  static ObjectNode tampered(
+      String tamper, JsonNode sealedLine, JsonNode elsewhere, String anotherKeyId) {
+    ObjectNode line = (ObjectNode) sealedLine.deepCopy();
+    ObjectNode sealed = (ObjectNode) line.get("sealed");
+    ObjectNode parts = (ObjectNode) sealed.get("parts");
+    ObjectNode question = (ObjectNode) parts.get("question");
+    switch (tamper) {
+      case "ciphertext-flipped" -> question.put("c", flipped(question.get("c"), false));
+      case "tag-flipped" -> question.put("c", flipped(question.get("c"), true));
+      case "nonce-flipped" -> question.put("n", flipped(question.get("n"), false));
+      case "part-moved-within-the-line" -> parts.set("question", parts.get("answer"));
+      case "sealed-moved-to-another-line" -> {
+        ObjectNode other = (ObjectNode) elsewhere.deepCopy();
+        other.set("sealed", sealed);
+        return other;
+      }
+      case "space-changed" -> changed(line, "space");
+      case "airlock-changed" -> changed(line, "airlock");
+      case "version-changed" -> changed(line, "version");
+      case "ts-changed" -> changed(line, "ts");
+      case "trace-id-changed" -> changed(line, "trace_id");
+      case "key-id-changed" -> sealed.put("key_id", anotherKeyId);
+      case "wrapped-key-flipped" ->
+          sealed.put("wrapped_key", flipped(sealed.get("wrapped_key"), false));
+      case "another-persons-key" -> {}
+      default -> throw new IllegalArgumentException(tamper);
+    }
+    return line;
+  }
+
+  /** The base64 value with the lowest bit of its first or last byte inverted. */
+  private static String flipped(JsonNode base64, boolean last) {
+    byte[] bytes = Base64.getDecoder().decode(base64.asString());
+    bytes[last ? bytes.length - 1 : 0] ^= 1;
+    return Base64.getEncoder().encodeToString(bytes);
+  }
+
+  /** The field with its first character replaced by the next one: {@code acme} is {@code bcme}. */
+  private static void changed(ObjectNode line, String field) {
+    String value = line.get(field).asString();
+    line.put(field, (char) (value.charAt(0) + 1) + value.substring(1));
+  }
+
+  private static ObjectNode exchange() {
+    return line(
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+        ANSWER,
+        GROUNDING,
+        List.of(ran(Map.of("entity", ARGUMENT))));
+  }
+
+  /** The line as AuditLog builds it from an event, before it says what its text is. */
+  private static ObjectNode line(
+      String traceId, String answer, Map<String, Object> grounding, List<AuditEvent.Tool> tools) {
+    return JSON.valueToTree(
+        new AuditEvent(
+            Instant.parse("2026-10-16T20:58:38.434Z"),
+            AuditEvent.Event.EXCHANGE,
+            traceId,
+            "acme",
+            "hr",
+            "v1",
+            "7b2280eab4b5",
+            "eric@example.com",
+            "acme-chat",
+            QUESTION,
+            answer,
+            answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,
+            answer == null ? "llm_unavailable" : null,
+            tools,
+            List.of(),
+            List.of(),
+            null,
+            grounding,
+            null,
+            6114));
+  }
+
+  private static AuditEvent.Tool ran(Map<String, Object> args) {
+    return new AuditEvent.Tool(
+        "read_my_records", args, "hr", 1, "v1.7b2280eab4b5", "3f9a1c0d2b7e", "5c1e9b0a4d7f", null);
+  }
+
+  private static AuditEvent.Tool failed() {
+    return new AuditEvent.Tool(
+        "read_my_records", null, "hr", null, null, null, null, "login_refused");
+  }
+
+  private static List<String> names(JsonNode object) {
+    return new ArrayList<>(object.propertyNames());
+  }
+
+  /** Every part of a seal, in the order the randomness is asked for them. */
+  private static List<JsonNode> parts(JsonNode sealed) {
+    JsonNode parts = sealed.get("parts");
+    List<JsonNode> all =
+        new ArrayList<>(
+            List.of(parts.get("question"), parts.get("answer"), parts.get("grounding")));
+    parts.get("tools").forEach(all::add);
+    return all;
+  }
+}

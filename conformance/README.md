@@ -20,6 +20,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/audit/` | The audit event: shape and order, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | none yet: the Python airlock does not seal |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -172,9 +173,86 @@ tried.
   `rows_hash`. Note the escaping: Jackson writes control characters other than `\t \n \r \b \f` as `\u00XX` with
   upper-case hex, which Python's `json.dumps` does not; the Python runtime must produce Java's text.
 - `grounding-strip.json`: the chat answer's grounding in, the audit line's `grounding` out.
+- `sealing.json`: the line's text sealed with the asker's key, in the next section.
 
 The runner for the airlock builds each event through its own audit code (for the examples: the event's fields; for
 outcomes: an exchange that ends with that answer or failure) and compares the line it writes.
+
+## audit/sealing.json
+
+An audit line's text sealed inside the pod with the asker's public key (`AuditSeal.seal`), and what does not open
+afterwards. The text is `question`, `answer`, `grounding` and each tool call's `args`: the parts. Every other field
+stays readable.
+
+Shared inputs: `key`, the asker's key pair, and `other_key`, another person's, each as `key_id`, `public_key` (base64
+of the DER `SubjectPublicKeyInfo`) and `private_key` (base64 of the DER PKCS#8), RSA-3072; `line_key`, the 32 bytes
+that seal every case's line; `wrapped_keys`, one wrap of `line_key` under `key` made by each runtime, by the runtime's
+name. A case: `line`, the line before sealing, in wire order and without `text`; `nonces`, 12 bytes each, one per
+part the line has; `expect.line`, the sealed line in wire order with `sealed.wrapped_key` left out. Every binary value
+is standard base64 with padding. The key pairs are test keys, committed because proving that one runtime opens what
+the other sealed needs a private key both read: they seal nothing outside this file, and no pod holds a private key.
+
+The scheme:
+
+- **The line key** is 32 random bytes, the AES-256-GCM key of one line. Each part is sealed under it with a random
+  12-byte nonce of its own and a 128-bit tag, and written `{"n": "<nonce>", "c": "<ciphertext, then the tag>"}`.
+- **A part's plain text** is its JSON value in canonical form, as UTF-8: the line writer's own JSON (compact,
+  non-ASCII unescaped, control characters as in `rows-hash.json`) with the keys sorted at every depth. The question
+  `hi` is the four bytes `"hi"`; the arguments `{"z": {"b": 1, "a": [true, null, 0.5]}, "a": "x|y"}` are
+  `{"a":"x|y","z":{"a":[true,null,0.5],"b":1}}`.
+- **A part's additional authenticated data** is
+  `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>` as UTF-8: the line's own
+  values, `<ts>` exactly as the line writes it, a null `trace_id` as the empty string, `<key_id>` the key's, and
+  `<part>` one of `question`, `answer`, `grounding` and `tools[<i>].args`, `<i>` counting from 0. So a part opens
+  only on its own line and in its own place.
+- **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
+  label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
+  unless told otherwise: a key wrapped that way does not open here.
+- **The sealed line** has `"text": "sealed"` after `client`, no `question`, `answer` or `grounding`, no `args` in its
+  tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer` and
+  `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry per
+  tool call in call order, `null` where the call's `args` is null. No readable field changes.
+- **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
+  has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
+  have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
+
+A key is taken only when its id is `pk_` and 16 lower-case hex digits and it is an RSA key of at least 3,072 bits
+(`SealingKey.of`); each runtime's own tests hold that.
+
+| Case | What it pins |
+|---|---|
+| `exchange` | The values of `exchange.json`: a question, an answer, a grounding whose keys are not sorted, one call with arguments |
+| `refusal` | The values of `refusal.json`: a question alone and no call, so `parts` is `question` and `tools: []` |
+| `error-without-answer` | The values of `error.json`: `answer` and `grounding` null, and a `ts` without a fraction, which the additional authenticated data holds as written |
+| `failed-call-between-two` | Three calls, the second failed (`args` null, `error` `login_refused`), the third run with `{}`: `parts.tools` is a part, `null`, a part, and the third is bound as `tools[2].args` |
+| `no-trace-id` | The values of `tool-error.json` with `trace_id` null, the empty string in the additional authenticated data; its one call failed, so `parts.tools` is `[null]` |
+| `awkward-text` | The question `a\|b`, a newline, a tab, U+001F and `é 日本 😀 "\`; the arguments of the example above: nested, keys unsorted, a decimal |
+
+A runner, for each case:
+
+1. seals `line` with `key`, giving its sealing code `line_key` and then the case's `nonces` as the randomness it asks
+   for, takes `sealed.wrapped_key` out and compares the line with `expect.line` as text, key order included. Each
+   `n` and `c` is so compared byte for byte, which pins the canonical text and the additional authenticated data;
+2. opens the wrapped key of the line it just sealed with `key.private_key`: it is `line_key`;
+3. for each entry of `wrapped_keys`, puts it into `expect.line` as `sealed.wrapped_key` and opens the line with
+   `key.private_key`: the parts are those `line` has, each equal to its value as JSON. RSA-OAEP is randomised, so
+   two wraps are never equal: each runtime opens the other's instead.
+
+The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03.
+
+The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
+After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the
+base64. Changed: the field's first character replaced by the next one, `acme` to `bcme`.
+
+| Id | Change |
+|---|---|
+| `ciphertext-flipped`, `tag-flipped`, `nonce-flipped` | The first byte of `parts.question.c`, its last byte, the first byte of `parts.question.n` |
+| `part-moved-within-the-line` | `parts.answer` put in place of `parts.question` |
+| `sealed-moved-to-another-line` | The whole `sealed` put on the readable fields of `no-trace-id` |
+| `space-changed`, `airlock-changed`, `version-changed`, `ts-changed`, `trace-id-changed` | That readable field changed |
+| `key-id-changed` | `sealed.key_id` set to `other_key`'s |
+| `wrapped-key-flipped` | The first byte of `sealed.wrapped_key` |
+| `another-persons-key` | Nothing: the line is opened with `other_key.private_key` |
 
 ## delivery/fetch.json
 
