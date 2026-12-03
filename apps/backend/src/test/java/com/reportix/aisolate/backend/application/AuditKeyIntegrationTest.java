@@ -482,6 +482,30 @@ class AuditKeyIntegrationTest {
       assertThat(first.statusCode()).isEqualTo(200);
       assertThat(second.statusCode()).isEqualTo(200);
     }
+
+    @Test
+    void givenTheKeyServiceUnavailable_whenNewPersonsAsk_thenEachCountsAgainstTheAirlocksMinute() {
+      // Arrange: a key service that makes no key
+      String first = newSubject();
+      String second = newSubject();
+      doThrow(new KeyServiceUnavailableException("the key service is down", null))
+          .when(keys)
+          .createKeyPair(anyString(), any());
+
+      // Act
+      HttpResponse<String> firstRefused = ask(space, airlock, "v1", first);
+      HttpResponse<String> secondRefused = ask(space, airlock, "v1", second);
+      HttpResponse<String> third = ask(space, airlock, "v1", subject);
+
+      // Assert: the limit bounds what an airlock has the backend ask of the key service, whether
+      // or not a key came of it; a failing key service is not asked without bound
+      assertThat(firstRefused.statusCode()).isEqualTo(503);
+      assertThat(secondRefused.statusCode()).isEqualTo(503);
+      assertThat(third.statusCode()).isEqualTo(429);
+      assertThat(rowsOf(first)).isZero();
+      assertThat(rowsOf(second)).isZero();
+      assertThat(rowsOf(subject)).isZero();
+    }
   }
 
   // Helpers
