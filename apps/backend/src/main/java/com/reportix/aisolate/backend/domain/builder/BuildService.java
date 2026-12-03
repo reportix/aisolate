@@ -154,7 +154,7 @@ public class BuildService {
       // After the count, which the space's lock alone orders: every create of the install waits
       // here.
       spaces.lockNames();
-      airlockService.requireNameFree(spaceId, airlock.id(), form.version());
+      requireNameFree(space, airlock.id(), form.version());
       Row built =
           versions.insertBuilt(
               airlock.id(),
@@ -173,6 +173,24 @@ public class BuildService {
           "from " + form.from());
       return describe(space, airlock, built, followed, global);
     });
+  }
+
+  /**
+   * {@link AirlockService#requireNameFree}, whose refusal names what took the name: a version, an
+   * airlock or a space anywhere in the install. A caller who is neither a developer of the space
+   * nor the admin is told the name is taken and no more, whatever took it.
+   *
+   * @throws ConflictException the name is taken, or would collide
+   */
+  private void requireNameFree(Space space, String airlockId, String version) {
+    try {
+      airlockService.requireNameFree(space.id(), airlockId, version);
+    } catch (ConflictException taken) {
+      if (access.developsOrAdmin(space)) {
+        throw taken;
+      }
+      throw new ConflictException("version", "the name " + version + " is taken");
+    }
   }
 
   /**

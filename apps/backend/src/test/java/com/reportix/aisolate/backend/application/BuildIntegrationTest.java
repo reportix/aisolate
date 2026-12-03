@@ -699,22 +699,61 @@ class BuildIntegrationTest {
     assertThat(events(airlock, "next")).extracting(VersionEvent::note).containsExactly("from live");
   }
 
+  // What took a name can be a version, an airlock or a space anywhere in the install, which is no
+  // builder's to learn: one who is no developer of the space is told the name is taken and no
+  // more. Its developers and the admin are told what took it, as a developer's own save is.
   @Test
-  void givenANameAVersionOfTheAirlockHas_whenBuilt_then409NamingTheField() {
-    // Arrange
+  void
+      givenNamesTakenInTheAirlockAndElsewhere_whenBuilt_then409NamingWhatTookThemToDevelopersAlone() {
+    // Arrange: summer is guest's draft; eu-v1 would name its objects as v1 of <airlock>-eu, an
+    // airlock of build-other, does; x as the space <build-lab>-<airlock>-x is named
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer"));
+    lab.created(andrew, "/v1/spaces/build-other/airlocks", AIRLOCK.formatted(airlock + "-eu"));
+    lab.deployed("build-other", airlock + "-eu", "v1", andrew);
+    String space = SPACE_ID + "-" + airlock + "-x";
+    lab.created(andrew, "/v1/spaces", "{\"id\":\"" + space + "\",\"name\":\"Named so\"}");
+    List<String> names = List.of("summer", "eu-v1", "x");
 
-    // Act: as the save of a developer's version of a name taken is refused
-    HttpResponse<String> response =
-        lab.build(guest, SPACE_ID, form(airlock, "summer").withPrompt("Another one."));
+    // Act
+    List<HttpResponse<String>> toABuilder = buildEach(guest, airlock, names);
+    List<HttpResponse<String>> toADeveloper = buildEach(jasmine, airlock, names);
+    List<HttpResponse<String>> toTheAdmin = buildEach(andrew, airlock, names);
 
-    // Assert
-    assertThat(response.statusCode()).isEqualTo(409);
-    assertThat(errors(response))
-        .containsExactly("version: A version named summer already exists in this airlock.");
+    // Assert: refused alike, with nothing built or recorded
+    assertThat(Stream.of(toABuilder, toADeveloper, toTheAdmin).flatMap(List::stream))
+        .extracting(HttpResponse::statusCode)
+        .containsOnly(409);
+    assertThat(toABuilder.stream().map(response -> errors(response).toList()))
+        .containsExactly(
+            List.of("version: the name summer is taken"),
+            List.of("version: the name eu-v1 is taken"),
+            List.of("version: the name x is taken"));
+    List<List<String>> whatTookThem =
+        List.of(
+            List.of("version: A version named summer already exists in this airlock."),
+            List.of(
+                "version: The name eu-v1 can't be used here: it would collide with the version "
+                    + airlock
+                    + "-eu/v1 in space build-other. Choose another name."),
+            List.of(
+                "version: The name x can't be used here: it would collide with the space "
+                    + space
+                    + ". Choose another name."));
+    assertThat(toADeveloper.stream().map(response -> errors(response).toList()))
+        .containsExactlyElementsOf(whatTookThem);
+    assertThat(toTheAdmin.stream().map(response -> errors(response).toList()))
+        .containsExactlyElementsOf(whatTookThem);
     assertThat(versions.find(airlock, "summer").orElseThrow().revision()).isEqualTo(1);
     assertThat(events(airlock, "summer")).hasSize(1);
+    assertThat(versions.find(airlock, "eu-v1")).isEmpty();
+    assertThat(versions.find(airlock, "x")).isEmpty();
+  }
+
+  private List<HttpResponse<String>> buildEach(String bearer, String airlock, List<String> names) {
+    return names.stream()
+        .map(name -> lab.build(bearer, SPACE_ID, form(airlock, name).withPrompt("Another one.")))
+        .toList();
   }
 
   @Test
