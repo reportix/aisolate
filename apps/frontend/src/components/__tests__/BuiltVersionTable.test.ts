@@ -1,7 +1,7 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { actionsOf } from "@/lib/build";
+import { actionsOf, reviewActions } from "@/lib/build";
 import { builtOf } from "@/lib/__tests__/airlock.fixture";
 import { BuiltVersionTable } from "../BuiltVersionTable";
 
@@ -110,6 +110,34 @@ describe("BuiltVersionTable", () => {
     // Assert
     expect(html.match(/>Review</g)).toHaveLength(1);
     expect(html).toContain('href="/spaces/acme/requests/acme-hr/trial"');
+  });
+
+  it("given_publication_requests_when_table_rendered_then_builder_builders_note_and_one_review_link_each", () => {
+    // Arrange: a request has no reviewer's note yet; its builder's is what the list shows
+    const versions = [
+      builtOf({
+        state: "awaiting_approval",
+        publication_note: "Shorter answers for the help desk.",
+      }),
+      builtOf({ version: "brief", state: "awaiting_approval", built_by: "ivy@example.com" }),
+    ];
+
+    // Act
+    const html = table({
+      versions,
+      builders: true,
+      requests: true,
+      actionsOf: (v) => reviewActions(v, "jasmine@example.com", "developer"),
+      onCounts: undefined,
+    });
+
+    // Assert
+    expect(html).toContain("Builder&#x27;s note");
+    expect(html).not.toContain("Reviewer");
+    expect(html).toMatch(/trial[\s\S]*nora@example\.com[\s\S]*Shorter answers for the help desk\./);
+    expect(html).toMatch(/brief[\s\S]*ivy@example\.com/);
+    expect(html.match(/>Review</g)).toHaveLength(2);
+    expect(html).toContain('href="/spaces/acme/requests/acme-hr/brief"');
   });
 
   it("given_draft_when_table_rendered_then_its_actions_and_its_counts", () => {

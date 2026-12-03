@@ -15,8 +15,13 @@ type Props = {
   versions: AirlockVersion[];
 };
 
-/** An airlock's versions in a Section's frame, by name: endpoint, model and tools of each. */
+/**
+ * An airlock's versions its developers deployed or started, in a Section's frame, by name:
+ * endpoint, model and tools of each. The versions its builders built are listed apart, with what
+ * only they have (BuiltVersionTable).
+ */
 export function VersionTable({ space, airlock, versions }: Props) {
+  const developers = versions.filter((v) => v.built_from === null);
   return (
     <Table>
       <thead>
@@ -29,8 +34,8 @@ export function VersionTable({ space, airlock, versions }: Props) {
         </tr>
       </thead>
       <tbody>
-        {versions.length === 0 && <EmptyRow cols={5}>There are no versions yet.</EmptyRow>}
-        {[...versions]
+        {developers.length === 0 && <EmptyRow cols={5}>There are no versions yet.</EmptyRow>}
+        {developers
           .sort((a, b) => byVersionName(a.version, b.version))
           .map((v) => (
             <Tr key={v.version} link>

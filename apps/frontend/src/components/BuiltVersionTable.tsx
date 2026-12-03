@@ -24,6 +24,11 @@ type Props = {
   actionsOf: (v: BuiltVersion) => Action[];
   /** On a list of every builder's versions: who built each. */
   builders?: boolean;
+  /**
+   * On a list of publication requests: its builder's note in place of the reviewer's, which a
+   * request has none of until it is refused.
+   */
+  requests?: boolean;
   /** Where Try it opens (env.chatUrl); without it a row shows its endpoint to copy. */
   chatUrl: string | undefined;
   /** The API's address, which an endpoint may be a path on. */
@@ -39,14 +44,15 @@ type Props = {
 
 /**
  * Built versions, in the backend's order (by airlock, then name): the version each follows and its
- * airlock, where each stands and why it runs nothing when Invalid, the reviewer's note, then what
- * may be done to each. Only a draft its builder may edit links to its editor.
+ * airlock, where each stands and why it runs nothing when Invalid, the reviewer's note (a request's
+ * builder's), then what may be done to each. Only a draft its builder may edit links to its editor.
  */
 export function BuiltVersionTable({
   spaceId,
   versions,
   actionsOf,
   builders,
+  requests,
   chatUrl,
   apiUrl,
   busy,
@@ -63,7 +69,7 @@ export function BuiltVersionTable({
           <Th>Built from</Th>
           {builders && <Th>Builder</Th>}
           <Th>State</Th>
-          <Th>Reviewer&apos;s note</Th>
+          <Th>{requests ? "Builder's note" : "Reviewer's note"}</Th>
           <Th>Why Invalid</Th>
           <Th>
             <span className="sr-only">Actions</span>
@@ -91,7 +97,9 @@ export function BuiltVersionTable({
               {builders && <Td>{v.built_by}</Td>}
               <Td>{stateLabel(v)}</Td>
               <Td className="max-w-xs whitespace-normal!">
-                {v.review_note ?? <span className="text-ink-tertiary">—</span>}
+                {(requests ? v.publication_note : v.review_note) ?? (
+                  <span className="text-ink-tertiary">—</span>
+                )}
               </Td>
               <Td className="max-w-xs whitespace-normal!">
                 {v.invalid_reason ?? <span className="text-ink-tertiary">—</span>}

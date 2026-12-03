@@ -25,6 +25,9 @@ describe("railOf", () => {
     [`${AIRLOCK}/versions/new`, "airlock", "versions"],
     [`${AIRLOCK}/versions/v1/tools`, "airlock", "versions"],
     [`${AIRLOCK}/llms/new`, "airlock", "llms"],
+    // The space's publication requests and their reviews are the space's, no section's.
+    [`${SPACE}/requests`, "space", "space"],
+    [`${SPACE}/requests/hr/trial`, "space", "space"],
   ])("givenPath_%s_whenRailOf_thenContext_%s_andOnlyRow_%s_isLit", (path, context, litKey) => {
     // Arrange / Act
     const rail = railOf(path, null);
@@ -154,6 +157,13 @@ describe("trailOf", () => {
     ["/builder/acme/new", [["Build", "/builder"], ["New version"]], false],
     // A builder reaches no space or airlock page: the version's name ends the trail.
     ["/builder/acme/hr/trial", [["Build", "/builder"], ["trial"]], false],
+    [`${SPACE}/requests`, [S, R, ["Publication requests"]], false],
+    // A request's review: the version's name ends the trail, as on a version's page.
+    [
+      `${SPACE}/requests/hr/trial`,
+      [S, R, ["Publication requests", `${SPACE}/requests`], ["trial"]],
+      false,
+    ],
   ])("givenPath_%s_whenTrailOf_thenItsCrumbs", (path, crumbs, heading) => {
     // Arrange / Act
     const trail = trailOf(path, overview);

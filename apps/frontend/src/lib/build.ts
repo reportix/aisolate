@@ -1,7 +1,16 @@
 import { Unauthorized, Unreachable, errorMessage } from "@aisolate/ui";
 import { NOT_APPLIED } from "./notice";
+import { mayChange } from "./roles";
 import { plainErrors } from "./text";
-import type { BuildForm, BuildSpace, BuiltState, BuiltVersion, OpenedVersion } from "./types";
+import type {
+  AirlockVersion,
+  BuildForm,
+  BuildSpace,
+  BuiltState,
+  BuiltVersion,
+  OpenedVersion,
+  Space,
+} from "./types";
 import { validateVersion } from "./validate";
 
 /** What a building page offers on a built version: C3's steps, and Try it and building again. */
@@ -83,6 +92,32 @@ export function actionsOf(v: BuiltVersion, me: string, role: BuildSpace["caller_
   }
   return ORDER.filter((a) => allowed.has(a));
 }
+
+/**
+ * What the review of a request offers, as actionsOf gives it: approving it (never while it is
+ * Invalid) and refusing it, to a developer of the space and the admin, while it awaits approval.
+ */
+export const reviewActions = (v: BuiltVersion, me: string, role: BuildSpace["caller_role"]) =>
+  actionsOf(v, me, role).filter((a) => a === "approve" || a === "refuse");
+
+/**
+ * actionsOf on an airlock's page, which lists every builder's versions to its developers and the
+ * admin: a request's review and the withdrawal. A builder's own steps are the Build page's, a
+ * developer's own version included.
+ */
+export const actionsOnAirlockPage = (
+  v: BuiltVersion,
+  me: string,
+  role: BuildSpace["caller_role"],
+) => actionsOf(v, me, role).filter((a) => a === "approve" || a === "refuse" || a === "withdraw");
+
+/**
+ * Whether a version's header shows the switch that opens it for building: to who may change its
+ * airlock, on a version a developer deployed code to. The backend refuses to open a version without
+ * code and a built version, so neither is offered.
+ */
+export const opensForBuilding = (v: AirlockVersion, space: Space) =>
+  mayChange(space, true) && v.jar !== null && v.built_from === null;
 
 /**
  * Whether a published version can still be built from again: while the opened version it follows,
@@ -222,6 +257,18 @@ export const chars = (text: string) => [...text].length;
 
 /** The most characters a note to a reviewer, or a reviewer's note, holds. */
 export const MOST_NOTE_CHARS = 2000;
+
+/**
+ * What the backend would refuse in a note, in its words: none where one is `required` (a
+ * refusal's; a blank one is none), or one longer than a note may be.
+ */
+export function noteProblems(note: string, required: boolean): string[] {
+  if (required && !note.trim()) return ["note: required"];
+  const length = chars(note);
+  return length > MOST_NOTE_CHARS
+    ? [`note: at most ${MOST_NOTE_CHARS} characters, not ${length}`]
+    : [];
+}
 
 /**
  * The editor's fields and their labels, in its order, by the backend's names but the name's, which

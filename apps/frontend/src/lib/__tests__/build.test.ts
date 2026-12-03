@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   DRAFT_NOT_RUNNING,
   actionsOf,
+  actionsOnAirlockPage,
   actionsOnBuildPage,
   canBuildAgain,
+  noteProblems,
   otherTesters,
+  reviewActions,
   rebuildRefusal,
   sentForm,
   settled,
@@ -187,6 +190,85 @@ describe("actionsOnBuildPage", () => {
       expect(actions).toEqual(expected);
     },
   );
+});
+
+/** A built version in `state`, Invalid when it reads `invalid_<state>`. */
+const inState = (state: string) =>
+  builtOf({
+    state: state.replace(/^invalid_/, "") as BuiltState,
+    invalid_reason: state.startsWith("invalid_") ? "tools: holidays is not a tool v1 offers" : null,
+  });
+
+describe("reviewActions", () => {
+  it.each<[string, string, Action[]]>([
+    ["awaiting_approval", "a_developer", ["approve", "refuse"]],
+    ["awaiting_approval", "the_admin", ["approve", "refuse"]],
+    // A request that is Invalid is refused, which returns it to its builder for repair.
+    ["invalid_awaiting_approval", "a_developer", ["refuse"]],
+    // R11: a developer reviews a request they built themselves.
+    ["awaiting_approval", "its_builder_a_developer", ["approve", "refuse"]],
+    ["awaiting_approval", "its_builder", []],
+    ["draft", "a_developer", []],
+    ["published", "a_developer", []],
+  ])("given_%s_version_and_%s_when_its_review_asked_then_%j", (state, who, expected) => {
+    // Arrange
+    const version = inState(state);
+    const [me, role] = WHO[who];
+
+    // Act
+    const actions = reviewActions(version, me, role);
+
+    // Assert
+    expect(actions).toEqual(expected);
+  });
+});
+
+describe("actionsOnAirlockPage", () => {
+  it.each<[string, string, Action[]]>([
+    ["draft", "a_developer", ["withdraw"]],
+    ["awaiting_approval", "a_developer", ["approve", "refuse", "withdraw"]],
+    ["invalid_awaiting_approval", "a_developer", ["refuse", "withdraw"]],
+    ["published", "the_admin", ["withdraw"]],
+    ["stopped", "a_developer", ["withdraw"]],
+    ["withdrawn", "a_developer", []],
+    // Its builder's own steps are the Build page's, a developer's own version included.
+    ["draft", "its_builder_a_developer", ["withdraw"]],
+    ["published", "its_builder_a_developer", ["withdraw"]],
+  ])("given_%s_version_and_%s_when_actions_asked_then_%j", (state, who, expected) => {
+    // Arrange
+    const version = inState(state);
+    const [me, role] = WHO[who];
+
+    // Act
+    const actions = actionsOnAirlockPage(version, me, role);
+
+    // Assert
+    expect(actions).toEqual(expected);
+  });
+});
+
+describe("noteProblems", () => {
+  it.each<[string, string, boolean, string[]]>([
+    ["a_refusal_without_a_note", "", true, ["note: required"]],
+    // The backend reads a blank note as none.
+    ["a_refusal_with_a_blank_note", "  \n ", true, ["note: required"]],
+    ["a_refusal_with_a_note", "Say which contract you read.", true, []],
+    ["a_request_without_a_note", "", false, []],
+    // Counted in characters as the backend counts it: 4000 UTF-16 units, 2000 characters.
+    ["a_note_of_2000_characters_outside_the_basic_plane", "𝔸".repeat(2000), true, []],
+    [
+      "a_note_of_2001_characters",
+      "a".repeat(2001),
+      true,
+      ["note: at most 2000 characters, not 2001"],
+    ],
+  ])("given_%s_when_checked_then_its_problems", (_, note, required, expected) => {
+    // Arrange / Act
+    const problems = noteProblems(note, required);
+
+    // Assert
+    expect(problems).toEqual(expected);
+  });
 });
 
 describe("rebuildRefusal", () => {

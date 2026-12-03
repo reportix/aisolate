@@ -176,8 +176,9 @@ export type Trail = { crumbs: Crumb[]; heading: boolean };
 
 /**
  * The top bar's trail for a path, read from it as the rail is: Spaces › space [› Airlocks ›
- * airlock [› version]] › section › form, AIsolate's Models or Data sources › form, or Build ›
- * version; names from the overview, ids until it arrives. Every page but the dashboard has a title
+ * airlock [› version]] › section › form, Spaces › space › Publication requests [› version],
+ * AIsolate's Models or Data sources › form, or Build › version; names from the overview, ids until
+ * it arrives. Every page but the dashboard has a title
  * of its own, so only the dashboard's crumb is its heading. A trace's crumb is its id cut to its
  * ends, as its title.
  */
@@ -238,6 +239,12 @@ export function trailOf(pathname: string, overview: Overview | null): Trail {
   }
   // The entity's own page: its crumb ends the trail, unlinked.
   if (!segment) return end(crumbs.pop()!.label);
+  // The space's publication requests, then one request's review, ended by the version's name.
+  if (segment === "requests") {
+    if (tail.length === 0) return end("Publication requests");
+    crumbs.push({ label: "Publication requests", href: `${base}/requests` });
+    return end(tail[1] ?? tail[0]);
+  }
   // A version's page, any of its tabs, or the new one: the version's name ends the trail.
   if (segment === "versions" && tail.length > 0) {
     return end(tail[0] === "new" ? "New version" : tail[0]);
