@@ -1415,7 +1415,7 @@ git commit -s -m "feat(airlock): a kept conversation is opened at the backend an
 - Create: `apps/airlock-python/src/aisolate_airlock/conversations.py`
 - Modify: `apps/airlock-python/src/aisolate_airlock/app.py`, `exchange.py`, `audit.py`, `__main__.py`
 - Test: `apps/airlock-python/tests/conformance/test_conversations.py`, `tests/conformance/test_audit.py`,
-  `tests/test_conversations.py`, `tests/test_chat.py`, `tests/test_handlers.py`, `tests/support.py`
+  `tests/test_in_process_conversations.py`, `tests/test_chat.py`, `tests/test_handlers.py`, `tests/support.py`
 
 **Interfaces:**
 - Consumes: `request.json`, the audit examples (Task 11); `pod.json` (Task 12); `Conversation`, `PastQuestion`
@@ -1452,7 +1452,7 @@ class Conversations:
 
 - [ ] **Step 1: Write the failing tests:** `test_conversations.py` runs `request.json` through the Starlette app
   (400, or the one audit line's `conversation`) and `pod.json` against a stub server; `test_audit.py` passes on the
-  four examples as it stands; `test_conversations.py` (unit) has the two in-process tests of Task 12;
+  four examples as it stands; `test_in_process_conversations.py` (unit) has the two in-process tests of Task 12;
   `test_chat.py` has the seven integration tests of Task 12 under their Python names, with a twin of
   `ConversationBackendStub` in `tests/support.py`; `test_handlers.py` gains
   `test_given_a_memory_with_recall_only_when_an_exchange_ends_then_nothing_fails` and

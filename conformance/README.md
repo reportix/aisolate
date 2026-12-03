@@ -435,9 +435,10 @@ years 0001 to 9999. A ticket is blank when it is empty once every space, tab, CR
 is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
 `str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Keys the answer
 holds that the pod does not know are ignored, and the answer's `conversation` is not read: the view's id is the one
-asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to which nothing is appended, counted `refused` for a 401 and
-`unavailable` otherwise, and logged by the status (a 200 that is not C2's: `200`) or the exception's class; a
-redirect is not followed, since it would carry the person's token to wherever it points. An append is
+asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to
+which nothing is appended, counted `refused` for a 401 and `unavailable` otherwise, and logged by the status (a 200
+that is not C2's: `200`) or the exception's class; a redirect is not followed, since it would carry the person's
+token to wherever it points. An append is
 `POST <url>/exchanges` with the ingest token and no person's token, its body `{"ticket", "at", "trace_id",
 "question"}`: the open's ticket, `at` written as the audit line's `ts` (`2026-12-03T10:18:00Z` when its millisecond
 is 0), `trace_id` as recorded, `null` included, and the question; a 200 or a 201 stores it; a 5xx, a network

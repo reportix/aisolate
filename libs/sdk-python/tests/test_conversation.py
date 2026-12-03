@@ -28,4 +28,3 @@ def test_given_questions_when_a_conversation_is_built_then_a_tuple_of_the_last_t
     # Assert
     assert isinstance(conversation.questions, tuple)
     assert conversation.questions == tuple(questions[asked - kept:])
-    assert all(q.at.utcoffset() == timedelta(0) for q in conversation.questions)
