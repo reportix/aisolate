@@ -9,6 +9,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import com.reportix.aisolate.backend.application.AuditIngestController;
 import com.reportix.aisolate.backend.application.CodeController;
+import com.reportix.aisolate.backend.application.ConversationIngestController;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.reportix.aisolate.backend.infrastructure.security.UserTokens;
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -19,6 +20,7 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.conditions.ArchConditions;
 import java.util.List;
+import java.util.Map;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -107,8 +109,8 @@ class ArchitectureTest {
   /**
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
-   * audit's readers, or anyone signed in for a list filtered to what they may see. The audit ingest
-   * and the code fetch are no user's ({@link
+   * audit's readers, or anyone signed in for a list filtered to what they may see. The audit
+   * ingest, the code fetch and a conversation's open and append are no user's ({@link
    * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
@@ -123,6 +125,8 @@ class ArchitectureTest {
           .areNotDeclaredIn(AuditIngestController.class)
           .and()
           .areNotDeclaredIn(CodeController.class)
+          .and()
+          .areNotDeclaredIn(ConversationIngestController.class)
           .should()
           .beAnnotatedWith(
               DescribedPredicate.describe(
@@ -139,9 +143,11 @@ class ArchitectureTest {
 
   /**
    * An airlock pod hands its audit lines over with its airlock's ingest token, and both pods fetch
-   * its code with its code token, not a user's: the only endpoints without a role, {@code ingest}
-   * and {@code fetch}, so a second endpoint in those classes cannot slip past the rule above.
-   * AuditIntegrationTest and CodeIntegrationTest pin what they check instead.
+   * its code with its code token, not a user's; an airlock pod opens a person's conversation with
+   * its ingest token and the person's token, and appends to it with its ingest token and the ticket
+   * the open gave. The only endpoints without a role, each by its class and its name, so a second
+   * endpoint in those classes cannot slip past the rule above. AuditIntegrationTest,
+   * CodeIntegrationTest and ConversationIngestIntegrationTest pin what they check instead.
    */
   @ArchTest
   static final ArchRule givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole =
@@ -150,12 +156,20 @@ class ArchitectureTest {
           .areMetaAnnotatedWith(RequestMapping.class)
           .and()
           .areDeclaredInClassesThat()
-          .belongToAnyOf(AuditIngestController.class, CodeController.class)
+          .belongToAnyOf(
+              AuditIngestController.class, CodeController.class, ConversationIngestController.class)
           .should(
               ArchConditions.have(
                   DescribedPredicate.<JavaMethod>describe(
-                      "the name ingest or fetch",
-                      m -> List.of("ingest", "fetch").contains(m.getName()))))
+                      "a name its class allows: ingest, fetch, or open and append",
+                      m ->
+                          Map.of(
+                                  AuditIngestController.class.getName(), List.of("ingest"),
+                                  CodeController.class.getName(), List.of("fetch"),
+                                  ConversationIngestController.class.getName(),
+                                      List.of("open", "append"))
+                              .getOrDefault(m.getOwner().getName(), List.of())
+                              .contains(m.getName()))))
           .andShould()
           .notBeAnnotatedWith(PreAuthorize.class);
 }

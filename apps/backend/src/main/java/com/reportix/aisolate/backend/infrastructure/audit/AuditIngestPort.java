@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.catalina.connector.Connector;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
@@ -21,10 +22,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * The ingest port: a connector of its own, which the NetworkPolicies let the airlock and tool
- * server pods reach and nothing else. It answers {@code POST /v1/audit/events} and {@code GET
- * /v1/code/...} and nothing more, and the API port never answers those: a pod that holds a user's
- * token gains no API through it. Its endpoints take no user token, so the JWT check is not in their
- * way; each checks the airlock's token itself.
+ * server pods reach and nothing else. It answers {@code POST /v1/audit/events}, {@code POST
+ * /v1/conversations/open}, {@code POST /v1/conversations/exchanges} and {@code GET /v1/code/...}
+ * and nothing more, and the API port never answers those: a pod that holds a person's token gains
+ * no API through it. The API's JWT check is not in their way; each checks the airlock's token
+ * itself. One alone takes a person's token, the open of a conversation, to know whose it opens: it
+ * checks that token against the users' identity provider, never the operators'.
  */
 @Configuration
 public class AuditIngestPort {
@@ -33,6 +36,13 @@ public class AuditIngestPort {
 
   /** An airlock's code, {@code <space>/<airlock>/<digest>} below it. */
   public static final String CODE_PATH = "/v1/code";
+
+  /** POST …/open and POST …/exchanges, here alone. */
+  public static final String CONVERSATIONS_PATH = "/v1/conversations";
+
+  /** A pod's two calls for a person's conversation. */
+  private static final Set<String> CONVERSATION_CALLS =
+      Set.of(CONVERSATIONS_PATH + "/open", CONVERSATIONS_PATH + "/exchanges");
 
   @Bean
   Connector auditIngestConnector(AuditProperties properties) {
@@ -66,7 +76,8 @@ public class AuditIngestPort {
                 String path =
                     request.getServletPath() + Objects.toString(request.getPathInfo(), "");
                 boolean ingest =
-                    ("POST".equals(request.getMethod()) && PATH.equals(path))
+                    ("POST".equals(request.getMethod())
+                            && (PATH.equals(path) || CONVERSATION_CALLS.contains(path)))
                         || ("GET".equals(request.getMethod()) && path.startsWith(CODE_PATH + "/"));
                 if (onIngestPort != ingest) {
                   response.setStatus(HttpServletResponse.SC_NOT_FOUND);

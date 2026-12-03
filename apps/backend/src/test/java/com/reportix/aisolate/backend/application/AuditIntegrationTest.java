@@ -208,7 +208,14 @@ class AuditIntegrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"/v1/spaces", "/v1/audit/events"})
+  @ValueSource(
+      strings = {
+        "/v1/spaces",
+        "/v1/audit/events",
+        // the API's conversations, and the open's path asked as no open is
+        "/v1/conversations",
+        "/v1/conversations/open"
+      })
   void givenAUsersToken_whenTheApiIsAskedOnTheIngestPort_then404(String path) {
     // Arrange: a pod holds its users' tokens; the ingest port must not lead it to the API
     HttpRequest request =
