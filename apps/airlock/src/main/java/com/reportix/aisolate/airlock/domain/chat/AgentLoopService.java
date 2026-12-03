@@ -5,6 +5,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
+import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.LlmException;
 import java.time.Duration;
 import java.time.Instant;
@@ -92,12 +93,15 @@ public class AgentLoopService {
    *     package, so the runtime never touches identity itself
    * @param client the OAuth client the token was issued to ({@code azp}), for the audit line only;
    *     the handlers are never told
+   * @param conversation the person's conversation as the pod opened it: the handlers read its view,
+   *     the audit line names the id the request named, and an answered exchange is recorded in it
    */
   public void answerUserMessage(
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
       String client,
+      OpenConversation conversation,
       Consumer<ChatEvent> eventSink) {
     Instant started = Instant.now();
     ExchangeAudit audit =
@@ -107,6 +111,7 @@ public class AgentLoopService {
                 ? manager.principal().email()
                 : manager.principal().sub(),
             client,
+            conversation.requested(),
             userMessage);
     Consumer<ChatEvent> watched =
         event -> {
@@ -114,7 +119,7 @@ public class AgentLoopService {
           eventSink.accept(event);
         };
     try {
-      runExchange(airlock, userMessage, manager, audit, started, watched);
+      runExchange(airlock, userMessage, manager, conversation.view(), audit, started, watched);
     } finally {
       // The one place every outcome passes: streamed or collected, answered or failed.
       AuditEvent line =
@@ -122,6 +127,31 @@ public class AgentLoopService {
               started, Duration.between(started, Instant.now()).toMillis(), tracing.traceId());
       tracing.finished(line.outcome().json(), line.figures());
       auditLog.record(line);
+      // I don't know is an answer the person got; after an error they ask again, and the question
+      // that failed is no earlier question.
+      if (line.outcome() == AuditEvent.Outcome.ANSWERED
+          || line.outcome() == AuditEvent.Outcome.DONT_KNOW) {
+        record(airlock, conversation, line);
+      }
+    }
+  }
+
+  /**
+   * The exchange goes into the conversation with the line's own instant and trace, so the two can
+   * be matched. Whatever goes wrong there, the person already has the answer and the audit trail
+   * its line: a conversation that misses one exchange is the lesser harm.
+   */
+  private static void record(
+      AirlockDefinition airlock, OpenConversation conversation, AuditEvent line) {
+    try {
+      conversation.record(line.ts(), line.traceId(), line.question());
+    } catch (RuntimeException failed) {
+      // The type alone: a message could quote the question or name the conversation.
+      log.warn(
+          "conversation exchange not recorded for {}/{}: {}",
+          airlock.spaceId(),
+          airlock.id(),
+          failed.getClass().getSimpleName());
     }
   }
 
@@ -129,6 +159,7 @@ public class AgentLoopService {
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
+      Conversation conversation,
       ExchangeAudit audit,
       Instant started,
       Consumer<ChatEvent> eventSink) {
@@ -174,7 +205,8 @@ public class AgentLoopService {
         listNames(handlers.memories()),
         listNames(handlers.verifiers()));
     ChatExchange exchange =
-        new ChatExchange(airlock, toolServer, jsonMapper, eventSink, deadline, tracing);
+        new ChatExchange(
+            airlock, conversation, toolServer, jsonMapper, eventSink, deadline, tracing);
     try {
       ChatClient chatClient = buildChatClient(chatModel, exchange);
       ChatResponse reply = ask(chatClient, exchange, exchange.open(userMessage, handlers, manager));
@@ -190,8 +222,7 @@ public class AgentLoopService {
       } else {
         exchange.answer(
             exchange.ground(
-                extractText(reply),
-                conversation -> askInFormat(chatClient, chatModel, conversation)),
+                extractText(reply), messages -> askInFormat(chatClient, chatModel, messages)),
             handlers,
             manager);
       }
@@ -228,9 +259,13 @@ public class AgentLoopService {
    * @throws ExchangeFailedException the exchange ended in an {@code error} event
    */
   public ChatAnswer collectAnswer(
-      AirlockDefinition airlock, String userMessage, AIsolateManager manager, String client) {
+      AirlockDefinition airlock,
+      String userMessage,
+      AIsolateManager manager,
+      String client,
+      OpenConversation conversation) {
     List<ChatEvent> events = new ArrayList<>();
-    answerUserMessage(airlock, userMessage, manager, client, events::add);
+    answerUserMessage(airlock, userMessage, manager, client, conversation, events::add);
     return ChatAnswer.from(events, airlock.revision(), tracing.traceId());
   }
 
@@ -293,10 +328,10 @@ public class AgentLoopService {
   }
 
   private static ChatResponse ask(
-      ChatClient chatClient, ChatExchange exchange, List<Message> conversation) {
+      ChatClient chatClient, ChatExchange exchange, List<Message> messages) {
     return chatClient
         .prompt()
-        .messages(conversation)
+        .messages(messages)
         .tools(exchange.listToolCallbacks())
         // call(), not stream(): the tool callbacks must run on this thread, where the MCP client
         // reads the user's security context (see McpSyncToolClient).
@@ -310,8 +345,8 @@ public class AgentLoopService {
    * alone and parsed all the same.
    */
   private static String askInFormat(
-      ChatClient chatClient, ChatModel chatModel, List<Message> conversation) {
-    ChatClient.ChatClientRequestSpec request = chatClient.prompt().messages(conversation);
+      ChatClient chatClient, ChatModel chatModel, List<Message> messages) {
+    ChatClient.ChatClientRequestSpec request = chatClient.prompt().messages(messages);
     if (chatModel.getOptions() instanceof StructuredOutputChatOptions structured) {
       request = request.options(structured.mutate().outputSchema(AnswerFormat.SCHEMA));
     }

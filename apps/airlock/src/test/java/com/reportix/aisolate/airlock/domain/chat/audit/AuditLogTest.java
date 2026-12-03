@@ -32,6 +32,7 @@ class AuditLogTest {
             "7b2280eab4b5",
             "eric@example.com",
             "acme-chat",
+            "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
             "What is my salary?",
             "Your salary is 78,000 EUR.",
             AuditEvent.Outcome.ANSWERED,
@@ -71,6 +72,7 @@ class AuditLogTest {
             "revision",
             "user",
             "client",
+            "conversation",
             "question",
             "answer",
             "outcome",
@@ -85,6 +87,8 @@ class AuditLogTest {
     assertThat(line.path("ts").asString()).isEqualTo("2026-10-16T20:15:30.123Z");
     assertThat(line.path("event").asString()).isEqualTo("exchange");
     assertThat(line.path("trace_id").asString()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+    assertThat(line.path("conversation").asString())
+        .isEqualTo("9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10");
     assertThat(line.path("outcome").asString()).isEqualTo("answered");
     assertThat(line.path("reason").isNull()).isTrue();
     JsonNode tool = line.path("tools").get(0);
@@ -123,6 +127,7 @@ class AuditLogTest {
             "7b2280eab4b5",
             "ivy@example.com",
             "acme-chat",
+            null,
             "hi",
             "user",
             3);
@@ -132,7 +137,8 @@ class AuditLogTest {
 
     // Assert: a reader finds every field on every line
     JsonNode line = audit.events().getFirst();
-    assertThat(line.propertyNames()).hasSize(20);
+    assertThat(line.propertyNames()).hasSize(21);
+    assertThat(line.path("conversation").isNull()).isTrue();
     assertThat(line.path("figures").isNull()).isTrue();
     assertThat(line.path("event").asString()).isEqualTo("refusal");
     assertThat(line.path("outcome").asString()).isEqualTo("refused");

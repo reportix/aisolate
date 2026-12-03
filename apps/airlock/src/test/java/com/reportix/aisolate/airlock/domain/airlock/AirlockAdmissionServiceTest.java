@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -118,7 +120,7 @@ class AirlockAdmissionServiceTest {
 
     try {
       // Act / Assert: an admitted question's line could not be kept
-      assertThatThrownBy(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q"))
+      assertThatThrownBy(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q", null))
           .isInstanceOf(AuditUnavailableException.class);
     } finally {
       full.close();
@@ -253,7 +255,8 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService admission = service(MACHINE);
 
     // Act
-    AirlockDefinition airlock = admission.admit("hr-acme", "machine", "v1", machine("knime"), "q");
+    AirlockDefinition airlock =
+        admission.admit("hr-acme", "machine", "v1", machine("knime"), "q", null);
 
     // Assert
     assertThat(airlock.access().clients()).containsExactly("knime");
@@ -266,7 +269,8 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q"));
+        catchThrowable(
+            () -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", null));
 
     // Assert: no roles, so ROLE comes first
     assertThat(thrown)
@@ -292,7 +296,7 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> admission.admit("hr-acme", "chat-only", "v1", viaPartner, "q"));
+        catchThrowable(() -> admission.admit("hr-acme", "chat-only", "v1", viaPartner, "q", null));
 
     // Assert
     assertThat(thrown)
@@ -314,10 +318,34 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService admission = service(capturing, MACHINE);
 
     // Act
-    catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q"));
+    catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", null));
 
     // Assert
     assertThat(recorded).extracting(AuditEvent::user).containsExactly("sa-1");
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenARefusedRequestThatNamedAConversation_whenRefused_thenTheLineNamesIt(
+      String conversation) {
+    // Arrange: n8n is not among the clients machine lists
+    List<AuditEvent> recorded = new ArrayList<>();
+    AuditLog capturing =
+        new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()) {
+          @Override
+          public void record(AuditEvent event) {
+            recorded.add(event);
+          }
+        };
+    AirlockAdmissionService admission = service(capturing, MACHINE);
+
+    // Act
+    catchThrowable(
+        () -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", conversation));
+
+    // Assert: the id the request named, whatever the airlock keeps; none named is null
+    assertThat(recorded).extracting(AuditEvent::conversation).containsExactly(conversation);
   }
 
   private static Jwt machine(String azp) {

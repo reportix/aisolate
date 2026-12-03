@@ -7,6 +7,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
+import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
@@ -229,6 +230,7 @@ class BedrockLiveTest {
         "What is my gross salary?",
         FakeAIsolateManager.forEric(),
         "acme-chat",
+        OpenConversation.none(null),
         events::add);
 
     // Assert

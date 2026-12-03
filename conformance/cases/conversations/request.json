@@ -1,0 +1,24 @@
+{
+  "description": "The chat request's conversation (C1): {\"message\": ..., \"conversation\": ...}. conversation absent or null names none; a string of 8 to 64 characters, each a letter, a digit, - or _ ([A-Za-z0-9_-]{8,64}, matched against the whole value), names that conversation; any other value is refused. A case's body is the request's body as sent; the runner posts it to an airlock that admits the asker and whose model answers. expect is {\"status\": 400}: refused before admission, as a blank message is, so no audit line is written and the model is never asked; or {\"conversation\": ...}: 200, and the exchange's one audit line carries that value, null when the request named none. The three scalar cases are the Java runtime's reading: Jackson reads a JSON scalar into a String field as its text, as it does for message, and the text is then checked like any other.",
+  "cases": [
+    {"id": "absent", "body": "{\"message\":\"hi\"}", "expect": {"conversation": null}},
+    {"id": "null", "body": "{\"message\":\"hi\",\"conversation\":null}", "expect": {"conversation": null}},
+    {"id": "a-uuid", "body": "{\"message\":\"hi\",\"conversation\":\"9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10\"}", "expect": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+    {"id": "eight", "body": "{\"message\":\"hi\",\"conversation\":\"abcdEF_-\"}", "expect": {"conversation": "abcdEF_-"}},
+    {"id": "sixty-four", "body": "{\"message\":\"hi\",\"conversation\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "expect": {"conversation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+    {"id": "seven", "body": "{\"message\":\"hi\",\"conversation\":\"abcdefg\"}", "expect": {"status": 400}},
+    {"id": "the-default", "description": "The id of a request that names none: seven characters, so no client can send it.", "body": "{\"message\":\"hi\",\"conversation\":\"default\"}", "expect": {"status": 400}},
+    {"id": "sixty-five", "body": "{\"message\":\"hi\",\"conversation\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "expect": {"status": 400}},
+    {"id": "empty", "body": "{\"message\":\"hi\",\"conversation\":\"\"}", "expect": {"status": 400}},
+    {"id": "a-space", "body": "{\"message\":\"hi\",\"conversation\":\"abcd efgh\"}", "expect": {"status": 400}},
+    {"id": "a-slash", "body": "{\"message\":\"hi\",\"conversation\":\"abcd/efgh\"}", "expect": {"status": 400}},
+    {"id": "an-accent", "description": "A letter is A to Z or a to z alone.", "body": "{\"message\":\"hi\",\"conversation\":\"abcdéfgh\"}", "expect": {"status": 400}},
+    {"id": "a-newline-at-the-end", "description": "The whole value must match: a pattern anchored with $ alone takes a newline at the end.", "body": "{\"message\":\"hi\",\"conversation\":\"abcdefgh\\n\"}", "expect": {"status": 400}},
+    {"id": "a-list", "body": "{\"message\":\"hi\",\"conversation\":[\"abcdefgh\"]}", "expect": {"status": 400}},
+    {"id": "an-object", "body": "{\"message\":\"hi\",\"conversation\":{\"id\":\"abcdefgh\"}}", "expect": {"status": 400}},
+    {"id": "a-number", "description": "Read as its digits, eight of them.", "body": "{\"message\":\"hi\",\"conversation\":12345678}", "expect": {"conversation": "12345678"}},
+    {"id": "a-fraction", "description": "Read as its text, which holds a dot.", "body": "{\"message\":\"hi\",\"conversation\":12345678.5}", "expect": {"status": 400}},
+    {"id": "a-boolean", "description": "Read as its text, which has four letters.", "body": "{\"message\":\"hi\",\"conversation\":true}", "expect": {"status": 400}},
+    {"id": "a-blank-message", "description": "A valid id does not save a blank message.", "body": "{\"message\":\" \",\"conversation\":\"9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10\"}", "expect": {"status": 400}}
+  ]
+}

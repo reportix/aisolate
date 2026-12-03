@@ -5,11 +5,13 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatAnswer;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
+import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
 import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.airlock.infrastructure.stream.SseStream;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +39,20 @@ public class ChatController {
    */
   public static final int MAX_QUESTION_LENGTH = 4000;
 
-  public record ChatRequest(@NotBlank @Size(max = MAX_QUESTION_LENGTH) String message) {}
+  /**
+   * A conversation's id, the whole value: the client's own, and long enough that {@code default},
+   * the id of a request that names none, is never one.
+   */
+  public static final String CONVERSATION_ID = "[A-Za-z0-9_-]{8,64}";
+
+  /**
+   * One question, and the conversation it belongs to.
+   *
+   * @param conversation the client's id of the conversation; absent or null names none
+   */
+  public record ChatRequest(
+      @NotBlank @Size(max = MAX_QUESTION_LENGTH) String message,
+      @Pattern(regexp = CONVERSATION_ID) String conversation) {}
 
   private final AirlockAdmissionService airlockAdmission;
   private final ExchangeManagerFactory managers;
@@ -66,12 +81,14 @@ public class ChatController {
         () -> {
           // Admission first: while nothing is written, a failure can still become a status code.
           AirlockDefinition airlock =
-              airlockAdmission.admit(spaceId, airlockId, version, jwt, request.message());
+              airlockAdmission.admit(
+                  spaceId, airlockId, version, jwt, request.message(), request.conversation());
           agentLoop.answerUserMessage(
               airlock,
               request.message(),
               managers.createFor(airlock, jwt),
               jwt.getClaimAsString("azp"),
+              OpenConversation.none(request.conversation()),
               new SseStream(response, jsonMapper).open());
           return null;
         });
@@ -92,12 +109,14 @@ public class ChatController {
         version,
         () -> {
           AirlockDefinition airlock =
-              airlockAdmission.admit(spaceId, airlockId, version, jwt, request.message());
+              airlockAdmission.admit(
+                  spaceId, airlockId, version, jwt, request.message(), request.conversation());
           return agentLoop.collectAnswer(
               airlock,
               request.message(),
               managers.createFor(airlock, jwt),
-              jwt.getClaimAsString("azp"));
+              jwt.getClaimAsString("azp"),
+              OpenConversation.none(request.conversation()));
         });
   }
 }

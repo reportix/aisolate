@@ -4,19 +4,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition.HandlerSelection;
+import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
+import com.reportix.aisolate.airlock.support.FakeToolClient;
+import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.plugins.HandlerCandidate.Stage;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
 import com.reportix.aisolate.sdk.ContextPreparator;
+import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.ConversationMemory;
 import com.reportix.aisolate.sdk.Exchange;
+import com.reportix.aisolate.sdk.PastQuestion;
 import com.reportix.aisolate.sdk.Verdict;
+import io.micrometer.observation.ObservationRegistry;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.json.JsonMapper;
 
 /** An airlock runs the handlers of its code that it lists, and only those. */
 class HandlerChainTest {
@@ -151,5 +162,54 @@ class HandlerChainTest {
     assertThat(names(handlers.contextPreparations())).containsExactly("Handbook");
     assertThat(names(handlers.memories())).containsExactly("Session");
     assertThat(names(handlers.verifiers())).containsExactly("Salary");
+  }
+
+  @Test
+  void givenAConversation_whenAHandlerRecalls_thenItSeesItsIdAndItsQuestions() {
+    // Arrange: a memory that reads the conversation before the model and after the answer
+    List<PastQuestion> earlier =
+        List.of(
+            new PastQuestion(
+                "What is my notice period?", Instant.parse("2026-12-03T10:15:30.123Z")),
+            new PastQuestion("And during probation?", Instant.parse("2026-12-03T10:16:02Z")));
+    Map<String, Conversation> seen = new LinkedHashMap<>();
+    ConversationMemory memory =
+        new ConversationMemory() {
+          @Override
+          public void recall(Exchange exchange, AIsolateManager aisolate) {
+            seen.put("recall", exchange.conversation());
+          }
+
+          @Override
+          public void remember(Exchange exchange, Answer answer, AIsolateManager aisolate) {
+            seen.put("remember", exchange.conversation());
+          }
+        };
+    Handlers handlers =
+        new Handlers(
+            List.of(),
+            List.of(new HandlerCandidate("Session", Stage.MEMORY, 0, memory)),
+            List.of());
+    ChatExchange exchange =
+        new ChatExchange(
+            TestAirlocks.acmeHr("1", "ollama", List.of(), TestAirlocks.NO_HANDLERS),
+            Conversation.of("9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", earlier),
+            new FakeToolClient(),
+            JsonMapper.builder().build(),
+            event -> {},
+            Instant.now().plus(Duration.ofMinutes(1)),
+            new ExchangeTracing(ObservationRegistry.NOOP));
+
+    // Act
+    exchange.open("And last year?", handlers, FakeAIsolateManager.forEric());
+    exchange.answer(GroundedAnswer.plain("Three months."), handlers, FakeAIsolateManager.forEric());
+
+    // Assert: the view handed in, at both stages
+    assertThat(seen).containsOnlyKeys("recall", "remember");
+    assertThat(seen.values())
+        .allSatisfy(conversation -> {
+          assertThat(conversation.id()).isEqualTo("9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10");
+          assertThat(conversation.questions()).isEqualTo(earlier);
+        });
   }
 }

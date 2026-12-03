@@ -76,7 +76,8 @@ class AuditConformanceTest {
   void givenExchangeEndingWithAnswerOrFailure_whenItsLineIsBuilt_thenOutcomeReasonAndAnswer(
       JsonNode outcome) {
     // Arrange
-    ExchangeAudit exchange = new ExchangeAudit(airlock(), "eric@example.com", "acme-chat", "q");
+    ExchangeAudit exchange =
+        new ExchangeAudit(airlock(), "eric@example.com", "acme-chat", null, "q");
     if (!outcome.path("answer").isNull()) {
       exchange.accept(new ChatEvent.AnswerChunk(outcome.path("answer").asString()));
     }
@@ -140,6 +141,7 @@ class AuditConformanceTest {
             "hr",
             "v1",
             "7b2280eab4b5",
+            null,
             null,
             null,
             "q",

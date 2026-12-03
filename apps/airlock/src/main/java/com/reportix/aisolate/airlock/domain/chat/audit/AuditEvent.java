@@ -14,6 +14,10 @@ import tools.jackson.databind.annotation.JsonNaming;
  * One line of the audit trail: who asked what of which airlock version, what came of it and what it
  * cost. Written once per exchange and once per refused request. It holds provenance, never rows.
  * Every field is described once, in docs/security.md, Audit trail.
+ *
+ * @param conversation the conversation the chat request named, whether or not its airlock keeps
+ *     conversations; null when it named none. The client's own id, which holds no text; no log
+ *     line, span or metric of the pod carries it
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AuditEvent(
@@ -26,6 +30,7 @@ public record AuditEvent(
     String revision,
     String user,
     String client,
+    String conversation,
     String question,
     String answer,
     Outcome outcome,
@@ -110,7 +115,8 @@ public record AuditEvent(
 
   /**
    * A request the airlock turned away before any exchange: nothing ran, nothing was answered;
-   * {@code reason} is {@code role} or {@code client}.
+   * {@code reason} is {@code role} or {@code client}. {@code conversation} is the one the request
+   * named, null when it named none, as on an exchange's line.
    */
   public static AuditEvent refusal(
       Instant ts,
@@ -121,6 +127,7 @@ public record AuditEvent(
       String revision,
       String user,
       String client,
+      String conversation,
       String question,
       String reason,
       long durationMs) {
@@ -134,6 +141,7 @@ public record AuditEvent(
         revision,
         user,
         client,
+        conversation,
         question,
         null,
         Outcome.REFUSED,
