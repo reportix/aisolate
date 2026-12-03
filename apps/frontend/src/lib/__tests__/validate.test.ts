@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  conversationsOf,
   validateDataSources,
   validateLlms,
   validateMainLlm,
   validateName,
+  validateRetentionDays,
   validateVersion,
 } from "../validate";
 import type { DataSourceInput, Llm, LlmInput } from "../types";
@@ -162,5 +164,47 @@ describe("validateMainLlm", () => {
 
     // Assert
     expect(errors).toEqual(expected);
+  });
+});
+
+describe("validateRetentionDays", () => {
+  const PROBLEM = ["conversations.retention_days: a whole number, at least 1"];
+
+  it.each<[boolean, string, string[]]>([
+    [true, "", []],
+    [true, "  ", []],
+    [true, "1", []],
+    [true, "30", []],
+    [true, "0", PROBLEM],
+    [true, "1.5", PROBLEM],
+    [true, "abc", PROBLEM],
+    [true, "-3", PROBLEM],
+    [false, "abc", []],
+  ])("givenKeep_%j_andDays_%j_whenValidateRetentionDays_thenErrors_%j", (keep, days, expected) => {
+    // Arrange: the table's checkbox and text
+
+    // Act
+    const errors = validateRetentionDays(keep, days);
+
+    // Assert
+    expect(errors).toEqual(expected);
+  });
+});
+
+describe("conversationsOf", () => {
+  it.each<[boolean, string, { keep: boolean; retention_days: number | null }]>([
+    [false, "", { keep: false, retention_days: null }],
+    [false, "30", { keep: false, retention_days: null }],
+    [true, "", { keep: true, retention_days: null }],
+    [true, "30", { keep: true, retention_days: 30 }],
+    [true, " 7 ", { keep: true, retention_days: 7 }],
+  ])("givenKeep_%j_andDays_%j_whenConversationsOf_thenSent_%j", (keep, days, expected) => {
+    // Arrange: the table's checkbox and text
+
+    // Act
+    const sent = conversationsOf(keep, days);
+
+    // Assert
+    expect(sent).toStrictEqual(expected);
   });
 });

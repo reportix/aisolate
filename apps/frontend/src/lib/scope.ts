@@ -36,13 +36,15 @@ export const emptySpaceForm = (): SpaceForm => ({ ...emptyParts(), developers: [
 
 /**
  * A new airlock: no roles or machine clients of its own, and any client may call it. Every key here
- * is sent on a save, so the clients set in a project file survive a save in the UI.
+ * is sent on a save, so the clients and the conversations setting made by a deploy survive a save
+ * in the UI: a form without `conversations` reads as keeping none.
  */
 export const emptyAirlockForm = (): AirlockForm => ({
   ...emptyParts(),
   roles: [],
   callers: ["*"],
   clients: [],
+  conversations: { keep: false, retention_days: null },
 });
 
 /** What a part's page changes: an airlock's roles, a space's developers and roles, either's LLMs or data sources. */

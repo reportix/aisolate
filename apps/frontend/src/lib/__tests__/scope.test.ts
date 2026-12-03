@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeOwner } from "../scope";
+import { airlockFormOf, emptyAirlockForm, writeOwner } from "../scope";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
 const SPACE = spaceOf({
@@ -53,9 +53,49 @@ describe("writeOwner", () => {
       roles: ["hr-lead"],
       callers: ["acme-chat"],
       clients: ["acme-batch"],
+      conversations: { keep: false, retention_days: null },
       llms: [],
       data_sources: [],
     });
+  });
+
+  it("givenAnAirlockThatKeepsConversations_whenWriteItsRoles_thenTheSettingGoesBackUntouched", async () => {
+    // Arrange: a deploy set it; the PUT replaces the form whole and a missing key reads as keeping none
+    const keeping = airlockOf({ conversations: { keep: true, retention_days: 14 } });
+    const fetch = vi.fn(async () => Response.json(keeping));
+    vi.stubGlobal("fetch", fetch);
+    const route = { spaceId: "acme", airlockId: "hr", space: SPACE, airlock: keeping };
+
+    // Act
+    await writeOwner("token", route, { roles: ["hr-lead"] });
+
+    // Assert
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).conversations).toStrictEqual({
+      keep: true,
+      retention_days: 14,
+    });
+  });
+
+  it("givenANewAirlock_whenEmptyAirlockForm_thenItKeepsNoConversations", () => {
+    // Arrange: nothing
+
+    // Act
+    const form = emptyAirlockForm();
+
+    // Assert
+    expect(form.conversations).toStrictEqual({ keep: false, retention_days: null });
+  });
+
+  it("givenAnAirlockThatKeepsConversations_whenAirlockFormOf_thenTheFormCarriesTheSetting", () => {
+    // Arrange
+    const keeping = airlockOf({ conversations: { keep: true, retention_days: null } });
+
+    // Act
+    const form = airlockFormOf(keeping);
+
+    // Assert
+    expect(form.conversations).toStrictEqual({ keep: true, retention_days: null });
   });
 
   it("givenASpaceRoute_whenWriteItsLlms_thenTheWholeSpaceGoesBackWithTheLlmsReplaced", async () => {
