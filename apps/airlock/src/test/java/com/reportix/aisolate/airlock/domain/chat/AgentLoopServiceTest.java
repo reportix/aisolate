@@ -1896,4 +1896,47 @@ class AgentLoopServiceTest {
                         + " IllegalStateException"));
     assertThat(output.getAll()).doesNotContain("could not store");
   }
+
+  @Test
+  void givenAConversationWhoseViewIsNull_whenAsked_thenItFailsThereBeforeAnyHandlerWithItsLine() {
+    // Arrange: a seam that breaks its contract, and a memory that would read its view
+    List<String> recalled = new ArrayList<>();
+    handlers.memory(
+        "Session",
+        1,
+        new ConversationMemory() {
+          @Override
+          public void recall(Exchange exchange, AIsolateManager aisolate) {
+            recalled.add(String.valueOf(exchange.conversation()));
+          }
+        });
+    model.answer("Hello.");
+    OpenConversation broken =
+        new RecordingConversation() {
+          @Override
+          public Conversation view() {
+            return null;
+          }
+        };
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            service()
+                .answerUserMessage(
+                    airlock("ollama", List.of()), "hi", MANAGER, CLIENT, broken, events::add));
+
+    // Assert: it fails where the view is taken, not in a handler; the admitted request has its line
+    assertThat(thrown)
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("OpenConversation.view() returned null");
+    assertThat(recalled).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+    assertThat(audit.events())
+        .singleElement()
+        .satisfies(line -> {
+          assertThat(line.path("outcome").asString()).isEqualTo("error");
+          assertThat(line.path("conversation").asString()).isEqualTo(CONVERSATION_ID);
+        });
+  }
 }

@@ -10,13 +10,21 @@ import java.util.List;
  *
  * <p>Its id and its questions are what the person typed: an implementation's {@code toString} never
  * prints them, and neither does a log line, a span or a metric.
+ *
+ * <p>None of its methods throws, and {@link #view()} is never null: the backend or the pod's memory
+ * failing behind it is the implementation's to absorb, since memory never fails an exchange. The
+ * exchange takes the view before any handler runs and fails there on a null one, at its cause
+ * rather than inside a developer's memory handler.
  */
 public interface OpenConversation {
 
-  /** The id the request named; null when it named none. The audit line's. */
+  /** The id the request named; null when it named none. The audit line's. Never throws. */
   String requested();
 
-  /** What a handler sees: the requested id or "default", and the earlier questions. */
+  /**
+   * What a handler sees: the requested id or "default", and the earlier questions. Never null,
+   * never throws: an empty conversation when none could be opened.
+   */
   Conversation view();
 
   /**

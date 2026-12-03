@@ -28,7 +28,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency); the AIsolate UI: `apps/frontend/src/lib/__tests__/bedrock.test.ts` (regions and residency) |
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
 | `cases/conversations/setting.json` | Whether an airlock keeps conversations: its Airlock's `spec.conversations.keep`, off unless said, and the loader's refusals of `retentionDays` below 1 and of any other field | `AirlockDocument.keepsConversations`, `ConfigurationLoader` | `libs/config` `ConversationsSettingConformanceTest` | `libs/runtime-python/tests/conformance/test_conversations_setting.py` |
-| `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call), and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
+| `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call) and the field the refusal names, and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `GlobalExceptionHandler`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -311,17 +311,23 @@ the resource.
 ## conversations/request.json
 
 A case: `body`, the chat request's body as text, posted as sent with a token the airlock admits, to an airlock
-whose model answers; and `expect`, either `{"status": 400}` or `{"conversation": …}`. A 400 is refused before
-admission, as a blank message is: no audit line is written and the model is never asked. Otherwise the exchange
+whose model answers; and `expect`, either `{"status": 400}`, with `detail` when the airlock's own check refused the
+body, or `{"conversation": …}`. A 400 is refused before admission, as a blank message is: no audit line is written
+and the model is never asked. Its `detail` is the error document's: it names the field at fault and never its value,
+`message is blank or too long` or `conversation is not 8 to 64 letters, digits, - or _`, and the message's when both
+are wrong (`both-bad`), so the answer does not depend on the order a validator reports them in. A body the JSON
+parser refuses (`a-list`, `an-object`) is the framework's 400 and its case gives no `detail`. Otherwise the exchange
 answers (200) and its one audit line carries `conversation`, the id the request named or `null` when it named none
 (the key absent or `null`); the line holds the key either way. The Java runner posts each body twice, as a stream and
-as JSON, since each is its own handler. Pinned: the id is 8 to 64 characters, each `A`-`Z`, `a`-`z`, `0`-`9`, `-` or
-`_`, matched against the whole value, so a newline at its end is refused (Python: `re.fullmatch`, since `$` matches
-before a final newline); `default`, the id of a request that names none, is seven characters and no client can send
-it; a list or an object is refused. The three scalar cases are Jackson's (3.3.0) reading, measured on 2026-12-03: it
-reads a JSON scalar into the String field as its text, as it does for `message`, and the text is then checked like
-any other, so `12345678` names the conversation `"12345678"`, while `12345678.5` (a dot) and `true` (four letters)
-reach the check and fail it; a list and an object fail in the parser instead.
+as JSON, since each is its own handler, and both answer the same. Pinned: the id is 8 to 64 characters, each
+`A`-`Z`, `a`-`z`, `0`-`9`, `-` or `_`, matched against the whole value, so a newline at its end is refused (Python:
+`re.fullmatch`, since `$` matches before a final newline); `default`, the id of a request that names none, is seven
+characters and no client can send it; a list or an object is refused. The scalar cases are Jackson's (3.3.0)
+reading, measured on 2026-12-03: it reads a JSON scalar into the String field as its source text, as it does for
+`message`, and the text is then checked like any other. So `12345678`, `1234567E8` and `-12345678` name the
+conversations `"12345678"`, `"1234567E8"` and `"-12345678"`, exactly as written, not the number they parse to (a
+reader that turns `1234567E8` into a float sees `123456700000000.0`, a different text); `12345678.5` (a dot) and
+`true` (four letters) reach the check and fail it, with the conversation's `detail`.
 
 ## Grounding
 

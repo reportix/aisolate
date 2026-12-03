@@ -110,6 +110,11 @@ class ConversationRequestConformanceTest {
       assertThat(responses)
           .extracting(HttpResponse::statusCode)
           .containsExactly(expect.path("status").asInt(), expect.path("status").asInt());
+      if (expect.has("detail")) {
+        assertThat(responses)
+            .extracting(response -> JSON.readTree(response.body()).path("detail").asString())
+            .containsExactly(expect.path("detail").asString(), expect.path("detail").asString());
+      }
       assertThat(audit.lines()).isEmpty();
       assertThat(model.prompts()).isEmpty();
     } else {
