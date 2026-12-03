@@ -353,7 +353,7 @@ class BuiltVersionClusterIntegrationTest {
     steps.add(lab.step(guest, airlock, "summer", "restart", null));
     List<String> testersRestarted = names(inCluster(airlock, "summer"), "spec", "draft", "testers");
     steps.add(lab.step(guest, airlock, "summer", "ask", null));
-    steps.add(lab.step(jasmine, airlock, "summer", "approve", null));
+    steps.add(lab.approve(jasmine, airlock, "summer"));
     GenericKubernetesResource published = inCluster(airlock, "summer");
     steps.add(lab.step(guest, airlock, "summer", "withdraw", null));
     GenericKubernetesResource whileWithdrawn = inCluster(airlock, "summer");

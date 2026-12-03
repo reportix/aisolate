@@ -375,6 +375,31 @@ public final class BuildLab {
         : post(bearer, path, JSON.writeValueAsString(Map.of("note", note)));
   }
 
+  /**
+   * An approval of the version as the reviewer reads it now, as the review page sends it: with the
+   * {@code updated_at} of that reading as its {@code If-Match}.
+   */
+  public HttpResponse<String> approve(String bearer, String airlock, String version) {
+    HttpResponse<String> read = read(bearer, airlock, version);
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    return approve(bearer, airlock, version, JSON.readTree(read.body()));
+  }
+
+  /**
+   * @param readAt the version as the reviewer read it, for its {@code If-Match}; null sends none
+   */
+  public HttpResponse<String> approve(
+      String bearer, String airlock, String version, JsonNode readAt) {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(
+                uri(versionsOf(SPACE_ID) + "/" + airlock + "/" + version + "/approve"))
+            .POST(HttpRequest.BodyPublishers.noBody());
+    if (readAt != null) {
+      request.header("If-Match", "\"" + readAt.path("updated_at").asString() + "\"");
+    }
+    return send(request, bearer);
+  }
+
   /** {@link #step} where it is the test's setup, which must go through: the version answered. */
   public JsonNode stepped(String bearer, String airlock, String version, String step, String note) {
     HttpResponse<String> response = step(bearer, airlock, version, step, note);

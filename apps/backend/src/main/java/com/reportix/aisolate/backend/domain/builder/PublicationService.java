@@ -15,6 +15,7 @@ import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
@@ -82,17 +83,25 @@ public class PublicationService {
   }
 
   /**
-   * A reviewer approves the request: the version is published, its tester list goes, and everyone
-   * its airlock admits may ask it.
+   * A reviewer approves the request they read: the version is published, its tester list goes, and
+   * everyone its airlock admits may ask it. The approval names the save it approves, so who lets a
+   * version go live is who read it.
    *
    * <p>The airlock's row is locked before the published versions are counted, so two approvals in
    * one airlock count one after the other and the limit holds when both come at once.
    *
+   * @param ifMatch the {@code updated_at} the reviewer read the request at ({@link
+   *     ConflictException#requireUnchanged}); required
+   * @throws InvalidFormException no {@code ifMatch}
    * @throws AirlockNotFoundException no such built version in the space
-   * @throws ConflictException it awaits no approval; it is Invalid; or the airlock has as many
-   *     published built versions as an airlock may
+   * @throws ConflictException it awaits no approval; it was saved since it was read; it is Invalid;
+   *     or the airlock has as many published built versions as an airlock may
    */
-  public BuiltVersionDTO approve(String spaceId, String airlockId, String version) {
+  public BuiltVersionDTO approve(String spaceId, String airlockId, String version, String ifMatch) {
+    if (ifMatch == null || ifMatch.isBlank()) {
+      throw new InvalidFormException(
+          List.of("If-Match: required, the updated_at the request was read at"));
+    }
     return transactions.execute(status -> {
       Space space = spaces.require(spaceId);
       // The building routes' one 404 first: the lock refuses another space's airlock in its own
@@ -102,6 +111,11 @@ public class PublicationService {
       Row row = lockBuilt(airlockId, version);
       Built built = row.built();
       BuildRules.requireState(built, "approved", State.AWAITING_APPROVAL);
+      // What a published version runs of its own, its prompt, its model and its tools, changes by
+      // a save alone; a save needs the state draft and moves updated_at, and a state step moves
+      // neither. So a request whose updated_at is the one its reviewer read holds what they read,
+      // however often its builder stopped, restarted or asked again in between.
+      ConflictException.requireUnchanged("updated_at", ifMatch, row.updatedAt());
       BuildRules.requireValid(built, "approved");
       BuildRules.requireRoomToPublish(
           versions.countPublished(airlockId), properties.maxPublished());

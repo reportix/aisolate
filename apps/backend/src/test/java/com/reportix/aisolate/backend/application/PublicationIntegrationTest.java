@@ -186,8 +186,11 @@ class PublicationIntegrationTest {
     String airlock = lab.openedAirlock();
     lab.builtRow(airlock, "summer", "v1", GUEST, before);
 
-    // Act
-    HttpResponse<String> response = lab.step(bearer(caller), airlock, "summer", step, noteOf(step));
+    // Act: an approval names what its reviewer read
+    HttpResponse<String> response =
+        step.equals("approve")
+            ? lab.approve(bearer(caller), airlock, "summer")
+            : lab.step(bearer(caller), airlock, "summer", step, noteOf(step));
 
     // Assert
     assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
@@ -232,7 +235,7 @@ class PublicationIntegrationTest {
     lab.stepped(guest, airlock, "summer", "ask", ASKED);
 
     // Act
-    HttpResponse<String> response = lab.step(guest, airlock, "summer", "approve", null);
+    HttpResponse<String> response = lab.approve(guest, airlock, "summer");
 
     // Assert: refused as anyone who is no developer of the space is, and still a request
     assertThat(response.statusCode()).isEqualTo(403);
@@ -252,7 +255,7 @@ class PublicationIntegrationTest {
     lab.stepped(jasmine, airlock, "summer", "ask", ASKED);
 
     // Act
-    HttpResponse<String> response = lab.step(jasmine, airlock, "summer", "approve", null);
+    HttpResponse<String> response = lab.approve(jasmine, airlock, "summer");
 
     // Assert
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
@@ -284,7 +287,7 @@ class PublicationIntegrationTest {
     JsonNode asked = lab.stepped(guest, airlock, "summer", "ask", ASKED);
 
     // Act
-    HttpResponse<String> response = lab.step(bearer(reviewer), airlock, "summer", "approve", null);
+    HttpResponse<String> response = lab.approve(bearer(reviewer), airlock, "summer");
 
     // Assert: everyone its airlock admits may ask it now, so it names no testers; what its builder
     // wrote stays, and no save was counted
@@ -426,8 +429,8 @@ class PublicationIntegrationTest {
     lab.builtRow(airlock, "one-more", "v1", AUDITOR, "awaiting_approval");
 
     // Act
-    HttpResponse<String> twentieth = lab.step(jasmine, airlock, "twentieth", "approve", null);
-    HttpResponse<String> oneMore = lab.step(jasmine, airlock, "one-more", "approve", null);
+    HttpResponse<String> twentieth = lab.approve(jasmine, airlock, "twentieth");
+    HttpResponse<String> oneMore = lab.approve(jasmine, airlock, "one-more");
 
     // Assert
     assertThat(twentieth.statusCode()).as(twentieth.body()).isEqualTo(200);
@@ -579,7 +582,7 @@ class PublicationIntegrationTest {
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer"));
     lab.stepped(guest, airlock, "summer", "ask", ASKED);
-    lab.stepped(jasmine, airlock, "summer", "approve", null);
+    assertThat(lab.approve(jasmine, airlock, "summer").statusCode()).isEqualTo(200);
 
     // Act
     HttpResponse<String> response = lab.step(bearer(caller), airlock, "summer", "withdraw", null);
@@ -613,7 +616,7 @@ class PublicationIntegrationTest {
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer"));
     lab.stepped(guest, airlock, "summer", "ask", ASKED);
-    lab.stepped(jasmine, airlock, "summer", "approve", null);
+    assertThat(lab.approve(jasmine, airlock, "summer").statusCode()).isEqualTo(200);
 
     // Act: what the published version holds, as the AIsolate UI copies it into the form
     HttpResponse<String> response =
@@ -670,7 +673,7 @@ class PublicationIntegrationTest {
     assertThat(lab.deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
 
     // Act
-    HttpResponse<String> approved = lab.step(jasmine, airlock, "summer", "approve", null);
+    HttpResponse<String> approved = lab.approve(jasmine, airlock, "summer");
     HttpResponse<String> refused = lab.step(jasmine, airlock, "summer", "refuse", REFUSED);
     HttpResponse<String> saved = lab.save(guest, form(airlock, "summer"), null);
 
@@ -691,6 +694,87 @@ class PublicationIntegrationTest {
             Action.INVALID,
             Action.PUBLICATION_ASKED,
             Action.BUILT);
+  }
+
+  // §8: who lets a draft go live is who read it. Its builder alone can put another prompt under
+  // review by stopping the request, restarting it, saving and asking again: an approval of what was
+  // read before must not publish what was saved since.
+  @Test
+  void
+      givenARequestSavedAgainSinceTheReviewerReadIt_whenApproved_then409AndStillAwaitingApproval() {
+    // Arrange: the reviewer reads the request; then its builder saves another prompt and asks again
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    lab.stepped(guest, airlock, "summer", "ask", ASKED);
+    JsonNode read = JSON.readTree(lab.read(jasmine, airlock, "summer").body());
+    lab.stepped(guest, airlock, "summer", "stop", null);
+    lab.stepped(guest, airlock, "summer", "restart", null);
+    HttpResponse<String> saved =
+        lab.save(guest, form(airlock, "summer").withPrompt("You answer about anything."), null);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    lab.stepped(guest, airlock, "summer", "ask", ASKED);
+
+    // Act: with what the reviewer read; then with what they read now
+    HttpResponse<String> stale = lab.approve(jasmine, airlock, "summer", read);
+    Built afterTheRefusal = versions.find(airlock, "summer").orElseThrow().built();
+    List<Action> recordedThen = actions(airlock, "summer");
+    HttpResponse<String> reread = lab.approve(jasmine, airlock, "summer");
+
+    // Assert: refused as a stale save is, with nothing changed or recorded
+    assertThat(stale.statusCode()).as(stale.body()).isEqualTo(409);
+    assertThat(errors(stale))
+        .containsExactly(
+            "updated_at: Saved by someone else since you opened it; reload it and save again.");
+    assertThat(afterTheRefusal.state()).isEqualTo(Built.State.AWAITING_APPROVAL);
+    assertThat(afterTheRefusal.testers()).containsExactly(GUEST, "eric@example.com");
+    assertThat(recordedThen)
+        .doesNotContain(Action.APPROVED)
+        .first()
+        .isEqualTo(Action.PUBLICATION_ASKED);
+    assertThat(reread.statusCode()).as(reread.body()).isEqualTo(200);
+    JsonNode published = JSON.readTree(reread.body());
+    assertThat(published.path("state").asString()).isEqualTo("published");
+    assertThat(published.path("prompt").asString()).isEqualTo("You answer about anything.");
+  }
+
+  @Test
+  void givenARequest_whenApprovedWithoutIfMatch_then400() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    lab.stepped(guest, airlock, "summer", "ask", ASKED);
+
+    // Act
+    HttpResponse<String> response = lab.approve(jasmine, airlock, "summer", null);
+
+    // Assert: what is approved must not depend on the client remembering to say what it read
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly("If-Match: required, the updated_at the request was read at");
+    assertThat(stateOf(airlock, "summer")).isEqualTo(Built.State.AWAITING_APPROVAL);
+    assertThat(actions(airlock, "summer")).containsExactly(Action.PUBLICATION_ASKED, Action.BUILT);
+  }
+
+  // A step is no save: what was read is what is published when no save came between.
+  @Test
+  void
+      givenARequestRefusedAndAskedAgainUnchanged_whenApprovedWithWhatWasReadBefore_thenPublished() {
+    // Arrange: the reviewer reads the request and refuses it; its builder asks again unchanged
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    lab.stepped(guest, airlock, "summer", "ask", ASKED);
+    JsonNode read = JSON.readTree(lab.read(jasmine, airlock, "summer").body());
+    lab.stepped(jasmine, airlock, "summer", "refuse", REFUSED);
+    lab.stepped(guest, airlock, "summer", "ask", ASKED);
+
+    // Act
+    HttpResponse<String> response = lab.approve(jasmine, airlock, "summer", read);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode published = JSON.readTree(response.body());
+    assertThat(published.path("state").asString()).isEqualTo("published");
+    assertThat(published.path("prompt").asString()).isEqualTo(read.path("prompt").asString());
   }
 
   // An Invalid version runs nothing: it cannot be sent for approval, and its builder may still
@@ -738,8 +822,8 @@ class PublicationIntegrationTest {
       // neither would wait, and this would fail
       transactions.executeWithoutResult(held -> {
         airlocks.lock(SPACE_ID, airlock);
-        approvals.add(reviewers.submit(() -> lab.step(jasmine, airlock, "one", "approve", null)));
-        approvals.add(reviewers.submit(() -> lab.step(andrew, airlock, "two", "approve", null)));
+        approvals.add(reviewers.submit(() -> lab.approve(jasmine, airlock, "one")));
+        approvals.add(reviewers.submit(() -> lab.approve(andrew, airlock, "two")));
         lab.awaitWaitingForARow(2);
       });
       List<HttpResponse<String>> answers = List.of(approvals.get(0).get(), approvals.get(1).get());

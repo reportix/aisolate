@@ -140,14 +140,19 @@ public class BuildController {
   }
 
   /**
-   * A developer of the space or the admin publishes a version that awaits approval. A builder who
-   * is no developer never reaches it, so never approves what they built (R11).
+   * A developer of the space or the admin publishes a version that awaits approval, as they read
+   * it: {@code If-Match} names the {@code updated_at} they read, and is required. A builder who is
+   * no developer never reaches it, so never approves what they built (R11).
    */
+  // The header is not required here: a caller the check refuses is told 403 before any 400.
   @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/approve")
   @PreAuthorize(Access.DEVELOPER)
   public ResponseEntity<BuiltVersionDTO> approve(
-      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
-    BuiltVersionDTO approved = publicationService.approve(spaceId, airlockId, version);
+      @PathVariable String spaceId,
+      @PathVariable String airlockId,
+      @PathVariable String version,
+      @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
+    BuiltVersionDTO approved = publicationService.approve(spaceId, airlockId, version, ifMatch);
     return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, approved);
   }
 
