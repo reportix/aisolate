@@ -17,7 +17,7 @@ const listeners = new Set<() => void>();
 export const notAppliedPath = (applied: boolean, next: string | void, pathname: string) =>
   applied ? null : next || pathname;
 
-/** Shows `message` on `path`, or nothing for a null path; a building page says why it was not taken. */
+/** Shows `message` on `path`, or nothing for a null path; a write the pages have a reason for says why. */
 export function setNotAppliedOn(path: string | null, message: string = NOT_APPLIED): void {
   if (path === (shown?.on ?? null) && (!path || message === shown?.message)) return;
   shown = path ? { on: path, message } : null;

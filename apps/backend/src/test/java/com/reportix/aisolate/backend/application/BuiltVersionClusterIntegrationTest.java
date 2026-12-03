@@ -770,6 +770,48 @@ class BuiltVersionClusterIntegrationTest {
     assertThat(inCluster(airlock, "summer")).isNotNull();
   }
 
+  // The cluster's reason is the space's, whoever wrote: a developer's save of the airlock or of a
+  // version on its page answers it as a builder's step does, in the same word.
+  @ParameterizedTest
+  @ValueSource(strings = {"the airlock", "v1 on its page"})
+  void givenAClusterThatDropsSpecDraft_whenADeveloperSavesInTheSpace_thenNotAppliedAndWhy(
+      String what) {
+    // Arrange: an API server whose definition of AirlockVersion knows no spec.draft, and a draft
+    // of the space it keeps out
+    String airlock = lab.openedAirlock();
+    server
+        .expect()
+        .post()
+        .withPath(TRIED)
+        .andReply(201, BuiltVersionClusterIntegrationTest::withoutDraft)
+        .always();
+    assertThat(lab.build(guest, SPACE_ID, form(airlock, "summer")).statusCode()).isEqualTo(201);
+    String airlockBody = AIRLOCK.formatted(airlock).strip();
+    ObjectNode version = (ObjectNode) lab.version(airlock).path("form");
+    version.put("description", "Saved while the cluster keeps drafts out.");
+
+    // Act
+    HttpResponse<String> saved =
+        what.equals("the airlock")
+            ? lab.put(
+                jasmine,
+                SPACE + "/airlocks/" + airlock,
+                airlockBody.substring(0, airlockBody.length() - 1)
+                    + ",\"description\":\"Saved while the cluster keeps drafts out.\","
+                    + "\"callers\":[\"*\"]}")
+            : lab.put(
+                jasmine,
+                SPACE + "/airlocks/" + airlock + "/versions/v1",
+                JSON.writeValueAsString(version));
+
+    // Assert
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(saved.headers().firstValue("AIsolate-Cluster")).hasValue("not applied");
+    assertThat(saved.headers().firstValue("AIsolate-Cluster-Reason"))
+        .hasValue("definition-drops-draft");
+    assertThat(inCluster(airlock, "summer")).isNull();
+  }
+
   // The word is for the one failure a Build page explains. Any other failure is answered as it
   // always was, on the building routes and on the developers'.
   @ParameterizedTest

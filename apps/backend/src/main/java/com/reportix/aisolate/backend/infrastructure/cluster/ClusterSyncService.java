@@ -81,8 +81,8 @@ public class ClusterSyncService {
           + " apply this release's CRDs, then save again";
 
   /**
-   * Why a sync failed, for the failures a page of the AIsolate UI explains to a builder. A fixed
-   * word, never the failure's text: a builder is told nothing else of the cluster.
+   * Why a sync failed, for the failures the AIsolate UI explains to whoever wrote. A fixed word,
+   * never the failure's text: a builder is told nothing else of the cluster.
    */
   public enum Reason {
     /** A draft came back from the API server without its testers: {@link #DROPS_DRAFT}. */
@@ -191,8 +191,8 @@ public class ClusterSyncService {
   }
 
   /**
-   * {@link #syncAfterWrite} for the building pages, whose answer also says why a draft runs
-   * nowhere: with the {@link Reason} of a failure that has one.
+   * {@link #syncAfterWrite} for a write's answer, which also says why the space was not applied:
+   * with the {@link Reason} of a failure that has one, whoever wrote.
    */
   public Optional<Synced> syncAfterWriteSayingWhy(String spaceId) {
     if (!properties.enabled()) {

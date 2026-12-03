@@ -49,7 +49,7 @@ let applied = true;
 /** Whether the last create or save is in effect: its answer's `AIsolate-Cluster` is not "not applied". */
 export const clusterTookLastWrite = () => applied;
 
-// A building page's write the cluster did not take says why when its page has words for it.
+// A write the cluster did not take says why when the pages have words for it, whoever wrote.
 let reason: string | null = null;
 /**
  * Why the cluster did not take the last write, by the backend's word (`AIsolate-Cluster-Reason`):

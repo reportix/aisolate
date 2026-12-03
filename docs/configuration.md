@@ -171,10 +171,10 @@ the JWKS in the cluster instead of the issuer's discovery document. The airlock 
 401 `{"status":401,"title":"Unauthorized"}` (`application/problem+json`) with `WWW-Authenticate: Bearer
 resource_metadata="<AISOLATE_PUBLIC_URL>/.well-known/oauth-protected-resource"`; only `/actuator/health/**`,
 `/actuator/prometheus` and `/.well-known/**` (the RFC 9728 document: `resource` the public URL,
-`authorization_servers` the issuer, `scopes_supported` `aisolate`) answer without one. CORS on `/v1/**` and
-`/.well-known/**`: the configured origins, methods GET, POST, PUT and OPTIONS, headers `Authorization`,
-`Content-Type`, `Accept` and `If-Match`, `AIsolate-Cluster` exposed, no credentials, max-age 3600; a preflight needs
-no token. The MCP server answers `POST /mcp` on 8081 (MCP streamable
+`authorization_servers` the issuer, `scopes_supported` `aisolate`) answer without one. CORS on `/v1/**`,
+`/.well-known/**` and `/readyz`: the configured origins, methods GET, POST, PUT, DELETE and OPTIONS, headers
+`Authorization`, `Content-Type`, `Accept` and `If-Match`, `AIsolate-Cluster`, `AIsolate-Cluster-Reason` and
+`Content-Disposition` exposed, no credentials, max-age 3600; a preflight needs no token. The MCP server answers `POST /mcp` on 8081 (MCP streamable
 HTTP, stateless, JSON responses) to its own airlock pod alone; a request without a valid token is 401 with no body.
 
 ### Network and egress

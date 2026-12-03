@@ -396,14 +396,18 @@ export async function settled<T>(
   }
 }
 
-/** Said after a building write when the cluster would not keep the draft to its testers. */
-export const DRAFT_NOT_RUNNING =
-  "Saved, but this draft is not running: the cluster's definition of AirlockVersion is older than this AIsolate and would open the draft to everyone its airlock admits. Ask the admin to apply this release's definitions, then save again.";
+/**
+ * Said after any write in a space whose cluster would not keep a draft to its testers. The reason
+ * is the space's, not the write's, so the sentence holds for whoever wrote: a developer's save, a
+ * reviewer's approval, a builder's step. No retry mends it, and nobody has anything to save again.
+ */
+export const DRAFTS_KEPT_OUT =
+  "Saved. This space's drafts are kept out of the cluster: its definition of AirlockVersion is older than this AIsolate and would open them to everyone their airlock admits. They stay out until the admin applies this release's definitions.";
 
 /**
  * What a page says after a write the cluster did not take, by the backend's word for why
- * (`clusterReasonOfLastWrite`): the draft's sentence for a cluster that would not keep a draft to
- * its testers, the sentence of every other page for anything else.
+ * (`clusterReasonOfLastWrite`): the space's sentence for a cluster that would not keep its drafts
+ * to their testers, the sentence of every other page for anything else.
  */
 export const notTakenNotice = (reason: string | null) =>
-  reason === "definition-drops-draft" ? DRAFT_NOT_RUNNING : NOT_APPLIED;
+  reason === "definition-drops-draft" ? DRAFTS_KEPT_OUT : NOT_APPLIED;

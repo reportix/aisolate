@@ -140,10 +140,11 @@ holds the older `AirlockVersion` definition, which does not know `spec.draft`. A
 `kubectl apply --server-side --force-conflicts -f chart/crds`. Until you do, the API server drops `spec.draft` in
 silence, and a draft the cluster applied without it would answer everyone its airlock admits. The backend does not let
 that happen: it tries each draft on the cluster as a dry run first, keeps it out when the answer would lose its testers,
-and removes what the cluster held under its name. The building routes then answer `AIsolate-Cluster: not applied` with
-`AIsolate-Cluster-Reason: definition-drops-draft`, and the Build page says why; the draft stays in the backend's
-database, and it runs once the CRDs are applied and the space is applied again, by the next save or the backend's
-five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
+and removes what the cluster held under its name. Every write in such a space, a developer's as a builder's, then
+answers `AIsolate-Cluster: not applied` with `AIsolate-Cluster-Reason: definition-drops-draft`, and the AIsolate UI
+says that the space's drafts are kept out until the admin applies this release's definitions; the drafts stay in the
+backend's database, and they run once the CRDs are applied and the space is applied again, by the next save or the
+backend's five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
 without its testers ([Residual risks](security.md#residual-risks)).
 
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,

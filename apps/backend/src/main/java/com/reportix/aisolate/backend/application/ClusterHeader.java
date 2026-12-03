@@ -9,10 +9,11 @@ import org.springframework.http.ResponseEntity;
  * or {@code not applied}, so the UI can say "saved, not applied" rather than let a revoked role
  * keep asking unnoticed.
  *
- * <p>The building pages' writes also say why, with {@value #REASON}, when the failure is one their
- * page explains ({@link ClusterSyncService.Reason}): a fixed word and never the failure's text,
- * since a builder is told nothing else of the cluster. Absent when applied, and for any other
- * failure.
+ * <p>Every write of a space also says why, with {@value #REASON}, when the failure is one the
+ * AIsolate UI explains ({@link ClusterSyncService.Reason}): a fixed word and never the failure's
+ * text, since a builder is told nothing else of the cluster. The reason is the space's, whoever
+ * wrote, so a developer's save and a builder's step are told it alike. Absent when applied, and for
+ * any other failure.
  */
 final class ClusterHeader {
 
@@ -21,16 +22,6 @@ final class ClusterHeader {
   static final String REASON = "AIsolate-Cluster-Reason";
 
   static <T> ResponseEntity<T> synced(
-      ClusterSyncService clusterSync, HttpStatus status, String spaceId, T body) {
-    ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
-    clusterSync
-        .syncAfterWrite(spaceId)
-        .ifPresent(applied -> response.header(NAME, applied ? "applied" : "not applied"));
-    return response.body(body);
-  }
-
-  /** {@link #synced} for a write on a building page, which also says why with {@value #REASON}. */
-  static <T> ResponseEntity<T> syncedSayingWhy(
       ClusterSyncService clusterSync, HttpStatus status, String spaceId, T body) {
     ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
     clusterSync

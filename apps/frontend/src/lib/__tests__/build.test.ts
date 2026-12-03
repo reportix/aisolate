@@ -1,7 +1,7 @@
 import { ApiError, Unauthorized, Unreachable } from "@aisolate/ui";
 import { describe, expect, it } from "vitest";
 import {
-  DRAFT_NOT_RUNNING,
+  DRAFTS_KEPT_OUT,
   actionsOf,
   actionsOnAirlockPage,
   actionsOnBuildPage,
@@ -758,7 +758,7 @@ describe("buildProblems", () => {
 
 describe("notTakenNotice", () => {
   it.each([
-    ["definition-drops-draft", DRAFT_NOT_RUNNING],
+    ["definition-drops-draft", DRAFTS_KEPT_OUT],
     [null, NOT_APPLIED],
     ["another-word", NOT_APPLIED],
   ])("given_cluster_reason_%s_when_a_write_was_not_taken_then_its_sentence", (reason, expected) => {
@@ -769,10 +769,14 @@ describe("notTakenNotice", () => {
     expect(notice).toBe(expected);
   });
 
-  it("given_the_draft_kept_out_when_said_then_the_sentence_the_page_says", () => {
-    // Arrange / Act / Assert: the words a builder reads, verbatim
-    expect(DRAFT_NOT_RUNNING).toBe(
-      "Saved, but this draft is not running: the cluster's definition of AirlockVersion is older than this AIsolate and would open the draft to everyone its airlock admits. Ask the admin to apply this release's definitions, then save again.",
+  // The reason is the space's, not one write's: whoever wrote reads it, a developer, a reviewer or
+  // a builder who stopped a draft, so it asks nobody to save again and promises no retry that
+  // mends nothing.
+  it("given_the_spaces_drafts_kept_out_when_said_then_a_sentence_true_for_whoever_wrote", () => {
+    // Arrange / Act / Assert: the words every writer reads, verbatim
+    expect(DRAFTS_KEPT_OUT).toBe(
+      "Saved. This space's drafts are kept out of the cluster: its definition of AirlockVersion is older than this AIsolate and would open them to everyone their airlock admits. They stay out until the admin applies this release's definitions.",
     );
+    expect(DRAFTS_KEPT_OUT).not.toMatch(/save again|five minutes|this draft/);
   });
 });

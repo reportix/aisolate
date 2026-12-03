@@ -4,6 +4,8 @@ import { STALE, api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError 
 import { forgetAndLogin } from "../auth";
 import { reportDown } from "../connection";
 import type { ExportFormat } from "../audit";
+import { DRAFTS_KEPT_OUT, notTakenNotice } from "../build";
+import { NOT_APPLIED } from "../notice";
 import type { AirlockForm, BuildForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
 import { emptyVersionForm } from "../version";
 
@@ -549,6 +551,63 @@ describe("api.build", () => {
       // Assert
       expect(clusterTookLastWrite()).toBe(took);
       expect(clusterReasonOfLastWrite()).toBe(reason);
+    },
+  );
+});
+
+// The cluster's reason is the space's: what a write it did not take says must hold for whoever
+// wrote, and promise no retry where none mends it.
+describe("what a write the cluster did not take says", () => {
+  const writers: [string, () => Promise<unknown>][] = [
+    ["ADeveloperSavingTheAirlock", () => api.airlocks.update("token", "hr-acme", airlock, READ_AT)],
+    [
+      "ADeveloperSavingAVersionOnItsPage",
+      () => api.versions.update("token", "hr-acme", "hr-assistant", version, READ_AT),
+    ],
+    ["TheAdminSavingTheSpace", () => api.spaces.update("token", space, READ_AT)],
+    [
+      "AReviewerApproving",
+      () => api.build.approve("token", "hr-acme", "hr-assistant", "v2", READ_AT),
+    ],
+    ["ABuilderStopping", () => api.build.stop("token", "hr-acme", "hr-assistant", "v2")],
+    ["ABuilderWithdrawing", () => api.build.withdraw("token", "hr-acme", "hr-assistant", "v2")],
+  ];
+
+  it.each(writers)(
+    "given%s_whenTheClusterKeepsTheSpacesDraftsOut_thenTheSpacesSentence",
+    async (_, write) => {
+      // Arrange
+      stubFetch(() =>
+        Response.json(
+          {},
+          {
+            headers: {
+              "AIsolate-Cluster": "not applied",
+              "AIsolate-Cluster-Reason": "definition-drops-draft",
+            },
+          },
+        ),
+      );
+
+      // Act
+      await write();
+
+      // Assert
+      expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(DRAFTS_KEPT_OUT);
+    },
+  );
+
+  it.each(writers)(
+    "given%s_whenTheClusterDidNotTakeItWithoutAWord_thenTheSentenceOfEveryPage",
+    async (_, write) => {
+      // Arrange
+      stubFetch(() => Response.json({}, { headers: { "AIsolate-Cluster": "not applied" } }));
+
+      // Act
+      await write();
+
+      // Assert
+      expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(NOT_APPLIED);
     },
   );
 });

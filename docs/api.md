@@ -120,7 +120,10 @@ are `GET /llms`, `GET /data-sources`, the space's and the airlock's.
 With a cluster, every create and save of a space, an airlock, a version, a global LLM or a global data source
 (which applies the install's one `Global`) is applied to it before the answer,
 which says in the header `AIsolate-Cluster` whether the cluster took it: `applied`, or `not applied` (the
-backend log says why; the backend applies every space again every five minutes). A `PUT` may send `If-Match`
+backend log says why; the backend applies every space again every five minutes). Beside `not applied`, a write of a
+space also answers `AIsolate-Cluster-Reason: definition-drops-draft` when the space's drafts were kept out of a cluster
+whose `AirlockVersion` definition is older than the backend, whoever wrote; no retry mends that, only applying the
+release's definitions ([Install](install.md#upgrade)). A `PUT` may send `If-Match`
 with the `updated_at` its form was read at (a space, an airlock, a version): when another
 save came between, it is refused with 409,
 so a stale tab cannot give a removed user access back. Without the
@@ -219,9 +222,9 @@ U+2028 or U+2029. Each is a 400 naming its field, as `description: at most 2000 
   when the builder saved since. An approval names the save it approves. A save takes `If-Match` as the other forms
   do. A refusal's `note` is required (at most 2,000 characters), an asking's is optional.
 - **The cluster.** Every write is applied to the cluster before it answers, and says in `AIsolate-Cluster` whether it
-  was. Beside `AIsolate-Cluster: not applied`, a building route answers `AIsolate-Cluster-Reason:
-  definition-drops-draft` when a draft was kept out of a cluster whose `AirlockVersion` definition is older than the
-  backend ([Install](install.md#upgrade)).
+  was. Beside `AIsolate-Cluster: not applied`, it answers `AIsolate-Cluster-Reason: definition-drops-draft` when a
+  draft was kept out of a cluster whose `AirlockVersion` definition is older than the backend
+  ([Install](install.md#upgrade)), as every write of a space does, a developer's included.
 - **`GET …/counts`** is for the version's builder, the admin and the space's developers; the counts cover what the
   audit still retains.
 - **`GET …/build/events`** answers `[{id, at, actor, action, space, airlock, version, built_by, note}]`, newest

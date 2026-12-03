@@ -99,7 +99,7 @@ public class BuildController {
   public ResponseEntity<BuiltVersionDTO> build(
       @PathVariable String spaceId, @RequestBody BuildFormDTO form) {
     BuiltVersionDTO built = buildService.build(spaceId, form);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.CREATED, spaceId, built);
+    return ClusterHeader.synced(clusterSync, HttpStatus.CREATED, spaceId, built);
   }
 
   /** One built version; another builder's is answered as one that does not exist. */
@@ -120,7 +120,7 @@ public class BuildController {
       @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch,
       @RequestBody BuildFormDTO form) {
     BuiltVersionDTO saved = buildService.save(spaceId, airlockId, version, form, ifMatch);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, saved);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, saved);
   }
 
   /** The body of a request for publication and of a refusal: {@code {"note": …}}. */
@@ -141,7 +141,7 @@ public class BuildController {
       @PathVariable String version,
       @RequestBody(required = false) NoteDTO body) {
     BuiltVersionDTO asked = publicationService.ask(spaceId, airlockId, version, NoteDTO.of(body));
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, asked);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, asked);
   }
 
   /**
@@ -158,7 +158,7 @@ public class BuildController {
       @PathVariable String version,
       @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
     BuiltVersionDTO approved = publicationService.approve(spaceId, airlockId, version, ifMatch);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, approved);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, approved);
   }
 
   /** A developer of the space or the admin returns a request to its builder, saying why. */
@@ -171,7 +171,7 @@ public class BuildController {
       @RequestBody(required = false) NoteDTO body) {
     BuiltVersionDTO refused =
         publicationService.refuse(spaceId, airlockId, version, NoteDTO.of(body));
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, refused);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, refused);
   }
 
   /** Its builder stops a draft or a request; it leaves the cluster. */
@@ -180,7 +180,7 @@ public class BuildController {
   public ResponseEntity<BuiltVersionDTO> stop(
       @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
     BuiltVersionDTO stopped = publicationService.stop(spaceId, airlockId, version);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, stopped);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, stopped);
   }
 
   /** Its builder restarts a stopped version as a draft. */
@@ -189,7 +189,7 @@ public class BuildController {
   public ResponseEntity<BuiltVersionDTO> restart(
       @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
     BuiltVersionDTO restarted = publicationService.restart(spaceId, airlockId, version);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, restarted);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, restarted);
   }
 
   /** Its builder, a developer of the space or the admin withdraws it, for good. */
@@ -198,7 +198,7 @@ public class BuildController {
   public ResponseEntity<BuiltVersionDTO> withdraw(
       @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
     BuiltVersionDTO withdrawn = publicationService.withdraw(spaceId, airlockId, version);
-    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, withdrawn);
+    return ClusterHeader.synced(clusterSync, HttpStatus.OK, spaceId, withdrawn);
   }
 
   /**
