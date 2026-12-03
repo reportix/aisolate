@@ -3,6 +3,7 @@ line leaves it sealed with the asker's key, on stdout, in the buffer and to the 
 whole answer. The backend is a stub with a key pair of its own, so the test opens what the pod sealed."""
 
 import asyncio
+import dataclasses
 import io
 import json
 import logging
@@ -11,8 +12,10 @@ import time
 from typing import NamedTuple
 
 import pytest
+from aisolate import Stage
+from aisolate.build import Handler
 from aisolate_runtime.identity import Principal
-from support import (GOOD, PATH, SALARY, AuditBackend, Model, Reply, Tools, Verifier, harness, open_sealed,
+from support import (AIRLOCK, GOOD, PATH, SALARY, AuditBackend, Model, Reply, Tools, Verifier, harness, open_sealed,
                      record_submissions, tool_call)
 
 from aisolate_airlock import audit
@@ -97,7 +100,8 @@ def pods(backend, tmp_path):
     is given. Its sink and its key client are closed at the end, as the pod closes them."""
     started, made = [], []
 
-    def pod(fail_closed: bool = True, model: Model | None = None, verifier: Verifier | None = None) -> Pod:
+    def pod(fail_closed: bool = True, model: Model | None = None, verifier: Verifier | None = None,
+            handlers=(), airlock=AIRLOCK) -> Pod:
         token = tmp_path / "token"
         token.write_text("the-ingest-token\n")
         sink = audit.AuditSink(backend.ingest_url, str(token), str(tmp_path / "buffer"), 1 << 20, fail_closed,
@@ -108,7 +112,8 @@ def pods(backend, tmp_path):
         keys = AuditKeys(keys_url_of(backend.ingest_url), str(token), clock=clock)
         made.append(keys)
         model = model or Model(Reply("", [tool_call(arguments={"entity": ARGUMENT})]), IN_FORMAT)
-        client, out = harness(model, Tools(SALARY), verifier=verifier, sink=sink, keys=keys, fail_closed=fail_closed)
+        client, out = harness(model, Tools(SALARY), verifier=verifier, handlers=handlers, sink=sink, airlock=airlock,
+                              keys=keys, fail_closed=fail_closed)
         return Pod(client, out, sink, model, clock)
 
     yield pod
@@ -162,6 +167,60 @@ async def test_given_an_ingest_when_a_person_asks_then_no_text_leaves_in_clear(a
     assert json.loads(opened["question"]) == QUESTION
     assert json.loads(opened["answer"]) == ANSWER
     assert json.loads(opened["tools[0].args"])["entity"] == ARGUMENT
+
+
+def _quote_the_answer() -> None:
+    raise ValueError(f"on the way to {ANSWER}")
+
+
+def _quote_the_exchange() -> None:
+    """A failure whose message quotes the exchange, as a parser's or a client's can, with a cause that quotes it
+    too."""
+    try:
+        _quote_the_answer()
+    except ValueError as cause:
+        raise RuntimeError(f"could not handle {QUESTION}") from cause
+
+
+class Quoting:
+    def prepare(self, exchange, aisolate):
+        _quote_the_exchange()
+
+
+FAILURES_QUOTING_THE_EXCHANGE = {
+    # A developer's handler never fails the exchange: its runner logs the type alone
+    "a handler raises it": (
+        lambda pods: pods(handlers=[Handler("Quoting", Stage.CONTEXT_PREPARATOR, 1, None, Quoting())],
+                          airlock=dataclasses.replace(AIRLOCK, context_preparators=("Quoting",))),
+        ["handler Quoting failed at context_prep with RuntimeError"]),
+    # Every type of the chain, each with where it was raised
+    "the model client raises it": (
+        lambda pods: pods(model=Model(on_call=_quote_the_exchange)),
+        ["exchange failed for acme/hr: RuntimeError\n\tat ",
+         "._quote_the_exchange(test_sealed_chat.py:",
+         "\nCaused by: ValueError\n\tat ",
+         "._quote_the_answer(test_sealed_chat.py:"]),
+}
+
+
+@pytest.mark.parametrize("case", FAILURES_QUOTING_THE_EXCHANGE)
+async def test_given_a_failure_quoting_the_exchange_when_run_then_the_log_names_what_failed_but_holds_no_text(
+        case, pods, backend, caplog):
+    # Arrange: a pod with an ingest, whose stdout line is sealed, so any text left is the log's; every record kept
+    caplog.set_level(logging.DEBUG)
+    failing, named = FAILURES_QUOTING_THE_EXCHANGE[case]
+    pod = failing(pods)
+
+    # Act
+    response = await pod.client.post(PATH, json=ASK, headers={**GOOD, "Accept": "text/event-stream"})
+
+    # Assert: stdout is the SIEM's too; it says what failed and where, never what was said
+    assert response.status_code == 200
+    [line] = pod.out.getvalue().splitlines()
+    assert json.loads(line)["text"] == "sealed"
+    printed = pod.out.getvalue() + caplog.text
+    assert _without_text(printed) and "walrus" not in printed
+    assert all(fragment in caplog.text for fragment in named), caplog.text
 
 
 async def test_given_the_ingest_away_when_a_person_asks_then_the_buffered_file_is_sealed(pods, backend):

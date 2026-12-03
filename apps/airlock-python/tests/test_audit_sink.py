@@ -108,6 +108,20 @@ def test_given_full_buffer_when_offered_then_fail_closed_refuses_questions_else_
     assert second is kept
 
 
+def test_given_a_buffer_the_disk_refuses_when_offered_then_dropped_and_the_log_names_the_failures_type_alone(
+        tmp_path, token, caplog):
+    # Arrange: never started, so the buffer's directory does not exist
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(tmp_path / "buffer"), 1 << 20, True)
+
+    # Act
+    kept = sink.offer('{"n":0}')
+
+    # Assert: what is offered is on the path of an exchange, where a message is kept out of stdout
+    assert kept is False
+    assert _logged(caplog) == [("ERROR", "audit line 0 could not be buffered: FileNotFoundError")]
+    assert "0.tmp" not in caplog.text
+
+
 def test_given_lines_left_by_an_earlier_start_when_started_then_sent_first_and_numbering_goes_on(tmp_path, token):
     # Arrange
     (tmp_path / f"{7:019d}.json").write_text('{"n":"old"}')

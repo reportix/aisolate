@@ -12,6 +12,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 import anyio
 from aisolate import AirlockRef, Answer, Evidence, LlmError, Passage, Principal, Status, Verdict
@@ -125,6 +126,31 @@ _PLAIN = (LlmError, NoDataSource)
 
 def _why(failed: Exception) -> str:
     return f": {failed}" if isinstance(failed, _PLAIN) else f" with {type(failed).__name__}"
+
+
+def _without_messages(failure: BaseException) -> str:
+    """An unexpected failure as the pod's log shows it (``AgentLoopService.withoutMessages``): the type of the exception
+    and of each cause, each with its frames, where it was raised first as the Java pod prints them, and no message. A
+    message can quote what the failing code was handling, the question or the answer among it, and the pod's stdout is
+    the SIEM's too, whether or not the pod seals."""
+    lines: list[str] = []
+    printed: set[int] = set()  # a chain that loops back on itself is printed once round
+    current: BaseException | None = failure
+    while current is not None and id(current) not in printed:
+        printed.add(id(current))
+        kind = type(current)
+        named = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+        lines.append(("Caused by: " if current is not failure else "") + named)
+        frames = []
+        tb = current.__traceback__
+        while tb is not None:
+            code = tb.tb_frame.f_code
+            frames.append(f"\tat {tb.tb_frame.f_globals.get('__name__', '?')}.{code.co_qualname}"
+                          f"({Path(code.co_filename).name}:{tb.tb_lineno})")
+            tb = tb.tb_next
+        lines.extend(reversed(frames))
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return "\n".join(lines)
 
 
 class Manager:
@@ -616,8 +642,8 @@ class AgentLoop:
         except ModelUnavailable as failed:
             log.warning("model endpoint %s failed with %s", airlock.model, failed)
             emit(MODEL_UNAVAILABLE)
-        except Exception:  # noqa: BLE001 - the stream is open: a generic error event, the cause in the log
-            log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+        except Exception as failed:  # noqa: BLE001 - the stream is open: a generic error event, the cause in the log
+            log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, _without_messages(failed))
             exchange.give_up()
         except BaseException:
             # A cancellation (shutdown): the stream still ends with an error, as Java's before it rethrows.
