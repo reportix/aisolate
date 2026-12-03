@@ -81,8 +81,9 @@ The backend's database keeps the spaces, the airlocks, the audit trail and the k
 PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
-The keys of the key directory open only under the Secret `audit-key` ([Person keys](security.md#person-keys)):
-back that Secret up with the database.
+The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
+`platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
+keep its backup apart from the database's, since whoever holds both opens every key.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's

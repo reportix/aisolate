@@ -76,30 +76,44 @@ Where the designs are silent, this plan decides:
 The tasks below are the plan as it was approved. Execution settled these points, which the tasks leave open or state
 differently; where the two differ, the code and this list are right.
 
-- **The key service's refusals, in order:** a blank subject; a subject that is not well-formed Unicode; the purpose's
-  kind (creations only); no master key (`KeyServiceUnavailableException`); the master key's reference (`KEY_CHANGED`);
-  a wrapped key that is missing or shorter than a nonce and a tag (`DAMAGED`); the decryption, where a failed tag alone
-  is `DAMAGED`.
+- **The key service's refusals, in order:** a blank subject; a subject that is not well-formed Unicode; a subject
+  that holds U+0000; a subject longer than 1,024 bytes of UTF-8; the purpose's kind (creations only); no master key
+  (`KeyServiceUnavailableException`); the master key's reference (`KEY_CHANGED`); a wrapped key that is missing or
+  shorter than a nonce and a tag (`DAMAGED`); the decryption, where a failed tag alone is `DAMAGED`.
 - **A subject that is not well-formed Unicode is refused** with `IllegalArgumentException` by the key service, the
   directory and the repository, through one check, `KeySubject.require`. The JDBC driver writes a lone surrogate as
   `?`, so such a subject was answered the row of the person whose subject holds a `?` in its place.
+- **A subject the table cannot hold is refused** by the same check: one that holds U+0000, which PostgreSQL refuses
+  at the first statement, and one longer than 1,024 bytes (`KeySubject.MAX_BYTES`), since the unique index cannot
+  hold a subject of about 2,700 bytes and refused it only at the insert, after a key was made. The table has a
+  `CHECK` on the same bound.
+- **The key service names its master key:** `KeyService.masterKeyRef()` answers the reference new keys are wrapped
+  under, or `KeyServiceUnavailableException` without a master key, and `PersonKeyDirectory.isCurrent` tells, without
+  unwrapping, a row of the present provider and master key from any other. Nothing acts on a row that is not
+  current, and the master key is not rotated: a new one opens none of the stored keys.
 - **The master key** is decoded with the standard base64 alphabet, and surrounding whitespace is stripped.
 - **The provider** is stripped before it is compared. Its refusal names `AISOLATE_AUDIT_KEYS_PROVIDER` and does not
   show the value, and `KeyServiceProperties.toString` prints neither the master key nor a provider it does not know: a
   master key set under the provider's variable must not reach a log. `SecretKeyService.PROVIDER` is the one constant
   for `secret`.
-- **`PersonKeyDirectory.getOrCreate` refuses a caller that holds a transaction** (`IllegalStateException`): a rollback
-  would remove a key that was already handed out. A caller takes the key before it opens its transaction. `find` and
-  `unwrap` work inside one.
+- **`PersonKeyDirectory.getOrCreate` refuses a caller that holds a transaction** (`IllegalStateException`), a
+  listener after its commit included: the transaction would hold its connection while the key is made, and a rollback
+  would remove a key that was already handed out to that caller. A caller takes the key before it opens its
+  transaction. `find` and `unwrap` work inside one.
 - **Tests beyond the tables:** `KeyServiceConfigStartTest` starts a small context from `application.properties` and
   the variables an operator sets; the eight callers meet at a barrier inside the key service, so all eight create; the
-  table test has one case per `NOT NULL`; `BackendTestConfig.AUDIT_KEY_REF` is the test master key's reference.
+  table test has one case per `NOT NULL`; `BackendTestConfig.AUDIT_KEY_REF` is the test master key's reference. The
+  directory's `givenABlankSubject_whenAKeyIsAsked_thenRefused` is `givenASubjectNoKeyIsFor_whenAKeyIsAsked_thenRefused`,
+  one test over every subject no key is for, and the contract test asks each implementation's test for its service
+  without a master key (`serviceWithoutAMasterKey`).
 - **Documentation beyond Task 3's text:** `docs/security.md` says "no user directory" under Identity and names
   `AISOLATE_AUDIT_KEY` in the two bullets on a Java deploy; two sentences of its section Person keys are more exact
   than the block in Task 3; `docs/architecture.md` and `docs/install.md` name the key directory where they list what
-  the backend's database keeps.
-- **The chart** has a sixth render invariant: only the backend's Deployment names the Secret. Its README says the
-  master key is handed to the backend's pod alone, and that the controller's Role reads every Secret of the namespace.
+  the backend's database keeps, and `docs/install.md` says to keep the Secret's backup apart from the database's.
+- **The chart** has a sixth render invariant: only the backend's Deployment names the Secret. And a seventh: the
+  generated Secret carries `helm.sh/resource-policy: keep`, so Helm never deletes the master key, not on an uninstall,
+  a rollback or once an existing Secret is named. Its README says the master key is handed to the backend's pod
+  alone, that the controller's Role reads every Secret of the namespace, and that the master key is not rotated.
 
 ## Review Focus
 

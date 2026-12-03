@@ -192,7 +192,8 @@ that refuse UPDATE, DELETE and TRUNCATE, and no value is ever in a row, a log li
 
 ## Person keys
 
-The backend keeps a key directory, the table `person_keys`: for each person, the token's `sub`, one key per purpose.
+The backend keeps a key directory, the table `person_keys`: for each person, the token's `sub` (at most 1,024 bytes
+of UTF-8), one key per purpose.
 The key of purpose `audit-text` is an RSA-3072 pair, whose public half is stored and whose private half is wrapped.
 The key of purpose `memory` is 32 random bytes, wrapped. A key is made the first time it is asked for. Replicas
 that ask together each make one: the first one stored is the person's key, every caller is answered that one,
@@ -202,7 +203,8 @@ A key service wraps and unwraps them. With the `secret` provider the backend doe
 the master key `AISOLATE_AUDIT_KEY`. That key is a Secret of its own, apart from the credentials key, so the two can
 be held and backed up separately. The person and the purpose are the associated data, so a wrapped key moved to
 another person's row, or to the other purpose, does not open. Each row records which master key wrapped it, as a
-short hash, so a changed key is told from a damaged row.
+short hash, so a changed key is told from a damaged row. The master key is not rotated: a new one opens none of the
+stored keys, and this version cannot wrap them again.
 
 This keeps out whoever reads the database alone. Nothing asks for a person's key yet. Planned: sealing the text
 of the audit trail, and an airlock's memory of a conversation, both on this directory.
