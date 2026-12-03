@@ -162,6 +162,38 @@ class DeployCommandTest {
     assertThat(console.errors).isEmpty();
   }
 
+  @Test
+  void givenNoticesInTheResult_whenDeploy_thenEachIsAnInfoLineAfterTheCodeLine() throws Exception {
+    // Arrange: the version sees two Bedrock models, and the backend says where each one's
+    // requests go
+    deployBody =
+        deployResult(stub.url)
+            .replace(
+                "\"notices\":[]",
+                "\"notices\":[\"model claude: anthropic.claude-haiku-4-5-20251001-v1:0"
+                    + " is a model id: requests are processed in the Region of its URL,"
+                    + " eu-central-1.\",\"model nova: global.amazon.nova-2-lite-v1:0 is a global"
+                    + " profile: requests are processed in any commercial AWS Region.\"]")
+            .replace("\"cluster\":null", "\"cluster\":{\"applied\":true}");
+    storeSession(stub.url, "stored", Instant.now().getEpochSecond() + 3600);
+
+    // Act
+    int exit = deploy();
+
+    // Assert: right after the code, before the cluster's line
+    assertThat(exit).isZero();
+    assertThat(console.lines)
+        .containsSequence(
+            "   code sha256:0f1e; tools: read_records, aggregate_records; handlers:"
+                + " HrDocumentsContextPreparator, SessionMemory, SalaryVerifier",
+            "⏺ model claude: anthropic.claude-haiku-4-5-20251001-v1:0 is a model id: requests are"
+                + " processed in the Region of its URL, eu-central-1.",
+            "⏺ model nova: global.amazon.nova-2-lite-v1:0 is a global profile: requests are"
+                + " processed in any commercial AWS Region.",
+            "   cluster: applied, the status of the version shows its pods");
+    assertThat(console.errors).isEmpty();
+  }
+
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',
@@ -459,7 +491,7 @@ class DeployCommandTest {
        "endpoint":"%s/v1/spaces/hr-lab/airlocks/hr-assistant/versions/v1/chat"},
      "jar":{"digest":"sha256:0f1e","tools":["read_records","aggregate_records"],
        "handlers":["HrDocumentsContextPreparator","SessionMemory","SalaryVerifier"]},
-     "warnings":[],"cluster":null}
+     "warnings":[],"notices":[],"cluster":null}
     """
         .formatted(url);
   }

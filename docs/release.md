@@ -84,6 +84,11 @@ even while another is broken. The problems:
   `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status
   instead, and that entry is left out of every version's catalog, so one global typo stops no space; a version
   whose main LLM it is is held back;
+- a Bedrock model a version, its airlock or its space defines whose model id `platform.llms.bedrock.crossRegion`
+  does not admit (`llms[<id>].model: <model> is a global profile, which platform.llms.bedrock.crossRegion
+  geography does not admit`), after its host's problem when it has one. Such a global model is a problem on the
+  `Global`'s status instead and is left out of every version's catalog; a version whose main LLM it is is held
+  back;
 - a `jar.digest` that is not `sha256:`;
 - a `platform.observability.otlpEndpoint` whose host is neither mapped nor proxied;
 - a Service name over 63 characters.

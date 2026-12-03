@@ -296,6 +296,83 @@ class DeployIntegrationTest {
   }
 
   @Test
+  @Order(24)
+  void givenASpaceBedrockModel_whenDeploy_thenTheResultSaysWhereItsRequestsGo() {
+    // Arrange: a space whose Bedrock model keeps a Secret by the name the space gives it (no
+    // cluster here), and a new airlock from the file
+    create(
+        "/v1/spaces",
+        """
+        {"id":"deploy-notice","name":"Deploy notice","developers":["jasmine@example.com"],
+         "llms":[{"id":"claude","provider":"bedrock",
+                  "url":"https://bedrock-runtime.eu-central-1.amazonaws.com",
+                  "model":"eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+                  "secret_ref":"deploy-notice-llm-claude-abc123"}],
+         "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
+                          "secret_ref":"deploy-notice-ds-acme-hr-abc123"}]}
+        """);
+    String documents =
+        airlockOf("notice-assistant", "  displayName: Notice\n") + versionOf("notice-assistant");
+
+    // Act
+    HttpResponse<String> response =
+        deploy(jasmine, "/v1/spaces/deploy-notice/deploy", PROJECT_JAR, documents);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(strings(JSON.readTree(response.body()).path("notices")))
+        .containsExactly(
+            "model claude: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile:"
+                + " requests are processed in one of the Regions of its geography, eu.");
+  }
+
+  @Test
+  @Order(25)
+  void givenAirlockFromTheUiWithABedrockModel_whenTheFileListsIt_thenSavedKeepingItsSecret() {
+    // Arrange: the AIsolate UI gave the airlock's model its keys (no cluster here: a Secret name
+    // the airlock would give); the file lists the model as a project can, with no Secret, and
+    // renames the airlock, so the deploy saves it
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    String model = "anthropic.claude-haiku-4-5-20251001-v1:0";
+    String secretRef = "deploy-notice-kept-bedrock-llm-sonnet-abc123";
+    create(
+        "/v1/spaces/deploy-notice/airlocks",
+        """
+        {"id":"kept-bedrock","name":"Kept Bedrock",
+         "llms":[{"id":"sonnet","provider":"bedrock","url":"%s","model":"%s","secret_ref":"%s"}]}
+        """
+            .formatted(url, model, secretRef));
+    String documents =
+        airlockOf(
+                "kept-bedrock",
+                "  displayName: Kept\n  llms:\n    - {id: sonnet, provider: bedrock, url: \""
+                    + url
+                    + "\", model: \""
+                    + model
+                    + "\"}\n")
+            + versionOf("kept-bedrock");
+
+    // Act
+    HttpResponse<String> response =
+        deploy(jasmine, "/v1/spaces/deploy-notice/deploy", PROJECT_JAR, documents);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = JSON.readTree(response.body());
+    assertThat(body.path("airlock").path("updated").asBoolean()).isTrue();
+    assertThat(strings(body.path("notices")))
+        .containsExactly(
+            "model claude: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile:"
+                + " requests are processed in one of the Regions of its geography, eu.",
+            "model sonnet: anthropic.claude-haiku-4-5-20251001-v1:0 is a model id: requests are"
+                + " processed in the Region of its URL, eu-central-1.");
+    JsonNode airlock =
+        JSON.readTree(get(jasmine, "/v1/spaces/deploy-notice/airlocks/kept-bedrock").body());
+    assertThat(airlock.path("name").asString()).isEqualTo("Kept");
+    assertThat(airlock.path("llms").path(0).path("secret_ref").asString()).isEqualTo(secretRef);
+  }
+
+  @Test
   @Order(6)
   void givenJarAndProjectFile_whenDeploy_then200WithAirlockVersionJarAndNoWarning() {
     // Arrange / Act
@@ -319,6 +396,9 @@ class DeployIntegrationTest {
         .containsExactly("read_records", "aggregate_records");
     assertThat(strings(body.path("jar").path("handlers"))).containsExactly("HandbookPreparator");
     assertThat(body.path("warnings").isEmpty()).isTrue();
+    // The version sees no Bedrock model
+    assertThat(body.path("notices").isArray()).isTrue();
+    assertThat(body.path("notices").isEmpty()).isTrue();
     assertThat(body.path("cluster").isNull()).isTrue();
     JsonNode stored = JSON.readTree(get(jasmine, VERSION).body());
     assertThat(stored.path("airlock_id").asString()).isEqualTo("hr-assistant");

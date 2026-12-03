@@ -448,7 +448,11 @@ public final class ConfigurationLoader {
       }
     }
 
-    /** An LLM has every field; one list holds an id once, a nearer one replaces it by design. */
+    /**
+     * An LLM has every field; one list holds an id once, a nearer one replaces it by design. A
+     * Bedrock one also names its Secret and a URL whose host names its Region: the pod could not
+     * call it otherwise, and refuses to start.
+     */
     private void validateLlms(List<Llm> llms, String at) {
       Set<String> ids = new HashSet<>();
       for (int i = 0; i < llms.size(); i++) {
@@ -474,6 +478,21 @@ public final class ConfigurationLoader {
         if (blank(llm.model())) {
           problems.add(entry + ".model is required");
         }
+        if (AirlockVersionDocument.BEDROCK.equals(llm.provider())) {
+          validateBedrock(llm, entry);
+        }
+      }
+    }
+
+    private void validateBedrock(Llm llm, String entry) {
+      if (blank(llm.secretRef())) {
+        problems.add(
+            entry
+                + ".secretRef is required: a Bedrock model's access keys are in its Secret, so it"
+                + " is defined on AIsolate, a space or an airlock");
+      }
+      if (!blank(llm.url()) && BedrockModels.region(llm.url()) == null) {
+        problems.add(entry + ".url " + BedrockModels.REGION_RULE);
       }
     }
 

@@ -212,6 +212,42 @@ class AirlockVersionReconcilerTest {
   }
 
   @Test
+  void givenTheSettingRefusesItsModel_whenReconciled_thenInvalidAndNothingRuns() {
+    // Arrange: a first pass, then its airlock gains a global profile, which the install's
+    // geography setting does not admit
+    TestResources.applyFixtures(client);
+    reconciler.reconcile(get(FF_V1), context());
+    TestResources.updateAirlock(
+        client,
+        "founders-finance",
+        s ->
+            TestResources.withLlms(
+                s,
+                List.of(
+                    new Llm(
+                        "nova",
+                        "bedrock",
+                        "https://" + TestSettings.BEDROCK_HOST,
+                        "global.amazon.nova-micro-v1:0",
+                        "hr-acme-founders-finance-llm-nova-s1t2u3"))));
+
+    // Act
+    UpdateControl<AirlockVersion> control = reconciler.reconcile(get(FF_V1), context());
+
+    // Assert: held back as for an unmapped host, naming the model and the setting
+    ResourceStatus status = control.getResource().orElseThrow().getStatus();
+    assertThat(status.phase()).isEqualTo(ResourceStatus.INVALID);
+    assertThat(status.problems())
+        .containsExactly(
+            "AirlockVersion founders-finance-v1: llms[nova].model: global.amazon.nova-micro-v1:0 is"
+                + " a global profile, which platform.llms.bedrock.crossRegion geography does not"
+                + " admit",
+            Releases.HELD_BACK);
+    assertNothingRuns(
+        FF_POD, "hr-acme-founders-finance-v1-mcp-server", "hr-acme-founders-finance-v1-config");
+  }
+
+  @Test
   void givenVersionBreaksAndARoleLeavesTheSpace_whenBothReconciled_thenNeitherAdmitsItsHolders() {
     // Arrange: both versions run; then founders-finance-v1 breaks and the ceo role leaves the
     // space, the only list that let its holders ask founders-finance

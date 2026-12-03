@@ -12,10 +12,11 @@ from typing import Any
 import yaml
 
 from aisolate import Stage
+from aisolate_runtime import bedrock
 
 GROUP = "aisolate.dev"
 API_VERSION = GROUP + "/v1"
-PROVIDERS = ("ollama", "openai")
+PROVIDERS = ("ollama", "openai", "bedrock")
 GLOBAL = "aisolate"
 """The one ``Global`` document's name."""
 LLM_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
@@ -60,7 +61,8 @@ class Llm:
     url: str
     model: str
     secret_ref: str | None = None
-    """The Secret holding an ``openai`` model's API key; the documents never hold the key."""
+    """The Secret of its keys: an ``openai`` model's API key (optional), a ``bedrock`` model's access key (always);
+    the documents never hold the keys."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +252,8 @@ def _blank(value: Any) -> bool:
 
 
 def _llm_problems(entries: list[dict[str, Any]] | None, at: str) -> list[str]:
-    """Each entry whole and its id once in its list; a nearer level's same id replaces it, by design."""
+    """Each entry whole and its id once in its list; a nearer level's same id replaces it, by design. A Bedrock
+    one also names its Secret and a URL whose host names its Region: the pod could not call it otherwise."""
     problems: list[str] = []
     ids = set()
     for i, entry in enumerate(entries or ()):
@@ -269,6 +272,12 @@ def _llm_problems(entries: list[dict[str, Any]] | None, at: str) -> list[str]:
         elif provider not in PROVIDERS:
             problems.append(f"{at_i}.provider {provider} is not one of [{', '.join(PROVIDERS)}]")
         problems += [f"{at_i}.{key} is required" for key in ("url", "model") if _blank(entry.get(key))]
+        if provider == "bedrock":
+            if _blank(entry.get("secretRef")):
+                problems.append(f"{at_i}.secretRef is required: a Bedrock model's access keys are in its Secret, "
+                                "so it is defined on AIsolate, a space or an airlock")
+            if not _blank(entry.get("url")) and bedrock.region(entry["url"]) is None:
+                problems.append(f"{at_i}.url {bedrock.REGION_RULE}")
     return problems
 
 

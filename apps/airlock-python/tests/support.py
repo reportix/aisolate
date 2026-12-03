@@ -1,8 +1,11 @@
-"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock."""
+"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse
+and the egress proxy."""
 
 import io
 import json
+import threading
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx2
 from aisolate_runtime.identity import Principal, Unauthorized
@@ -101,6 +104,67 @@ def frames(text: str) -> list[tuple[str, dict]]:
             kind, data = block.split("\n", 1)
             events.append((kind.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
     return events
+
+
+class Converse:
+    """Amazon Bedrock's Converse over ``httpx2.MockTransport``, for the async and the sync client alike: it answers each
+    request with the next scripted answer and records what it received; unscripted, 500 with no body."""
+
+    def __init__(self, *answers: httpx2.Response):
+        self.answers = list(answers)
+        self.requests: list[httpx2.Request] = []
+        self.transport = httpx2.MockTransport(self._answer)
+
+    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        return self.answers.pop(0) if self.answers else httpx2.Response(500)
+
+    def sent(self, i: int) -> dict:
+        """The body of the ``i``th request."""
+        return json.loads(self.requests[i].content)
+
+
+def converse_text(text: str, input_tokens: int = 12, output_tokens: int = 3) -> httpx2.Response:
+    """Converse's answer of the plain ``text``."""
+    return httpx2.Response(200, json={
+        "output": {"message": {"role": "assistant", "content": [{"text": text}]}}, "stopReason": "end_turn",
+        "usage": {"inputTokens": input_tokens, "outputTokens": output_tokens,
+                  "totalTokens": input_tokens + output_tokens},
+        "metrics": {"latencyMs": 120}})
+
+
+def converse_tool_use(id: str, name: str, input: dict, input_tokens: int = 20, output_tokens: int = 5
+                      ) -> httpx2.Response:
+    """Converse's answer asking for the tool ``name`` once."""
+    return httpx2.Response(200, json={
+        "output": {"message": {"role": "assistant", "content": [
+            {"toolUse": {"toolUseId": id, "name": name, "input": input}}]}},
+        "stopReason": "tool_use", "usage": {"inputTokens": input_tokens, "outputTokens": output_tokens,
+                                            "totalTokens": input_tokens + output_tokens}})
+
+
+def converse_refusal(status: int, code: str, body: str) -> httpx2.Response:
+    """Bedrock's refusal: its error code in ``x-amzn-ErrorType``, as the service sends it."""
+    return httpx2.Response(status, headers={
+        "x-amzn-ErrorType": f"{code}:http://internal.amazon.com/coral/com.amazon.bedrock/"}, content=body.encode())
+
+
+def egress() -> tuple[ThreadingHTTPServer, list[str]]:
+    """Envoy's place: records each CONNECT and refuses it."""
+    tunnels: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            tunnels.append(self.path)
+            self.send_response(403)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, tunnels
 
 
 __all__ = ["ModelUnavailable", "ToolCallFailedException", "Reply"]

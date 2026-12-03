@@ -2,6 +2,7 @@ package com.reportix.aisolate.controller.release;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BedrockModels;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationException;
 import com.reportix.aisolate.config.ConfigurationLoader;
@@ -52,22 +53,33 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
 
   /**
    * The Global as every release serves it, and why entries were left out of it: a global LLM or
-   * data source whose host the admin did not map, or a data source without a Secret, is the
+   * data source whose host the admin did not map, a Bedrock model the install's {@code
+   * platform.llms.bedrock.crossRegion} does not admit, or a data source without a Secret, is the
    * Global's problem and leaves every catalog, so one typo there never stops every space.
    */
   public record ServedGlobal(GlobalDocument document, List<String> problems, List<Llm> leftOut) {
 
-    public static ServedGlobal of(GlobalDocument global, ControllerProperties.Egress egress) {
+    public static ServedGlobal of(
+        GlobalDocument global,
+        ControllerProperties.Egress egress,
+        BedrockModels.CrossRegion crossRegion) {
       List<String> problems = new ArrayList<>();
       List<Llm> leftOut = new ArrayList<>();
       List<Llm> llms = new ArrayList<>();
       for (Llm llm : global.spec().llms()) {
+        String field = "llms[" + llm.id() + "]";
         String unmapped = unmappedHost(llm.url(), egress);
-        if (unmapped == null) {
+        String refused = refused(llm, crossRegion);
+        if (unmapped == null && refused == null) {
           llms.add(llm);
-        } else {
-          leftOut.add(llm);
-          problems.add("llms[" + llm.id() + "].url: " + notAllowed(unmapped));
+          continue;
+        }
+        leftOut.add(llm);
+        if (unmapped != null) {
+          problems.add(field + ".url: " + notAllowed(unmapped));
+        }
+        if (refused != null) {
+          problems.add(field + ".model: " + refused);
         }
       }
       List<DataSource> dataSources = new ArrayList<>();
@@ -93,6 +105,8 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
    * The release of {@code space} out of every resource of the namespace.
    *
    * @param global the install's Global, as {@link ServedGlobal} serves it
+   * @param crossRegion the install's {@code platform.llms.bedrock.crossRegion}: a version that sees
+   *     a Bedrock model it does not admit is held back
    * @param otlpEndpoint where the pods send traces, blank for nowhere; its host must be reachable
    */
   public static Release of(
@@ -102,6 +116,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       List<Airlock> airlocks,
       List<AirlockVersion> versions,
       ControllerProperties.Egress egress,
+      BedrockModels.CrossRegion crossRegion,
       String otlpEndpoint) {
     Optional<Space> self = spaces.stream().filter(s -> name(s).equals(space)).findFirst();
     if (self.isEmpty()) {
@@ -112,7 +127,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
             .filter(a -> a.getSpec() != null && space.equals(a.getSpec().space()))
             .toList();
     Set<String> mineByName = mine.stream().map(Release::name).collect(Collectors.toSet());
-    ServedGlobal served = ServedGlobal.of(global, egress);
+    ServedGlobal served = ServedGlobal.of(global, egress, crossRegion);
     List<Object> documents = new ArrayList<>();
     documents.add(served.document());
     documents.add(new SpaceDocument(new Metadata(space), self.get().getSpec()));
@@ -124,11 +139,11 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       if (v.getSpec() != null && mineByName.contains(v.getSpec().airlock())) {
         AirlockVersionDocument version =
             new AirlockVersionDocument(new Metadata(name(v)), v.getSpec());
-        String lost = lostMainLlm(version, documents, served);
-        if (lost == null) {
+        List<String> lost = lostMainLlm(version, documents, served, egress, crossRegion);
+        if (lost.isEmpty()) {
           documents.add(version);
         } else {
-          add(problems, "AirlockVersion/" + version.name(), lost);
+          lost.forEach(line -> add(problems, "AirlockVersion/" + version.name(), line));
         }
       }
     }
@@ -140,7 +155,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       Configuration configuration = null;
       try {
         configuration = ConfigurationLoader.parse(files);
-        found = check(configuration, egress, otlpEndpoint);
+        found = check(configuration, egress, crossRegion, otlpEndpoint);
       } catch (ConfigurationException invalid) {
         found = attribute(invalid, files);
       }
@@ -174,18 +189,23 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
   }
 
   /**
-   * Why the version's main LLM is gone, or null: the global entry it resolves to was left out and
-   * no nearer level defines that id. The loader would only say it resolves to nothing.
+   * Why the version's main LLM is gone, a host the admin did not map first; none when the global
+   * entry it resolves to was not left out, or a nearer level defines that id. The loader would only
+   * say it resolves to nothing.
    */
-  private static String lostMainLlm(
-      AirlockVersionDocument version, List<Object> documents, ServedGlobal served) {
+  private static List<String> lostMainLlm(
+      AirlockVersionDocument version,
+      List<Object> documents,
+      ServedGlobal served,
+      ControllerProperties.Egress egress,
+      BedrockModels.CrossRegion crossRegion) {
     String id = version.spec().llm();
     Predicate<List<Llm>> defines =
         llms -> llms.stream().anyMatch(llm -> Objects.equals(llm.id(), id));
     Optional<Llm> leftOut =
         served.leftOut().stream().filter(llm -> Objects.equals(llm.id(), id)).findFirst();
     if (leftOut.isEmpty() || defines.test(version.spec().llms())) {
-      return null;
+      return List.of();
     }
     for (Object document : documents) {
       boolean nearer =
@@ -196,16 +216,20 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
             default -> false;
           };
       if (nearer) {
-        return null;
+        return List.of();
       }
     }
-    return "AirlockVersion "
-        + version.name()
-        + ": llm "
-        + id
-        + ": host "
-        + Urls.host(leftOut.get().url())
-        + " is not in platform.egress.hosts";
+    String at = "AirlockVersion " + version.name() + ": llm " + id + ": ";
+    List<String> lines = new ArrayList<>();
+    String unmapped = unmappedHost(leftOut.get().url(), egress);
+    if (unmapped != null) {
+      lines.add(at + "host " + unmapped + " is not in platform.egress.hosts");
+    }
+    String refused = refused(leftOut.get(), crossRegion);
+    if (refused != null) {
+      lines.add(at + refused);
+    }
+    return lines;
   }
 
   /** The loader names the file first: "Airlock-hr-assistant.yaml: Airlock hr-assistant: ...". */
@@ -261,10 +285,13 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
 
   /** What the loader accepts but the cluster cannot run. */
   private static Map<String, List<String>> check(
-      Configuration release, ControllerProperties.Egress egress, String otlpEndpoint) {
+      Configuration release,
+      ControllerProperties.Egress egress,
+      BedrockModels.CrossRegion crossRegion,
+      String otlpEndpoint) {
     Map<String, List<String>> problems = new LinkedHashMap<>();
     for (AirlockVersionDocument version : release.airlockVersions().values()) {
-      checkVersion(problems, release, version, egress);
+      checkVersion(problems, release, version, egress, crossRegion);
     }
     // Every version's pods would send there: the admin's setting, so no single resource's problem.
     String otlpHost = blank(otlpEndpoint) ? null : Urls.host(otlpEndpoint);
@@ -280,14 +307,15 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
   }
 
   /**
-   * The data sources and the model as resolved: wherever one is defined, this version's pods are
-   * the ones that connect, so the version is told.
+   * The data sources and the models as resolved: wherever one is defined, this version's pods are
+   * the ones that connect, so the version is told. A model's host comes before its residency.
    */
   private static void checkVersion(
       Map<String, List<String>> problems,
       Configuration release,
       AirlockVersionDocument version,
-      ControllerProperties.Egress egress) {
+      ControllerProperties.Egress egress,
+      BedrockModels.CrossRegion crossRegion) {
     String key = "AirlockVersion/" + version.name();
     String at = "AirlockVersion " + version.name() + ": ";
     for (DataSource dataSource : release.dataSourcesOf(version.name())) {
@@ -297,7 +325,12 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       checkHost(problems, key, field + ".url", dataSource.url(), egress);
     }
     for (Llm llm : release.llmsOf(version.name())) {
-      checkHost(problems, key, at + "llms[" + llm.id() + "].url", llm.url(), egress);
+      String field = at + "llms[" + llm.id() + "]";
+      checkHost(problems, key, field + ".url", llm.url(), egress);
+      String refused = refused(llm, crossRegion);
+      if (refused != null) {
+        add(problems, key, field + ".model: " + refused);
+      }
     }
     // Every pod that mounts the jar checks it against this digest; the loader refused a blank one.
     AirlockVersionDocument.Jar jar = version.spec().jar();
@@ -325,6 +358,16 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
     if (host != null) {
       add(problems, key, field + ": " + notAllowed(host));
     }
+  }
+
+  /**
+   * Why the install's {@code platform.llms.bedrock.crossRegion} holds back a Bedrock model, or
+   * null: any other provider, and a blank model, which the loader refuses, are not its to judge.
+   */
+  private static String refused(Llm llm, BedrockModels.CrossRegion crossRegion) {
+    return AirlockVersionDocument.BEDROCK.equals(llm.provider()) && !blank(llm.model())
+        ? crossRegion.problem(llm.model())
+        : null;
   }
 
   /** The URL's host when the pods could not reach it, else null. */

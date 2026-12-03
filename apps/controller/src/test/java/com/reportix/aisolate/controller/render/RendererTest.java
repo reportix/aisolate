@@ -209,6 +209,55 @@ class RendererTest {
         .noneMatch(name -> name.startsWith("AISOLATE_LLM"));
   }
 
+  @Test
+  void givenABedrockLlmWithItsKeysSecret_whenRendered_thenTheAirlockPodAloneReadsBothKeys() {
+    // Arrange: the space gains nova, a Bedrock model whose access key is in its Secret
+    SpaceDocument space = RELEASE.spaces().get("hr-acme");
+    Llm nova =
+        new Llm(
+            "nova",
+            "bedrock",
+            "https://" + TestSettings.BEDROCK_HOST,
+            "eu.amazon.nova-micro-v1:0",
+            "hr-acme-llm-nova-d4e5f6");
+    Map<String, SpaceDocument> spaces = new HashMap<>(RELEASE.spaces());
+    spaces.put(
+        space.name(),
+        new SpaceDocument(
+            space.metadata(),
+            new SpaceDocument.Spec(
+                space.spec().displayName(),
+                space.spec().description(),
+                space.spec().access(),
+                Stream.concat(space.spec().llms().stream(), Stream.of(nova)).toList(),
+                space.spec().dataSources())));
+    Configuration release =
+        new Configuration(
+            RELEASE.revision(),
+            RELEASE.global(),
+            spaces,
+            RELEASE.airlocks(),
+            RELEASE.airlockVersions());
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, HR_V1, OWNERS);
+
+    // Assert: nova is entry 2 after granite and nomic, before qwen; no entry has an API key
+    Deployment airlock = findDeployment(objects, HR_POD);
+    assertThat(findEnv(airlock, "AISOLATE_LLM_2_ID")).isEqualTo("nova");
+    assertThat(findEnv(airlock, "AISOLATE_LLM_2_PROVIDER")).isEqualTo("bedrock");
+    assertThat(findSecretKey(airlock, "AISOLATE_LLM_2_ACCESS_KEY_ID"))
+        .isEqualTo("hr-acme-llm-nova-d4e5f6/accessKeyId");
+    assertThat(findSecretKey(airlock, "AISOLATE_LLM_2_SECRET_ACCESS_KEY"))
+        .isEqualTo("hr-acme-llm-nova-d4e5f6/secretAccessKey");
+    assertThat(listEnvNames(airlock))
+        .noneMatch(name -> name.endsWith("_API_KEY"))
+        .filteredOn(name -> name.endsWith("_ACCESS_KEY_ID") || name.endsWith("_SECRET_ACCESS_KEY"))
+        .containsExactly("AISOLATE_LLM_2_ACCESS_KEY_ID", "AISOLATE_LLM_2_SECRET_ACCESS_KEY");
+    assertThat(listEnvNames(findDeployment(objects, HR_MCP)))
+        .noneMatch(name -> name.startsWith("AISOLATE_LLM"));
+  }
+
   @ParameterizedTest
   @CsvSource({"airlock", "mcp-server"})
   void givenVersionWithCode_whenRendered_thenEachOfItsPodsFetchesItWithItsVersionsCodeToken(

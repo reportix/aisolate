@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.deploy;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
@@ -21,6 +22,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -54,6 +57,13 @@ public final class DocumentForms {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static final TypeReference<Map<String, String>> VARIABLES = new TypeReference<>() {};
+
+  /** The loader's refusal of a Bedrock model of the project's version without its Secret. */
+  private static final String VERSION_BEDROCK =
+      "^("
+          + Pattern.quote(FILE)
+          + ": AirlockVersion [^:]+): spec\\.llms\\[(\\d+)]\\.secretRef is"
+          + " required: .*$";
 
   /**
    * The project's AirlockVersion before the strict parse.
@@ -192,11 +202,18 @@ public final class DocumentForms {
     JsonNode llms = spec.path("llms");
     for (int i = 0; llms.isArray() && i < llms.size(); i++) {
       if (!llms.path(i).path("secretRef").asString("").isBlank()) {
+        // A Bedrock model has access keys, any other an API key.
+        String keys =
+            AirlockVersionDocument.BEDROCK.equals(llms.path(i).path("provider").asString(""))
+                ? "access keys"
+                : "API key";
         refused.add(
             where
                 + "spec.llms["
                 + i
-                + "].secretRef is AIsolate's to set; give the model's API key in the AIsolate UI");
+                + "].secretRef is AIsolate's to set; give the model's "
+                + keys
+                + " in the AIsolate UI");
       }
     }
   }
@@ -206,7 +223,10 @@ public final class DocumentForms {
    * Space: each field the document writes replaces the stored airlock's, a field it leaves out
    * keeps it, so roles added in the UI survive a document without roles. A new airlock starts with
    * its id as its name and the default callers. Each data source lands with the credentials the
-   * split took out; the Secret names are the server's.
+   * split took out; the Secret names are the server's. A Bedrock model keeps the Secret the stored
+   * airlock's model of its id names, as the save keeps any model's ({@link
+   * DataSourceSecrets#keepRefs}), which then asks for the keys again when its provider or its URL
+   * changed; without one the loader refuses it, as the keys are typed in the AIsolate UI alone.
    *
    * @param stored the airlock in the space; null when the deploy creates it
    * @throws InvalidFormException every loader problem, verbatim
@@ -220,6 +240,9 @@ public final class DocumentForms {
     ObjectNode access = spec.path("access") instanceof ObjectNode a ? a : spec.putObject("access");
     if (!access.has("callers")) {
       access.putArray("callers").add("*");
+    }
+    if (stored != null) {
+      keepBedrockSecrets(spec, stored.llms());
     }
     Map<String, String> files = new LinkedHashMap<>();
     files.put(STORED, ConfigurationLoader.toYaml(List.of(Documents.toSpace(space))));
@@ -250,11 +273,29 @@ public final class DocumentForms {
   }
 
   /**
+   * Names in each Bedrock model of the document the Secret of the stored model of its id, so the
+   * loader, which wants a Bedrock model's Secret, sees the one the save will keep.
+   */
+  private static void keepBedrockSecrets(ObjectNode spec, List<LlmFormDTO> stored) {
+    Map<String, String> refs = new LinkedHashMap<>();
+    stored.stream()
+        .filter(row -> !row.secretRef().isEmpty())
+        .forEach(row -> refs.putIfAbsent(row.id(), row.secretRef()));
+    for (JsonNode llm : spec.path("llms")) {
+      if (llm instanceof ObjectNode entry
+          && AirlockVersionDocument.BEDROCK.equals(entry.path("provider").asString(""))
+          && refs.containsKey(entry.path("id").asString(""))) {
+        entry.put("secretRef", refs.get(entry.path("id").asString("")));
+      }
+    }
+  }
+
+  /**
    * The project's AirlockVersion with the code the deploy brings, parsed strictly together with the
    * stored Global, Space and Airlock it sees.
    *
-   * @throws InvalidFormException every loader problem, verbatim but for the main LLM's, which reads
-   *     as the AIsolate UI's form reads it
+   * @throws InvalidFormException every loader problem, verbatim but for the main LLM's and a
+   *     Bedrock model of the version's own, which read as the AIsolate UI's form reads them
    */
   public static AirlockVersionDocument parse(
       Project project,
@@ -291,7 +332,13 @@ public final class DocumentForms {
                           ": llm: no model named $1 in this airlock's space or globally")
                       .replaceFirst(
                           ": spec\\.llm is required$",
-                          ": llm: name the model that answers, for example granite"))
+                          ": llm: name the model that answers, for example granite")
+                      // The loader's words for a Bedrock model without its Secret, which a
+                      // version's own one never has: the form's, naming where to define it.
+                      .replaceFirst(
+                          VERSION_BEDROCK,
+                          "$1: llms[$2].provider: "
+                              + Matcher.quoteReplacement(VersionFormDTO.BEDROCK_REFUSED)))
               .toList());
     }
   }

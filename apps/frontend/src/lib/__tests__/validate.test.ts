@@ -6,7 +6,7 @@ import {
   validateName,
   validateVersion,
 } from "../validate";
-import type { DataSourceInput, Llm } from "../types";
+import type { DataSourceInput, Llm, LlmInput } from "../types";
 
 /** A row whose credentials a stored Secret holds, so a blank user and password keep it. */
 const stored: DataSourceInput = {
@@ -48,8 +48,47 @@ describe("validateName", () => {
   });
 });
 
+const bedrock: LlmInput = {
+  id: "claude",
+  provider: "bedrock",
+  url: "https://bedrock-runtime.eu-central-1.amazonaws.com",
+  model: "eu.anthropic.claude-haiku-5-5",
+  secret_ref: "",
+  access_key_id: "AKIAIOSFODNN7EXAMPLE",
+  secret_access_key: "wJalrXUtnFEMI/K7MDENG",
+};
+
 describe("validateLlms", () => {
-  it.each<[Llm[], string[]]>([
+  it.each<[LlmInput[], string[]]>([
+    // A Bedrock model: a URL that names a Region, and both keys or a stored Secret.
+    [[bedrock], []],
+    [[{ ...bedrock, access_key_id: "", secret_access_key: "", secret_ref: "s" }], []],
+    [
+      [{ ...bedrock, url: "https://models.example.com" }],
+      [
+        "llms[0].url: names no AWS Region: a Bedrock URL's host holds bedrock-runtime.<region>, as in https://bedrock-runtime.eu-central-1.amazonaws.com",
+      ],
+    ],
+    [
+      [{ ...bedrock, access_key_id: "", secret_access_key: " " }],
+      ["llms[0].access_key_id: required", "llms[0].secret_access_key: required"],
+    ],
+    [
+      [{ ...bedrock, secret_access_key: "", secret_ref: "s" }],
+      ["llms[0].secret_access_key: required with access_key_id"],
+    ],
+    [
+      [{ ...bedrock, access_key_id: "", secret_ref: "s" }],
+      ["llms[0].access_key_id: required with secret_access_key"],
+    ],
+    [
+      [{ ...bedrock, api_key: "sk-1" }],
+      ["llms[0].api_key: a Bedrock model takes an access key, not an API key"],
+    ],
+    [
+      [{ ...granite, access_key_id: "AKIA" }],
+      ["llms[0].access_key_id: only a Bedrock model takes an access key"],
+    ],
     // Row by row: any model, no type; an id once per level.
     [[granite, nomic], []],
     [[{ ...granite, id: " " }], ["llms[0].id: required"]],

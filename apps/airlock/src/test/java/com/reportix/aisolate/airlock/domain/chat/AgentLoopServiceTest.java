@@ -40,6 +40,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -52,6 +53,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.StructuredOutputChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.retry.TransientAiException;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -1031,6 +1034,43 @@ class AgentLoopServiceTest {
     // Assert: one fixed sentence, none of the provider's own words, and no answer or done frame
     assertThat(events).containsExactly(ChatEvent.Error.MODEL_UNAVAILABLE);
     assertThat(events.toString()).doesNotContain(providersWords);
+  }
+
+  /** Bedrock's provider refusing the main model's credentials: what the pod's log must name. */
+  private static final String CREDENTIALS_REFUSED =
+      "eu.anthropic.claude-haiku-5-5 (model claude): the credentials were refused; set them again"
+          + " on the model in AIsolate";
+
+  static Stream<Arguments>
+      givenTheMainModelsCredentialsRefused_whenAsked_thenModelUnavailableAndTheLogNamesTheSentenceNotTheBody() {
+    LlmException refused = new LlmException(CREDENTIALS_REFUSED);
+    return Stream.of(
+        arguments(named("as the provider throws it", refused)),
+        arguments(
+            named(
+                "under an exception that quotes the body",
+                new IllegalStateException("HTTP 403 {\"message\":\"ROW-SECRET-7731\"}", refused))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  @ExtendWith(OutputCaptureExtension.class)
+  void
+      givenTheMainModelsCredentialsRefused_whenAsked_thenModelUnavailableAndTheLogNamesTheSentenceNotTheBody(
+          RuntimeException failure, CapturedOutput output) {
+    // Arrange
+    model.onCall(() -> {
+      throw failure;
+    });
+
+    // Act
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+
+    // Assert: the operator learns what to fix from the pod's log; the user, that the model is out
+    assertThat(events).containsExactly(ChatEvent.Error.MODEL_UNAVAILABLE);
+    assertThat(output)
+        .contains("model endpoint ollama failed with " + CREDENTIALS_REFUSED)
+        .doesNotContain("ROW-SECRET-7731");
   }
 
   @Test

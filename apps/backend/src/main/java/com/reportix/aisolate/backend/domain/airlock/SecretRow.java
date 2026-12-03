@@ -16,6 +16,15 @@ public interface SecretRow<R extends SecretRow<R>> {
   /** The Secret's name; empty for none. */
   String secretRef();
 
+  /**
+   * What decides the keys its Secret holds: a model's provider ({@code apiKey} for {@code openai},
+   * {@code accessKeyId} and {@code secretAccessKey} for {@code bedrock}). Empty for a data source,
+   * whose Secret is always a login.
+   */
+  default String provider() {
+    return "";
+  }
+
   /** A typed credential replaces the row's Secret; none keeps it. */
   boolean bringsCredentials();
 

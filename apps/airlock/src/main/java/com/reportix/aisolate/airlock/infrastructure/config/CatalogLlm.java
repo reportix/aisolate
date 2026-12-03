@@ -25,10 +25,10 @@ import org.springframework.ai.embedding.observation.EmbeddingModelObservationDoc
  * One catalog LLM's client, by its provider: the handle a handler's {@code aisolate.llm(id)}
  * returns, and the chat model the agent loop asks when it is the main one. Every model span it
  * makes carries {@code aisolate.llm}, its id, beside Spring AI's {@code gen_ai.request.model}; a
- * model asked what it cannot do, or a refused key, is the same plain {@link LlmException} whatever
- * the provider.
+ * model asked what it cannot do, a refused key or refused credentials, is the same plain {@link
+ * LlmException} whatever the provider.
  */
-sealed interface CatalogLlm extends Llm permits OllamaLlm, OpenAiLlm {
+sealed interface CatalogLlm extends Llm permits BedrockLlm, OllamaLlm, OpenAiLlm {
 
   String LLM = "aisolate.llm";
 
@@ -51,6 +51,23 @@ sealed interface CatalogLlm extends Llm permits OllamaLlm, OpenAiLlm {
   static LlmException keyRefused(LlmCatalog.Entry llm) {
     return new LlmException(
         named(llm) + ": the API key was refused; set it again on the model in AIsolate");
+  }
+
+  /**
+   * Never the keys, nor the service's answer, which may quote the conversation. A Region the
+   * account has not enabled answers the same way.
+   */
+  static LlmException credentialsRefused(LlmCatalog.Entry llm) {
+    return new LlmException(
+        named(llm) + ": the credentials were refused; set them again on the model in AIsolate");
+  }
+
+  /** Valid credentials that may not invoke the model, or an account without it. */
+  static LlmException accessDenied(LlmCatalog.Entry llm) {
+    return new LlmException(
+        named(llm)
+            + ": access was denied; the credentials may not invoke it, or the account lacks the"
+            + " model");
   }
 
   static ChatModelObservationConvention chatSpans(LlmCatalog.Entry llm) {
