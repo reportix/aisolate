@@ -22,18 +22,25 @@ export type DataSourceInput = DataSource & { username?: string; password?: strin
 export type Llm = {
   /** What aisolate.yaml's `llm` and the code's `aisolate.llm(id)` name: lowercase letters, digits, _ or -. */
   id: string;
-  /** The model client the airlock runs: ollama, or openai for an OpenAI-compatible server. */
+  /** The model client the airlock runs: ollama, openai for an OpenAI-compatible server, or bedrock for Amazon Bedrock. */
   provider: string;
   /** The model server's base URL; an OpenAI-compatible one's with its version path. */
   url: string;
   /** The model's name as the server lists it, e.g. granite4.1:8b. */
   model: string;
-  /** Read-only: the Secret holding an OpenAI-compatible model's API key; "" or null while none is. */
+  /** Read-only: the Secret holding an OpenAI-compatible model's API key or a Bedrock model's two access keys; "" or null while none is. */
   secret_ref?: string | null;
 };
 
-/** A model row as a save carries it: the API key, write-only, when typed. */
-export type LlmInput = Llm & { api_key?: string };
+/**
+ * A model row as a save carries it: the API key, or a Bedrock model's access key ID and secret
+ * access key, write-only, when typed.
+ */
+export type LlmInput = Llm & {
+  api_key?: string;
+  access_key_id?: string;
+  secret_access_key?: string;
+};
 
 /** An LLM or a data source AIsolate defines for every space: `updated_at` is what an edit was read at. */
 export type Global<R> = R & { updated_at: string };

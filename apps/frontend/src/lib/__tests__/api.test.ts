@@ -27,6 +27,8 @@ const GPT = {
   secret_ref: "aisolate-llm-gpt-a1b2c3",
 };
 
+const BEDROCK_URL = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+
 /** A row whose Secret is stored: no credentials typed. */
 const stored: DataSourceInput = {
   id: "acme_hr",
@@ -186,6 +188,56 @@ describe("call", () => {
       "PUT",
       "/llms/gpt",
       GPT,
+    ],
+    [
+      "ABedrockCreateWithItsKeys",
+      () =>
+        api.llms.create("token", {
+          id: "claude",
+          provider: "bedrock",
+          url: BEDROCK_URL,
+          model: "eu.anthropic.claude-haiku-5-5",
+          secret_ref: "",
+          access_key_id: " AKIAIOSFODNN7EXAMPLE ",
+          secret_access_key: " wJalrXUtnFEMI/K7MDENG ",
+          api_key: "sk-never",
+        }),
+      "POST",
+      "/llms",
+      {
+        id: "claude",
+        provider: "bedrock",
+        url: BEDROCK_URL,
+        model: "eu.anthropic.claude-haiku-5-5",
+        access_key_id: "AKIAIOSFODNN7EXAMPLE",
+        secret_access_key: "wJalrXUtnFEMI/K7MDENG",
+      },
+    ],
+    [
+      "ABedrockEditKeepingItsKeys",
+      () =>
+        api.llms.update(
+          "token",
+          {
+            id: "claude",
+            provider: "bedrock",
+            url: BEDROCK_URL,
+            model: "eu.anthropic.claude-haiku-5-5",
+            secret_ref: "aisolate-llm-claude-a1b2c3",
+            access_key_id: "",
+            secret_access_key: "",
+          },
+          READ_AT,
+        ),
+      "PUT",
+      "/llms/claude",
+      {
+        id: "claude",
+        provider: "bedrock",
+        url: BEDROCK_URL,
+        model: "eu.anthropic.claude-haiku-5-5",
+        secret_ref: "aisolate-llm-claude-a1b2c3",
+      },
     ],
     [
       "AnLlmDelete",
