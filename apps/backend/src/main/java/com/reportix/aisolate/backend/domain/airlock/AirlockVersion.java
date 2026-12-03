@@ -15,6 +15,11 @@ import tools.jackson.databind.annotation.JsonNaming;
  *
  * @param mainLlm the LLM its {@code llm} names, null when that resolves to nothing
  * @param opened a developer opened it for building; a switch beside the version, not a save of it
+ * @param builtFrom the opened version it follows, when it was built in the AIsolate UI; null, as
+ *     the three below, on a developer's version
+ * @param builtBy its builder's e-mail
+ * @param state where it stands between draft and withdrawn
+ * @param invalidReason why it no longer fits the version it follows; null while it fits
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(
@@ -30,7 +35,11 @@ public record AirlockVersion(
     VersionFormDTO form,
     MainLlm mainLlm,
     JarInspector.Contents jar,
-    boolean opened) {
+    boolean opened,
+    String builtFrom,
+    String builtBy,
+    AirlockVersionRepository.Built.State state,
+    String invalidReason) {
 
   /**
    * @param from where it is defined: {@code version}, {@code airlock}, {@code space} or {@code

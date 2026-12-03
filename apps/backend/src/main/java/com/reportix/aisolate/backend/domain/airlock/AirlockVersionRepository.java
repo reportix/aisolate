@@ -14,6 +14,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -105,8 +107,12 @@ public class AirlockVersionRepository {
         return name().toLowerCase(Locale.ROOT);
       }
 
-      private static State of(String stored) {
-        return valueOf(stored.toUpperCase(Locale.ROOT));
+      /**
+       * The state the design calls {@code stored}, as a row holds it and a request names it; none
+       * for any other word, a constant's name and another case included.
+       */
+      public static Optional<State> of(String stored) {
+        return Arrays.stream(values()).filter(state -> state.stored().equals(stored)).findFirst();
       }
     }
 
@@ -251,6 +257,113 @@ public class AirlockVersionRepository {
   }
 
   /**
+   * A new built version at revision 1: a draft that runs from now, with no code of its own.
+   *
+   * @param definition its name and description, and what its builder decides: the model, the prompt
+   *     and the tools; no handler and no model of its own
+   * @param from the opened version it follows
+   * @param by its builder's e-mail, lower-cased as {@code Emails.lower} does
+   * @param testers who may ask it while it is a draft, lower-cased the same way, its builder first
+   */
+  public Row insertBuilt(
+      String airlockId,
+      VersionFormDTO definition,
+      String from,
+      String by,
+      List<String> testers,
+      Creator creator) {
+    db.sql(
+            "INSERT INTO airlock_versions (airlock_id, version, description, definition,"
+                + " created_by, created_by_name, built_from, built_by, state, testers,"
+                + " running_since) VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, now())")
+        .params(
+            airlockId,
+            definition.version(),
+            definition.description(),
+            definition.toDefinitionJson(json),
+            creator.username(),
+            creator.name(),
+            from,
+            by,
+            Built.State.DRAFT.stored(),
+            json.writeValueAsString(testers))
+        .update();
+    return find(airlockId, definition.version()).orElseThrow();
+  }
+
+  /**
+   * Saves a built version in place; the revision counts the save. What is saved fits the version it
+   * follows, so whatever reason it was Invalid for goes with the save. Its state, its builder and
+   * the version it follows stay.
+   */
+  public Row updateBuilt(String airlockId, VersionFormDTO definition, List<String> testers) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET description = ?, definition = ?::jsonb, testers ="
+                    + " ?::jsonb, invalid_reason = NULL, revision = revision + 1, updated_at ="
+                    + " now() WHERE airlock_id = ? AND version = ? AND built_from IS NOT NULL")
+            .params(
+                definition.description(),
+                definition.toDefinitionJson(json),
+                json.writeValueAsString(testers),
+                airlockId,
+                definition.version())
+            .update();
+    if (updated != 1) {
+      throw new AirlockNotFoundException(airlockId + "/" + definition.version(), "unknown version");
+    }
+    return find(airlockId, definition.version()).orElseThrow();
+  }
+
+  /**
+   * The versions built in the space, by airlock, then by name, digit runs as numbers. A null
+   * argument admits any value. An e-mail is compared as stored: the caller folds it as the rows'
+   * were.
+   *
+   * @param airlockId the built versions of this airlock alone
+   * @param state those in this state alone
+   * @param builtBy this builder's alone
+   */
+  public List<Row> listBuilt(String spaceId, String airlockId, Built.State state, String builtBy) {
+    StringBuilder where = new StringBuilder(" WHERE a.space_id = ? AND v.built_from IS NOT NULL");
+    List<Object> params = new ArrayList<>(List.of(spaceId));
+    if (airlockId != null) {
+      where.append(" AND v.airlock_id = ?");
+      params.add(airlockId);
+    }
+    if (state != null) {
+      where.append(" AND v.state = ?");
+      params.add(state.stored());
+    }
+    if (builtBy != null) {
+      where.append(" AND v.built_by = ?");
+      params.add(builtBy);
+    }
+    return db.sql(SELECT + where).params(params).query(this::readRow).list().stream()
+        .sorted(
+            Comparator.comparing(Row::airlockId)
+                .thenComparing(Row::version, AirlockVersionDocument.VERSION_ORDER))
+        .toList();
+  }
+
+  /**
+   * How many drafts the builder runs in the space: their versions there in the state {@code draft}
+   * or {@code awaiting_approval}. One that is Invalid counts too, though it runs nothing until it
+   * is repaired: left out, a repair would carry its builder past the limit this count is held to.
+   *
+   * @param builtBy the builder's e-mail as the rows store it
+   */
+  public int countRunningDrafts(String spaceId, String builtBy) {
+    return db.sql(
+            "SELECT count(*) FROM airlock_versions v JOIN airlocks a ON a.id = v.airlock_id WHERE"
+                + " a.space_id = ? AND v.built_by = ? AND v.state IN (?, ?)")
+        .params(
+            spaceId, builtBy, Built.State.DRAFT.stored(), Built.State.AWAITING_APPROVAL.stored())
+        .query(Integer.class)
+        .single();
+  }
+
+  /**
    * Opens the version for building, or closes it. No save: {@code revision} and {@code updated_at}
    * stay, so a page read before the switch still saves.
    */
@@ -363,7 +476,7 @@ public class AirlockVersionRepository {
     return new Built(
         from,
         rs.getString("built_by"),
-        Built.State.of(rs.getString("state")),
+        Built.State.of(rs.getString("state")).orElseThrow(),
         testers == null ? null : json.readValue(testers, EMAILS),
         rs.getString("invalid_reason"),
         rs.getString("publication_note"),

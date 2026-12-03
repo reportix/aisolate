@@ -9,8 +9,9 @@ import tools.jackson.databind.annotation.JsonNaming;
  * may choose among. A builder is shown no model's URL, provider or credential and no data source
  * but by id, so none of them is a field here.
  *
- * @param llm the model the opened version answers with, by id; it may be one of its own, which is
- *     not among {@code models}
+ * @param llm the model the opened version answers with, by id, when it is one of {@code models};
+ *     empty when the version defines it for itself, so that the editor starts with no model picked
+ *     rather than on another model of the same id
  * @param tools the tools it lists, in its order; a tool its code publishes and it does not list is
  *     not offered
  * @param models the models a built version may pick: the airlock's, its space's and AIsolate's,

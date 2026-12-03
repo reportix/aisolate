@@ -234,7 +234,9 @@ public class AirlockService {
 
   /**
    * Saves the version in place; its revision counts the save. Its name is fixed once created. The
-   * stored row is read locked, as for an airlock.
+   * stored row is read locked, as for an airlock. A version built in the AIsolate UI is not saved
+   * here, by a developer's form or by a deploy: only its builder changes it, on the Build page, and
+   * it takes no code of its own.
    *
    * @param code what a deploy brings in place of the stored code; null keeps it
    */
@@ -252,6 +254,10 @@ public class AirlockService {
               .lock(airlockId, version)
               .orElseThrow(
                   () -> new AirlockNotFoundException(airlockId + "/" + version, "unknown version"));
+      if (stored.built() != null) {
+        throw new InvalidFormException(
+            List.of("version: a built version is changed on the Build page"));
+      }
       if (!version.equals(submitted.version())) {
         throw new InvalidFormException(List.of("version: cannot change; create a version"));
       }
@@ -397,7 +403,8 @@ public class AirlockService {
   /**
    * What a save leaves the versions beneath it without that they resolve today, each with the
    * versions it hits, by label ({@code space/airlock/version}). Problems a version already had are
-   * not this save's.
+   * not this save's. The developers' versions alone: a version built in the AIsolate UI is not
+   * counted yet.
    *
    * @param stored the airlocks beneath the save, as stored
    * @param edit each stored airlock as the save leaves it
@@ -413,6 +420,12 @@ public class AirlockService {
     for (Airlock airlock : stored) {
       Airlock edited = edit.apply(airlock);
       for (AirlockVersionRepository.Row row : versions.list(airlock.id())) {
+        if (row.built() != null) {
+          // Its row holds no code: the data sources it reads are those of the version it follows,
+          // and whether it runs at all is its state's to say. Until it is rendered from that
+          // version it has no document, so nothing of it is held back by what a save takes away.
+          continue;
+        }
         VersionFormDTO form = VersionFormDTO.from(row, json);
         List<Unresolved> now = unresolved(globalBefore, before, airlock, form, row.jar());
         unresolved(globalAfter, after, edited, form, row.jar()).stream()
@@ -487,11 +500,12 @@ public class AirlockService {
 
   /**
    * The name is free on the airlock, in full across the install (the full name is the version's
-   * resource name) and as a cluster name.
+   * resource name) and as a cluster name. Whoever creates a version asks under {@link
+   * SpaceRepository#lockNames}, so no two creates both pass.
    *
    * @throws ConflictException it is not
    */
-  private void requireNameFree(String spaceId, String airlockId, String version) {
+  public void requireNameFree(String spaceId, String airlockId, String version) {
     if (versions.find(airlockId, version).isPresent()) {
       throw new ConflictException(
           "version", "A version named " + version + " already exists in this airlock.");
@@ -533,6 +547,7 @@ public class AirlockService {
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
     VersionFormDTO form = VersionFormDTO.from(row, json);
+    AirlockVersionRepository.Built built = row.built();
     return new AirlockVersion(
         row.airlockId(),
         row.version(),
@@ -546,6 +561,10 @@ public class AirlockService {
         form,
         AirlockVersion.MainLlm.of(form.llm(), llmLevels(global, space, airlock, form)),
         row.jar(),
-        row.opened());
+        row.opened(),
+        built == null ? null : built.from(),
+        built == null ? null : built.by(),
+        built == null ? null : built.state(),
+        built == null ? null : built.invalidReason());
   }
 }

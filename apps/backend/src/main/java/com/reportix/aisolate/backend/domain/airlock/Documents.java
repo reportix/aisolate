@@ -24,15 +24,20 @@ public final class Documents {
 
   /**
    * @param versions every version of the space's airlocks
-   * @return the Space, then the Airlocks, then the AirlockVersions: the Global is the install's,
-   *     applied once, not per space
+   * @return the Space, then the Airlocks, then the AirlockVersions of the developers' versions: the
+   *     Global is the install's, applied once, not per space
    */
   public static List<Object> toDocuments(
       Space space, List<Airlock> airlocks, List<AirlockVersionRepository.Row> versions) {
     List<Object> documents = new ArrayList<>();
     documents.add(toSpace(space));
     airlocks.forEach(airlock -> documents.add(toAirlock(airlock)));
-    versions.forEach(row -> documents.add(toAirlockVersion(row)));
+    versions.stream()
+        // A version built in the AIsolate UI has no document yet: its row holds no code and no
+        // handlers, which are those of the version it follows, and rendered as the row stands a
+        // draft would name no testers and answer everyone its airlock admits.
+        .filter(row -> row.built() == null)
+        .forEach(row -> documents.add(toAirlockVersion(row)));
     return documents;
   }
 

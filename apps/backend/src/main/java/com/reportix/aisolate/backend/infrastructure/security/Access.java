@@ -246,6 +246,16 @@ public class Access {
     return jwt == null ? null : Creator.actor(jwt.getClaims());
   }
 
+  /**
+   * Who is acting, as a row records its creator ({@link Creator#of}): what a controller reads from
+   * the token it is handed, for a step whose service is given no token. Null when nobody is signed
+   * in.
+   */
+  public Creator creator() {
+    Jwt jwt = token();
+    return jwt == null ? null : Creator.of(jwt.getClaims());
+  }
+
   private static Jwt token() {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     return auth != null && auth.getPrincipal() instanceof Jwt jwt ? jwt : null;

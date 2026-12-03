@@ -112,7 +112,22 @@ class AccessIntegrationTest {
     "guest,      GET,    /v1/spaces/roles-lab/build/opened,   true",
     "guest,      GET,    /v1/spaces/roles-other/build/opened, false",
     "jasmine,    GET,    /v1/spaces/roles-lab/build/opened,   true",
-    "auditor,    GET,    /v1/spaces/roles-lab/build/opened,   false"
+    "auditor,    GET,    /v1/spaces/roles-lab/build/opened,   false",
+    // Built versions, to list, build, read and save: the same three, in their space alone
+    "guest,      GET,    /v1/spaces/roles-lab/build/versions, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions, true",
+    "guest,      GET,    /v1/spaces/roles-other/build/versions, false",
+    "auditor,    POST,   /v1/spaces/roles-lab/build/versions, false",
+    "guest,      GET,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "guest,      PUT,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "jasmine,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "guest,      POST,   /v1/spaces/roles-other/build/versions, false",
+    "guest,      GET,    /v1/spaces/roles-other/build/versions/a/v, false",
+    "guest,      PUT,    /v1/spaces/roles-other/build/versions/a/v, false",
+    "jasmine,    GET,    /v1/spaces/roles-other/build/versions, false",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions, false",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v, false",
+    "auditor,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {

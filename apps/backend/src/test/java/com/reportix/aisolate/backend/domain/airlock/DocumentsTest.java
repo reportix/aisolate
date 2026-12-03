@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class DocumentsTest {
@@ -175,6 +177,58 @@ class DocumentsTest {
         .isEqualTo(new AirlockDocument.Access(List.of(), List.of("*")));
     assertThat(idleDocument.spec().llms()).isEmpty();
     assertThat(configuration.versionsOf("hr-idle")).isEmpty();
+  }
+
+  // Until a built version is rendered from the code of the version it follows, it has no document:
+  // rendered as its row stands it would be a version without code, and a draft without its testers,
+  // which everyone its airlock admits could ask.
+  @ParameterizedTest
+  @EnumSource(AirlockVersionRepository.Built.State.class)
+  void givenABuiltVersion_whenToDocuments_thenItHasNoDocumentYet(
+      AirlockVersionRepository.Built.State state) {
+    // Arrange: the airlock's v1 as a developer saved it, and a version built from it
+    AirlockFormDTO form =
+        new AirlockFormDTO("hr-app", "HR assistant", "", List.of(), List.of("*"), null, null, null);
+    String definition =
+        """
+        {"llm":"granite","prompt":"p","tools":[],"verifiers":[],"context_preparators":[],
+         "memory_handlers":[],"llms":[]}
+        """;
+    AirlockVersionRepository.Row followed = version("v1", definition, null);
+    AirlockVersionRepository.Row built =
+        new AirlockVersionRepository.Row(
+            "hr-app",
+            "hr-space",
+            "summer",
+            "",
+            1,
+            "guest",
+            null,
+            null,
+            null,
+            JSON.readTree(definition),
+            null,
+            false,
+            new AirlockVersionRepository.Built(
+                "v1",
+                "guest@example.com",
+                state,
+                List.of("guest@example.com"),
+                null,
+                null,
+                null,
+                null));
+
+    // Act
+    List<Object> documents =
+        Documents.toDocuments(SPACE, List.of(airlock(form, 2)), List.of(followed, built));
+
+    // Assert: the space, the airlock and the developer's version alone
+    assertThat(documents)
+        .filteredOn(AirlockVersionDocument.class::isInstance)
+        .extracting(document -> ((AirlockVersionDocument) document).name())
+        .containsExactly("hr-app-v1");
+    assertThat(documents).hasSize(3);
   }
 
   // Who develops a space and who builds in it is the backend's to know: the cluster is told the

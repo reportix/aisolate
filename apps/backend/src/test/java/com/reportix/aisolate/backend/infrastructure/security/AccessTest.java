@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.builder.BuildSpaceDTO;
 import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
@@ -535,6 +536,31 @@ class AccessTest {
 
     // Assert
     assertThat(actor).isEqualTo(expected);
+  }
+
+  @Test
+  void givenAToken_whenCreator_thenTheUsernameAndTheNameARowRecordsItsCreatorBy() {
+    // Arrange
+    signIn(
+        Map.of(
+            "email", "Guest@EXAMPLE.com", "preferred_username", "guest", "name", "Guest Visitor"));
+
+    // Act
+    Creator creator = access.creator();
+
+    // Assert: as a controller reads it from the token it is handed
+    assertThat(creator).isEqualTo(new Creator("guest", "Guest Visitor"));
+  }
+
+  @Test
+  void givenNobodySignedIn_whenCreator_thenNone() {
+    // Arrange: work outside a request, where no token is bound
+
+    // Act
+    Creator creator = access.creator();
+
+    // Assert
+    assertThat(creator).isNull();
   }
 
   @Test

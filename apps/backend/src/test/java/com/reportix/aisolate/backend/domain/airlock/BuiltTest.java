@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.airlock;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built;
+import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
@@ -82,6 +83,36 @@ class BuiltTest {
     // Assert
     assertThat(stored).isEqualTo(word);
     assertThat(written).isEqualTo('"' + word + '"');
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "-",
+      value = {
+        "draft, DRAFT",
+        "awaiting_approval, AWAITING_APPROVAL",
+        "published, PUBLISHED",
+        "stopped, STOPPED",
+        "withdrawn, WITHDRAWN",
+        // Only the design's word names a state: no constant's name, no other case, nothing around
+        // it
+        "DRAFT, -",
+        "Draft, -",
+        "awaiting-approval, -",
+        "' draft', -",
+        "invalid, -",
+        "'', -",
+        "-, -"
+      })
+  void givenAWord_whenReadAsAState_thenTheStateTheDesignCallsSoOrNone(
+      String word, Built.State expected) {
+    // Arrange: the word, as a request or a row holds it
+
+    // Act
+    Optional<Built.State> state = Built.State.of(word);
+
+    // Assert
+    assertThat(state).isEqualTo(Optional.ofNullable(expected));
   }
 
   private static Built built(Built.State state, String invalidReason) {
