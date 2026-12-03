@@ -13,6 +13,7 @@ import anyio.to_thread
 import mcp_types as types
 from aisolate_runtime.config import Configuration
 from aisolate_runtime.identity import TokenVerifier, Unauthorized, bearer
+from aisolate_runtime import telemetry
 from aisolate_runtime.telemetry import without_messages
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
@@ -76,11 +77,10 @@ def create_app(queries: GovernedQueries, verifier: TokenVerifier, hosts: list[st
             # Never let a driver message (which embeds the statement) reach the model: a fixed sentence,
             # and for the airlock what kind of failure it was and on which data source. Nor the log: the
             # types, the frames and the SQLSTATE say what failed where; the database's log has its text.
-            error = error_of(failure)
-            states = sql_states(failure)
-            log.error("tool %s failed: %s%s\n%s", params.name, error,
+            error, data_source, states = error_of(failure), queries.data_source_of(params.name), sql_states(failure)
+            log.error("tool %s%s failed: %s%s\n%s", params.name, f" on {data_source}" if data_source else "", error,
                       f" (SQLSTATE {', '.join(states)})" if states else "", without_messages(failure))
-            meta = {"error": error, "data_source": queries.data_source_of(params.name)}
+            meta = {"error": error, "data_source": data_source}
             return types.CallToolResult(content=[types.TextContent(type="text", text=ERROR_TEXTS[error])],
                                         is_error=True, meta=meta)
         return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=is_error)
@@ -164,8 +164,8 @@ class _BearerOnly:
             await send({"type": "http.response.body", "body": b""})
             return
         parent = extract({k: headers[k] for k in ("traceparent", "tracestate") if k in headers})
-        with tracer.start_as_current_span(f"http {scope.get('method', '').lower()} {scope.get('path')}",
-                                          context=parent, kind=SpanKind.SERVER):
+        with telemetry.span(tracer, f"http {scope.get('method', '').lower()} {scope.get('path')}", context=parent,
+                            kind=SpanKind.SERVER):
             state = scope.setdefault("state", {})
             state[CLAIMS] = claims
             state[TRACE] = otel_context.get_current()

@@ -1,19 +1,21 @@
-"""Spans, metrics and the management app on 9464 (docs/observability.md); a failure as a pod's log shows it."""
+"""Spans, metrics and the management app on 9464 (docs/observability.md); a failure as a pod's spans and log show it."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx2
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
-from opentelemetry.trace import Tracer
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode, Tracer
 from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, disable_created_metrics, generate_latest
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -116,3 +118,25 @@ def without_messages(failure: BaseException) -> str:
         lines.extend(reversed(frames))
         current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return "\n".join(lines)
+
+
+def failed(span: Span, error: BaseException) -> None:
+    """A failed span (Java: ``TracingConfig``): status ERROR and ``error.type``, never an exception's message or
+    event, since a message may quote a row, a prompt, a token or a value the database refused, and a span leaves the
+    pod."""
+    span.set_status(Status(StatusCode.ERROR))
+    span.set_attribute("error.type", type(error).__name__)
+
+
+@contextmanager
+def span(tracer: Tracer, name: str, context: Context | None = None,
+         kind: SpanKind = SpanKind.INTERNAL) -> Iterator[Span]:
+    """A span current while the block runs that records a failure by :func:`failed` alone: the SDK's own recording
+    would add the message and the traceback."""
+    with tracer.start_as_current_span(name, context=context, kind=kind, record_exception=False,
+                                      set_status_on_exception=False) as current:
+        try:
+            yield current
+        except BaseException as error:
+            failed(current, error)
+            raise

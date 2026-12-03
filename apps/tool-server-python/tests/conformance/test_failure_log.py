@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import case_file, entity_of, ids, seed
+from conftest import SPANS, case_file, entity_of, ids, seed
 from pg8000.exceptions import DatabaseError
 from support_server import CLAIMS, Running, token, verifier
 
@@ -17,18 +17,20 @@ from aisolate_tool_server.governed import GovernedQueries, Policy, PolicySource,
 from aisolate_tool_server.rules import RuleSet
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from opentelemetry.trace import StatusCode
 
 CASES = case_file("errors/failure-log.json")
 FIXTURE = CASES["fixture"]
 REVISION = "0123456789ab"
 META = {"airlock": "hr", "version": "v1", "revision": REVISION}
+KINDS = {"runtime": RuntimeError, "checked": Exception, "assertion": AssertionError}
 
 
 def _plugin(case: dict[str, Any]) -> ToolPlugin:
     """A plugin of the case: its entity on the fixture's data source, its identity join (DB-API's ``%s`` for the
-    case's ``?``), and a tool that reads the entity or fails in the plugin's own code."""
+    case's ``?``), and a tool that reads the entity, returns something else, or fails in the plugin's own code."""
     entity = entity_of(case.get("entity", FIXTURE["entity"]))
-    raises = case.get("raises")
+    raises, returns = case.get("raises"), case.get("returns")
 
     class CaseTools(ToolPlugin):
         name = "case-tools"
@@ -36,15 +38,18 @@ def _plugin(case: dict[str, Any]) -> ToolPlugin:
 
         @tool(FIXTURE["tool"], "The case's tool", arguments.schema({}, []))
         def run(self, query, args):
+            if returns is not None:
+                return returns
             if raises is None:
                 return query.read(entity.name, (), 100)
+            kind = KINDS[raises.get("kind", "runtime")]
             if "cause" not in raises:
-                raise RuntimeError(raises["message"])
+                raise kind(raises["message"])
             # A database error as the plugin's code may catch and wrap one, its SQLSTATE whatever it was given
             try:
                 raise DatabaseError({"S": "ERROR", "C": raises["cause"]["sqlstate"], "M": raises["cause"]["message"]})
             except DatabaseError as cause:
-                raise RuntimeError(raises["message"]) from cause
+                raise kind(raises["message"]) from cause
 
     join = case.get("identity_join")
     CaseTools.data_source = FIXTURE["data_source"]
@@ -55,7 +60,7 @@ def _plugin(case: dict[str, Any]) -> ToolPlugin:
 
 def _failure_record(log: str, tool_name: str) -> list[str]:
     """The record from its first line on, up to the next record's first line."""
-    head = f"tool {tool_name} failed: "
+    head = f"tool {tool_name} "
     assert log.count(head) == 1, log
     rest = log[log.index(head):].splitlines()
     lines = [rest[0]]
@@ -69,7 +74,8 @@ def _failure_record(log: str, tool_name: str) -> list[str]:
 @pytest.mark.anyio
 @pytest.mark.parametrize("case", CASES["cases"], ids=ids(CASES))
 async def test_given_tool_call_failing_on_messages_that_quote_data_when_called_then_the_log_gives_types_and_sqlstate(
-        postgres: Any, caplog: pytest.LogCaptureFixture, case: dict[str, Any]) -> None:
+        postgres: Any, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str],
+        case: dict[str, Any]) -> None:
     # Arrange: the pod logs at INFO
     if postgres is None:
         pytest.skip("no docker for Postgres")
@@ -83,6 +89,7 @@ async def test_given_tool_call_failing_on_messages_that_quote_data_when_called_t
     queries = GovernedQueries(PolicySource(REVISION, [policy]), Catalog("case", (_plugin(case),), ()),
                               {FIXTURE["entity"]["name"]: RuleSet.parse(json.dumps(FIXTURE["rule_set"]))}, PoolsDatabase(pools))
     expect = case["expect"]
+    SPANS.clear()
 
     # Act
     try:
@@ -104,6 +111,22 @@ async def test_given_tool_call_failing_on_messages_that_quote_data_when_called_t
     for i, line in enumerate(lines[1:], start=1):
         if not line.startswith("\t"):
             assert lines[i + 1].startswith("\tat "), lines
-    # Nor anywhere else in what the pod logged
+    # Nor anywhere else in what the pod logged or printed
+    printed = capfd.readouterr()
     for absent in expect["absent"]:
-        assert absent not in caplog.text
+        assert absent not in caplog.text + printed.out + printed.err
+    # The spans: the failure by its type, never its message, no exception event
+    spans = SPANS.get_finished_spans()
+    [query] = [s for s in spans if s.name == f"governed query {FIXTURE['tool']}"]
+    assert query.status.status_code == StatusCode.ERROR
+    assert query.attributes.get("error.type") == expect["span"]["python"]
+    for span in spans:
+        assert all(event.name != "exception" for event in span.events), span.name
+        for absent in expect["absent"]:
+            assert absent not in _exposed(span), span.name
+
+
+def _exposed(span: Any) -> str:
+    """Everything a span carries to the collector besides its name and timings."""
+    events = " ".join(f"{event.name} {dict(event.attributes or {})}" for event in span.events)
+    return f"{dict(span.attributes or {})} {events} {span.status.description}"
