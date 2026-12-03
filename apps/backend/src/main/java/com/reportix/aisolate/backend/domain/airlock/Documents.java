@@ -14,9 +14,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The rows of one space as {@code aisolate.dev/v1} documents, the shapes the AIsolate UI defines:
  * the Space with its roles, LLMs and data sources; every Airlock naming its space, with who may ask
- * it besides the space's roles and its own LLMs and data sources, versions or not; and every
- * AirlockVersion naming its airlock, what runs, from its definition, with its code's digest and
- * tools once a deploy brought them.
+ * it besides the space's roles, its own LLMs and data sources and what it keeps of conversations,
+ * versions or not; and every AirlockVersion naming its airlock, what runs, from its definition,
+ * with its code's digest and tools once a deploy brought them.
  */
 public final class Documents {
 
@@ -56,7 +56,19 @@ public final class Documents {
             airlock.description(),
             new AirlockDocument.Access(airlock.roles(), airlock.callers(), airlock.clients()),
             LlmFormDTO.toLlms(airlock.llms()),
-            toDataSources(airlock.dataSources())));
+            toDataSources(airlock.dataSources()),
+            toConversations(airlock.conversations())));
+  }
+
+  /**
+   * Null for an airlock that keeps none and names no days, so its document has no such key: one
+   * more key would give every airlock stored before the setting another revision, and restart its
+   * pods on the upgrade.
+   */
+  private static AirlockDocument.Conversations toConversations(ConversationsFormDTO form) {
+    return ConversationsFormDTO.OFF.equals(form)
+        ? null
+        : new AirlockDocument.Conversations(form.keep(), form.retentionDays());
   }
 
   /** One stored version as its document: the flat definition, grouped as the CRD holds it. */

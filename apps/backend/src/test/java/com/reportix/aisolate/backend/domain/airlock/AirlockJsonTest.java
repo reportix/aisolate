@@ -39,7 +39,8 @@ class AirlockJsonTest {
                   null)),
           List.of(
               new DataSourceFormDTO(
-                  "acme_hr", "jdbc:postgresql://db:5432/hr", "hr-ds-acme-hr-a1b2c3", null, null)));
+                  "acme_hr", "jdbc:postgresql://db:5432/hr", "hr-ds-acme-hr-a1b2c3", null, null)),
+          null);
 
   private static final Airlock AIRLOCK =
       new Airlock(
@@ -58,7 +59,7 @@ class AirlockJsonTest {
   }
 
   @Test
-  void givenAnAirlock_whenSerialised_thenTheEightFormFieldsStayAtTheTopLevelBesideForm() {
+  void givenAnAirlock_whenSerialised_thenTheNineFormFieldsStayAtTheTopLevelBesideForm() {
     // Arrange
     // Act
     JsonNode json = JSON.readTree(JSON.writeValueAsString(AIRLOCK));
@@ -75,6 +76,7 @@ class AirlockJsonTest {
             "clients",
             "llms",
             "data_sources",
+            "conversations",
             "revision",
             "versions",
             "created_by",
@@ -85,7 +87,15 @@ class AirlockJsonTest {
     JsonNode form = json.get("form");
     for (String key :
         List.of(
-            "id", "name", "description", "roles", "callers", "clients", "llms", "data_sources")) {
+            "id",
+            "name",
+            "description",
+            "roles",
+            "callers",
+            "clients",
+            "llms",
+            "data_sources",
+            "conversations")) {
       assertThat(json.get(key)).as(key).isEqualTo(form.get(key));
     }
     assertThat(json.get("name").asString()).isEqualTo("HR assistant");
@@ -104,7 +114,29 @@ class AirlockJsonTest {
     // Assert: nothing of what runs, which is a version's
     assertThat(keys(form))
         .containsExactlyInAnyOrder(
-            "id", "name", "description", "roles", "callers", "clients", "llms", "data_sources");
+            "id",
+            "name",
+            "description",
+            "roles",
+            "callers",
+            "clients",
+            "llms",
+            "data_sources",
+            "conversations");
     assertThat(JSON.treeToValue(form, AirlockFormDTO.class)).isEqualTo(FORM);
+  }
+
+  @Test
+  void givenAnAirlock_whenWritten_thenConversationsAtTheTopAndInTheForm() {
+    // Arrange: the airlock's form says nothing of conversations
+    // Act
+    JsonNode json = JSON.readTree(JSON.writeValueAsString(AIRLOCK));
+
+    // Assert: an airlock that keeps none says so, both fields written, where the UI reads them
+    String off = "{\"keep\":false,\"retention_days\":null}";
+    assertThat(json.get("conversations")).hasToString(off);
+    assertThat(json.get("form").get("conversations")).hasToString(off);
+    assertThat(List.copyOf(json.propertyNames()))
+        .containsSequence("data_sources", "conversations", "revision");
   }
 }

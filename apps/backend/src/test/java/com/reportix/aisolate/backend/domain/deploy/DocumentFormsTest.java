@@ -8,6 +8,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
@@ -62,10 +63,15 @@ class DocumentFormsTest {
           List.of("*"),
           List.of("acme-batch"),
           null,
+          null,
           null);
 
-  private static final Airlock AIRLOCK =
-      new Airlock("hr-assistant", "hr-acme", 1, 0, "seed", null, null, null, STORED_FORM);
+  private static final Airlock AIRLOCK = stored(STORED_FORM);
+
+  /** The stored airlock with this form. */
+  private static Airlock stored(AirlockFormDTO form) {
+    return new Airlock("hr-assistant", "hr-acme", 1, 0, "seed", null, null, null, form);
+  }
 
   /** What the project's jar carries: the tools and handlers the file lists. */
   private static final JarInspector.Contents CODE =
@@ -333,6 +339,52 @@ class DocumentFormsTest {
   }
 
   @Test
+  void givenAFileWithoutConversations_whenDeployed_thenTheStoredSettingStays() {
+    // Arrange: the AIsolate UI set the airlock to keep conversations; the file's Airlock names none
+    ConversationsFormDTO kept = new ConversationsFormDTO(true, 30);
+    Airlock stored = stored(STORED_FORM.withConversations(kept));
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(PROJECT, VARIABLES), SPACE, stored);
+
+    // Assert: a deploy that says nothing of conversations neither stops nor starts keeping them
+    assertThat(form.conversations()).isEqualTo(kept);
+  }
+
+  static Stream<Arguments> givenAFileThatSetsKeep_whenDeployed_thenTheFormKeeps() {
+    ConversationsFormDTO kept = new ConversationsFormDTO(true, 30);
+    return Stream.of(
+        arguments("{keep: true}", ConversationsFormDTO.OFF, new ConversationsFormDTO(true, null)),
+        arguments(
+            "{keep: true, retentionDays: 45}",
+            ConversationsFormDTO.OFF,
+            new ConversationsFormDTO(true, 45)),
+        // Written, it replaces the stored one whole: the days are not carried over
+        arguments("{keep: false}", kept, new ConversationsFormDTO(false, null)),
+        // Written empty, it says no keep: only keep: true keeps
+        arguments("{}", kept, ConversationsFormDTO.OFF));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void givenAFileThatSetsKeep_whenDeployed_thenTheFormKeeps(
+      String written, ConversationsFormDTO before, ConversationsFormDTO expected) {
+    // Arrange
+    String yaml =
+        PROJECT.replace(
+            "spec:\n  dataSources:", "spec:\n  conversations: " + written + "\n  dataSources:");
+    Airlock stored = stored(STORED_FORM.withConversations(before));
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, stored);
+
+    // Assert
+    assertThat(form.conversations()).isEqualTo(expected);
+  }
+
+  @Test
   void givenNoStoredAirlock_whenToAirlockForm_thenItsIdNamesItAndTheLoginLands() {
     // Arrange: the callers stay empty for the create to default to *
     DocumentForms.Project project = DocumentForms.scan(PROJECT, VARIABLES);
@@ -346,6 +398,8 @@ class DocumentFormsTest {
     assertThat(form.roles()).isEmpty();
     assertThat(form.callers()).isEmpty();
     assertThat(form.dataSources().getFirst().password()).isEqualTo("s3cret");
+    // An airlock a deploy creates keeps no conversations unless its file says so
+    assertThat(form.conversations()).isEqualTo(ConversationsFormDTO.OFF);
   }
 
   @ParameterizedTest
