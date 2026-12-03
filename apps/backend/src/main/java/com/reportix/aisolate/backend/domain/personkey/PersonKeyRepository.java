@@ -59,6 +59,16 @@ public class PersonKeyRepository {
         .update();
   }
 
+  /** Deletes that row when its purpose is memory; an audit key is never deleted. */
+  public boolean deleteMemoryKey(String keyId) {
+    // the purpose in the statement, whatever the caller judged: an audit key's private key alone
+    // opens its person's audit texts, and a key made in its place would open none of them
+    return db.sql("DELETE FROM person_keys WHERE key_id = ? AND purpose = ?")
+            .params(keyId, KeyPurpose.MEMORY.wire())
+            .update()
+        == 1;
+  }
+
   private static PersonKey read(ResultSet rs, int n) throws SQLException {
     return new PersonKey(
         rs.getString("key_id"),

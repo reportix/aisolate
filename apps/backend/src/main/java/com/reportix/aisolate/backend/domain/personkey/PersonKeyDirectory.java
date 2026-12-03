@@ -56,12 +56,7 @@ public class PersonKeyDirectory {
     // judged before anything else, as in find: a subject no key is for is the caller's fault
     // whatever else is wrong
     KeySubject.require(subject);
-    if (TransactionSynchronizationManager.isActualTransactionActive()) {
-      throw new IllegalStateException(
-          "a person's key is not asked for inside a transaction: the transaction would hold its"
-              + " connection while the key is made, and a rollback would remove a key that was"
-              + " already handed out to its caller");
-    }
+    requireNoTransaction();
     // a person who has a key is served without the key service, also while it is down
     Optional<PersonKey> stored = rows.find(subject, purpose);
     if (stored.isPresent()) {
@@ -82,6 +77,34 @@ public class PersonKeyDirectory {
                     + purpose.wire()
                     + " key was deleted from person_keys between its insert and its read:"
                     + " none is answered"));
+  }
+
+  /**
+   * A memory key that no longer opens gives way to a new one; any other purpose is an
+   * IllegalArgumentException.
+   *
+   * <p>For a key the key service said does not open ({@link KeyUnreadableException}), never for one
+   * it could not serve, which may open later. What was sealed under the stale key stays, and opens
+   * no more. The row goes by its key id: a caller that met the stale key after another caller
+   * replaced it deletes nothing and is answered that caller's key, under which conversations may
+   * already be sealed. In no transaction, as {@link #getOrCreate}, and refused there before the
+   * delete. When the new key cannot be made the stale one is gone all the same, and the next {@link
+   * #getOrCreate} makes it.
+   */
+  public PersonKey replace(PersonKey stale) {
+    if (stale.purpose() != KeyPurpose.MEMORY) {
+      // an audit key's private key alone opens its person's audit texts, and a key made in its
+      // place would open none of them
+      throw new IllegalArgumentException(
+          "the "
+              + stale.purpose().wire()
+              + " key is never replaced: only a memory key gives way to a new one");
+    }
+    // everything getOrCreate refuses is refused before the delete, which nothing would follow
+    KeySubject.require(stale.subject());
+    requireNoTransaction();
+    rows.deleteMemoryKey(stale.keyId());
+    return getOrCreate(stale.subject(), KeyPurpose.MEMORY);
   }
 
   /** As KeyService.unwrap; PROVIDER_CHANGED when the row is another provider's. */
@@ -106,6 +129,15 @@ public class PersonKeyDirectory {
   public boolean isCurrent(PersonKey key) {
     // the provider first, as in unwrap: another provider's row is judged without the key service
     return keys.provider().equals(key.provider()) && keys.masterKeyRef().equals(key.masterKeyRef());
+  }
+
+  private static void requireNoTransaction() {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "a person's key is not asked for inside a transaction: the transaction would hold its"
+              + " connection while the key is made, and a rollback would remove a key that was"
+              + " already handed out to its caller");
+    }
   }
 
   private static String newKeyId() {
