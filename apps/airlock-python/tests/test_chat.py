@@ -716,6 +716,39 @@ async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends
     assert model.calls == []
 
 
+class RaisingRecord:
+    """A conversation whose record breaks its contract and raises, its message quoting what it should not."""
+
+    requested = "conversation-0015"
+    view = Conversation("conversation-0015", ())
+
+    async def record(self, at: datetime, trace_id: str | None, question: str) -> None:
+        raise RuntimeError(f"could not store {question!r} of {self.requested}")
+
+
+@pytest.mark.parametrize("accept", ["text/event-stream", "application/json"], ids=["stream", "json"])
+async def test_given_a_record_that_raises_when_the_exchange_ends_then_the_answer_stands(caplog, accept):
+    # Arrange
+    client, out = harness(Model("Three months."), airlock=replace(AIRLOCK, tools=()),
+                          conversations=Hands(RaisingRecord()))
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers={**GOOD, "Accept": accept})
+
+    # Assert: the person has the answer and the audit trail its line; the log names the class and nothing it said
+    assert response.status_code == 200
+    if accept == "text/event-stream":
+        assert [kind for kind, _ in frames(response.text)] == ["answer_chunk", "done"]
+    else:
+        assert response.json()["answer"] == "Three months."
+    [line] = lines(out)
+    assert (line["outcome"], line["conversation"]) == ("answered", "conversation-0015")
+    warned = [r.getMessage() for r in caplog.records if "not recorded" in r.getMessage()]
+    assert warned == ["conversation exchange not recorded for acme/hr: RuntimeError"]
+    assert ASK["message"] not in caplog.text
+    assert "could not store" not in caplog.text
+
+
 async def test_given_a_question_with_a_lone_surrogate_when_answered_then_a_question_mark_where_java_writes_text(
         backend, ingest_token_file):
     # Arrange
