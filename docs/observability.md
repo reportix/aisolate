@@ -78,10 +78,11 @@ in a small team a role names one person. A span that failed has status ERROR and
 class, and no message: an exception's message may quote any of these.
 The question and the answer are in the audit line
 only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
-Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly is logged by
-the type and the frames of each exception, without the messages. An airlock's handler code sees them while the
-exchange runs and can log them itself, or put them in an `LlmException` (Python: `LlmError`) it fails with, whose
-message the pod logs as written ([Residual risks](security.md#residual-risks)).
+Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
+call that fails other than on its arguments, are logged by the type and the frames of each exception, without the
+messages. An airlock's handler code sees them while the exchange runs and can log them itself, or put them in an
+`LlmException` (Python: `LlmError`) it fails with, whose message the pod logs as written; a tool plugin's code can
+log what it sees too ([Residual risks](security.md#residual-risks)).
 
 ### In the AIsolate UI
 
@@ -134,6 +135,13 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 A Bedrock model's `chat` span carries `gen_ai.system` `bedrock_converse`, Spring AI's name for the Converse API, in both
 runtimes, so a dashboard reads them alike; the catalog's `provider` stays
 `bedrock`. The span and the log line carry no response body.
+
+A tool call that fails other than on its arguments, counted `error`, is one ERROR line in the tool server pod's
+log, in both runtimes: `tool <name> failed: <error>`, the error the airlock gets (`login_refused`, `unreachable` or
+`failed`), with `(SQLSTATE <code>, …)` for the database errors the failure is or wraps, then the type and the frames
+of each exception, the outermost first and each cause after `Caused by: `. The SQLSTATE says which error the
+database raised, the frames where the call failed. The messages are left out: they can quote a value the database
+refused, the statement or whatever the tool plugin's code wrote; the database's own log has the database's text.
 
 The airlock pod counts from its audit lines, so the metrics and the trail agree. Every label comes from a
 closed set: the names the documents give, the tools a version lists, the outcomes and reasons above. Spring AI's
