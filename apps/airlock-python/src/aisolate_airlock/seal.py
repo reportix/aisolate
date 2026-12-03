@@ -90,7 +90,7 @@ def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urando
     per part the line has, in the order question, answer, grounding, tools[0].args, tools[1].args, …
 
     A line that cannot be sealed raises, and the message holds no key and no text: the type of a value that is not
-    JSON, the place of a lone surrogate, which has no UTF-8, the cipher's own refusal."""
+    JSON, the cipher's own refusal."""
     line_key = random(_LINE_KEY_BYTES)
     aes = AESGCM(line_key)
     # What every part of this line is bound to; each adds its own name
@@ -100,7 +100,7 @@ def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urando
         nonce = random(_NONCE_BYTES)
         # AESGCM answers the ciphertext followed by the tag, which is what c holds
         return {"n": _base64(nonce),
-                "c": _base64(aes.encrypt(nonce, _canonical(value), f"{aad_of_line}|{name}".encode("utf-8")))}
+                "c": _base64(aes.encrypt(nonce, _canonical(value), _utf8(f"{aad_of_line}|{name}")))}
 
     parts = {field: part(line[field], field) for field in _TEXT_FIELDS if line.get(field) is not None}
     parts["tools"] = [None if tool.get("args") is None else part(tool["args"], f"tools[{call}].args")
@@ -129,7 +129,16 @@ def _without_args(tools: list[dict] | None) -> list[dict]:
 def _canonical(value) -> bytes:
     """A part's plain text: the line writer's own JSON with the keys sorted at every depth, in Java's order
     (``jsonw``), as UTF-8."""
-    return jsonw.dumps(value, sort_keys=True).encode("utf-8")
+    return _utf8(jsonw.dumps(value, sort_keys=True))
+
+
+def _utf8(text: str) -> bytes:
+    """As Java's ``String.getBytes(UTF_8)``, which the Java airlock writes a part's text and its additional
+    authenticated data with: an unpaired surrogate, the one character UTF-8 cannot encode, is written ``?``, so a
+    line whose text holds one is sealed as the Java airlock seals it, where refusing it would leave the exchange
+    without a line. Not as Java in one case: a high and a low surrogate that two strings brought together are a
+    pair, one character, in Java's string, and stay two unpaired surrogates in Python's, two ``?``."""
+    return text.encode("utf-8", "replace")
 
 
 def _as_written(line: dict, field: str) -> str:

@@ -184,6 +184,29 @@ def test_given_keys_outside_the_basic_plane_when_sealed_then_its_text_sorts_them
     assert open_sealed(sealed, person.pkcs8)["tools[0].args"] == '{"a":3,"\U0001F600":1,"\uffff":2}'
 
 
+def test_given_a_question_with_an_unpaired_surrogate_when_sealed_then_its_text_holds_a_question_mark(person, key):
+    # Arrange: half of a pair, as a request's JSON can escape it; UTF-8 has no bytes for it
+    line = {**_exchange(), "question": "hi \ud83d"}
+
+    # Act
+    sealed = seal.seal(line, key)
+
+    # Assert: the byte Java's getBytes(UTF_8) writes in its place, so both runtimes seal the same text
+    assert open_sealed(sealed, person.pkcs8)["question"] == '"hi ?"'
+
+
+def test_given_a_bound_field_with_an_unpaired_surrogate_when_sealed_then_its_parts_are_bound_to_a_question_mark(
+        person, key):
+    # Arrange: no install has such a name; this holds the binding to Java's bytes should a field ever hold one
+    line = {**_exchange(), "space": "ac\ud83dme"}
+
+    # Act
+    sealed = seal.seal(line, key)
+
+    # Assert: Java's getBytes(UTF_8) writes the additional authenticated data too, so the parts open under ac?me
+    assert open_sealed({**sealed, "space": "ac?me"}, person.pkcs8)["question"] == jsonw.dumps(QUESTION)
+
+
 @pytest.mark.parametrize("tamper", TAMPERS)
 def test_given_a_sealed_line_when_tampered_then_it_does_not_open(tamper, person, another_person, key):
     # Arrange: the line opens as sealed, so only the tamper can be what stops it

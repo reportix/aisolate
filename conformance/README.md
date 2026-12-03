@@ -207,6 +207,9 @@ The scheme:
   values, `<ts>` exactly as the line writes it, a null `trace_id` as the empty string, `<key_id>` the key's, and
   `<part>` one of `question`, `answer`, `grounding` and `tools[<i>].args`, `<i>` counting from 0. So a part opens
   only on its own line and in its own place.
+- **A character UTF-8 cannot encode**, an unpaired surrogate, is written as `?` in a part's plain text and in its
+  additional authenticated data, the byte Java's `String.getBytes` writes for it: the question `hi` followed by a
+  space and one is sealed as `"hi ?"`.
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
