@@ -139,7 +139,13 @@ class AccessIntegrationTest {
     "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/approve, true",
     "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/refuse, true",
     "auditor,    POST,   /v1/spaces/roles-lab/build/versions/a/v/ask, false",
-    "guest,      POST,   /v1/spaces/roles-other/build/versions/a/v/withdraw, false"
+    "guest,      POST,   /v1/spaces/roles-other/build/versions/a/v/withdraw, false",
+    // The record of the space's versions: those who build in it, and the auditor; the counts of
+    // a built version's exchanges: those who build in it alone
+    "guest,      GET,    /v1/spaces/roles-lab/build/events,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/events,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v/counts, false",
+    "jasmine,    GET,    /v1/spaces/roles-other/build/events, false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {

@@ -79,6 +79,14 @@ public class Access {
   }
 
   /**
+   * The auditor (realm role {@code aisolate-auditor}): reads the audit and the record of every
+   * space, and changes nothing. The admin's role does not answer for it.
+   */
+  public boolean auditor() {
+    return has(AUDITOR_AUTHORITY);
+  }
+
+  /**
    * @throws NotDeveloperException neither the admin nor a developer of it, a space that does not
    *     exist included, so a refusal says nothing about which do
    */

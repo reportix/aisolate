@@ -187,6 +187,47 @@ public class AuditRepository {
         .optional();
   }
 
+  /**
+   * What one version's exchanges came to, in numbers.
+   *
+   * @param exchanges its {@code exchange} lines; a {@code refusal} line is no exchange
+   * @param dontKnow those of them whose outcome is {@code dont_know}
+   * @param pass the {@code PASS} verdicts its verifiers gave over all of them, as each line lists
+   *     its verifiers; a line that lists none adds none
+   * @param warn the {@code WARN} verdicts, counted alike
+   * @param fail the {@code FAIL} verdicts, counted alike
+   */
+  public record Counts(long exchanges, long dontKnow, long pass, long warn, long fail) {}
+
+  /**
+   * The counts of the version's exchanges ({@link Counts}). Only the lines the trail still holds
+   * are counted: the months retention dropped are gone, and what they counted with them. {@code
+   * body} is text, which the chain hashes as sent, so it is read as JSON here, and verifiers that
+   * are no list read as none.
+   */
+  public Counts countsOf(String space, String airlock, String version) {
+    return db.sql(
+            "SELECT count(*) AS exchanges, count(*) FILTER (WHERE e.outcome = 'dont_know') AS"
+                + " dont_know, coalesce(sum(v.pass), 0) AS pass, coalesce(sum(v.warn), 0) AS"
+                + " warn, coalesce(sum(v.fail), 0) AS fail FROM audit_events e CROSS JOIN LATERAL"
+                + " (SELECT e.body::jsonb -> 'verifiers' AS verifiers) b CROSS JOIN LATERAL"
+                + " (SELECT count(*) FILTER (WHERE x ->> 'verdict' = 'PASS') AS pass, count(*)"
+                + " FILTER (WHERE x ->> 'verdict' = 'WARN') AS warn, count(*) FILTER (WHERE x"
+                + " ->> 'verdict' = 'FAIL') AS fail FROM jsonb_array_elements(CASE WHEN"
+                + " jsonb_typeof(b.verifiers) = 'array' THEN b.verifiers ELSE '[]'::jsonb END)"
+                + " x) v WHERE e.space = ? AND e.airlock = ? AND e.version = ? AND e.event ="
+                + " 'exchange'")
+        .params(space, airlock, version)
+        .query((rs, n) ->
+            new Counts(
+                rs.getLong("exchanges"),
+                rs.getLong("dont_know"),
+                rs.getLong("pass"),
+                rs.getLong("warn"),
+                rs.getLong("fail")))
+        .single();
+  }
+
   public Optional<Row> find(long id) {
     return db.sql("SELECT " + COLUMNS + ", prev_hash, hash, body FROM audit_events WHERE id = ?")
         .param(id)

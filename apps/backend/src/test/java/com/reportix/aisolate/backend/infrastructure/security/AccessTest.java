@@ -445,6 +445,31 @@ class AccessTest {
     assertThat(developsOrAdmin).isEqualTo(expected);
   }
 
+  static Stream<Arguments> whoIsTheAuditor() {
+    return Stream.of(
+        arguments(named("the auditor", Caller.of("auditor@example.com", AUDITOR_AUTHORITY)), true),
+        arguments(named("the admin", Caller.of("admin@example.com", ADMIN_AUTHORITY)), false),
+        arguments(named("a developer of the space", Caller.of(DEVELOPER)), false),
+        arguments(named("a builder of the space", Caller.of(BUILDER)), false),
+        arguments(named("a token without an e-mail", Caller.of(null)), false));
+  }
+
+  // The record's readers who read every row of any space: the admin by admin(), the auditor by
+  // this, which the admin's role does not answer for.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoIsTheAuditor")
+  void givenACaller_whenAuditor_thenOnlyTheAuditor(Caller caller, boolean expected) {
+    // Arrange
+    caller.signIn();
+
+    // Act
+    boolean auditor = access.auditor();
+
+    // Assert
+    assertThat(auditor).isEqualTo(expected);
+    verifyNoInteractions(spaces);
+  }
+
   static Stream<Arguments> buildSpaces() {
     return Stream.of(
         arguments(

@@ -1,11 +1,14 @@
 package com.reportix.aisolate.backend.application;
 
 import com.reportix.aisolate.backend.domain.builder.BuildFormDTO;
+import com.reportix.aisolate.backend.domain.builder.BuildRecordService;
 import com.reportix.aisolate.backend.domain.builder.BuildService;
 import com.reportix.aisolate.backend.domain.builder.BuildSpaceDTO;
 import com.reportix.aisolate.backend.domain.builder.BuiltVersionDTO;
+import com.reportix.aisolate.backend.domain.builder.CountsDTO;
 import com.reportix.aisolate.backend.domain.builder.OpenedVersionDTO;
 import com.reportix.aisolate.backend.domain.builder.PublicationService;
+import com.reportix.aisolate.backend.domain.builder.VersionEvent;
 import com.reportix.aisolate.backend.domain.space.SpaceService;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
@@ -30,8 +33,9 @@ import org.springframework.web.bind.annotation.RestController;
  * and do to build versions from those a developer opened. These endpoints are all a builder who is
  * no developer reaches, and the only ones that name the checks admitting one ({@link
  * Access#BUILDER}, {@link Access#RECORD_READER}). The check admits to the space; which of its built
- * versions a caller reads, saves and moves between states is {@link BuildService}'s and {@link
- * PublicationService}'s to decide, by who built each. Approving and refusing a request are the
+ * versions a caller reads, saves and moves between states, and which counts and rows of the record
+ * they read, is {@link BuildService}'s, {@link PublicationService}'s and {@link
+ * BuildRecordService}'s to decide, by who built each. Approving and refusing a request are the
  * space's developers' and the admin's ({@link Access#DEVELOPER}). Every write is applied to the
  * cluster before it answers, and the answer says whether it was, and why not when a draft was kept
  * out of a cluster that would not keep it to its testers ({@link ClusterHeader}).
@@ -44,6 +48,7 @@ public class BuildController {
   private final SpaceService spaceService;
   private final BuildService buildService;
   private final PublicationService publicationService;
+  private final BuildRecordService buildRecordService;
   private final ClusterSyncService clusterSync;
   private final Access access;
 
@@ -194,5 +199,36 @@ public class BuildController {
       @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
     BuiltVersionDTO withdrawn = publicationService.withdraw(spaceId, airlockId, version);
     return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, withdrawn);
+  }
+
+  /**
+   * What a built version's exchanges came to, in numbers and never in text: for its builder, the
+   * space's developers and the admin; another builder's is answered as one that does not exist. The
+   * auditor reads the audit itself, not this.
+   */
+  @GetMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/counts")
+  @PreAuthorize(Access.BUILDER)
+  public CountsDTO counts(
+      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
+    return buildRecordService.counts(spaceId, airlockId, version);
+  }
+
+  /**
+   * The record of the steps of the space's versions, newest first, 500 rows at most: every row for
+   * the admin, the space's developers and the auditor; the rows of their own versions for a builder
+   * who is none of those.
+   *
+   * @param airlock the rows of this airlock alone
+   * @param version the rows of versions of this name alone
+   * @param before the rows older than the one of this id alone: the next page
+   */
+  @GetMapping("/spaces/{spaceId}/build/events")
+  @PreAuthorize(Access.RECORD_READER)
+  public List<VersionEvent> events(
+      @PathVariable String spaceId,
+      @RequestParam(required = false) String airlock,
+      @RequestParam(required = false) String version,
+      @RequestParam(required = false) Long before) {
+    return buildRecordService.events(spaceId, airlock, version, before);
   }
 }

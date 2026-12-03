@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.support;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.backend.domain.builder.BuildFormDTO;
+import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.PluginJars;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;
@@ -26,7 +28,8 @@ import tools.jackson.databind.json.JsonMapper;
  * What the builders' tests share, over the backend of the class that makes one: the space build-lab
  * with its people (jasmine develops it; guest and the auditor build in it; andrew is the admin), an
  * airlock of its own for each test with a version deployed and opened for building, the calls those
- * people make on the building routes, and a built version written in a state by SQL.
+ * people make on the building routes, a built version written in a state by SQL, and the audit
+ * lines a version's pod hands over.
  */
 public final class BuildLab {
 
@@ -108,6 +111,12 @@ public final class BuildLab {
         prompt: You are the HR assistant.
         tools: [read_records]
       """;
+
+  /** What eric asks of a version in an exchange's line, and the answer he is given. */
+  public static final String QUESTION = "What is my gross salary?";
+
+  public static final String ANSWER = "Your gross salary is 78,000 EUR.";
+  public static final String ASKER = "eric@example.com";
 
   /**
    * The tools' data source, as the last field of a space's form. It names its Secret, which only a
@@ -462,6 +471,73 @@ public final class BuildLab {
                 .params(reason, airlock, version)
                 .update())
         .isEqualTo(1);
+  }
+
+  /**
+   * One exchange of a version of the airlock in build-lab, as its pod writes the line: eric asked,
+   * and the verifiers gave their verdicts on the answer.
+   *
+   * @param outcome {@code answered}, {@code dont_know}, {@code refused} or {@code error}
+   * @param verdicts {@code PASS}, {@code WARN} or {@code FAIL}, one per verifier that ran
+   */
+  public static String exchange(
+      String airlock, String version, Instant ts, String outcome, String... verdicts) {
+    String verifiers =
+        Stream.of(verdicts)
+            .map(verdict -> "{\"name\":\"figures\",\"verdict\":\"" + verdict + "\"}")
+            .collect(Collectors.joining(","));
+    return """
+    {"ts":"%s","event":"exchange","trace_id":"%s","space":"%s","airlock":"%s","version":"%s",\
+    "revision":"7b2280eab4b5","user":"%s","client":"acme-chat","question":"%s",\
+    "answer":"%s","outcome":"%s","reason":null,"tools":[],"evidence":[],"verifiers":[%s],\
+    "figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"grounding":null,\
+    "model":{"provider":"ollama","name":"granite4.1:8b","calls":1,"input_tokens":1840,\
+    "output_tokens":212},"duration_ms":6114}\
+    """
+        .formatted(
+            ts,
+            UUID.randomUUID(),
+            SPACE_ID,
+            airlock,
+            version,
+            ASKER,
+            QUESTION,
+            ANSWER,
+            outcome,
+            verifiers);
+  }
+
+  /** A request the version's pod refused, its asker on no tester list of it: no exchange. */
+  public static String refusal(String airlock, String version, Instant ts) {
+    return """
+    {"ts":"%s","event":"refusal","trace_id":"%s","space":"%s","airlock":"%s","version":"%s",\
+    "revision":"7b2280eab4b5","user":"leo@example.com","client":"acme-chat","question":"%s",\
+    "answer":null,"outcome":"refused","reason":"tester","tools":[],"evidence":[],\
+    "verifiers":[],"figures":null,"grounding":null,"model":null,"duration_ms":3}\
+    """
+        .formatted(ts, UUID.randomUUID(), SPACE_ID, airlock, version, QUESTION);
+  }
+
+  /**
+   * The line handed over on the ingest port with the ingest token of the version it names, as its
+   * pod hands it over; it must be taken.
+   */
+  public static void ingested(int ingestPort, String line) {
+    JsonNode named = JSON.readTree(line);
+    String token =
+        AuditIngestToken.of(
+            BackendTestConfig.INGEST_KEY,
+            named.path("space").asString(),
+            named.path("airlock").asString(),
+            named.path("version").asString());
+    HttpResponse<String> response =
+        send(
+            HttpRequest.newBuilder(
+                    URI.create("http://localhost:" + ingestPort + "/v1/audit/events"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(line)),
+            token);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
   }
 
   /** Returns once that many sessions of the class's database wait for a row another one holds. */
