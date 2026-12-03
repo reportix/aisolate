@@ -123,6 +123,21 @@ public class ClusterSyncService {
    */
   private record Committed(List<AirlockVersionRepository.Row> rows, List<Object> documents) {}
 
+  /**
+   * A draft the cluster would not keep to its testers was kept out of it, and then what the cluster
+   * holds under the draft's name could not be deleted: that failure is the cause. Its own type,
+   * since the draft is kept out all the same and its builder is still told why.
+   */
+  private static final class KeptOutNotDeleted extends RuntimeException {
+    KeptOutNotDeleted(RuntimeException notDeleted) {
+      super(notDeleted.getMessage(), notDeleted);
+    }
+
+    RuntimeException notDeleted() {
+      return (RuntimeException) getCause();
+    }
+  }
+
   private static final int CONFLICT_TRIES = 5;
 
   private static final Set<String> RENDERED_ROLES =
@@ -319,7 +334,9 @@ public class ClusterSyncService {
    * One space: first what runs nothing is removed, then its documents are applied. The removal and
    * each draft fail on their own: the failure is kept, the rest goes on, and the sync fails at its
    * end. A document that is no draft stops the apply where it fails, as it always did. The caller
-   * is told the first thing that failed; what failed after it is in the log.
+   * is told the first thing that failed; what failed after it is in the log. A draft kept out
+   * because the cluster would not keep it to its testers gives the answer its {@link Reason},
+   * whatever else failed before or after it.
    */
   private Outcome applySpace(String spaceId) {
     String problem = null;
@@ -352,6 +369,17 @@ public class ClusterSyncService {
                 draftDropped = true;
                 problem = problem == null ? DROPS_DRAFT : problem;
               }
+            } catch (KeptOutNotDeleted failed) {
+              // Kept out all the same, so its builder is told why. The delete that failed is the
+              // sync's failure, as any other.
+              draftDropped = true;
+              log.warn(
+                  "space {}: draft {} kept out of the cluster, and what the cluster holds under its"
+                      + " name could not be deleted",
+                  spaceId,
+                  version.name(),
+                  failed.notDeleted());
+              problem = problem == null ? describe(failed.notDeleted()) : problem;
             } catch (RuntimeException failed) {
               log.warn("space {}: draft {} could not be applied", spaceId, version.name(), failed);
               problem = problem == null ? describe(failed) : problem;
@@ -400,6 +428,8 @@ public class ClusterSyncService {
    * starts again when the controller's status write gets in between.
    *
    * @return whether the cluster holds the draft, kept to its testers
+   * @throws KeptOutNotDeleted when the draft was kept out and what the cluster holds under its name
+   *     could not be deleted
    */
   private boolean applyDraft(KubernetesClient k8s, AirlockVersionDocument draft) {
     for (int attempt = 1; ; attempt++) {
@@ -418,6 +448,7 @@ public class ClusterSyncService {
    *
    * @throws KubernetesClientException with a 409 when the version read was replaced, or removed,
    *     before the write over it arrived
+   * @throws KeptOutNotDeleted as {@link #applyDraft} does
    */
   private boolean tryThenApply(KubernetesClient k8s, AirlockVersionDocument draft) {
     var airlockVersions =
@@ -446,8 +477,7 @@ public class ClusterSyncService {
       resource.getMetadata().setResourceVersion(current.getMetadata().getResourceVersion());
       Resource<GenericKubernetesResource> updating = airlockVersions.resource(resource);
       if (!keepsTheTesters(testers, updating.dryRun().update())) {
-        named.delete();
-        return false;
+        return keptOut(named);
       }
       stored = updating.update();
     }
@@ -456,10 +486,24 @@ public class ClusterSyncService {
     // API server answered the write with, which is what it stored, is read as well. Stored
     // without its testers the draft is deleted before the next document is applied.
     if (!keepsTheTesters(testers, stored)) {
-      named.delete();
-      return false;
+      return keptOut(named);
     }
     return true;
+  }
+
+  /**
+   * Deletes what the cluster holds under the name of a draft it would not keep to its testers.
+   *
+   * @return false: the cluster does not hold the draft
+   * @throws KeptOutNotDeleted when the delete failed
+   */
+  private static boolean keptOut(Resource<GenericKubernetesResource> named) {
+    try {
+      named.delete();
+    } catch (RuntimeException notDeleted) {
+      throw new KeptOutNotDeleted(notDeleted);
+    }
+    return false;
   }
 
   /**

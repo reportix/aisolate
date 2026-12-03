@@ -15,6 +15,8 @@ import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
+import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService.Reason;
+import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService.Synced;
 import com.reportix.aisolate.config.GlobalDocument;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
@@ -30,6 +32,7 @@ import io.fabric8.mockwebserver.utils.BodyProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -584,6 +587,42 @@ class ClusterSyncServiceTest {
     assertThat(outcome).isEqualTo(Cluster.failed(DROPS_DRAFT));
   }
 
+  // A draft kept out is kept out whatever the delete after it comes to, and its builder is told
+  // why. The delete's failure is still the sync's: its text is the answer, since nothing failed
+  // before it.
+  @ParameterizedTest
+  @ValueSource(strings = {"by the dry run", "by the write"})
+  void
+      givenAClusterThatDropsSpecDraftAndWillNotDeleteIt_whenADraftIsApplied_thenTheSyncFailsOnTheDeleteSayingWhy(
+          String dropped, CapturedOutput output) {
+    // Arrange: the cluster holds an earlier state of the version. It prunes spec.draft from what
+    // its dry run answers, or only from what the write stores, and refuses to delete either
+    BodyProvider<Object> tried =
+        dropped.equals("by the dry run")
+            ? ClusterSyncServiceTest::withoutDraft
+            : RecordedRequest::getUtf8Body;
+    theClusterTriesTheDraft("updated", tried);
+    if (dropped.equals("by the write")) {
+      server
+          .expect()
+          .put()
+          .withPath(VERSIONS + "/" + BUILT)
+          .andReply(200, ClusterSyncServiceTest::withoutDraft)
+          .always();
+    }
+    server.expect().delete().withPath(VERSIONS + "/" + BUILT).andReturn(500, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+
+    // Act
+    Optional<Synced> synced = sync.syncAfterWriteSayingWhy("hr-acme");
+
+    // Assert
+    assertThat(synced).contains(new Synced(false, Reason.DEFINITION_DROPS_DRAFT));
+    assertThat(answered(output))
+        .startsWith("Failure executing: DELETE")
+        .contains(VERSIONS + "/" + BUILT);
+  }
+
   // Only a draft is tried first. Every other document costs the cluster what it always did.
   @Test
   void givenDocumentsWithoutADraft_whenTheSpaceIsApplied_thenASingleRequestEachAsBefore()
@@ -676,6 +715,21 @@ class ClusterSyncServiceTest {
 
   private static String line(RecordedRequest request) {
     return request.getMethod() + " " + request.getPath();
+  }
+
+  /**
+   * The text hr-acme's sync after a write failed with. Its caller is answered whether it applied
+   * and the word for why, never the text, which the log keeps.
+   */
+  private static String answered(CapturedOutput output) {
+    String said = "space hr-acme not applied to the cluster: ";
+    return output
+        .getAll()
+        .lines()
+        .filter(line -> line.contains(said))
+        .map(line -> line.substring(line.indexOf(said) + said.length()))
+        .findFirst()
+        .orElseThrow();
   }
 
   /** The request's resource as an API server that knows no spec.draft answers it. */
