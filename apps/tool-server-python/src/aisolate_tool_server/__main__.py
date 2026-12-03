@@ -53,7 +53,9 @@ def start(env: Mapping[str, str], code_dir: Path = artifact.CODE_DIR,
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # stdout, as the Python airlock and both Java pods: the stream a log pipeline collects
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     telemetry.setup("tool-server")
     try:
         app = start(os.environ)

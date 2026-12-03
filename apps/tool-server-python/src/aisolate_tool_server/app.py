@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import re
 import socket
 from typing import Any
 
@@ -12,6 +13,7 @@ import anyio.to_thread
 import mcp_types as types
 from aisolate_runtime.config import Configuration
 from aisolate_runtime.identity import TokenVerifier, Unauthorized, bearer
+from aisolate_runtime.telemetry import without_messages
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
@@ -37,6 +39,7 @@ ERROR_TEXTS = {
 }
 _NETWORK = (ConnectionError, socket.gaierror, socket.herror, TimeoutError)
 _NO_ROUTE = (errno.EHOSTUNREACH, errno.ENETUNREACH)
+_SQLSTATE = re.compile(r"[0-9A-Z]{5}")  # five digits or capital letters, as SQL and the databases write a state
 CLAIMS = "aisolate.claims"
 TRACE = "aisolate.trace"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
@@ -71,9 +74,12 @@ def create_app(queries: GovernedQueries, verifier: TokenVerifier, hosts: list[st
             text, is_error = f"Invalid arguments: {invalid}", True
         except Exception as failure:
             # Never let a driver message (which embeds the statement) reach the model: a fixed sentence,
-            # and for the airlock what kind of failure it was and on which data source.
+            # and for the airlock what kind of failure it was and on which data source. Nor the log: the
+            # types, the frames and the SQLSTATE say what failed where; the database's log has its text.
             error = error_of(failure)
-            log.exception("tool %s failed: %s", params.name, error)
+            states = sql_states(failure)
+            log.error("tool %s failed: %s%s\n%s", params.name, error,
+                      f" (SQLSTATE {', '.join(states)})" if states else "", without_messages(failure))
             meta = {"error": error, "data_source": queries.data_source_of(params.name)}
             return types.CallToolResult(content=[types.TextContent(type="text", text=ERROR_TEXTS[error])],
                                         is_error=True, meta=meta)
@@ -95,23 +101,44 @@ def create_app(queries: GovernedQueries, verifier: TokenVerifier, hosts: list[st
 
 def error_of(failure: BaseException) -> str:
     """``login_refused`` for a SQLSTATE of class 28 anywhere in the failure; else ``unreachable`` for one of
-    class 08 or a network failure; else ``failed``. pg8000 raises the server's error fields as a dict and
-    re-raises a socket's failure from it."""
-    found, seen, todo = "failed", set(), [failure]
-    while todo:
-        cause = todo.pop()
-        if id(cause) in seen:
-            continue
-        seen.add(id(cause))
-        fields = cause.args[0] if cause.args and isinstance(cause.args[0], dict) else {}
-        state = str(fields.get("C", ""))
+    class 08 or a network failure; else ``failed``."""
+    found = "failed"
+    for cause in _causes(failure):
+        state = _state(cause)
         if state.startswith("28"):
             return "login_refused"
         if (state.startswith("08") or isinstance(cause, _NETWORK)
                 or isinstance(cause, OSError) and cause.errno in _NO_ROUTE):
             found = "unreachable"
+    return found
+
+
+def sql_states(failure: BaseException) -> list[str]:
+    """The SQLSTATE of each database error in the failure, once each, in the order found (Java:
+    ``ToolError.sqlStates``): what the pod's log keeps of a failed statement, since a state is a code and holds no
+    value. A state that is no code is left out: a driver or a plugin's code could put anything in that field."""
+    return list(dict.fromkeys(state for state in map(_state, _causes(failure)) if _SQLSTATE.fullmatch(state)))
+
+
+def _causes(failure: BaseException) -> list[BaseException]:
+    """The failure and everything it wraps, each once, the failure first. pg8000 re-raises a socket's failure
+    from its own error."""
+    found: list[BaseException] = []
+    seen, todo = set(), [failure]
+    while todo:
+        cause = todo.pop(0)
+        if id(cause) in seen:
+            continue
+        seen.add(id(cause))
+        found.append(cause)
         todo += [c for c in (cause.__cause__, cause.__context__) if c is not None]
     return found
+
+
+def _state(cause: BaseException) -> str:
+    """The SQLSTATE of a pg8000 error, which carries the server's error fields as a dict: its ``C``."""
+    fields = cause.args[0] if cause.args and isinstance(cause.args[0], dict) else {}
+    return str(fields.get("C", ""))
 
 
 class _BearerOnly:
