@@ -1,12 +1,19 @@
 import json
+import logging
+import time
 from dataclasses import replace
+from datetime import datetime
 
 import jsonschema
 import pytest
-from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, Model, ModelUnavailable, Reply,
-                     ToolCallFailedException, Tools, Verifier, frames, harness, lines, tool_call)
+from aisolate import Conversation, Stage
+from aisolate.build import Handler
+from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, ConversationBackend, Model, ModelUnavailable,
+                     People, Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames, harness, lines,
+                     person, tool_call)
 
 from aisolate_airlock import audit, prompts
+from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE
 from conftest import SPANS, conformance_dir
 
@@ -326,12 +333,12 @@ async def test_given_exchange_when_traced_then_no_span_carries_what_was_said_or_
     SPANS.clear()
 
     # Act
-    await client.post(PATH, json=ASK, headers=GOOD)
+    await client.post(PATH, json={**ASK, "conversation": "conversation-traced"}, headers=GOOD)
 
     # Assert
     names = [s.name for s in SPANS.get_finished_spans()]
     assert {"admission", "tool read_my_records", "exchange acme/hr", _SERVER} <= set(names)
-    said = [ASK["message"], "78,000", "elena", "Elena", "employee", "78000"]
+    said = [ASK["message"], "78,000", "elena", "Elena", "employee", "78000", "conversation-traced"]
     for span in SPANS.get_finished_spans():
         text = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
                            "events": [e.name for e in span.events], "status": span.status.description})
@@ -370,3 +377,340 @@ async def test_given_token_without_email_when_refused_then_audit_user_is_sub():
     assert response.status_code == 403
     [line] = lines(out)
     assert line["user"] == "sa-1"
+
+
+# ── a person's conversation, kept at the backend (the twins of ConversationChatIntegrationTest) ──
+
+INGEST_TOKEN = "ingest-token-of-memory-lab"
+KEEPER = replace(AIRLOCK, space="memory-lab", id="keeper", tools=(), data_sources=(),
+                 system_prompt="You are the memory lab's assistant.", memories=("ConversationRecall",),
+                 keeps_conversations=True)
+FORGETTER = replace(KEEPER, id="forgetter", keeps_conversations=False)
+ERIC = person("u-eric", "eric@acme.example", ["employee"])
+LEO = person("u-leo", "leo@acme.example", ["employee"])
+IVY = person("u-ivy", "ivy@acme.example", ["intern"])
+OPENED = "/v1/conversations/open"
+APPENDED = "/v1/conversations/exchanges"
+
+
+class ConversationRecall:
+    """Tells the model the conversation's id and every earlier question, as a context message."""
+
+    def recall(self, exchange, aisolate):
+        conversation = exchange.conversation
+        exchange.add_context(f"Conversation {conversation.id}, asked before:"
+                             + "".join(f" [{q.text}]" for q in conversation.questions))
+
+
+RECALL = Handler("ConversationRecall", Stage.CONVERSATION_MEMORY, 0, None, ConversationRecall())
+
+
+@pytest.fixture
+def backend():
+    stub = ConversationBackend(INGEST_TOKEN)
+    yield stub
+    stub.stop()
+
+
+@pytest.fixture
+def ingest_token_file(tmp_path):
+    written = tmp_path / "ingest-token"
+    written.write_text(INGEST_TOKEN + "\n", encoding="utf-8")
+    return str(written)
+
+
+def lab(model, backend, ingest_token_file, airlock=KEEPER):
+    """A pod of the memory lab's v1, which recalls the conversation before the model, on ``backend``."""
+    return harness(model, airlock=airlock, verifier=People(), handlers=[RECALL],
+                   conversations=Conversations(backend.url, ingest_token_file))
+
+
+async def ask(client, airlock, token, message, conversation, accept="text/event-stream"):
+    body = {"message": message} if conversation is None else {"message": message, "conversation": conversation}
+    return await client.post(f"/v1/spaces/memory-lab/airlocks/{airlock.id}/versions/v1/chat", json=body,
+                             headers={"Authorization": f"Bearer {token}", "Accept": accept})
+
+
+def streamed(response) -> list[tuple[str, dict]]:
+    assert response.status_code == 200, response.text
+    return frames(response.text)
+
+
+def prompt(model, n: int) -> str:
+    """Everything the model was sent on its nth call."""
+    return "\n".join(m["content"] for m in model.calls[n]["messages"])
+
+
+async def test_given_a_conversation_when_the_second_question_is_asked_then_the_model_is_told_the_first(
+        backend, ingest_token_file):
+    # Arrange: the first exchange streams, the second is collected
+    model = Model("Three months.", "Six months.")
+    client, _ = lab(model, backend, ingest_token_file)
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0001"))
+
+    # Act
+    second = await ask(client, KEEPER, ERIC, "And for a manager?", "conversation-0001", "application/json")
+
+    # Assert
+    assert second.status_code == 200, second.text
+    assert "Conversation conversation-0001, asked before:" in prompt(model, 0)
+    assert "asked before: [" not in prompt(model, 0)
+    assert "Conversation conversation-0001, asked before: [What is my notice period?]" in prompt(model, 1)
+
+
+async def test_given_another_conversation_when_asked_then_nothing_of_the_first(backend, ingest_token_file):
+    # Arrange
+    model = Model("Three months.", "Twenty days.", "Twenty days.")
+    client, _ = lab(model, backend, ingest_token_file)
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0002"))
+
+    # Act: another id, then none named
+    streamed(await ask(client, KEEPER, ERIC, "How many days of leave?", "conversation-0003"))
+    streamed(await ask(client, KEEPER, ERIC, "How many days of leave?", None))
+
+    # Assert
+    assert "Conversation conversation-0003, asked before:" in prompt(model, 1)
+    assert "What is my notice period?" not in prompt(model, 1)
+    assert "Conversation default, asked before:" in prompt(model, 2)
+    assert "What is my notice period?" not in prompt(model, 2)
+
+
+async def test_given_another_person_when_they_ask_under_the_same_id_then_nothing_of_the_first(
+        backend, ingest_token_file):
+    # Arrange
+    model = Model("Three months.", "Three months.")
+    client, _ = lab(model, backend, ingest_token_file)
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0004"))
+
+    # Act
+    streamed(await ask(client, KEEPER, LEO, "And mine?", "conversation-0004"))
+
+    # Assert: the id is the client's, the person is the token's
+    assert "Conversation conversation-0004, asked before:" in prompt(model, 1)
+    assert "What is my notice period?" not in prompt(model, 1)
+
+
+async def test_given_the_pod_started_again_when_the_conversation_goes_on_then_the_first_question_is_still_there(
+        backend, ingest_token_file):
+    # Arrange
+    client, _ = lab(Model("Three months."), backend, ingest_token_file)
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0005"))
+
+    # Act: a second pod of the same version, on the same backend
+    restarted = Model("Six months.")
+    again, _ = lab(restarted, backend, ingest_token_file)
+    streamed(await ask(again, KEEPER, ERIC, "And for a manager?", "conversation-0005"))
+
+    # Assert
+    assert "Conversation conversation-0005, asked before: [What is my notice period?]" in prompt(restarted, 0)
+
+
+async def test_given_a_person_the_airlock_does_not_admit_when_they_ask_then_the_backend_hears_nothing(
+        backend, ingest_token_file):
+    # Arrange: an intern, whom the airlock does not list
+    model = Model()
+    client, out = lab(model, backend, ingest_token_file)
+
+    # Act
+    streamed_ = await ask(client, KEEPER, IVY, "What is my notice period?", "conversation-0009")
+    collected = await ask(client, KEEPER, IVY, "What is my notice period?", "conversation-0009", "application/json")
+
+    # Assert: refused before any conversation is opened, so the person's token went nowhere; the refusal's line
+    # names the conversation all the same
+    assert (streamed_.status_code, collected.status_code) == (403, 403)
+    assert backend.requests == []
+    assert model.calls == []
+    assert [(line["event"], line["conversation"]) for line in lines(out)] == [("refusal", "conversation-0009")] * 2
+
+
+@pytest.mark.parametrize("body", ['{"message":" ","conversation":"conversation-0014"}',
+                                  '{"message":"What is my notice period?","conversation":"short"}'],
+                         ids=["bad-message", "bad-conversation"])
+async def test_given_a_body_that_is_no_request_when_asked_then_400_and_the_backend_hears_nothing(
+        backend, ingest_token_file, body):
+    # Arrange
+    model = Model()
+    client, out = lab(model, backend, ingest_token_file)
+
+    # Act
+    responses = [await client.post("/v1/spaces/memory-lab/airlocks/keeper/versions/v1/chat", content=body.encode(),
+                                   headers={"Authorization": f"Bearer {ERIC}", "Content-Type": "application/json",
+                                            "Accept": accept})
+                 for accept in ("text/event-stream", "application/json")]
+
+    # Assert: refused before the admission, so before any conversation is opened
+    assert [r.status_code for r in responses] == [400, 400]
+    assert (backend.requests, model.calls, out.getvalue()) == ([], [], "")
+
+
+async def test_given_an_airlock_that_keeps_none_when_asked_then_the_backend_is_not_called(backend, ingest_token_file):
+    # Arrange
+    model = Model("Three months.", "Six months.")
+    client, _ = lab(model, backend, ingest_token_file, airlock=FORGETTER)
+
+    # Act
+    streamed(await ask(client, FORGETTER, ERIC, "What is my notice period?", "conversation-0006"))
+    streamed(await ask(client, FORGETTER, ERIC, "And for a manager?", "conversation-0006"))
+
+    # Assert: the handler is handed the id the request named, and never a question
+    assert backend.requests == []
+    assert "Conversation conversation-0006, asked before:" in prompt(model, 1)
+    assert "asked before: [" not in prompt(model, 1)
+
+
+async def test_given_the_backend_is_down_when_asked_then_the_answer_all_the_same(backend, ingest_token_file, caplog):
+    # Arrange
+    model = Model("Three months.", "Three months.")
+    client, _ = lab(model, backend, ingest_token_file)
+    backend.stop()
+
+    # Act
+    events = streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0007"))
+    collected = await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0007", "application/json")
+
+    # Assert: memory is not fail-closed; the operator reads why
+    assert events[-1][0] == "done"
+    assert collected.status_code == 200, collected.text
+    assert collected.json()["answer"] == "Three months."
+    for n in (0, 1):
+        assert "Conversation conversation-0007, asked before:" in prompt(model, n)
+        assert "asked before: [" not in prompt(model, n)
+    not_opened = [r.getMessage() for r in caplog.records if "conversation not opened" in r.getMessage()]
+    assert not_opened == ["conversation not opened for memory-lab/keeper: ConnectError"] * 2
+
+
+async def test_given_a_backend_whose_answer_never_ends_when_asked_then_the_answer_once_the_opens_wait_is_over(
+        ingest_token_file, caplog):
+    # Arrange: an answer whose body comes a byte at a time, each within the read's timeout
+    trickling = Trickling()
+    model = Model("Three months.")
+    client, _ = harness(model, airlock=KEEPER, verifier=People(), handlers=[RECALL],
+                        conversations=Conversations(trickling.url, ingest_token_file, open_wait=0.5))
+
+    # Act
+    started = time.monotonic()
+    try:
+        events = streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0013"))
+    finally:
+        trickling.stop()
+    elapsed = time.monotonic() - started
+
+    # Assert: the wait bounds the open whole, so the backend holds no exchange
+    assert elapsed < 2.5
+    assert events[-1][0] == "done"
+    assert "asked before: [" not in prompt(model, 0)
+    assert [r.getMessage() for r in caplog.records if "conversation not opened" in r.getMessage()] == [
+        "conversation not opened for memory-lab/keeper: TimeoutError"]
+
+
+async def test_given_an_exchange_when_it_ran_then_the_persons_token_went_to_the_open_alone(
+        backend, ingest_token_file, caplog, capsys):
+    # Arrange
+    caplog.set_level(logging.DEBUG)
+    client, _ = lab(Model("Three months."), backend, ingest_token_file)
+
+    # Act
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0008"))
+
+    # Assert: the open carried both tokens, the append the ingest token alone
+    assert [path for path, _, _ in backend.requests] == [OPENED, APPENDED]
+    (_, opened, _), (_, appended, append_body) = backend.requests
+    assert (opened["aisolate-user-token"], opened["authorization"]) == (ERIC, f"Bearer {INGEST_TOKEN}")
+    assert appended["authorization"] == f"Bearer {INGEST_TOKEN}"
+    assert "aisolate-user-token" not in appended
+    assert ERIC not in append_body
+    # The audit trail carries the question and the conversation by design, on its own stream; the pod's log neither.
+    log = caplog.text + capsys.readouterr().out
+    assert "conversation_opened airlock=memory-lab/keeper questions=0" in log
+    for secret in (ERIC, INGEST_TOKEN, "conversation-0008", "What is my notice period?"):
+        assert secret not in log, secret
+
+
+async def test_given_an_answered_exchange_when_it_ends_then_its_line_comes_first_and_the_append_carries_its_ts_trace_and_question(
+        backend, ingest_token_file):
+    # Arrange: what the audit trail held when the append arrived
+    client, out = lab(Model("Three months."), backend, ingest_token_file)
+    backend.at_append = out.getvalue
+
+    # Act
+    events = streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0010"))
+
+    # Assert: done, the line, the append, and only then the end of the stream
+    [line] = lines(out)
+    assert events[-1][0] == "done"
+    assert backend.seen == [out.getvalue()]
+    assert [path for path, _, _ in backend.requests] == [OPENED, APPENDED]
+    appended = json.loads(backend.requests[-1][2])
+    assert (appended["at"], appended["trace_id"], appended["question"]) == (
+        line["ts"], line["trace_id"], line["question"])
+    assert len(line["trace_id"]) == 32
+    assert line["conversation"] == "conversation-0010"
+
+
+@pytest.mark.parametrize(("reply", "outcome", "recorded"), [
+    ("Three months.", "answered", True),
+    ("I don't know.", "dont_know", True),
+    (ModelUnavailable("ConnectError"), "error", False),
+], ids=["answered", "dont-know", "error"])
+async def test_given_an_exchange_ending_so_when_it_ends_then_recorded_only_when_the_person_got_an_answer(
+        backend, ingest_token_file, reply, outcome, recorded):
+    # Arrange
+    client, out = lab(Model(reply), backend, ingest_token_file)
+
+    # Act
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0011")
+
+    # Assert: after an error the person asks again, and the question that failed is no earlier question
+    assert lines(out)[0]["outcome"] == outcome
+    assert [path for path, _, _ in backend.requests] == [OPENED] + ([APPENDED] if recorded else [])
+
+
+class BrokenConversation:
+    """A conversation that breaks its contract: its view is None, or reading it raises."""
+
+    requested = "conversation-0012"
+
+    def __init__(self, raises: bool):
+        self._raises = raises
+
+    @property
+    def view(self) -> Conversation:
+        if self._raises:
+            raise RuntimeError("a bug in the conversation's code")
+        return None
+
+    async def record(self, at: datetime, trace_id: str | None, question: str) -> None:
+        pass
+
+
+class Hands:
+    """Conversations that hand every exchange the one they were given."""
+
+    def __init__(self, conversation):
+        self.conversation = conversation
+
+    async def open_for(self, airlock, subject, user_token, requested):
+        return self.conversation
+
+
+@pytest.mark.parametrize("raises", [True, False], ids=["view-raises", "view-none"])
+@pytest.mark.parametrize(("accept", "status"), [("text/event-stream", 200), ("application/json", 500)],
+                         ids=["stream", "json"])
+async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends_with_an_error_and_still_its_line(
+        raises, accept, status):
+    # Arrange
+    model = Model()
+    client, out = harness(model, conversations=Hands(BrokenConversation(raises)))
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers={**GOOD, "Accept": accept})
+
+    # Assert: the person gets an end, the audit trail its line, and no handler or model ran on it
+    assert response.status_code == status
+    if status == 200:
+        assert frames(response.text) == [("error", {"message": prompts.ERROR_COULD_NOT_COMPLETE, "type": "error"})]
+    else:
+        assert response.json()["detail"] == prompts.ERROR_COULD_NOT_COMPLETE
+    [line] = lines(out)
+    assert (line["outcome"], line["reason"], line["conversation"]) == ("error", "internal", "conversation-0012")
+    assert model.calls == []

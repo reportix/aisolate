@@ -24,8 +24,9 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from aisolate_airlock import audit, jsonw, tracing
+from aisolate_airlock import audit, jsonw, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
+from aisolate_airlock.conversations import ID, Conversations
 from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
 
 log = logging.getLogger("aisolate_airlock.app")
@@ -33,6 +34,8 @@ log = logging.getLogger("aisolate_airlock.app")
 MAX_QUESTION_LENGTH = 4000
 CHAT_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
 _SERVER_SPAN = "http post " + CHAT_ROUTE
+MESSAGE_INVALID = "message is blank or too long"
+CONVERSATION_INVALID = "conversation is not 8 to 64 letters, digits, - or _"
 
 
 @dataclass
@@ -60,22 +63,42 @@ def _java(value) -> str:
     return "null" if value is None else str(value)
 
 
-def _message(body: bytes) -> str | None:
-    """The validated message, None when blank, too long or not a request (Spring's @Valid, 400)."""
+class _BadRequest(Exception):
+    """A body that is no chat request; its text is the 400's detail."""
+
+
+def _chat_request(body: bytes) -> tuple[str, str | None]:
+    """The validated message and the conversation it names, None for none (``ChatController.ChatRequest``, Spring's
+    @Valid). A 400's detail names the field at fault, never its value: the message is judged first, so a request
+    wrong in both answers the same whatever order the checks run in."""
     try:
-        request = json.loads(body)
-    except ValueError:
-        return None
-    message = request.get("message") if isinstance(request, dict) else None
-    if isinstance(message, bool):
-        message = "true" if message else "false"  # Jackson coerces scalars into a String field
-    elif isinstance(message, (int, float)):
-        message = jsonw.dumps(message)
+        # Jackson reads a JSON scalar into a String field as its source text, so a number is kept as written, its
+        # sign and exponent too; and it refuses NaN and Infinity, which Python's json would take.
+        request = json.loads(body, parse_int=str, parse_float=str, parse_constant=_not_a_number)
+    except (ValueError, RecursionError):
+        raise _BadRequest(MESSAGE_INVALID) from None
+    if not isinstance(request, dict):
+        raise _BadRequest(MESSAGE_INVALID)
+    message, conversation = _as_text(request.get("message")), _as_text(request.get("conversation"))
     # Java's String.length counts UTF-16 units.
     if (not isinstance(message, str) or not java_strip(message)
             or len(message.encode("utf-16-le")) // 2 > MAX_QUESTION_LENGTH):
-        return None
-    return message
+        raise _BadRequest(MESSAGE_INVALID)
+    # The whole value, ASCII alone: $ would take a newline at its end.
+    if conversation is not None and (not isinstance(conversation, str) or ID.fullmatch(conversation) is None):
+        raise _BadRequest(CONVERSATION_INVALID)
+    return message, conversation
+
+
+def _as_text(value):
+    """A boolean as Jackson coerces it into a String field; numbers already arrive as their text."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value
+
+
+def _not_a_number(constant: str):
+    raise ValueError(f"{constant} is no JSON number")
 
 
 class _Refused(Exception):
@@ -97,8 +120,11 @@ class ForbiddenException(_Refused):
 
 
 def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.AuditLog, settings: Settings,
-               pools=None, llms=None) -> Starlette:
-    """``verifier`` is ``aisolate_runtime.identity.TokenVerifier`` (or a fake with ``async verify``)."""
+               pools=None, llms=None, conversations: Conversations | None = None) -> Starlette:
+    """``verifier`` is ``aisolate_runtime.identity.TokenVerifier`` (or a fake with ``async verify``); ``conversations``
+    where a person's conversation is kept, the pod's own memory unless given."""
+    if conversations is None:
+        conversations = Conversations(None, None)
 
     async def principal_of(request: Request):
         try:
@@ -106,7 +132,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         except Unauthorized:
             return None
 
-    def admit(space_id: str, airlock_id: str, version: str, user, question: str, path: str, exchange_span) -> None:
+    def admit(space_id: str, airlock_id: str, version: str, user, question: str, conversation: str | None, path: str,
+              exchange_span) -> None:
         with tracing.span("admission") as span:
             if not audit_log.accepting():
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
@@ -125,8 +152,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 tracing.tag(span, "aisolate.reason", reason)
                 tracing.tag(exchange_span, "aisolate.outcome", "refused")
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
-                                               airlock.revision, user.email or user.sub, user.azp, question, reason,
-                                               int((time.monotonic() - started) * 1000)))
+                                               airlock.revision, user.email or user.sub, user.azp, conversation,
+                                               question, reason, int((time.monotonic() - started) * 1000)))
                 # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
                 who = (f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}" if reason == "role"
                        else f"client {_java(user.azp)}")
@@ -142,9 +169,10 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         user = await principal_of(request)
         if user is None:
             return unauthorized(settings.public_url)
-        message = _message(await request.body())
-        if message is None:
-            return problem(400, "message is blank or too long", path)
+        try:
+            message, requested = _chat_request(await request.body())
+        except _BadRequest as invalid:
+            return problem(400, str(invalid), path)
         p = request.path_params
         token = bearer(request.headers.get("authorization"))
         as_json = request.headers.get("accept", "").strip() == "application/json"
@@ -167,21 +195,29 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         attached = context.attach(trace.set_span_in_context(exchange_span))
         try:
             try:
-                admit(p["spaceId"], p["airlockId"], p["version"], user, message, path, exchange_span)
+                admit(p["spaceId"], p["airlockId"], p["version"], user, message, requested, path, exchange_span)
             except _Refused as refused:
                 end(refused.response.status_code, refused)
                 return refused.response
+            # After the admission: a refused request opens nothing and sends the person's token nowhere.
+            conversation = await conversations.open_for(airlock, user.sub, token, requested)
             manager = manager_for(user)
             if as_json:
                 try:
-                    answer = await agent.collect_answer(airlock, message, manager, user.azp, token, exchange_span)
+                    answer = await agent.collect_answer(airlock, message, manager, user.azp, token, exchange_span,
+                                                        conversation=conversation)
                 except ExchangeFailed as failed:
                     unavailable = failed.error in (MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT)
                     end(503 if unavailable else 500, failed)
                     return problem(503 if unavailable else 500, str(failed), path)
+                except Exception as broken:  # noqa: BLE001 - a conversation that broke its contract: a bug
+                    # Its line is written; the bug shows here, and the person is told what any failure tells.
+                    log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+                    end(500, broken)
+                    return problem(500, prompts.ERROR_COULD_NOT_COMPLETE, path)
                 end(200)
                 return Response(jsonw.dumps(answer), media_type="application/json")
-            return _stream(agent, airlock, message, manager, user.azp, token, exchange_span, end)
+            return _stream(agent, airlock, message, manager, user.azp, token, conversation, exchange_span, end)
         finally:
             context.detach(attached)
 
@@ -208,9 +244,10 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
 
 
-def _stream(agent, airlock, message, manager, client, token, exchange_span, end) -> StreamingResponse:
+def _stream(agent, airlock, message, manager, client, token, conversation, exchange_span, end) -> StreamingResponse:
     """The stream opens before the model is asked; a client that leaves stops the writes, never the
-    exchange, which runs on to its audit line."""
+    exchange, which runs on to its audit line and the record of the exchange: the stream ends after both, so a
+    client that waits for its end finds its question in the conversation when it asks the next."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
     finished = object()
@@ -219,10 +256,16 @@ def _stream(agent, airlock, message, manager, client, token, exchange_span, end)
         loop.call_soon_threadsafe(queue.put_nowait, event)
 
     async def run() -> None:
+        broken = None
         try:
-            await agent.answer_user_message(airlock, message, manager, client, emit, token, exchange_span)
+            await agent.answer_user_message(airlock, message, manager, client, emit, token, exchange_span,
+                                            conversation=conversation)
+        except Exception as bug:  # noqa: BLE001 - a conversation that broke its contract
+            # The stream has its error frame and the audit trail its line; the bug shows here.
+            log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+            broken = bug
         finally:
-            end(200)
+            end(200, broken)
             loop.call_soon_threadsafe(queue.put_nowait, finished)
 
     task = asyncio.ensure_future(run())

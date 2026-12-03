@@ -102,6 +102,22 @@
       }
     },
     {
+      "id": "open-answer-names-another-conversation",
+      "description": "The answer's conversation is not read: the view's id is the one asked for, whatever the answer names.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "another-conversation-0001", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": null,
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}]},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=1"}]
+      }
+    },
+    {
       "id": "recorded",
       "description": "An answered exchange in an opened conversation: one append, with the ticket, the exchange's at, its trace id and the question, the ingest token and no person's token.",
       "keep": true,

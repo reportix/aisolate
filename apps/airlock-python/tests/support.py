@@ -1,9 +1,11 @@
-"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse
-and the egress proxy."""
+"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
+the egress proxy and the backend's conversation calls."""
 
+import base64
 import io
 import json
 import threading
+import uuid
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -83,12 +85,162 @@ class Verifier:
         return Principal.of(self.claims)
 
 
-def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0):
+def person(sub: str, email: str, roles: list[str], azp: str = "acme-chat") -> str:
+    """A person's token as the pod receives it, shaped as a JWT and unsigned: :class:`People` admits it as the pod's
+    own check would, and :class:`ConversationBackend` reads its ``sub`` as the backend's check would."""
+
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return ".".join([part({"alg": "none"}), part({"sub": sub, "email": email, "azp": azp,
+                                                  "realm_access": {"roles": roles}}), "unsigned"])
+
+
+def claims_of(token: str | None) -> dict | None:
+    """The claims of a token :func:`person` made; None for any other."""
+    try:
+        payload = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (AttributeError, IndexError, ValueError):
+        return None
+
+
+class People:
+    """The pod's token check for the tokens :func:`person` made: valid, with the claims they carry."""
+
+    async def verify(self, token):
+        claims = claims_of(token)
+        if claims is None:
+            raise Unauthorized("bad token")
+        return Principal.of(claims)
+
+
+class ConversationBackend:
+    """The backend's two conversation calls on 127.0.0.1, kept in memory (``ConversationBackendStub``): the open (C2)
+    answers the last 20 questions of the conversation and a ticket, the append (C4) stores a question under its ticket.
+    A conversation is the person's, by the ``sub`` of the person's token it is handed (read, not verified: the pod's own
+    check admitted the token), and its space, airlock and id. It takes the one ingest token it was given and keeps
+    every request it receives: path, header names lower-case with the first value of each, body. Stopped, nothing
+    listens on its port. ``at_append``, when set, is called as each append arrives, its result kept in ``seen``."""
+
+    def __init__(self, ingest_token: str):
+        self.ingest_token = ingest_token
+        self.requests: list[tuple[str, dict[str, str], str]] = []
+        self.at_append = None
+        self.seen: list = []
+        self._conversations: dict[tuple[str, ...], list[dict]] = {}
+        self._tickets: dict[str, tuple[str, ...]] = {}
+        backend = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                backend._handle(self)
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # A short poll: a stop waits for it.
+        threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True).start()
+        self._stopped = False
+
+    @property
+    def url(self) -> str:
+        """``AISOLATE_CONVERSATIONS_URL``: the conversation endpoints."""
+        return f"http://127.0.0.1:{self._server.server_port}/v1/conversations"
+
+    def stop(self) -> None:
+        if not self._stopped:
+            self._stopped = True
+            self._server.shutdown()
+            self._server.server_close()
+
+    def _handle(self, request: BaseHTTPRequestHandler) -> None:
+        headers = {name.lower(): request.headers[name] for name in request.headers.keys()}
+        body = request.rfile.read(int(request.headers.get("Content-Length") or 0)).decode("utf-8")
+        self.requests.append((request.path, headers, body))
+        if headers.get("authorization") != f"Bearer {self.ingest_token}":
+            return self._answer(request, 403, {"status": 403, "detail": "forbidden"})
+        sent = json.loads(body)
+        if request.path == "/v1/conversations/open":
+            claims = claims_of(headers.get("aisolate-user-token"))
+            if claims is None:
+                return self._answer(request, 401, {"status": 401, "detail": "user token refused"})
+            conversation = sent.get("conversation", "default")
+            key = (claims["sub"], sent["space"], sent["airlock"], conversation)
+            ticket = str(uuid.uuid4())
+            self._tickets[ticket] = key
+            kept = self._conversations.get(key, [])
+            return self._answer(request, 200, {"conversation": conversation, "questions": kept[-20:], "ticket": ticket})
+        if request.path == "/v1/conversations/exchanges":
+            if self.at_append is not None:
+                self.seen.append(self.at_append())
+            key = self._tickets.get(sent.get("ticket"))
+            if key is None:
+                return self._answer(request, 403, {"status": 403, "detail": "ticket refused"})
+            kept = self._conversations.setdefault(key, [])
+            kept.append({"text": sent["question"], "at": sent["at"]})
+            return self._answer(request, 201, {"position": len(kept)})
+        return self._answer(request, 404, {"status": 404})
+
+    @staticmethod
+    def _answer(request: BaseHTTPRequestHandler, status: int, body: dict) -> None:
+        data = json.dumps(body).encode("utf-8")
+        request.send_response(status)
+        request.send_header("Content-Type", "application/json")
+        # Never a connection kept open: one would outlive a stop.
+        request.send_header("Connection", "close")
+        request.send_header("Content-Length", str(len(data)))
+        request.end_headers()
+        request.wfile.write(data)
+
+
+class Trickling:
+    """A backend that answers at once and sends its body a byte a tenth of a second, each byte within any read's
+    timeout, for five seconds: only a wait that bounds the whole attempt ends it sooner."""
+
+    def __init__(self):
+        over = self._over = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "50")
+                self.end_headers()
+                try:
+                    for _ in range(50):
+                        if over.wait(0.1):
+                            return
+                        self.wfile.write(b" ")
+                        self.wfile.flush()
+                except OSError:
+                    pass  # the pod gave up and closed the connection
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._server.server_port}/v1/conversations"
+
+    def stop(self) -> None:
+        self._over.set()
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0,
+            conversations=None):
     out = io.StringIO()
     audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out)
     agent = AgentLoop(model, tools or Tools(), list(handlers), audit_log, max_duration)
     app = create_app(airlock, agent, verifier or Verifier(), audit_log,
-                     Settings("http://aisolate.localhost", "http://idp/realms/acme"))
+                     Settings("http://aisolate.localhost", "http://idp/realms/acme"), conversations=conversations)
     client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://airlock")
     return client, out
 

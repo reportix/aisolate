@@ -16,6 +16,7 @@ from aisolate_runtime.identity import TokenVerifier
 
 from aisolate_airlock import audit
 from aisolate_airlock.app import Settings, create_app
+from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.exchange import AgentLoop, Airlock, resolve_handlers
 from aisolate_airlock import llm
 from aisolate_airlock.mcp_client import ToolServer
@@ -74,6 +75,7 @@ def main(env=os.environ) -> None:
         resolve_handlers(handlers, airlock)  # a listed handler the code lacks fails the start
         pools = datasources.Pools.from_env(env, handlers=True)  # writable for project code, as Java's
         verifier = TokenVerifier.from_env()
+        conversations = Conversations(env.get("AISOLATE_CONVERSATIONS_URL"), env.get("AISOLATE_AUDIT_TOKEN_FILE"))
         telemetry.setup("aisolate-airlock")
         read_timeout = seconds(env.get("AISOLATE_MODEL_READ_TIMEOUT") or "90s")
         main_llm, llms = llm.catalog(env, read_timeout)
@@ -92,7 +94,7 @@ def main(env=os.environ) -> None:
                      Settings(env.get("AISOLATE_PUBLIC_URL") or "http://localhost:8080",
                               env.get("AISOLATE_ISSUER_URI") or "",
                               env.get("AISOLATE_CORS_ALLOWED_ORIGINS") or "*"),
-                     pools=pools, llms=llms)
+                     pools=pools, llms=llms, conversations=conversations)
     try:
         server.run(app, 8080, telemetry.management_app(lambda: True))
     finally:
