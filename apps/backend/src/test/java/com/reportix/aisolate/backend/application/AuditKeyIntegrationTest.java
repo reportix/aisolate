@@ -9,7 +9,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
@@ -26,6 +27,7 @@ import java.net.http.HttpResponse;
 import java.security.KeyFactory;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -43,13 +45,19 @@ import java.util.stream.Stream;
 import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
@@ -68,6 +76,7 @@ import tools.jackson.databind.json.JsonMapper;
     properties = "aisolate.test.database=aisolate_audit_keys")
 // A database of its own: the keys made here must not meet the rows other classes count.
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
+@ExtendWith(OutputCaptureExtension.class)
 class AuditKeyIntegrationTest {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -78,6 +87,7 @@ class AuditKeyIntegrationTest {
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
+  @Autowired ConfigurableApplicationContext context;
 
   /** The backend's own key service, which a test can keep from making a key. */
   @MockitoSpyBean KeyService keys;
@@ -136,10 +146,13 @@ class AuditKeyIntegrationTest {
     // Act
     HttpResponse<String> again = ask(space, askingAirlock, askingVersion, subject);
 
-    // Assert: the stored key, answered without the key service
+    // Assert: the stored key, answered without the key service making or opening a key; it is
+    // asked only which provider and master key it wraps under now, to tell a key it does not open
     assertThat(key(again)).as(asker).isEqualTo(first);
     assertThat(rowsOf(subject)).isEqualTo(1);
-    verifyNoInteractions(keys);
+    verify(keys, never()).createKeyPair(anyString(), any());
+    verify(keys, never()).createDataKey(anyString(), any());
+    verify(keys, never()).unwrap(anyString(), any(), any(), anyString());
   }
 
   @Test
@@ -388,12 +401,16 @@ class AuditKeyIntegrationTest {
 
   @Test
   void givenTheKeyServiceUnavailable_whenANewPersonAsks_then503AndAKnownPersonIsStillServed() {
-    // Arrange: a person with a key, then a key service that makes none
+    // Arrange: a person with a key, then a key service that makes none and cannot name its master
+    // key either, so it cannot tell whether that key is one it opens
     String known = newSubject();
     JsonNode knownKey = key(ask(space, airlock, "v1", known));
     doThrow(new KeyServiceUnavailableException("the key service is down", null))
         .when(keys)
         .createKeyPair(anyString(), any());
+    doThrow(new KeyServiceUnavailableException("the key service is down", null))
+        .when(keys)
+        .masterKeyRef();
 
     // Act
     HttpResponse<String> refused = ask(space, airlock, "v1", subject);
@@ -404,6 +421,102 @@ class AuditKeyIntegrationTest {
     assertThat(refused.body()).doesNotContain(subject);
     assertThat(rowsOf(subject)).isZero();
     assertThat(key(served)).isEqualTo(knownKey);
+  }
+
+  // Keys the present master key does not open
+
+  @Test
+  void givenAPersonWhoseKeyAnotherMasterKeyWrapped_whenAsked_thenServedAndAWarningNamesTheKeyAlone(
+      CapturedOutput output) {
+    // Arrange: the person's key, as a render that made a new master key left it
+    String person = newSubject();
+    JsonNode stored = key(ask(space, airlock, "v1", person));
+    db.sql("UPDATE person_keys SET master_key_ref = '00000000' WHERE subject = ?")
+        .param(person)
+        .update();
+
+    try {
+      // Act
+      HttpResponse<String> served = ask(space, airlock, "v1", person);
+
+      // Assert: still the person's key, since refusing it would lock them out; the operator is
+      // told which key, where, and never whose
+      assertThat(key(served)).isEqualTo(stored);
+      assertThat(output.getAll())
+          .contains(
+              "audit key "
+                  + stored.path("key_id").asString()
+                  + " served to "
+                  + space
+                  + "/"
+                  + airlock
+                  + "/v1 is not wrapped under the present master key")
+          .doesNotContain(person);
+    } finally {
+      // The count at start below must meet only its own rows
+      db.sql("DELETE FROM person_keys WHERE subject = ?").param(person).update();
+    }
+  }
+
+  @Test
+  void givenAuditKeysOfAnotherMasterKeyOrProvider_whenTheBackendIsReady_thenOneErrorCountsThem(
+      CapturedOutput output) {
+    // Arrange: two audit keys under another master key, one of another provider, and a memory key
+    // under another master key, which seals no line and is not counted
+    List<String> persons = List.of(newSubject(), newSubject(), newSubject(), newSubject());
+    storeAsAnotherKeyService(persons.get(0), "audit-text", "secret", "00000000");
+    storeAsAnotherKeyService(persons.get(1), "audit-text", "secret", "0000ffff");
+    storeAsAnotherKeyService(
+        persons.get(2), "audit-text", "aws-kms", BackendTestConfig.AUDIT_KEY_REF);
+    storeAsAnotherKeyService(persons.get(3), "memory", "secret", "00000000");
+
+    try {
+      // Act
+      ready();
+
+      // Assert: once, at the error level, with the number and never a person
+      assertThat(output.getAll())
+          .containsOnlyOnce(
+              "persons whose audit key the present key service and master key did not wrap: 3;"
+                  + " the lines sealed for them cannot be opened with the present master key");
+      persons.forEach(person -> assertThat(output.getAll()).doesNotContain(person));
+    } finally {
+      persons.forEach(
+          person -> db.sql("DELETE FROM person_keys WHERE subject = ?").param(person).update());
+    }
+  }
+
+  @Test
+  void givenNoAuditKeyOfAnotherMasterKey_whenTheBackendIsReady_thenNothingIsSaid(
+      CapturedOutput output) {
+    // Arrange: a person whose key the present master key wrapped
+    key(ask(space, airlock, "v1", subject));
+
+    // Act
+    ready();
+
+    // Assert
+    assertThat(output.getAll()).doesNotContain("persons whose audit key");
+  }
+
+  @Test
+  void givenAKeyServiceThatCannotNameItsMasterKey_whenTheBackendIsReady_thenTheCountIsSkipped(
+      CapturedOutput output) {
+    // Arrange: a key of another master key, and a key service that cannot tell which is its own
+    String person = newSubject();
+    storeAsAnotherKeyService(person, "audit-text", "secret", "00000000");
+    doThrow(new KeyServiceUnavailableException("no master key", null)).when(keys).masterKeyRef();
+
+    try {
+      // Act
+      Throwable thrown = catchThrowable(this::ready);
+
+      // Assert: no answer rather than a wrong one, and the start goes on
+      assertThat(thrown).isNull();
+      assertThat(output.getAll()).doesNotContain("persons whose audit key");
+    } finally {
+      db.sql("DELETE FROM person_keys WHERE subject = ?").param(person).update();
+    }
   }
 
   // The port
@@ -569,5 +682,32 @@ class AuditKeyIntegrationTest {
 
   private long rows() {
     return db.sql("SELECT count(*) FROM person_keys").query(Long.class).single();
+  }
+
+  /** A row as another key service, or this one under another master key, would have stored it. */
+  private void storeAsAnotherKeyService(
+      String person, String purpose, String provider, String masterKeyRef) {
+    db.sql(
+            "INSERT INTO person_keys (key_id, subject, purpose, public_key, wrapped_key, provider,"
+                + " master_key_ref) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .params(
+            "pk_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+            person,
+            purpose,
+            "audit-text".equals(purpose) ? new byte[] {1} : new byte[0],
+            new byte[] {1},
+            provider,
+            masterKeyRef)
+        .update();
+  }
+
+  /** The backend's start, as far as what runs once it is ready goes. */
+  private void ready() {
+    context.publishEvent(
+        new ApplicationReadyEvent(
+            new SpringApplication(BackendApplication.class),
+            new String[0],
+            context,
+            Duration.ZERO));
   }
 }

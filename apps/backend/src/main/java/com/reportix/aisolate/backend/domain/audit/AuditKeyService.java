@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -77,6 +79,7 @@ public class AuditKeyService {
     // a person who has a key is served whatever the limit and the key service say
     Optional<PersonKey> stored = directory.find(request.subject(), KeyPurpose.AUDIT_TEXT);
     if (stored.isPresent()) {
+      warnIfNotCurrent(stored.get(), request);
       return issued(stored.get());
     }
     // the airlock's, over all its versions; the token check took no name with a slash, so the two
@@ -97,6 +100,53 @@ public class AuditKeyService {
           e.getMessage());
       throw new AuditException(
           HttpStatus.SERVICE_UNAVAILABLE, "the key service cannot make a key now");
+    }
+  }
+
+  /**
+   * At start, once the key service is there: how many persons have an audit key the present key
+   * service and master key did not wrap, as a render that made a new master key leaves them. Their
+   * lines are sealed under keys nothing here opens, and nothing else would say so. Counted in the
+   * table, nothing unwrapped. Nothing is said when there is none, nor while the key service cannot
+   * name its master key (a backend outside a cluster started without one), since it cannot tell.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void reportKeysThePresentMasterKeyDoesNotOpen() {
+    long notCurrent;
+    try {
+      notCurrent = directory.countNotCurrent(KeyPurpose.AUDIT_TEXT);
+    } catch (KeyServiceUnavailableException unavailable) {
+      return;
+    }
+    if (notCurrent > 0) {
+      log.error(
+          "persons whose audit key the present key service and master key did not wrap: {}; the"
+              + " lines sealed for them cannot be opened with the present master key",
+          notCurrent);
+    }
+  }
+
+  /**
+   * Served all the same: refusing it would lock the person out, and a second key for them is no
+   * decision of this endpoint's. Said as often as it is asked for, which a pod does once an hour
+   * per person, naming the key and never whose it is.
+   */
+  private void warnIfNotCurrent(PersonKey key, Request request) {
+    boolean current;
+    try {
+      current = directory.isCurrent(key);
+    } catch (KeyServiceUnavailableException unavailable) {
+      // without its master key the key service cannot tell, and the key is served as before
+      return;
+    }
+    if (!current) {
+      log.warn(
+          "audit key {} served to {}/{}/{} is not wrapped under the present master key: lines"
+              + " sealed with it cannot be opened with the present master key",
+          key.keyId(),
+          request.space(),
+          request.airlock(),
+          request.version());
     }
   }
 
