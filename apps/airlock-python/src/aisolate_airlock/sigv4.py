@@ -75,7 +75,11 @@ def _canonical_query(query: str) -> str:
 def sign(method: str, url: str, headers: Mapping[str, str], body: bytes, credentials: Credentials, region: str,
          service: str, amz_date: str) -> dict[str, str]:
     """The headers that sign the request ``method url`` with ``headers`` and ``body``, at ``amz_date``
-    (``YYYYMMDD'T'HHMMSS'Z'``, UTC): every given header is signed, with ``host`` and ``x-amz-date``."""
+    (``YYYYMMDD'T'HHMMSS'Z'``, UTC): every given header is signed, with ``host`` and ``x-amz-date``.
+
+    ``url`` is exactly the URL the client sends, its path already percent-encoded (a model id's ``:`` as ``%3A``):
+    the signer encodes that path once more, and signs the host with the port the client sends, none for the scheme's
+    own. ``body`` is exactly the bytes posted."""
     parts = urlsplit(url)
     signed = {name.strip().lower(): " ".join(value.split()) for name, value in headers.items()}
     signed["host"] = _host(parts)

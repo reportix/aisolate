@@ -60,21 +60,26 @@ def test_given_a_query_already_percent_encoded_when_signed_then_as_its_raw_form(
                                                     "2cdec8eed098649ff3a119c94853b13c643bcf08f8b0a1d91e12c9027818dd04")
 
 
-# Computed with botocore 1.40.0's SigV4Auth and confirmed by a separate stdlib computation. The first path carries
-# the model id's ':' as %3A, which the canonical request encodes again.
+# Computed with botocore 1.40.0's SigV4Auth and confirmed by a separate stdlib computation. A model id's ':' is %3A
+# in the path, which the canonical request encodes again; the Host signed carries a port only when it is not the
+# scheme's own, as the HTTP client sends it (the stub's 127.0.0.1:<port>; Bedrock's :443 dropped).
 CONVERSE_EXAMPLES = [
-    ("model-id-with-colon", f"{BEDROCK}/model/eu.amazon.nova-micro-v1%3A0/converse",
+    ("model-id-with-colon", f"{BEDROCK}/model/eu.amazon.nova-micro-v1%3A0/converse", CONVERSE_BODY,
      "93ffe2bf9cde4ffe19f62ff682fb5d2a5e9f54441a2969cec182e1366428f1dc"),
-    ("plain-model-id", f"{BEDROCK}/model/eu.anthropic.claude-haiku-5-5/converse",
+    ("plain-model-id", f"{BEDROCK}/model/eu.anthropic.claude-haiku-5-5/converse", CONVERSE_BODY,
      "a7cc8ac2a2276d3ca996f6d62d5fac3fc5c77854d7da37dd53d63efab8ca53a7"),
+    ("http-with-a-port", "http://127.0.0.1:8089/model/eu.amazon.nova-micro-v1%3A0/converse", b"{}",
+     "e80a857169643f3ff33cd26f0a2e49ce1bd854db2f1d27c38dd11587b4bc4aa3"),
+    ("https-with-its-own-port", "https://bedrock-runtime.eu-central-1.amazonaws.com:443/model/x/converse", b"{}",
+     "c4d55d176941250bfa430d493f64a46ce6bd8b2e8e4860812cc41723c3b62d6d"),
 ]
 
 
-@pytest.mark.parametrize(("url", "signature"), [case[1:] for case in CONVERSE_EXAMPLES],
+@pytest.mark.parametrize(("url", "body", "signature"), [case[1:] for case in CONVERSE_EXAMPLES],
                          ids=[case[0] for case in CONVERSE_EXAMPLES])
-def test_given_a_converse_request_when_signed_then_botocores_authorization(url, signature):
+def test_given_a_converse_request_when_signed_then_botocores_authorization(url, body, signature):
     # Act
-    added = sigv4.sign("POST", url, {"Content-Type": "application/json"}, CONVERSE_BODY, CREDENTIALS, "eu-central-1",
+    added = sigv4.sign("POST", url, {"Content-Type": "application/json"}, body, CREDENTIALS, "eu-central-1",
                        "bedrock", AMZ_DATE)
 
     # Assert
