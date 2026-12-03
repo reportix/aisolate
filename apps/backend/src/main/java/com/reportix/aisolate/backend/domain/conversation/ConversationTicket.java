@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Objects;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,14 @@ import tools.jackson.databind.node.ObjectNode;
 public class ConversationTicket {
 
   public static final Duration LIFE = Duration.ofMinutes(30);
+
+  /**
+   * The longest ticket read: the append's body may hold a megabyte, and its ticket is read before
+   * anything else of it is checked. One the open issues, of the longest names, is under 3,200
+   * characters for a subject of 1,024 bytes, quotes included, which JSON doubles; only a subject of
+   * some 450 control characters, which it writes in six each, would make one longer.
+   */
+  static final int MAX_LENGTH = 4_096;
 
   /**
    * One slash: an ingest token is the HMAC of a name with two under the same ingest key, a code
@@ -96,10 +105,18 @@ public class ConversationTicket {
   /**
    * A ticket for the person's conversation with the version, which expires {@link #LIFE} from now.
    *
+   * @param conversation the id the request named, {@code default} when it named none
    * @throws IllegalStateException without an ingest key
+   * @throws NullPointerException for a name missing: written as JSON's null, it would make a ticket
+   *     {@link #verify} refuses
    */
   public String issue(
       String space, String airlock, String version, String subject, String conversation) {
+    Objects.requireNonNull(space, "space");
+    Objects.requireNonNull(airlock, "airlock");
+    Objects.requireNonNull(version, "version");
+    Objects.requireNonNull(subject, "subject");
+    Objects.requireNonNull(conversation, "conversation");
     if (signingKey == null) {
       throw new IllegalStateException("no ingest key: no ticket is issued");
     }
@@ -145,9 +162,12 @@ public class ConversationTicket {
     return claims;
   }
 
-  /** Two runs of base64url's alphabet around one dot, so that what follows is ASCII. */
+  /**
+   * Two runs of base64url's alphabet around one dot, so that what follows is ASCII, and no longer
+   * than {@link #MAX_LENGTH}: judged before any HMAC is computed.
+   */
   private static boolean wellFormed(String ticket) {
-    if (ticket == null) {
+    if (ticket == null || ticket.length() > MAX_LENGTH) {
       return false;
     }
     int dot = ticket.indexOf('.');

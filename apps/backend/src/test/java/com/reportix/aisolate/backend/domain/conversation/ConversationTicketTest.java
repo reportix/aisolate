@@ -352,6 +352,66 @@ class ConversationTicketTest {
     assertRefused(refusal);
   }
 
+  /**
+   * Written, a null would be JSON's null, which {@code verify} refuses: a ticket no append could
+   * use. Refused at the issue, it is the caller's fault where it is made.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("namesWithANull")
+  void givenANullName_whenIssued_thenNoTicket(
+      String space, String airlock, String version, String subject, String conversation) {
+    // Arrange
+    ConversationTicket tickets = new ConversationTicket(KEY, ISSUED);
+
+    // Act
+    Throwable failure =
+        catchThrowable(() -> tickets.issue(space, airlock, version, subject, conversation));
+
+    // Assert
+    assertThat(failure).isInstanceOf(NullPointerException.class);
+  }
+
+  static Stream<Arguments> namesWithANull() {
+    return Stream.of(
+        arguments(named("no space", null), "hr-contracts", "v1", SUBJECT, CONVERSATION),
+        arguments(named("no airlock", "hr-space"), null, "v1", SUBJECT, CONVERSATION),
+        arguments(named("no version", "hr-space"), "hr-contracts", null, SUBJECT, CONVERSATION),
+        arguments(named("no subject", "hr-space"), "hr-contracts", "v1", null, CONVERSATION),
+        arguments(named("no conversation", "hr-space"), "hr-contracts", "v1", SUBJECT, null));
+  }
+
+  /**
+   * The append's body may hold a megabyte, and a ticket is read before anything is checked: one
+   * longer than any the open issues is refused before its HMAC, even signed.
+   */
+  @Test
+  void givenATicketOfMoreThan4096Characters_whenVerified_thenRefusedThoughSigned() {
+    // Arrange: issued here, so signed; the longest of at most 4,096 characters, and the next
+    ConversationTicket tickets = new ConversationTicket(KEY, ISSUED);
+    String longest = null;
+    String longer = null;
+    for (int length = 2_700; longer == null; length++) {
+      String ticket =
+          tickets.issue("s".repeat(length), "hr-contracts", "v1", SUBJECT, CONVERSATION);
+      if (ticket.length() <= 4_096) {
+        longest = ticket;
+      } else {
+        longer = ticket;
+      }
+    }
+    String ofTheLongest = longest;
+    String ofTheLonger = longer;
+
+    // Act
+    Throwable kept = catchThrowable(() -> tickets.verify(ofTheLongest));
+    Throwable refusal = catchThrowable(() -> tickets.verify(ofTheLonger));
+
+    // Assert
+    assertThat(longest).as("the first ticket issued is already longer").isNotNull();
+    assertThat(kept).isNull();
+    assertRefused(refusal);
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("awkwardSubjects")
   void givenAnAwkwardSubject_whenIssued_thenItComesBackWhole(String subject) {
