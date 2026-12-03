@@ -1,7 +1,21 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IdentityForm, type Identity } from "../IdentityForm";
+
+// A static render keeps no handlers: the column's props hold the submit the form would run. The
+// real column still renders, so every test here sees the form as it is.
+const columns = vi.hoisted(() => [] as { onSubmit: () => void }[]);
+vi.mock("../FormProblems", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../FormProblems")>();
+  return {
+    ...real,
+    FormColumn: (props: Parameters<typeof real.FormColumn>[0]) => {
+      columns.push(props);
+      return real.FormColumn(props);
+    },
+  };
+});
 
 const form = (
   initial: Identity,
@@ -135,6 +149,44 @@ describe("IdentityForm of a space's people", () => {
       "The e-mails of who builds versions from the versions a developer opened; they see the Build page and nothing else.",
     );
     expect(html).toContain("nora@example.com");
+  });
+
+  it.each([
+    ["Shown", ["developers", "builders", "roles"] as const, ["nora@example.com"]],
+    // A form that does not show them must not send [], which takes every builder off the space.
+    ["NotShown", ["developers", "roles"] as const, undefined],
+  ])("givenTheBuildersList%s_whenSubmitted_thenTheSaveSendsThemOnlyThen", (_, lists, sent) => {
+    // Arrange
+    const onSubmit = vi.fn();
+    renderToStaticMarkup(
+      createElement(IdentityForm, {
+        initial: {
+          id: "acme",
+          name: "Acme",
+          description: "",
+          developers: ["jasmine@example.com"],
+          builders: ["nora@example.com"],
+          roles: ["staff"],
+        },
+        id: "fixed",
+        url: { label: "Space URL", path: "/spaces/" },
+        lists: [...lists],
+        label: "Save",
+        errors: [],
+        busy: false,
+        onSubmit,
+        onCancel: () => undefined,
+      }),
+    );
+
+    // Act
+    columns.at(-1)!.onSubmit();
+
+    // Assert
+    const identity = onSubmit.mock.calls[0][0] as Identity;
+    expect(identity.developers).toEqual(["jasmine@example.com"]);
+    expect(identity.builders).toEqual(sent);
+    expect("builders" in identity).toBe(sent !== undefined);
   });
 });
 

@@ -72,6 +72,19 @@ export const auditsOnly = (v: Viewer) => v.auditor && !v.admin && !v.developer;
 export const buildsOnly = (v: Viewer) => v.builder && !v.admin && !v.developer && !v.auditor;
 
 /**
+ * Where the shell sends a viewer from `pathname`, or null to leave them there: an auditor alone
+ * from the dashboard to the Audit, a builder alone from any page but the building pages to Build.
+ * Null too while the viewer is not known (the overview says who develops and who builds), so a
+ * developer is never sent away before their spaces arrive.
+ */
+export function redirectOf(pathname: string, viewer: Viewer | null): "/audit" | "/builder" | null {
+  if (!viewer) return null;
+  if (auditsOnly(viewer) && pathname === "/") return "/audit";
+  if (buildsOnly(viewer) && pathname.split("/")[1] !== "builder") return "/builder";
+  return null;
+}
+
+/**
  * Dashboard, Spaces, then for who may use them Build, AIsolate's Models and Data sources,
  * Monitoring and the Audit; a builder alone sees Build only, an auditor alone the Audit (and Build
  * when a space lists them as a builder). Each is lit anywhere under its path.

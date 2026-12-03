@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditsOnly, buildsOnly, railOf, trailOf } from "../rail";
+import { auditsOnly, buildsOnly, railOf, redirectOf, trailOf } from "../rail";
 import type { Overview } from "../useOverview";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
@@ -286,5 +286,26 @@ describe("the top rail by role", () => {
     // Assert
     expect(builderAlone).toBe(true);
     expect(developer).toBe(false);
+  });
+
+  it.each([
+    ["BuilderAlone", "/spaces/acme", "/builder", BUILDER],
+    ["BuilderAlone", "/", "/builder", BUILDER],
+    // The segment, not the text: a page that starts with the same letters is no building page.
+    ["BuilderAlone", "/builders", "/builder", BUILDER],
+    ["BuilderAlone", "/builder", null, BUILDER],
+    ["BuilderAlone", "/builder/x", null, BUILDER],
+    ["AuditorAlone", "/", "/audit", AUDITOR],
+    ["AuditorAlone", "/spaces", null, AUDITOR],
+    ["DeveloperWhoBuilds", "/spaces/acme", null, { ...DEVELOPER, builder: true }],
+    ["DeveloperWhoBuilds", "/", null, { ...DEVELOPER, builder: true }],
+    // Before the overview arrives nobody is known to be anything alone, so nobody moves.
+    ["NobodyKnownYet", "/spaces/acme", null, null],
+  ])("given%s_at_%s_whenTheShellDecides_thenSentTo_%s", (_, path, to, viewer) => {
+    // Arrange / Act
+    const sent = redirectOf(path, viewer);
+
+    // Assert
+    expect(sent).toBe(to);
   });
 });

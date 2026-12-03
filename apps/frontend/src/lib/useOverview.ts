@@ -1,5 +1,6 @@
 "use client";
 
+import { Unauthorized, Unreachable } from "@aisolate/ui";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { Airlock, BuildSpace, Space } from "./types";
@@ -7,9 +8,10 @@ import { useLoad } from "./useLoad";
 
 /**
  * Every space and every airlock: the rail names each, the dashboard counts them. `buildSpaces` are
- * the spaces the signed-in person builds in: a builder who is no developer is shown no others.
+ * the spaces the signed-in person builds in, which a builder who is no developer reads instead;
+ * null when they could not be read.
  */
-export type Overview = { spaces: Space[]; airlocks: Airlock[]; buildSpaces: BuildSpace[] };
+export type Overview = { spaces: Space[]; airlocks: Airlock[]; buildSpaces: BuildSpace[] | null };
 
 // One cache in this module and one in-flight load, shared by the rail and the list pages; the load
 // fans out per space: one aggregate endpoint when they multiply.
@@ -18,11 +20,23 @@ let inflight: Promise<Overview & { at: number }> | null = null;
 const TTL_MS = 30_000;
 const listeners = new Set<() => void>();
 
+/**
+ * The spaces the caller builds in, or null when they could not be read: they only decide the Build
+ * row, so the rest of the overview stands without them, and the Build page reports its own failure.
+ * A 401 and an unreachable backend still fail the load, as they would any call: one restarts the
+ * sign-in, the other takes the UI over.
+ */
+async function buildSpacesOf(token: string): Promise<BuildSpace[] | null> {
+  try {
+    return await api.build.spaces(token);
+  } catch (e) {
+    if (e instanceof Unauthorized || e instanceof Unreachable) throw e;
+    return null;
+  }
+}
+
 async function fetchOverview(token: string): Promise<Overview & { at: number }> {
-  const [spaces, buildSpaces] = await Promise.all([
-    api.spaces.list(token),
-    api.build.spaces(token),
-  ]);
+  const [spaces, buildSpaces] = await Promise.all([api.spaces.list(token), buildSpacesOf(token)]);
   const airlocks = (await Promise.all(spaces.map((s) => api.airlocks.list(token, s.id)))).flat();
   return { at: Date.now(), spaces, airlocks, buildSpaces };
 }
