@@ -130,6 +130,24 @@
       }
     },
     {
+      "id": "exponent-3",
+      "description": "An RSA-3072 key of the exponent 3: every key the backend's key service makes has the exponent 65537, so this one is not the backend's.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBoDANBgkqhkiG9w0BAQEFAAOCAY0AMIIBiAKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgED\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "exponent-1",
+      "description": "An RSA-3072 key of the exponent 1, under which RSA encrypts nothing: the wrapped line key would be its OAEP padding, which anyone can undo. Whether a JDK or a library refuses to wrap with it is its own choice; the pod refuses it itself.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBoDANBgkqhkiG9w0BAQEFAAOCAY0AMIIBiAKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgEB\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
       "id": "key-id-pk_1",
       "description": "A key id that is not pk_ and 16 lower-case hex digits.",
       "status": 200,

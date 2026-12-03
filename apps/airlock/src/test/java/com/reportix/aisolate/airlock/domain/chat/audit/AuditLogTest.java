@@ -246,8 +246,7 @@ class AuditLogTest {
   static Stream<Arguments> sealsThatFail() {
     return Stream.of(
         arguments(
-            named("a key the JDK refuses", (Supplier<SealingKey>) AuditLogTest::refusedKey),
-            "acme"),
+            named("a key seal refuses", (Supplier<SealingKey>) AuditLogTest::refusedKey), "acme"),
         arguments(named("a line without a space", (Supplier<SealingKey>) () -> KEY), null));
   }
 
@@ -387,8 +386,9 @@ class AuditLogTest {
     return meters.find("aisolate.exchanges").counters().stream().mapToDouble(Counter::count).sum();
   }
 
+  /** Its exponent became 1 after the record took it, which seal checks again. */
   private static SealingKey refusedKey() {
-    return AuditSealTest.refusedByTheJdk((RSAPublicKey) KEY.publicKey());
+    return AuditSealTest.refusedBySeal((RSAPublicKey) KEY.publicKey());
   }
 
   private static AuditEvent exchange() {

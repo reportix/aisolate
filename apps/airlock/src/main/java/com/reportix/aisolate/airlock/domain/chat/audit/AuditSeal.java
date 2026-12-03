@@ -102,12 +102,16 @@ public final class AuditSeal {
    * @param random answers that many fresh random bytes; it is asked for the line key (32) first,
    *     then for one nonce (12) per part the line has, in the order question, answer, grounding,
    *     tools[0].args, tools[1].args, …
-   * @throws IllegalStateException a line {@link #clear} would refuse, one whose space, airlock,
-   *     version or ts is missing or no text (the additional authenticated data would bind an empty
-   *     name), randomness of another size than asked, or the JDK refusing to seal; its message
-   *     names what, never a value, a key or a byte
+   * @throws IllegalStateException before any randomness is asked, a key whose id, size or exponent
+   *     {@link SealingKey} would refuse now, a line {@link #clear} would refuse, one whose space,
+   *     airlock, version or ts is missing or no text (the additional authenticated data would bind
+   *     an empty name); then randomness of another size than asked, or the JDK refusing to seal;
+   *     its message names what, never a value, a key or a byte
    */
   public static ObjectNode seal(ObjectNode line, SealingKey key, IntFunction<byte[]> random) {
+    // The wrap uses what the key answers now, not what the record checked when it was made: a
+    // degenerate key is refused here, never left to whatever this pod's JDK does with it
+    SealingKey.requireUsable(key.keyId(), key.publicKey(), IllegalStateException::new);
     requirePlaceForText(line);
     BOUND.forEach(field -> requireName(line, field));
     try {

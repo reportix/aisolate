@@ -7,12 +7,17 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.support.SealOpener;
 import java.math.BigInteger;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.RSAKeyGenParameterSpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -64,6 +69,11 @@ class AuditSealTest {
         RANDOM.nextBytes(bytes);
         return bytes;
       };
+
+  private static final BigInteger THREE = BigInteger.valueOf(3);
+
+  /** 65537, the exponent of every key the backend makes. */
+  private static final BigInteger F4 = RSAKeyGenParameterSpec.F4;
 
   private static final String KEY_ID = "pk_3f9c1e7a52b04d18";
   private static final String ANOTHER_KEY_ID = "pk_00000000000000b2";
@@ -275,7 +285,11 @@ class AuditSealTest {
             named("an RSA-2048 key", KEY_ID), rsa2048.generateKeyPair().getPublic().getEncoded()),
         arguments(named("eight random bytes", KEY_ID), FRESH.apply(8)),
         // A backend's answer without public_key
-        arguments(named("no bytes", KEY_ID), null));
+        arguments(named("no bytes", KEY_ID), null),
+        arguments(named("an RSA-3072 key of the exponent 3", KEY_ID), withExponent(3)),
+        // RSA under 1 encrypts nothing. A JDK may already refuse to read such a key, as no RSA key:
+        // refused either way, and on no JDK taken
+        arguments(named("an RSA-3072 key of the exponent 1", KEY_ID), withExponent(1)));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -338,7 +352,18 @@ class AuditSealTest {
         refusal("a null airlock", "airlock", s -> s.changed(l -> l.putNull("airlock"))),
         refusal("a version that is no text", "version", s -> s.changed(l -> l.put("version", 1))),
         refusal("an empty ts", "ts", s -> s.changed(l -> l.put("ts", ""))),
-        refusal("a key the JDK refuses to wrap with", "sealed", s -> s.withKey(refusedByTheJdk())));
+        refusal(
+            "a key whose exponent became 1 after it was taken",
+            "the exponent 65537",
+            s -> s.withKey(refusedBySeal(personsKey()))),
+        refusal(
+            "a key whose exponent became 3 after it was taken",
+            "the exponent 65537",
+            s -> s.withKey(refusedBySeal(personsKey(), personsKey().getModulus(), THREE))),
+        refusal(
+            "a key whose modulus became 2,048 bits after it was taken",
+            "3,072 bits",
+            s -> s.withKey(refusedBySeal(personsKey(), bits2048(), F4))));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -355,6 +380,9 @@ class AuditSealTest {
 
     // Assert: one type, which AuditLog catches; the message names what, never a value
     assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessageContaining(named);
+    // A line or a key that cannot be used is refused before any randomness is asked: only a case
+    // that changes the randomness may have been given some
+    if (sealing.random() == FRESH) assertThat(recorder.given()).isEmpty();
     List<String> secrets = new ArrayList<>(List.of(QUESTION, ANSWER, ARGUMENT));
     secrets.addAll(recorder.given());
     secrets.add(Base64.getEncoder().encodeToString(person.getPublic().getEncoded()));
@@ -400,42 +428,77 @@ class AuditSealTest {
   }
 
   /**
-   * A key of the scheme's size whose exponent the JDK refuses when it wraps the line key: the one
-   * refusal that comes from the JDK, after every part is sealed.
+   * A key seal refuses itself: {@code real}'s modulus under the exponent 1, under which RSA
+   * encrypts nothing. Whether a JDK refuses to wrap with it is the JDK's own choice; seal never
+   * asks.
    */
-  static SealingKey refusedByTheJdk(RSAPublicKey real) {
-    return new SealingKey(
-        KEY_ID,
-        new RSAPublicKey() {
-          @Override
-          public BigInteger getPublicExponent() {
-            return BigInteger.ONE;
-          }
-
-          @Override
-          public BigInteger getModulus() {
-            return real.getModulus();
-          }
-
-          @Override
-          public String getAlgorithm() {
-            return "RSA";
-          }
-
-          @Override
-          public String getFormat() {
-            return real.getFormat();
-          }
-
-          @Override
-          public byte[] getEncoded() {
-            return real.getEncoded();
-          }
-        });
+  static SealingKey refusedBySeal(RSAPublicKey real) {
+    return refusedBySeal(real, real.getModulus(), BigInteger.ONE);
   }
 
-  private static SealingKey refusedByTheJdk() {
-    return refusedByTheJdk((RSAPublicKey) person.getPublic());
+  /**
+   * A key seal refuses itself: the record took {@code real} as it is, and it answers {@code
+   * modulus} and {@code exponent} afterwards. An RSAPublicKey is an interface, whose answers the
+   * record checked once, when it was made; seal checks them again before it uses them.
+   */
+  static SealingKey refusedBySeal(RSAPublicKey real, BigInteger modulus, BigInteger exponent) {
+    boolean[] taken = {false};
+    SealingKey key =
+        new SealingKey(
+            KEY_ID,
+            new RSAPublicKey() {
+              @Override
+              public BigInteger getPublicExponent() {
+                return taken[0] ? exponent : real.getPublicExponent();
+              }
+
+              @Override
+              public BigInteger getModulus() {
+                return taken[0] ? modulus : real.getModulus();
+              }
+
+              @Override
+              public String getAlgorithm() {
+                return "RSA";
+              }
+
+              @Override
+              public String getFormat() {
+                return real.getFormat();
+              }
+
+              @Override
+              public byte[] getEncoded() {
+                return real.getEncoded();
+              }
+            });
+    taken[0] = true;
+    return key;
+  }
+
+  private static RSAPublicKey personsKey() {
+    return (RSAPublicKey) person.getPublic();
+  }
+
+  /** A number of 2,048 bits, which seal refuses as a modulus before it could be used as one. */
+  private static BigInteger bits2048() {
+    return personsKey().getModulus().shiftRight(1024);
+  }
+
+  /**
+   * The person's own modulus under an exponent of one byte, as the DER SubjectPublicKeyInfo: the
+   * JDK's own DER of the exponent 3 with its last byte, the exponent's, changed, as a JDK may make
+   * no key of the exponent 1.
+   */
+  private static byte[] withExponent(int exponent) throws GeneralSecurityException {
+    byte[] spki =
+        KeyFactory.getInstance("RSA")
+            .generatePublic(new RSAPublicKeySpec(personsKey().getModulus(), THREE))
+            .getEncoded();
+    // The exponent is the DER's last INTEGER: its tag, its length, 3
+    assertThat(Arrays.copyOfRange(spki, spki.length - 3, spki.length)).containsExactly(2, 1, 3);
+    spki[spki.length - 1] = (byte) exponent;
+    return spki;
   }
 
   /** Randomness that answers these sizes in turn, whatever is asked: fresh bytes each. */
