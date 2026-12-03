@@ -15,7 +15,8 @@ them.
 
 A builder sees the **Build** page and what it opens, and nothing else of the AIsolate UI: no credentials, no data
 sources, no deploys, no audit and no traces. You see a space's name and description, never its developers, its
-roles, a model's address, or a data source's address or login. A developer or the admin can build too, and uses the same page.
+roles, a model's address, or a data source's address or login. A developer or the admin can build too, and uses the
+same page.
 
 ## The Build page
 
@@ -53,7 +54,8 @@ conversation memory and the verifiers), the rules, the data sources and who may 
 version's and the airlock's: nothing in a built version names a role, a caller or a data source.
 
 A built version has no code of its own. It runs the opened version's current code and rules, every time. When a
-developer tightens a rule, the version you built gives the tighter result at once: it restarts on the new code. So whatever you build reaches no data and no person that the airlock does not already serve.
+developer tightens a rule, the version you built gives the tighter result at once: it restarts on the new code. So
+whatever you build reaches no data and no person that the airlock does not already serve.
 
 ## Testers and Try it
 
@@ -62,14 +64,16 @@ needs a role the space or the airlock lists and a client the airlock admits, lik
 refused as for an airlock they may not ask. A tester is found by e-mail, with the letters A to Z compared without
 case; an account without an e-mail is no tester, and neither is a program asking as itself.
 
-**Try it** opens the sample chat on your draft, where you sign in as the person you are. If your admin runs two identity providers, one for the AIsolate UI and one for the people who ask airlocks, you need an account at the second with the same e-mail and a role the airlock lists, or your own draft refuses you. The rules give you what any
+**Try it** opens the sample chat on your draft, where you sign in as the person you are. If your admin runs two
+identity providers, one for the AIsolate UI and one for the people who ask airlocks, you need an account at the second
+with the same e-mail and a role the airlock lists, or your own draft refuses you. The rules give you what any
 version would give you. To see how the draft answers another role, name a tester who holds that role. When the
 AIsolate UI was built without the chat's address, the row offers **Copy endpoint** instead, and you ask the endpoint
 from any chat that signs in.
 
 **Counts** on a row show what the version's exchanges came to: how many exchanges it had, how many ended in "I
 don't know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an
-answer, and they cover what the audit still retains. A request the version refused is no exchange.
+answer, and they cover what the audit still retains. A question the version turned away is no exchange.
 
 ## Ask for publication
 
@@ -112,9 +116,11 @@ version, and only while the opened version it follows is still open.
 
 ### Idle drafts
 
-A draft is stopped when it has run for as many days as your admin allows (7 unless changed) without an exchange. The days
+A draft is stopped when it has run for as many days as your admin allows (7 unless changed) without an exchange. The
+days
 count from the later of when it last started running (when you built it, when a reviewer returned it to you, or when you
-restarted it) and its newest exchange; a question the draft turned away is no exchange. Only a draft is stopped this way: a version awaiting approval waits for its
+restarted it) and its newest exchange; a question the draft turned away is no exchange. Only a draft is stopped this
+way: a version awaiting approval waits for its
 reviewer. The record names `aisolate` as who stopped it. Start it again with **Restart**.
 
 ## Invalid
@@ -126,8 +132,9 @@ nothing: it answers nobody, and it cannot be asked for publication, approved or 
 Invalid**, and it keeps the state it was in.
 
 Invalid is a reason beside the state, not a state of its own. A version that fits again is repaired in one of two
-ways. A developer's later deploy or save of the opened version checks everything built from it again, whatever its
-state, and repairs at once what fits again, for instance when the tool or the model is given back; the record then
+ways. A developer's later deploy or save of the opened version checks again everything built from it that is a draft,
+awaits approval or is published, and repairs at once what fits again, for instance when the tool or the model is given
+back; the record then
 holds a `repaired` row under the name of whoever saved or deployed. And a draft is repaired by you: open it in the
 editor and save it again with a choice that fits.
 
@@ -146,7 +153,8 @@ Invalid draft, for you to repair.
 
 ## Limits
 
-Your admin sets the limits ([Install](install.md#builders)). A version that is Invalid counts against them like any other.
+Your admin sets the limits ([Install](install.md#builders)). A version that is Invalid counts against them like any
+other.
 
 | Limit | Default | What it bounds |
 |---|---|---|
@@ -159,4 +167,5 @@ Your admin sets the limits ([Install](install.md#builders)). A version that is I
 
 Every step is recorded: building, asking, approving, refusing, stopping, restarting, withdrawing, and a version
 becoming Invalid or repaired, with who took it and when. The admin, the auditor and the space's developers read the
-whole record of the space; you read the rows of your own versions. The record cannot be changed ([Security](security.md#the-record-of-building)).
+whole record of the space; you read the rows of your own versions. The record cannot be changed
+([Security](security.md#the-record-of-building)).

@@ -178,8 +178,8 @@ A token without the admin role is 403 `forbidden` and is not recorded. A reveal 
 ### The building routes
 
 The routes under `/spaces/{space}/build` and `GET /build/spaces` are the AIsolate UI's Build page, and all a builder
-who is no developer reaches. Each route but three answers a caller who is none of the admin, a developer and a builder
-of the space 403 `You are not a builder of space …: ask its admin to add you as Builder.` The three: `GET /build/spaces`
+who is no developer reaches. Each route but four answers a caller who is none of the admin, a developer and a builder
+of the space 403 `You are not a builder of space …: ask its admin to add you as Builder.` The four: `GET /build/spaces`
 refuses nobody and answers `[]` to a caller who builds nowhere; `…/approve` and `…/refuse` are the developers' and the
 admin's, so a builder who is no developer is 403 `You are not a developer of space …`; and `…/build/events` also
 admits the auditor. A space's `builders` are e-mails, listed
@@ -199,8 +199,10 @@ A built version, the answer of the routes that read and change one:
 
 `opened` is the version it follows as it is now, in the shape of `GET …/build/opened`; `testers` is `null` once the
 version is published. A build or a save takes `{airlock_id, from, version, description, llm, prompt, tools,
-testers}`: `from` is the version it is built from: an opened version, or a published version the caller built, and then the
-new draft's `built_from` is the opened version that one follows, not `from`. A save cannot change `airlock_id`, `version` or `from`. The
+testers}`: `from` is the version it is built from: an opened version, or a published version the caller built, and
+then the
+new draft's `built_from` is the opened version that one follows, not `from`. A save cannot change `airlock_id`
+or `version`, and sends `from` as the version's `built_from`. The
 builder is always among the testers, whatever the form sends.
 
 - **A version that is not the caller's to read** is the `404` of a version that does not exist: a version of another
