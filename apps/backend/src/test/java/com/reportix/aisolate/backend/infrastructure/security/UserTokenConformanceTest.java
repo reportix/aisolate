@@ -59,6 +59,10 @@ class UserTokenConformanceTest {
 
   @BeforeAll
   static void serveTheIssuersKeys() throws IOException {
+    // UserTokens takes no audience: it requires its own, which the cases must carry
+    assertThat(FILE.path("audience").asString())
+        .as("the cases' audience is the one UserTokens requires")
+        .isEqualTo(UserTokens.AUDIENCE);
     issuer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     byte[] jwks = new JWKSet(ISSUER_KEY.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
     issuer.createContext(

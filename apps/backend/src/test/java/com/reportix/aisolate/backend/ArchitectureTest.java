@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 /** Rules of the backend (docs/security.md) that must hold in code, not only in prose. */
@@ -73,6 +74,19 @@ class ArchitectureTest {
           .areAnnotatedWith(Bean.class)
           .should()
           .haveRawReturnType(assignableTo(JwtDecoder.class));
+
+  /**
+   * A decoder made a bean by its class takes the API's place as a {@code @Bean} method's would:
+   * {@code @Component} and every annotation it marks, {@code @Configuration} and {@code @Service}
+   * among them.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenNoJwtDecoderIsAComponent =
+      noClasses()
+          .that()
+          .areMetaAnnotatedWith(Component.class)
+          .should()
+          .beAssignableTo(JwtDecoder.class);
 
   /**
    * The SDK is what a developer's jar compiles against: nothing but the JDK may leak into it, its

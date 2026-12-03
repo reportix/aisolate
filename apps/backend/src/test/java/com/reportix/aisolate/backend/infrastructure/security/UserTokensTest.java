@@ -13,14 +13,23 @@ import com.nimbusds.jose.PlainHeader;
 import com.nimbusds.jose.PlainObject;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,13 +38,28 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class UserTokensTest {
 
-  private static final RSAKey KEY = rsaKey();
+  /** The users' identity provider's signing key. Its JWKS entry names no algorithm. */
+  private static final RSAKey PROVIDER_KEY = rsaKey();
 
   /** The users' identity provider, away: nothing listens where it would be. */
   private static final String AWAY = "http://127.0.0.1:" + closedPort();
 
   private static final UsersIdentityProperties PROVIDER_AWAY =
       new UsersIdentityProperties(AWAY + "/realms/acme", AWAY + "/realms/acme/certs");
+
+  /** The users' identity provider, served here: its discovery document and its keys. */
+  private static final HttpServer PROVIDER = provider();
+
+  private static final String ISSUER = "http://127.0.0.1:" + PROVIDER.getAddress().getPort();
+
+  /** A provider that takes the connection and never answers: only a read timeout ends the wait. */
+  private static final ServerSocket SILENT = silent();
+
+  @AfterAll
+  static void stopServing() throws IOException {
+    PROVIDER.stop(0);
+    SILENT.close();
+  }
 
   static Stream<Arguments> providersAway() {
     return Stream.of(
@@ -65,6 +89,59 @@ class UserTokensTest {
     for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
       assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
     }
+  }
+
+  static Stream<Arguments> providersThatNeverAnswer() {
+    String silent = "http://127.0.0.1:" + SILENT.getLocalPort();
+    return Stream.of(
+        arguments(
+            named(
+                "its keys' address",
+                new UsersIdentityProperties(
+                    silent + "/realms/acme", silent + "/realms/acme/certs"))),
+        arguments(
+            named("its discovery", new UsersIdentityProperties(silent + "/realms/acme", ""))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("providersThatNeverAnswer")
+  void givenAProviderThatNeverAnswers_whenATokenIsChecked_thenUnavailableWithinFiveSeconds(
+      UsersIdentityProperties provider) {
+    // Arrange
+    UserTokens userTokens = new UserTokens(provider);
+    String token = signed(JWSAlgorithm.RS256, provider.issuerUri());
+
+    // Act
+    long start = System.nanoTime();
+    Throwable thrown = catchThrowable(() -> userTokens.subject(token));
+    Duration waited = Duration.ofNanos(System.nanoTime() - start);
+
+    // Assert: the read timed out, well within Spring's default of 30 seconds, close to the pod's
+    // own wait of three
+    assertThat(thrown)
+        .isExactlyInstanceOf(IdentityProviderUnavailableException.class)
+        .hasRootCauseInstanceOf(SocketTimeoutException.class);
+    assertThat(waited).isLessThan(Duration.ofSeconds(5));
+    for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
+      assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
+    }
+  }
+
+  @Test
+  void givenDiscoveredKeysThatNameNoAlgorithm_whenATokenIsChecked_thenRs256Alone() {
+    // Arrange: from such a key Spring alone would take every RSA algorithm; the two tokens differ
+    // in their algorithm only
+    UserTokens userTokens = new UserTokens(new UsersIdentityProperties(ISSUER, ""));
+    String rs256 = signed(JWSAlgorithm.RS256, ISSUER);
+    String ps256 = signed(JWSAlgorithm.PS256, ISSUER);
+
+    // Act
+    String subject = userTokens.subject(rs256);
+    Throwable thrown = catchThrowable(() -> userTokens.subject(ps256));
+
+    // Assert
+    assertThat(subject).isEqualTo("u-1");
+    assertThat(thrown).isExactlyInstanceOf(UserTokenRefusedException.class);
   }
 
   static Stream<Arguments> refusedTokens() {
@@ -119,17 +196,20 @@ class UserTokensTest {
         "iss", issuer, "aud", UserTokens.AUDIENCE, "sub", "u-1", "iat", now - 10, "exp", now + 300);
   }
 
-  /** RS256 with the person's key; HS256 keyed with its public half, which anyone can fetch. */
+  /**
+   * Signed with the users' identity provider's key (RS256, PS256); HS256 keyed with its public
+   * half, which anyone can fetch.
+   */
   private static String signed(JWSAlgorithm algorithm, String issuer) {
     try {
       JWSObject jws =
           new JWSObject(
-              new JWSHeader.Builder(algorithm).keyID(KEY.getKeyID()).build(),
+              new JWSHeader.Builder(algorithm).keyID(PROVIDER_KEY.getKeyID()).build(),
               new Payload(claims(issuer)));
       jws.sign(
           JWSAlgorithm.HS256.equals(algorithm)
-              ? new MACSigner(KEY.toRSAPublicKey().getEncoded())
-              : new RSASSASigner(KEY));
+              ? new MACSigner(PROVIDER_KEY.toRSAPublicKey().getEncoded())
+              : new RSASSASigner(PROVIDER_KEY));
       return jws.serialize();
     } catch (Exception e) {
       throw new IllegalStateException(e);
@@ -141,6 +221,44 @@ class UserTokensTest {
       return new RSAKeyGenerator(2048).keyID("users").generate();
     } catch (Exception e) {
       throw new IllegalStateException(e);
+    }
+  }
+
+  /** Its discovery document names its own address as the issuer, as a provider's does. */
+  private static HttpServer provider() {
+    try {
+      HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      String issuer = "http://127.0.0.1:" + server.getAddress().getPort();
+      serve(
+          server,
+          "/.well-known/openid-configuration",
+          "{\"issuer\":\"" + issuer + "\",\"jwks_uri\":\"" + issuer + "/certs\"}");
+      serve(server, "/certs", new JWKSet(PROVIDER_KEY.toPublicJWK()).toString());
+      server.start();
+      return server;
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static void serve(HttpServer server, String path, String json) {
+    byte[] body = json.getBytes(StandardCharsets.UTF_8);
+    server.createContext(
+        path,
+        exchange -> {
+          exchange.getResponseHeaders().add("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+  }
+
+  /** Listening, so the connection completes in its backlog, and never accepting. */
+  private static ServerSocket silent() {
+    try {
+      return new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 
