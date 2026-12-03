@@ -166,6 +166,51 @@ class VersionEventsIntegrationTest {
     assertThat(events.list(space, null, null, null, null)).hasSize(1);
   }
 
+  // A step that took a lesser role for its transaction keeps it: the record must not raise it to
+  // the backend's own in silence. The audit trail's writes run under such a role.
+  @Test
+  void givenATransactionUnderALesserRole_whenRecorded_thenItIsStillUnderThatRole() {
+    // Arrange: the record's own role is such a lesser role, and may add to the record
+    String space = unique("hr");
+    String backend = db.sql("SELECT current_user").query(String.class).single();
+
+    // Act
+    String after =
+        transactions.execute(step -> {
+          db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
+          events.record(JASMINE, Action.OPENED, space, "contracts", "v1", null, null);
+          return db.sql("SELECT current_user").query(String.class).single();
+        });
+
+    // Assert: still the lesser role inside, and the backend's own once the transaction ended
+    assertThat(after).isEqualTo("aisolate_audit_writer").isNotEqualTo(backend);
+    assertThat(db.sql("SELECT current_user").query(String.class).single()).isEqualTo(backend);
+    assertThat(events.list(space, null, null, null, null)).hasSize(1);
+  }
+
+  @Test
+  void givenTwoStepsInOneTransaction_whenRecorded_thenBothRowsAndTheBackendsRoleBetweenAndAfter() {
+    // Arrange
+    String space = unique("hr");
+    String backend = db.sql("SELECT current_user").query(String.class).single();
+
+    // Act
+    List<String> roles =
+        transactions.execute(step -> {
+          events.record(GUEST, Action.BUILT, space, "contracts", "summer", GUEST, "from v1");
+          String between = db.sql("SELECT current_user").query(String.class).single();
+          events.record(GUEST, Action.REPAIRED, space, "contracts", "summer", GUEST, null);
+          String afterBoth = db.sql("SELECT current_user").query(String.class).single();
+          return List.of(between, afterBoth);
+        });
+
+    // Assert
+    assertThat(roles).containsExactly(backend, backend);
+    assertThat(events.list(space, null, null, null, null))
+        .extracting(VersionEvent::action)
+        .containsExactly(Action.REPAIRED, Action.BUILT);
+  }
+
   @Test
   void givenNoTransaction_whenRecorded_thenRefused() {
     // Arrange

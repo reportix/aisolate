@@ -59,10 +59,11 @@ public class VersionEvents {
 
   /**
    * One row, in the caller's transaction and never in one of its own: alone it would commit
-   * whatever became of its step. The transaction is the writer's role for the INSERT only and the
-   * backend's own again after it, since the step's own statements may follow. When the INSERT fails
-   * no role is given back: the transaction is lost, and the step with it. A caller must not have
-   * taken a lesser role for its transaction: it would hold the backend's own from here on.
+   * whatever became of its step. The transaction is the writer's role for the INSERT only and under
+   * the role it was found in again after it, since the step's own statements may follow: the
+   * backend's own, or a lesser one the step took for its transaction, which a plain {@code RESET
+   * ROLE} would raise to the backend's own in silence. When the INSERT fails no role is given back:
+   * the transaction is lost, and the step with it.
    *
    * @param actor who took the step: the e-mail as sent, else the username; {@code aisolate} for the
    *     backend's own
@@ -80,13 +81,15 @@ public class VersionEvents {
       String version,
       String builtBy,
       String note) {
+    String found = db.sql("SELECT current_user").query(String.class).single();
     db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
     db.sql(
             "INSERT INTO version_events (actor, action, space, airlock, version, built_by, note)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?)")
         .params(actor, action.stored(), space, airlock, version, builtBy, note)
         .update();
-    db.sql("RESET ROLE").update();
+    // SET LOCAL ROLE takes no parameter; set_config is the same setting, local to the transaction.
+    db.sql("SELECT set_config('role', ?, true)").param(found).query(String.class).single();
   }
 
   /**
