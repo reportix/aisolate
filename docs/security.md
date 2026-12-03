@@ -100,7 +100,7 @@ One token, issued at login and validated by every AIsolate process it reaches. T
 serves both. With two providers, a token of one domain presented in the other is refused (401, issuer mismatch). AIsolate ships no identity provider. A space and an airlock list the roles they admit
 ([Roles](concepts.md#vocabulary)); the identity provider authenticates the people and holds who has them. A
 space lists its developers by e-mail: they edit in the UI and are no askers. People live in the identity provider
-alone. AIsolate holds no service account there and no directory: it never searches, creates, invites or deletes a person.
+alone. AIsolate holds no service account there and no user directory: it never searches, creates, invites or deletes a person.
 
 | Claim | Example | Used for |
 |---|---|---|
@@ -189,6 +189,23 @@ Every store, delete, reveal and refused reveal is one row of `credential_events`
 level, and for a refusal why.
 It is append-only as `audit_events` is, written as the role `aisolate_audit_writer` with triggers
 that refuse UPDATE, DELETE and TRUNCATE, and no value is ever in a row, a log line or a list response.
+
+## Person keys
+
+The backend keeps a key directory, the table `person_keys`: for each person, the token's `sub`, one key per purpose.
+The key of purpose `audit-text` is an RSA-3072 pair, whose public half is stored and whose private half is wrapped.
+The key of purpose `memory` is 32 random bytes, wrapped. A key is made the first time it is asked for. Replicas
+that ask together each make one: the first one stored is the person's key, every caller is answered that one,
+and the others are dropped.
+
+A key service wraps and unwraps them. With the `secret` provider the backend does it itself, with AES-256-GCM under
+the master key `AISOLATE_AUDIT_KEY`. That key is a Secret of its own, apart from the credentials key, so the two can
+be held and backed up separately. The person and the purpose are the associated data, so a wrapped key moved to
+another person's row, or to the other purpose, does not open. Each row records which master key wrapped it, as a
+short hash, so a changed key is told from a damaged row.
+
+This keeps out whoever reads the database alone. Nothing asks for a person's key yet. Planned: sealing the text
+of the audit trail, and an airlock's memory of a conversation, both on this directory.
 
 ## Pod isolation
 
@@ -348,19 +365,23 @@ airlock writes it after the fact and reads it back nowhere.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
+- Whoever reads the `audit-key` Secret, or the backend pod's environment, and the database unwraps every person's
+  keys. Lose that Secret and no person's key opens again: back it up, and keep it and the pod's `exec` to the
+  operators who already hold the install.
 - The five-minute window is only as good as the identity provider's `auth_time`: a provider that reports a
   stale or forged time defeats it, and one that sends none turns reveal off, which fails closed
   ([Identity provider requirements](install.md#identity-provider-requirements)).
 - A developer of a space can replace a credential of the space or its airlocks without seeing it through the
   API. A Java deploy runs the developer's code inside
-  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY` and the database password: a
-  developer who deploys Java code can decrypt every credential of the install, until deploys stop running
-  code in the backend.
+  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` and the
+  database password: a developer who deploys Java code can decrypt every credential of the install and unwrap
+  every person's keys, until deploys stop running code in the backend.
 - A deploy runs a Java airlock's code in the backend. To list a jar's tools and handlers, the backend loads its
   plugin and handler classes
   inside the backend's process and before any check. That
   code holds what the backend holds: its ServiceAccount token (the namespace's Spaces, Airlocks
-  and the Secrets it creates), its database password, and the requests and tokens of everyone using the AIsolate UI.
+  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY`, and
+  the requests and tokens of everyone using the AIsolate UI.
   Being made Developer of a space is therefore code execution in the backend, whichever space. A Python project
   no longer does this: `aisolate build` imports its package on the developer's machine and writes
   `aisolate-manifest.json` into the zip, and the backend reads that manifest and the rule files without

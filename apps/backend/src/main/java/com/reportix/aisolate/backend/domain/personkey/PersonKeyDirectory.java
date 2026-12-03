@@ -1,0 +1,97 @@
+package com.reportix.aisolate.backend.domain.personkey;
+
+import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
+import com.reportix.aisolate.backend.infrastructure.keys.KeySubject;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException.Reason;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/**
+ * The key directory: each person's keys, one per purpose, made the first time one is asked for. The
+ * table holds wrapped keys only; the key service makes them and opens them.
+ */
+@Service
+public class PersonKeyDirectory {
+
+  private static final int KEY_ID_BYTES = 8;
+  private static final SecureRandom RANDOM = new SecureRandom();
+
+  private final PersonKeyRepository rows;
+  private final KeyService keys;
+
+  public PersonKeyDirectory(PersonKeyRepository rows, KeyService keys) {
+    this.rows = rows;
+    this.keys = keys;
+  }
+
+  /** Never creates: for a caller that must decide first, a rate limit for example. */
+  public Optional<PersonKey> find(String subject, KeyPurpose purpose) {
+    // the directory's own refusal, whatever table and key service stand behind it: a lone
+    // surrogate written as ? would be answered the row of another person, which opens under its
+    // own subject
+    KeySubject.require(subject);
+    return rows.find(subject, purpose);
+  }
+
+  /**
+   * The person's key, created if needed; every caller gets the same row.
+   *
+   * <p>In no transaction, its own or the caller's. Making a key pair takes about a second, and with
+   * a key service outside the backend it is a network call: a transaction would hold its database
+   * connection through either. And a key is handed out as soon as it is stored, so a rollback would
+   * remove one that another caller already has. Asked inside a transaction this is therefore an
+   * {@link IllegalStateException}, whether or not the person has a key: a caller meets the refusal
+   * at its first call, not at its first new person.
+   */
+  public PersonKey getOrCreate(String subject, KeyPurpose purpose) {
+    // judged before anything else, as in find: a subject no key is for is the caller's fault
+    // whatever else is wrong
+    KeySubject.require(subject);
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "a person's key is not asked for inside a transaction: a rollback would remove a key"
+              + " that was already handed out");
+    }
+    // a person who has a key is served without the key service, also while it is down
+    Optional<PersonKey> stored = rows.find(subject, purpose);
+    if (stored.isPresent()) {
+      return stored.get();
+    }
+    CreatedKey created =
+        switch (purpose.kind()) {
+          case KEY_PAIR -> keys.createKeyPair(subject, purpose);
+          case DATA_KEY -> keys.createDataKey(subject, purpose);
+        };
+    rows.insertIfAbsent(newKeyId(), subject, purpose, created, keys.provider());
+    // the row of whoever stored first, which may not be this caller: the key just made is then
+    // dropped, and nothing was sealed under it
+    return rows.find(subject, purpose)
+        .orElseThrow(() ->
+            new IllegalStateException(
+                "the "
+                    + purpose.wire()
+                    + " key was deleted from person_keys between its insert and its read:"
+                    + " none is answered"));
+  }
+
+  /** As KeyService.unwrap; PROVIDER_CHANGED when the row is another provider's. */
+  public byte[] unwrap(PersonKey key) {
+    // another provider's wrapped key is not this one's to judge: it would call it damaged
+    if (!keys.provider().equals(key.provider())) {
+      throw new KeyUnreadableException(Reason.PROVIDER_CHANGED, null);
+    }
+    return keys.unwrap(key.subject(), key.purpose(), key.wrappedKey(), key.masterKeyRef());
+  }
+
+  private static String newKeyId() {
+    byte[] random = new byte[KEY_ID_BYTES];
+    RANDOM.nextBytes(random);
+    return "pk_" + HexFormat.of().formatHex(random);
+  }
+}

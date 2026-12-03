@@ -2,9 +2,6 @@ package com.reportix.aisolate.backend.infrastructure.keys;
 
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException.Reason;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
@@ -77,7 +74,6 @@ public final class SecretKeyService implements KeyService {
 
   @Override
   public CreatedKey createKeyPair(String subject, KeyPurpose purpose) {
-    requireSubject(subject);
     byte[] aad = aad(subject, purpose);
     requireKind(purpose, KeyPurpose.Kind.KEY_PAIR);
     requireMasterKey();
@@ -93,7 +89,6 @@ public final class SecretKeyService implements KeyService {
 
   @Override
   public CreatedKey createDataKey(String subject, KeyPurpose purpose) {
-    requireSubject(subject);
     byte[] aad = aad(subject, purpose);
     requireKind(purpose, KeyPurpose.Kind.DATA_KEY);
     requireMasterKey();
@@ -108,7 +103,6 @@ public final class SecretKeyService implements KeyService {
 
   @Override
   public byte[] unwrap(String subject, KeyPurpose purpose, byte[] wrappedKey, String masterKeyRef) {
-    requireSubject(subject);
     byte[] aad = aad(subject, purpose);
     requireMasterKey();
     // before any decryption: under another master key the tag fails too, and would read as damage
@@ -150,28 +144,16 @@ public final class SecretKeyService implements KeyService {
   }
 
   /**
-   * What binds a wrapped key to its purpose and its subject. Encoded strictly: {@code getBytes}
-   * writes a lone surrogate as {@code ?}, so two subjects would share these bytes and the wrapped
-   * key of one would open for the other.
+   * What binds a wrapped key to its purpose and its subject. The subject is judged here, where it
+   * is bound: {@code getBytes} writes a lone surrogate as {@code ?}, so two subjects would share
+   * these bytes and the wrapped key of one would open for the other.
    */
   private static byte[] aad(String subject, KeyPurpose purpose) {
+    KeySubject.require(subject);
     // the subject last: it may hold a | of its own, which no purpose's wire name does
     // (KeyPurposeTest holds that)
     String text = "aisolate-person-key/v1|" + purpose.wire() + "|" + subject;
-    try {
-      ByteBuffer encoded =
-          StandardCharsets.UTF_8
-              .newEncoder()
-              .onMalformedInput(CodingErrorAction.REPORT)
-              .onUnmappableCharacter(CodingErrorAction.REPORT)
-              .encode(CharBuffer.wrap(text));
-      byte[] bytes = new byte[encoded.remaining()];
-      encoded.get(bytes);
-      return bytes;
-    } catch (CharacterCodingException e) {
-      throw new IllegalArgumentException(
-          "the subject is not well-formed Unicode: no key can be bound to it", e);
-    }
+    return text.getBytes(StandardCharsets.UTF_8);
   }
 
   private static KeyPair rsaPair() {
@@ -181,12 +163,6 @@ public final class SecretKeyService implements KeyService {
       return generator.generateKeyPair();
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
-    }
-  }
-
-  private static void requireSubject(String subject) {
-    if (subject == null || subject.isBlank()) {
-      throw new IllegalArgumentException("a key belongs to a subject: none was given");
     }
   }
 
