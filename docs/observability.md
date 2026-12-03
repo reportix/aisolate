@@ -78,9 +78,10 @@ in a small team a role names one person. A span that failed has status ERROR and
 class, and no message: an exception's message may quote any of these.
 The question and the answer are in the audit line
 only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
-No log line of the pods' own holds them either: an exchange that fails unexpectedly is logged by the type and the
-frames of each exception, without the messages. An airlock's handler code sees them while the exchange runs and can
-log them itself ([Residual risks](security.md#residual-risks)).
+Nor does AIsolate write them in the pods' own log lines: an exchange that fails unexpectedly is logged by the type
+and the frames of each exception, without the messages. An airlock's handler code sees them while the exchange runs
+and can log them itself, or put them in an `LlmException` (Python: `LlmError`) it fails with, whose message the pod
+logs as written ([Residual risks](security.md#residual-risks)).
 
 ### In the AIsolate UI
 

@@ -436,11 +436,13 @@ which tools ran, without the conversation.
   Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
   backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
   and in every export, and a headless pod's stdout lines are clear.
-- The pod's log is the stdout a SIEM collects. AIsolate's own log lines never hold the text: an exchange that fails
-  unexpectedly is logged by the type and the frames of each exception in its chain, without the messages, which
-  could quote it, in both runtimes. An airlock's own handler code sees the text while the exchange runs and can log
-  it itself, in clear, to that same stdout; so can a handler that raises an `LlmException` (Python: `LlmError`)
-  holding it, since the pod logs that exception's sentence as written. The sealed line is unaffected.
+- The pod's log is the stdout a SIEM collects. What AIsolate writes in its own log lines is names and counts, never
+  the text: an exchange that fails unexpectedly is logged by the type and the frames of each exception in its
+  chain, without the messages, which could quote it, in both runtimes. One sentence in them can come from the
+  airlock's code: when a handler or a verifier fails with an `LlmException` (Python: `LlmError`), the line that
+  names it carries that exception's message as written. AIsolate raises one with a model's name and id, or with the
+  id the code asked for; the airlock's own code can raise one holding any sentence, the question or the answer
+  among it, as it can log the text itself, in clear, to that same stdout. The sealed line is unaffected.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
