@@ -102,6 +102,8 @@ def main(env=os.environ) -> None:
         server.run(app, 8080, telemetry.management_app(lambda: True))
     finally:
         sink.close()
+        if keys is not None:
+            keys.close()
         pools.close()
 
 

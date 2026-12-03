@@ -353,11 +353,21 @@ class AuditLog:
     def accepting(self) -> bool:
         return self.sink.accepting()
 
+    @property
+    def seals(self) -> bool:
+        """Whether this pod seals its lines: exactly when it has an ingest."""
+        return self.sink.enabled
+
+    def kept_sealing_key(self, subject: str) -> SealingKey | None:
+        """The asker's key when this pod seals and keeps it, else None, which only :meth:`sealing_key` can then turn
+        into a key. Never asks the backend, so never blocks on it."""
+        return self.keys.kept_key_of(subject) if self.seals else None
+
     def sealing_key(self, space: str, airlock: str, version: str, subject: str) -> SealingKey | None:
         """None when this pod does not seal, and when the key cannot be had and the pod does not fail closed;
         ``AuditKeyUnavailable`` when it does. ``subject`` is the token's ``sub``: the person the line is sealed for.
         Blocking, as :meth:`AuditKeys.key_of` is."""
-        if not self.sink.enabled:
+        if not self.seals:
             return None
         try:
             return self.keys.key_of(space, airlock, version, subject)

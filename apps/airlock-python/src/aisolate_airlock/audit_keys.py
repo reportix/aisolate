@@ -12,6 +12,7 @@ import time
 import urllib.parse
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx2
@@ -23,6 +24,10 @@ from aisolate_airlock.seal import SealingKey
 MAX_ENTRIES = 10_000
 # How long a key is kept from when the backend answered it, in seconds.
 KEPT = 3600.0
+# Misses asked of the backend at once, on the key client's own threads. The backend makes a key in about a second and
+# 60 new ones a minute per airlock by default (platform.audit.keys.newPerMinute), so these keep up with it; a backend
+# that does not answer holds these alone, never the event loop's default executor.
+ASKING_THREADS = 16
 
 
 class AuditKeyUnavailable(Exception):
@@ -52,21 +57,29 @@ class AuditKeys:
         self._kept: OrderedDict[str, tuple[SealingKey, float]] = OrderedDict()
         self._lock = threading.Lock()
         self._http = httpx2.Client(timeout=httpx2.Timeout(10.0, connect=5.0)) if self.url else None
+        # Where an event loop asks key_of for a key it does not keep: bounded, and the key client's own
+        self.threads = (ThreadPoolExecutor(max_workers=ASKING_THREADS, thread_name_prefix="audit-keys")
+                        if self.url else None)
 
     @property
     def enabled(self) -> bool:
         return self.url is not None
 
+    def close(self) -> None:
+        """At the pod's end: its threads take no more misses, and the waiting ones are dropped."""
+        if self.threads is not None:
+            self.threads.shutdown(wait=False, cancel_futures=True)
+
     def key_of(self, space: str, airlock: str, version: str, subject: str) -> SealingKey:
         """From the cache, else from the backend. Blocking: the backend's answer can take seconds, so an event loop
-        asks it from a worker thread.
+        looks with :meth:`kept_key_of` first and asks this on :attr:`threads` only for a key it does not keep.
 
         ``AuditKeyUnavailable`` for any status but 200, a 200 that is no key of the scheme (not a JSON object, another
         algorithm than ``RSA-OAEP-256``, a key id or a key :func:`seal.sealing_key` refuses, either missing), or no
         answer at all. ``RuntimeError`` without an ingest: a pod without one has no backend to ask."""
         if not self.enabled:
             raise RuntimeError("no ingest, so no audit keys")
-        kept = self._kept_for(subject)
+        kept = self.kept_key_of(subject)
         if kept is not None:
             return kept
         # The lock is not held while the backend is asked: two first requests for one person both ask
@@ -78,7 +91,9 @@ class AuditKeys:
                 self._kept.popitem(last=False)
         return asked
 
-    def _kept_for(self, subject: str) -> SealingKey | None:
+    def kept_key_of(self, subject: str) -> SealingKey | None:
+        """The key kept for this person, else None; never asks the backend, so an event loop may call it. A hit is
+        the most recently used, an expired key is forgotten and answers None: as :meth:`key_of` finds them."""
         with self._lock:
             kept = self._kept.get(subject)
             if kept is None:

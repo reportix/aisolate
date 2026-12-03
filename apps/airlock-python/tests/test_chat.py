@@ -4,7 +4,8 @@ from dataclasses import replace
 import jsonschema
 import pytest
 from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend, Model, ModelUnavailable, Reply,
-                     ToolCallFailedException, Tools, Verifier, frames, harness, lines, open_sealed, tool_call)
+                     ToolCallFailedException, Tools, Verifier, frames, harness, lines, open_sealed,
+                     record_submissions, tool_call)
 
 from aisolate_airlock import audit, prompts
 from aisolate_airlock.audit_keys import AuditKeys
@@ -148,6 +149,20 @@ async def test_given_unknown_airlock_or_bad_message_when_asked_then_problem_and_
     assert (response.status_code, response.json()["detail"]) == (status, detail)
     assert response.headers["content-type"] == "application/problem+json"
     assert out.getvalue() == ""
+
+
+async def test_given_no_ingest_when_a_person_asks_then_no_thread_is_asked_for_a_key(monkeypatch):
+    # Arrange: a pod without an ingest has no key to ask for; nothing else in this exchange takes a thread either
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY))
+    submitted = record_submissions(monkeypatch)
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: answered, its line clear, and no thread pool was handed anything
+    assert response.status_code == 200
+    assert lines(out)[0]["text"] == "clear"
+    assert submitted == []
 
 
 @pytest.fixture

@@ -108,6 +108,19 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         except Unauthorized:
             return None
 
+    async def sealing_key_of(subject: str) -> SealingKey | None:
+        """``audit_log.sealing_key`` of the asker, run where it cannot hold up others. A pod that does not seal, and a
+        key it keeps, are answered on the event loop. Only a key it does not keep leaves it, for the key client's own
+        threads: a first key takes the backend about a second to make, and a backend that does not answer holds those
+        alone, never the loop's default executor, which resolves host names for every exchange."""
+        if not audit_log.seals:
+            return None
+        kept = audit_log.kept_sealing_key(subject)
+        if kept is not None:
+            return kept
+        return await asyncio.get_running_loop().run_in_executor(
+            audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
+
     async def admit(space_id: str, airlock_id: str, version: str, user, question: str, path: str,
                     exchange_span) -> SealingKey | None:
         """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
@@ -127,10 +140,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
             tracing.tag(exchange_span, "aisolate.client", user.azp)
             tracing.tag(span, "aisolate.admitted", True)
             try:
-                # The person is the token's sub: an e-mail can change hands, a sub cannot. A first key takes the
-                # backend about a second to make, so it is asked off the event loop, which serves others meanwhile
-                sealing_key = await asyncio.to_thread(audit_log.sealing_key, airlock.space, airlock.id,
-                                                      airlock.version, user.sub)
+                # The person is the token's sub: an e-mail can change hands, a sub cannot
+                sealing_key = await sealing_key_of(user.sub)
             except AuditKeyUnavailable:
                 raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
             reason = user.admission_failure(airlock.roles, airlock.callers, airlock.clients)

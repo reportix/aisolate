@@ -6,14 +6,17 @@ import asyncio
 import io
 import json
 import logging
+import threading
 import time
 from typing import NamedTuple
 
 import pytest
-from support import GOOD, PATH, SALARY, AuditBackend, Model, Reply, Tools, harness, open_sealed, tool_call
+from aisolate_runtime.identity import Principal
+from support import (GOOD, PATH, SALARY, AuditBackend, Model, Reply, Tools, Verifier, harness, open_sealed,
+                     record_submissions, tool_call)
 
 from aisolate_airlock import audit
-from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
+from aisolate_airlock.audit_keys import ASKING_THREADS, KEPT, AuditKeys, keys_url_of
 
 pytestmark = pytest.mark.anyio
 
@@ -24,6 +27,29 @@ TEXTS = (QUESTION, ANSWER, ARGUMENT)
 ASK = {"message": QUESTION}
 AS_JSON = {**GOOD, "Accept": "application/json"}
 DAY = 86400.0
+IN_FORMAT = json.dumps({"text": ANSWER, "figures": [], "quotes": [], "dont_know": False})
+# More people without a key than the key client has threads, and than any event loop's default executor has (32 at
+# most): a key asked on either would leave it no thread for anyone else.
+WITHOUT_A_KEY = max(ASKING_THREADS, 32) + 2
+
+
+class Answers(Model):
+    """Answers every call with the known sentence, however many exchanges ask."""
+
+    async def chat(self, messages, tools=None, schema=None, airlock="none", version="none"):
+        self.calls.append({"messages": messages, "tools": tools, "schema": schema})
+        return Reply(IN_FORMAT, [], 1, 1)
+
+
+class People(Verifier):
+    """A token names its person: the bearer token is the token's sub."""
+
+    async def verify(self, token):
+        return Principal.of({**self.claims, "sub": token})
+
+
+def _asked_by(person: str) -> dict:
+    return {"Authorization": f"Bearer {person}", "Accept": "application/json"}
 
 
 class Clock:
@@ -67,10 +93,11 @@ def backend():
 @pytest.fixture
 def pods(backend, tmp_path):
     """Makes the pod: the ingest's URL, the version's ingest token and the buffer, as the controller mounts them; its
-    sender runs. A scripted model calls one tool with a known argument, then answers a known sentence."""
-    started = []
+    sender runs. A scripted model calls one tool with a known argument, then answers a known sentence, unless another
+    is given. Its sink and its key client are closed at the end, as the pod closes them."""
+    started, made = [], []
 
-    def pod(fail_closed: bool = True) -> Pod:
+    def pod(fail_closed: bool = True, model: Model | None = None, verifier: Verifier | None = None) -> Pod:
         token = tmp_path / "token"
         token.write_text("the-ingest-token\n")
         sink = audit.AuditSink(backend.ingest_url, str(token), str(tmp_path / "buffer"), 1 << 20, fail_closed,
@@ -79,14 +106,16 @@ def pods(backend, tmp_path):
         started.append(sink)
         clock = Clock()
         keys = AuditKeys(keys_url_of(backend.ingest_url), str(token), clock=clock)
-        model = Model(Reply("", [tool_call(arguments={"entity": ARGUMENT})]),
-                      json.dumps({"text": ANSWER, "figures": [], "quotes": [], "dont_know": False}))
-        client, out = harness(model, Tools(SALARY), sink=sink, keys=keys, fail_closed=fail_closed)
+        made.append(keys)
+        model = model or Model(Reply("", [tool_call(arguments={"entity": ARGUMENT})]), IN_FORMAT)
+        client, out = harness(model, Tools(SALARY), verifier=verifier, sink=sink, keys=keys, fail_closed=fail_closed)
         return Pod(client, out, sink, model, clock)
 
     yield pod
     for sink in started:
         sink.close()
+    for keys in made:
+        keys.close()
 
 
 async def _until(condition, seconds: float = 10.0) -> bool:
@@ -225,3 +254,91 @@ async def test_given_a_slow_key_endpoint_when_a_person_asks_then_the_event_loop_
     assert other.status_code == 404
     assert still_waiting
     assert answered.status_code == 200
+
+
+async def test_given_a_kept_key_when_its_person_asks_then_no_thread_is_asked_for_it(pods, backend, monkeypatch):
+    # Arrange: the first request asked the backend for the key, which the pod keeps
+    pod = pods(model=Answers())
+    assert (await pod.client.post(PATH, json=ASK, headers=AS_JSON)).status_code == 200
+    submitted = record_submissions(monkeypatch)
+
+    # Act
+    again = await pod.client.post(PATH, json=ASK, headers=AS_JSON)
+
+    # Assert: answered from the kept key on the event loop; nothing else in this exchange takes a thread either
+    assert again.status_code == 200
+    assert submitted == []
+    assert len(backend.key_requests) == 1
+
+
+async def test_given_a_key_kept_an_hour_when_its_person_asks_again_then_the_backend_is_asked_again(pods, backend):
+    # Arrange
+    pod = pods(model=Answers())
+    assert (await pod.client.post(PATH, json=ASK, headers=AS_JSON)).status_code == 200
+
+    # Act: an hour later the kept key is no more, so the event loop's look finds none
+    pod.clock.advance(KEPT)
+    again = await pod.client.post(PATH, json=ASK, headers=AS_JSON)
+
+    # Assert
+    assert again.status_code == 200
+    assert len(backend.key_requests) == 2
+
+
+async def _every_key_thread_held(pod: Pod, backend: AuditBackend) -> list[asyncio.Future]:
+    """u-1's key kept; then the backend answers no key request while more people without a key ask than there are
+    threads to ask on. Their requests, still waiting."""
+    assert (await pod.client.post(PATH, json=ASK, headers=_asked_by("u-1"))).status_code == 200
+    backend.hold_keys()
+    waiting = [asyncio.ensure_future(pod.client.post(PATH, json=ASK, headers=_asked_by(f"person-{n}")))
+               for n in range(WITHOUT_A_KEY)]
+    assert await _until(lambda: len(backend.key_requests) >= 1 + ASKING_THREADS)
+    return waiting
+
+
+def _key_threads() -> list[threading.Thread]:
+    """The threads alive whose name says they ask for keys."""
+    return [thread for thread in threading.enumerate() if thread.name.startswith("audit-keys")]
+
+
+async def _released(backend: AuditBackend, waiting: list[asyncio.Future]) -> None:
+    backend.release_keys()
+    await asyncio.wait_for(asyncio.gather(*waiting), 60)
+
+
+async def test_given_every_key_thread_held_when_a_person_with_a_kept_key_asks_then_answered_at_once(pods, backend):
+    # Arrange: the key threads other pods of this run left are not this one's
+    others = set(_key_threads())
+    pod = pods(model=Answers(), verifier=People())
+    waiting = await _every_key_thread_held(pod, backend)
+
+    try:
+        # Act: bounded, so a pod that makes them wait fails here instead of hanging
+        answered = await asyncio.wait_for(pod.client.post(PATH, json=ASK, headers=_asked_by("u-1")), 2)
+        asking = [thread for thread in _key_threads() if thread not in others]
+        asked, still_held = len(backend.key_requests), backend.keys_answered == 1
+    finally:
+        await _released(backend, waiting)
+
+    # Assert: answered from the kept key while the key client's own threads, no more than their bound and named for
+    # what they do, all waited on the backend
+    assert (answered.status_code, answered.json()["answer"]) == (200, ANSWER)
+    assert still_held
+    assert len(asking) == ASKING_THREADS
+    assert asked == 1 + ASKING_THREADS
+
+
+async def test_given_every_key_thread_held_when_the_event_loop_asks_for_a_thread_then_one_serves_at_once(pods, backend):
+    # Arrange
+    pod = pods(model=Answers(), verifier=People())
+    waiting = await _every_key_thread_held(pod, backend)
+
+    try:
+        # Act: the loop's default executor, which asyncio resolves host names on when an admitted exchange connects to
+        # its model or its tool server
+        served = await asyncio.wait_for(asyncio.to_thread(lambda: "served"), 2)
+    finally:
+        await _released(backend, waiting)
+
+    # Assert
+    assert served == "served"

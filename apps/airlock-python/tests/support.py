@@ -8,6 +8,7 @@ import functools
 import io
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
@@ -181,6 +182,20 @@ def egress() -> tuple[ThreadingHTTPServer, list[str]]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, tunnels
+
+
+def record_submissions(monkeypatch) -> list:
+    """Every callable handed to a thread pool from now on: the event loop's default executor (``asyncio.to_thread``,
+    ``run_in_executor(None, …)``) and any other, the key client's own included."""
+    submitted = []
+    submit = ThreadPoolExecutor.submit
+
+    def recording(self, fn, /, *args, **kwargs):
+        submitted.append(fn)
+        return submit(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", recording)
+    return submitted
 
 
 class KeyRequest(NamedTuple):

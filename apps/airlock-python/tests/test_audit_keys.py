@@ -7,7 +7,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from aisolate_airlock import seal
+from aisolate_airlock import audit_keys, seal
 from aisolate_airlock.audit_keys import KEPT, MAX_ENTRIES, AuditKeys, AuditKeyUnavailable, keys_url_of
 from support import AuditBackend, key_answer
 
@@ -101,6 +101,52 @@ def test_given_more_than_ten_thousand_persons_when_asked_then_the_least_recently
     assert asked_for_the_first == asked + 1
     assert backend.key_requests[-1].subject == "person-0"
     assert len(backend.key_requests) == asked + 1
+
+
+def test_given_a_key_kept_an_hour_when_peeked_then_a_miss_and_the_backend_is_asked_again(backend, keys, now):
+    # Arrange
+    first = keys.key_of("acme", "hr", "v1", "8f2c-eric")
+
+    # Act: the peek answers what is kept, and never asks
+    now[0] += KEPT - 0.001
+    within_the_hour = keys.kept_key_of("8f2c-eric")
+    now[0] += 0.001
+    at_the_hour = keys.kept_key_of("8f2c-eric")
+    asked_by_the_peeks = len(backend.key_requests)
+    again = keys.key_of("acme", "hr", "v1", "8f2c-eric")
+
+    # Assert: expired at the hour as through key_of, so the next request asks the backend
+    assert within_the_hour == first
+    assert at_the_hour is None
+    assert asked_by_the_peeks == 1
+    assert again == first
+    assert len(backend.key_requests) == 2
+
+
+def test_given_a_full_cache_when_a_peek_hits_then_its_person_is_the_most_recently_used(backend, keys, monkeypatch):
+    # Arrange: a cache of two, so a third person forgets the least recently used
+    monkeypatch.setattr(audit_keys, "MAX_ENTRIES", 2)
+    keys.key_of("acme", "hr", "v1", "person-0")
+    keys.key_of("acme", "hr", "v1", "person-1")
+
+    # Act: the first is used again through the peek, then a third person is asked for
+    peeked = keys.kept_key_of("person-0")
+    keys.key_of("acme", "hr", "v1", "person-2")
+
+    # Assert: the second was forgotten, as a hit through key_of would have it, and the first kept
+    assert peeked is not None
+    assert keys.kept_key_of("person-0") is not None
+    assert keys.kept_key_of("person-1") is None
+    assert len(backend.key_requests) == 3
+
+
+def test_given_the_keys_closed_when_a_miss_is_handed_to_their_threads_then_refused(keys):
+    # Arrange: the pod's end, where its other resources close
+    keys.close()
+
+    # Act / Assert: the key client's own threads take no more misses
+    with pytest.raises(RuntimeError):
+        keys.threads.submit(lambda: None)
 
 
 def _spki(public_key) -> bytes:
