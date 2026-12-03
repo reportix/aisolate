@@ -56,13 +56,13 @@ dependencies {
 tasks.withType<Test>().configureEach {
     systemProperty("aisolate.docker.dir", rootProject.file("docker").absolutePath)
     // BedrockLiveTest calls Amazon Bedrock for the pairs AISOLATE_BEDROCK_LIVE names, as the profile AWS_PROFILE
-    // names, and skips without them: inputs, so that a skipped run is never reused for a live one. A live run is
-    // never reused at all: it reports what Bedrock answers now.
+    // names, and skips without them. The pairs are an input, so that a skipped run is never reused for a live one; a
+    // live run is never reused at all: it reports what Bedrock answers now. So the profile is no input: a skipped run
+    // is the same whatever it names, and a live one is never reused.
     val bedrockLive = providers.environmentVariable("AISOLATE_BEDROCK_LIVE").orElse("")
     inputs.property("bedrockLive", bedrockLive)
-    inputs.property("awsProfile", providers.environmentVariable("AWS_PROFILE").orElse(""))
     outputs.upToDateWhen { bedrockLive.get().isBlank() }
-    outputs.cacheIf("a live run reports what Amazon Bedrock answers now") { bedrockLive.get().isBlank() }
+    outputs.cacheIf("AISOLATE_BEDROCK_LIVE is unset or blank") { bedrockLive.get().isBlank() }
 }
 
 // The templates' handlers read the compose stack's Acme database as hr and clients, and the local Ollama's
