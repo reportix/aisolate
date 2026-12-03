@@ -91,8 +91,8 @@ differently; where the two differ, the code and this list are right.
   under, or `KeyServiceUnavailableException` without a master key, and `PersonKeyDirectory.isCurrent` tells, without
   unwrapping, a row of the present provider and master key from any other. With the key service down, `isCurrent`
   throws `KeyServiceUnavailableException` for a row of its own provider, and answers `false` for another provider's
-  without asking the key service. Nothing acts on a row that is not current, and the master key is not rotated: a
-  new one opens none of the stored keys.
+  without asking the key service for its master key. Nothing acts on a row that is not current, and the master key
+  is not rotated: a new one opens none of the stored keys.
 - **The master key** is decoded with the standard base64 alphabet, and surrounding whitespace is stripped.
 - **The provider** is stripped before it is compared. Its refusal names `AISOLATE_AUDIT_KEYS_PROVIDER` and does not
   show the value, and `KeyServiceProperties.toString` prints neither the master key nor a provider it does not know: a
