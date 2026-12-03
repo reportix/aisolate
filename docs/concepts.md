@@ -61,7 +61,7 @@ LLM are the version's alone.
   namespaces.
 - Every space inherits every global entry, and any developer may read them: a global data source is open to every
   space's code.
-- A `bedrock` model needs its two keys, which only a Secret holds, so it is defined by the admin, on a space or on an airlock, never on a version.
+- A `bedrock` model needs its two keys, which only a Secret holds, so it is defined globally, on a space or on an airlock, never on a version.
 - What must hold is the result: the version's `llm` resolves, and every data source its code names does.
 
 ## Stages

@@ -126,7 +126,7 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | `aisolate_tool_queries_total` | `airlock`, `version`, `tool`, `outcome` | Tool server calls: `rows`, `empty`, `denied`, `invalid` or `error`; `airlock` and `version` are `none` when the call named no version the tool server serves |
 
 A Bedrock model's `chat` span carries `gen_ai.system` `bedrock_converse`, Spring AI's name for the Converse API, in both
-runtimes, so a dashboard reads them alike; the catalogue's `provider` stays
+runtimes, so a dashboard reads them alike; the catalog's `provider` stays
 `bedrock`. The span and the log line carry no response body.
 
 The airlock pod counts from its audit lines, so the metrics and the trail agree. Every label comes from a

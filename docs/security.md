@@ -429,7 +429,7 @@ airlock writes it after the fact and reads it back nowhere.
 - Where Bedrock processes a request is not AIsolate's to prove. AIsolate reads the model id and
   `platform.llms.bedrock.crossRegion` refuses the kinds it does not admit, but AWS does the routing; the record is
   AWS's own, `additionalEventData.inferenceRegion` in CloudTrail ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)).
-- Models differ. A family the live tests did not reach may behave differently in tool calls or in the format request;
+- Models differ. A family the live tests did not prove may behave differently in tool calls or in the format request;
   the fallback to words covers a refused schema, and [Amazon Bedrock](bedrock.md#what-was-proven) lists what was proven.
 - A model outside the network, Bedrock included, receives the prompts, passages and tool results under its
   provider's terms. Choosing a provider whose terms fit the data stays the operator's decision.

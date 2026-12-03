@@ -74,7 +74,7 @@ A model can be on Amazon Bedrock instead (`provider: bedrock`; [Amazon Bedrock](
   refused credentials ([Errors](bedrock.md#errors)).
 - **Optionally `platform.llms.bedrock.crossRegion`**: `any` (the default), `geography` (model ids and geography
   profiles) or `none` (model ids alone), to hold back the profiles that route a request to other Regions. An
-  airlock whose Bedrock model the setting does not admit is `Invalid` ([Where Bedrock processes a request](bedrock.md#where-bedrock-processes-a-request)).
+  version that sees a Bedrock model the setting does not admit is `Invalid` ([Where Bedrock processes a request](bedrock.md#where-bedrock-processes-a-request)).
 
 ## Install the chart
 
