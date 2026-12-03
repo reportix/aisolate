@@ -106,11 +106,12 @@ public record Principal(
    * is needed.
    *
    * <p>A draft. Of those gate 2 admits, a draft answers its testers alone: the token's e-mail must
-   * be one of them, the two compared exactly once {@link Emails#lower} has folded the letters
-   * {@code A} to {@code Z} of both, nothing else folded and nothing trimmed; else {@code TESTER}.
-   * So a machine client and a token without an e-mail are refused by every draft, and a draft with
-   * no testers admits nobody. Gate 2 decides first, so a tester the airlock does not admit is
-   * refused as anyone else is, with {@code ROLE} or {@code CLIENT}.
+   * not be empty and must be one of them, the two compared exactly once {@link Emails#lower} has
+   * folded the letters {@code A} to {@code Z} of both, nothing else folded and nothing trimmed;
+   * else {@code TESTER}. So a machine client, a token without an e-mail and a token whose e-mail is
+   * the empty string are refused by every draft, whatever its testers hold, and a draft with no
+   * testers admits nobody. Gate 2 decides first, so a tester the airlock does not admit is refused
+   * as anyone else is, with {@code ROLE} or {@code CLIENT}.
    *
    * @param testers a draft's testers by e-mail; null for a version that is no draft, which is why
    *     no overload leaves it out: a caller that forgot the list would open every draft
@@ -144,7 +145,10 @@ public record Principal(
   }
 
   private boolean isOneOf(Collection<String> testers) {
-    if (email == null) {
+    // An empty e-mail is nobody's, whatever the list holds: admission holds on its own inputs, not
+    // only behind a loader that refuses a blank tester. The empty string exactly, never isBlank:
+    // what white space is differs between Java and Python.
+    if (email == null || email.isEmpty()) {
       return false;
     }
     // Folded on both sides by Emails.lower, the letters A to Z alone, then compared exactly.

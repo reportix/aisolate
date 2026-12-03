@@ -64,10 +64,10 @@ def test_given_admitted_token_when_admits_asked_then_true_only_where_no_failure(
     assert answer is admitted
 
 
-@pytest.mark.parametrize("testers", [["eric@example.com"], ["@"], []],
-                         ids=["one tester", "the shortest the loader takes", "none"])
+@pytest.mark.parametrize("testers", [[""], ["", "eric@example.com"], ["eric@example.com"], []],
+                         ids=["an empty entry", "an empty entry among others", "one tester", "none"])
 def test_given_empty_email_claim_when_draft_asked_then_refused_as_no_tester(testers: list[str]) -> None:
-    # Arrange: the loader refuses a blank tester, so no list it loads holds the empty e-mail
+    # Arrange: admission holds on its own inputs, not only behind a loader that refuses a blank tester
     principal = Principal.of(_EMPLOYEE | {"email": ""})
 
     # Act
@@ -75,6 +75,21 @@ def test_given_empty_email_claim_when_draft_asked_then_refused_as_no_tester(test
 
     # Assert
     assert failure == "tester"
+
+
+@pytest.mark.parametrize("email", [" ", "\t", "\u00a0", "\u2003"],
+                         ids=["a space", "a tab", "a no-break space", "an em space"])
+def test_given_email_of_white_space_when_draft_asked_then_compared_as_any_other_email(email: str) -> None:
+    # Arrange: only the empty string is empty. What white space is differs between Python and Java (a
+    # no-break space is none to Java's isBlank), so neither language trims the e-mail or tests it for one
+    principal = Principal.of(_EMPLOYEE | {"email": email})
+
+    # Act
+    listed = principal.admission_failure(["employee"], ["*"], testers=[email])
+    not_listed = principal.admission_failure(["employee"], ["*"], testers=["eric@example.com"])
+
+    # Assert
+    assert (listed, not_listed) == (None, "tester")
 
 
 # The rows of Java's EmailsTest. The letters outside ASCII are written as escapes: an editor that

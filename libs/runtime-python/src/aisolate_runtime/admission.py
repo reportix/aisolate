@@ -41,11 +41,12 @@ def failure(
     and ``azp`` one of ``callers`` (exact; ``*`` admits any present azp); else why not, the role
     looked at first.
 
-    A draft. Of those gate 2 admits, a draft answers its ``testers`` alone: ``email`` must be a string
-    that equals one of them once :func:`lower_ascii` has folded both, nothing else folded and nothing
-    trimmed; else ``tester``. So a machine client and a token without an e-mail are refused by every
-    draft, and a draft with no testers admits nobody. Gate 2 decides first, so a tester the airlock
-    does not admit is refused as anyone else is, with ``role`` or ``client``.
+    A draft. Of those gate 2 admits, a draft answers its ``testers`` alone: ``email`` must be a string,
+    not the empty one, that equals one of them once :func:`lower_ascii` has folded both, nothing else
+    folded and nothing trimmed; else ``tester``. So a machine client, a token without an e-mail and a
+    token whose e-mail is the empty string are refused by every draft, whatever its testers hold, and
+    a draft with no testers admits nobody. Gate 2 decides first, so a tester the airlock does not
+    admit is refused as anyone else is, with ``role`` or ``client``.
 
     ``testers`` is None for a version that is no draft, and has no default: a caller that forgot the
     list would open every draft."""
@@ -86,7 +87,10 @@ def _airlock_failure(
 
 
 def _is_one_of(email: str | None, testers: Collection[str]) -> bool:
-    if not isinstance(email, str):
+    # An empty e-mail is nobody's, whatever the list holds: admission holds on its own inputs, not only
+    # behind a loader that refuses a blank tester. The empty string exactly, never strip() or
+    # isspace(): what white space is differs between Python and Java.
+    if not isinstance(email, str) or email == "":
         return False
     asking = lower_ascii(email)
     return any(lower_ascii(tester) == asking for tester in testers)
