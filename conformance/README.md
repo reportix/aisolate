@@ -19,7 +19,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
-| `cases/audit/` | The audit event: shape and order, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
@@ -163,10 +163,17 @@ tried.
 ## audit/
 
 - `audit-event.schema.json`: every field, its type, the allowed values, and per event and outcome which fields are
-  null or empty. Every field is always present and the keys go in the listed order: a runner checks the order of
-  the line its runtime writes, not only the schema. `ts` has no fraction when its millisecond is 0
-  (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
-- `exchange.json`, `refusal.json`, `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the schema and in wire order.
+  null or empty. `text` says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's
+  `args`): `clear`, the text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest
+  writes sealed lines only; a pod without one (headless) has no backend to have a key from and writes clear ones.
+  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`, `text`
+  after `client`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
+  `question`, `answer` and `grounding`, with `sealed` last; a tool entry's keys are its properties, without `args` on
+  a sealed line. A runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts`
+  has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+- `exchange.json`, `refusal.json`, `error.json`, `tool-error.json` (a call whose data source refused the login): one
+  line each, valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without
+  an ingest writes them.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -175,8 +182,10 @@ tried.
 - `grounding-strip.json`: the chat answer's grounding in, the audit line's `grounding` out.
 - `sealing.json`: the line's text sealed with the asker's key, in the next section.
 
-The runner for the airlock builds each event through its own audit code (for the examples: the event's fields; for
-outcomes: an exchange that ends with that answer or failure) and compares the line it writes.
+The runner for the airlock builds each event through its own audit code (for the examples: the event's fields, on a
+pod without an ingest; for outcomes: an exchange that ends with that answer or failure) and compares the line it
+writes. It also records each example's event on a pod with an ingest, with `sealing.json`'s `key`, and checks the
+sealed line's keys against the schema as above.
 
 ## audit/sealing.json
 

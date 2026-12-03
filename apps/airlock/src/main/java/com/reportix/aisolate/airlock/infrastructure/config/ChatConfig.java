@@ -4,6 +4,7 @@ import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -12,6 +13,7 @@ import io.micrometer.observation.ObservationRegistry;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.InstantSource;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -35,7 +37,7 @@ public class ChatConfig {
   @Bean(initMethod = "start", destroyMethod = "close")
   AuditSink auditSink(AirlockProperties properties) {
     AirlockProperties.Audit audit = properties.audit();
-    if (audit.url() == null || audit.url().isBlank()) {
+    if (!hasIngest(audit)) {
       return AuditSink.OFF;
     }
     return new AuditSink(
@@ -48,10 +50,40 @@ public class ChatConfig {
         Duration.ofSeconds(30));
   }
 
+  /**
+   * The asker's audit keys, on the ingest's port with its token: exactly when there is an ingest,
+   * since a pod with one seals. The system's clock; a test's replaces it.
+   */
+  @Bean
+  AuditKeys auditKeys(AirlockProperties properties, ObjectProvider<InstantSource> clock) {
+    AirlockProperties.Audit audit = properties.audit();
+    if (!hasIngest(audit)) {
+      return AuditKeys.OFF;
+    }
+    return new AuditKeys(
+        AuditKeys.keysUrlOf(URI.create(audit.url())),
+        Path.of(audit.tokenFile()),
+        clock.getIfUnique(InstantSource::system));
+  }
+
   @Bean
   AuditLog auditLog(
-      JsonMapper jsonMapper, MeterRegistry meters, AuditSink sink, AirlockProperties properties) {
-    return new AuditLog(jsonMapper, meters, sink, properties.audit().stdout());
+      JsonMapper jsonMapper,
+      MeterRegistry meters,
+      AuditSink sink,
+      AuditKeys keys,
+      AirlockProperties properties) {
+    return new AuditLog(
+        jsonMapper,
+        meters,
+        sink,
+        properties.audit().stdout(),
+        keys,
+        properties.audit().failClosed());
+  }
+
+  private static boolean hasIngest(AirlockProperties.Audit audit) {
+    return audit.url() != null && !audit.url().isBlank();
   }
 
   /** No registry (a slice without actuator): no spans, no trace id. */

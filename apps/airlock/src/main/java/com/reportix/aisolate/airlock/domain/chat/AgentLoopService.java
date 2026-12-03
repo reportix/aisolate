@@ -3,6 +3,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.LlmException;
@@ -92,12 +93,17 @@ public class AgentLoopService {
    *     package, so the runtime never touches identity itself
    * @param client the OAuth client the token was issued to ({@code azp}), for the audit line only;
    *     the handlers are never told
+   * @param sealingKey the asker's key admission took, which the exchange's audit line is sealed
+   *     with; never asked again here, so the line is sealed and kept whatever happens to the cache
+   *     or the backend while the exchange runs. Null on a pod that does not seal, and on one whose
+   *     key could not be had without failing closed: the line is then dropped and counted
    */
   public void answerUserMessage(
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
       String client,
+      SealingKey sealingKey,
       Consumer<ChatEvent> eventSink) {
     Instant started = Instant.now();
     ExchangeAudit audit =
@@ -121,7 +127,7 @@ public class AgentLoopService {
           audit.toEvent(
               started, Duration.between(started, Instant.now()).toMillis(), tracing.traceId());
       tracing.finished(line.outcome().json(), line.figures());
-      auditLog.record(line);
+      auditLog.record(line, sealingKey);
     }
   }
 
@@ -228,9 +234,13 @@ public class AgentLoopService {
    * @throws ExchangeFailedException the exchange ended in an {@code error} event
    */
   public ChatAnswer collectAnswer(
-      AirlockDefinition airlock, String userMessage, AIsolateManager manager, String client) {
+      AirlockDefinition airlock,
+      String userMessage,
+      AIsolateManager manager,
+      String client,
+      SealingKey sealingKey) {
     List<ChatEvent> events = new ArrayList<>();
-    answerUserMessage(airlock, userMessage, manager, client, events::add);
+    answerUserMessage(airlock, userMessage, manager, client, sealingKey, events::add);
     return ChatAnswer.from(events, airlock.revision(), tracing.traceId());
   }
 

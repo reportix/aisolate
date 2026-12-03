@@ -198,7 +198,7 @@ class AgentLoopServiceTest {
     AgentLoopService service = arrange.apply(this);
 
     // Act
-    service.answerUserMessage(airlock, "salary?", MANAGER, CLIENT, events::add);
+    service.answerUserMessage(airlock, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: fail closed with one fixed sentence; several causes share it, the audit line tells
     // them apart
@@ -226,7 +226,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     List<String> lines = audit.lines();
@@ -308,7 +308,8 @@ class AgentLoopServiceTest {
             admission.asked(AIRLOCK, CLIENT);
             return AIRLOCK;
           });
-          service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+          service()
+              .answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
           return null;
         });
 
@@ -387,7 +388,7 @@ class AgentLoopServiceTest {
         });
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(audit.lines()).hasSize(1);
@@ -417,7 +418,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(tools.calls()).hasSize(1);
@@ -439,7 +440,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your bonus is {f1}.", "ev-2", "r2", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my bonus?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my bonus?", MANAGER, CLIENT, null, events::add);
 
     // Assert: the report counts what the answer cites, not what the model was handed
     JsonNode line = audit.events().getFirst();
@@ -465,7 +466,7 @@ class AgentLoopServiceTest {
                 + "\"rows\":[\"r1\"],\"columns\":[\"full_name\",\"gross_salary\"]}}]}");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: a limit of 10 over one row cut nothing
     ChatEvent.Done done = (ChatEvent.Done) events.getLast();
@@ -486,7 +487,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events.get(0))
@@ -531,7 +532,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: the final turn alone is constrained to the schema, and offers no tool
     Prompt formatTurn = model.prompts().getLast();
@@ -557,7 +558,7 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(model.prompts()).hasSize(4);
@@ -584,7 +585,7 @@ class AgentLoopServiceTest {
         .answer("78,000 EUR");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     String secondPromptText = promptText(model.prompts().get(1));
@@ -619,7 +620,8 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answer("Dana Okafor earns 240,000 EUR.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, events::add);
+    service()
+        .answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, null, events::add);
 
     // Assert: exactly one chunk, and it is the denial, so no part of the guess was ever sent
     assertThat(events)
@@ -649,7 +651,7 @@ class AgentLoopServiceTest {
     model.answer("Hello! Ask me about compensation.").answer("Hello! Ask me about compensation.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert: one nudge round, then the greeting passes through as ungrounded
     assertThat(model.prompts()).hasSize(2);
@@ -670,7 +672,7 @@ class AgentLoopServiceTest {
         .answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(model.prompts()).hasSize(3);
@@ -695,7 +697,7 @@ class AgentLoopServiceTest {
     model.toolCall(tool, arguments).answer("Done.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(tools.calls()).isEmpty();
@@ -715,7 +717,7 @@ class AgentLoopServiceTest {
     model.answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "loop", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "loop", MANAGER, CLIENT, null, events::add);
 
     // Assert: one prompt more, with no tool, repeating the tool result as the model saw it
     assertThat(model.prompts()).hasSize(toolRequests + 1);
@@ -745,7 +747,7 @@ class AgentLoopServiceTest {
     }
 
     // Act
-    service().answerUserMessage(AIRLOCK, "loop", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "loop", MANAGER, CLIENT, null, events::add);
 
     // Assert: as many prompts as requests, so the budget ended it, not the fake's empty script
     assertThat(model.prompts()).hasSize(toolRequests);
@@ -768,7 +770,7 @@ class AgentLoopServiceTest {
         .answer("78,000 EUR");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     for (Prompt prompt : model.prompts()) {
@@ -791,7 +793,7 @@ class AgentLoopServiceTest {
     model.answer("Hello").answer("Hello");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert: runtime options are derived from the provider defaults, not built from scratch
     Prompt prompt = model.prompts().getFirst();
@@ -851,7 +853,7 @@ class AgentLoopServiceTest {
 
     // Act
     service(Duration.ofMillis(200))
-        .answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+        .answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: round one ran, the second round is refused and the answer never reaches the browser
     assertThat(tools.calls()).hasSize(1);
@@ -877,7 +879,7 @@ class AgentLoopServiceTest {
     model.answer("Hello, how can I help?");
 
     // Act
-    service().answerUserMessage(noTools, "hello", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(noTools, "hello", MANAGER, CLIENT, null, events::add);
 
     // Assert: the fake records every list and call it receives, and received none
     assertThat(model.prompts()).hasSize(1);
@@ -906,7 +908,8 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answer("Dana Okafor earns 240,000 EUR.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, events::add);
+    service()
+        .answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events)
@@ -955,7 +958,8 @@ class AgentLoopServiceTest {
         .answer("Dana Okafor earns 240,000 EUR.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, events::add);
+    service()
+        .answerUserMessage(AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events)
@@ -974,7 +978,7 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answer("Eric earns 78,000 EUR.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: no evidence, the model told, the guess replaced, and the rows nowhere in the stream
     assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).isEmpty();
@@ -996,7 +1000,7 @@ class AgentLoopServiceTest {
         .answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: the airlock travels beside the arguments, never out of them
     assertThat(tools.calls())
@@ -1029,7 +1033,7 @@ class AgentLoopServiceTest {
     });
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: one fixed sentence, none of the provider's own words, and no answer or done frame
     assertThat(events).containsExactly(ChatEvent.Error.MODEL_UNAVAILABLE);
@@ -1064,7 +1068,7 @@ class AgentLoopServiceTest {
     });
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert: the operator learns what to fix from the pod's log; the user, that the model is out
     assertThat(events).containsExactly(ChatEvent.Error.MODEL_UNAVAILABLE);
@@ -1092,7 +1096,7 @@ class AgentLoopServiceTest {
     // Act
     service()
         .answerUserMessage(
-            AIRLOCK, "What is the parental leave policy?", MANAGER, CLIENT, events::add);
+            AIRLOCK, "What is the parental leave policy?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     String context = model.prompts().getFirst().getInstructions().get(1).getText();
@@ -1115,7 +1119,7 @@ class AgentLoopServiceTest {
     // Act
     Throwable thrown =
         catchThrowable(
-            () -> service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add));
+            () -> service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add));
 
     // Assert
     assertThat(thrown).isInstanceOf(AssertionError.class);
@@ -1133,7 +1137,7 @@ class AgentLoopServiceTest {
     // Act
     service()
         .answerUserMessage(
-            AIRLOCK, "What is the parental leave policy?", MANAGER, CLIENT, events::add);
+            AIRLOCK, "What is the parental leave policy?", MANAGER, CLIENT, null, events::add);
 
     // Assert: the passages are data in a user-role message before the question, not the system's
     List<Message> sent = model.prompts().getFirst().getInstructions();
@@ -1187,7 +1191,7 @@ class AgentLoopServiceTest {
                 + "\"text\":\"up to three   years\"}],\"dont_know\":false}");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary and leave?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary and leave?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events)
@@ -1212,7 +1216,7 @@ class AgentLoopServiceTest {
     model.answer("Sure.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "What is an FTE?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "What is an FTE?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     List<Message> sent = model.prompts().getFirst().getInstructions();
@@ -1241,7 +1245,7 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).hasSize(1);
@@ -1262,7 +1266,7 @@ class AgentLoopServiceTest {
     model.answer("From my head.").answer("Still from my head.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, null, events::add);
 
     // Assert: no frame and no evidence for gate 6, so the model is nudged and done is ungrounded
     assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).isEmpty();
@@ -1282,7 +1286,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(ran).containsExactly("Second", "First");
@@ -1320,7 +1324,7 @@ class AgentLoopServiceTest {
     model.answer("Three years [ev-1].");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, null, events::add);
 
     // Assert: what it added stays, the model was still asked, the answer went out
     assertThat(events).filteredOn(ChatEvent.Evidence.class::isInstance).hasSize(passages);
@@ -1347,7 +1351,7 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events)
@@ -1377,7 +1381,7 @@ class AgentLoopServiceTest {
     model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     Answer answer = seen.getFirst();
@@ -1407,7 +1411,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     ChatEvent.Verification verification =
@@ -1462,7 +1466,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(answerText()).isEqualTo("Hi.");
@@ -1493,7 +1497,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events)
@@ -1520,7 +1524,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     ChatEvent.Verification verification = (ChatEvent.Verification) events.get(1);
@@ -1553,7 +1557,7 @@ class AgentLoopServiceTest {
     model.answer("Three years.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(steps)
@@ -1583,7 +1587,7 @@ class AgentLoopServiceTest {
     model.answer("Three years.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "leave?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     Answer answer = remembered.getFirst();
@@ -1604,7 +1608,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert
     assertThat(events).extracting(ChatEvent::type).containsExactly("answer_chunk", "done");
@@ -1625,7 +1629,7 @@ class AgentLoopServiceTest {
     model.answer("Hi.");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "hi", MANAGER, CLIENT, null, events::add);
 
     // Assert: the refusal ends in the memory stage's log; the stream ended at done
     assertThat(read).containsExactly("hi, 0 evidence");
@@ -1648,7 +1652,7 @@ class AgentLoopServiceTest {
     model.answer("Three months [ev-1].");
 
     // Act
-    service().answerUserMessage(AIRLOCK, "notice period?", MANAGER, CLIENT, events::add);
+    service().answerUserMessage(AIRLOCK, "notice period?", MANAGER, CLIENT, null, events::add);
 
     // Assert
     String text = promptText(model.prompts().getFirst());
