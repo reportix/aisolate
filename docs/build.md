@@ -167,5 +167,6 @@ other.
 
 Every step is recorded: building, asking, approving, refusing, stopping, restarting, withdrawing, and a version becoming
 Invalid or repaired, with who took it and when. The admin, the auditor and the space's developers read the whole record
-of the space; you read the rows of your own versions. The record cannot be changed
+of the space; you read the rows of your own versions. It is read through the API, `GET /v1/spaces/{space}/build/events`
+([API](api.md#the-building-routes)): no page of the AIsolate UI shows it. The record cannot be changed
 ([Security](security.md#the-record-of-building)).

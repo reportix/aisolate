@@ -17,6 +17,10 @@ import { FormColumn, useProblems } from "./FormProblems";
 
 const NOT_OFFERED = "not offered any more";
 
+/** What the editor says in place of a select with nothing in it. */
+const NO_MODEL =
+  "No model is offered: a developer of the space defines one on the airlock or the space, or the admin one for all of AIsolate.";
+
 type Props = {
   /** The version it follows, as it is now: the models and tools it may choose among. */
   opened: OpenedVersion;
@@ -143,24 +147,30 @@ export function BuildEditor({
         label="Model"
         help="The models this airlock sees, each by its id and the model it serves."
       >
-        <select
-          {...problems.control("llm")}
-          className={fieldClass}
-          value={draft.llm}
-          onChange={(e) => setDraft({ ...draft, llm: e.target.value })}
-        >
-          {!draft.llm && (
-            <option value="" disabled>
-              Pick a model
-            </option>
-          )}
-          {draft.llm && !offered && (
-            <option value={draft.llm}>{`${draft.llm} — ${NOT_OFFERED}`}</option>
-          )}
-          {opened.models.map((m) => (
-            <option key={m.id} value={m.id}>{`${m.id} — ${m.model}`}</option>
-          ))}
-        </select>
+        {opened.models.length === 0 ? (
+          <p id="field-llm" className="text-sm text-ink-secondary">
+            {NO_MODEL}
+          </p>
+        ) : (
+          <select
+            {...problems.control("llm")}
+            className={fieldClass}
+            value={draft.llm}
+            onChange={(e) => setDraft({ ...draft, llm: e.target.value })}
+          >
+            {!draft.llm && (
+              <option value="" disabled>
+                Pick a model
+              </option>
+            )}
+            {draft.llm && !offered && (
+              <option value={draft.llm}>{`${draft.llm} — ${NOT_OFFERED}`}</option>
+            )}
+            {opened.models.map((m) => (
+              <option key={m.id} value={m.id}>{`${m.id} — ${m.model}`}</option>
+            ))}
+          </select>
+        )}
       </Field>
       <Field
         {...problems.field("prompt")}

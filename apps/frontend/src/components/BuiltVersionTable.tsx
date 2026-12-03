@@ -45,7 +45,8 @@ type Props = {
 /**
  * Built versions, in the backend's order (by airlock, then name): the version each follows and its
  * airlock, where each stands and why it runs nothing when Invalid, the reviewer's note (a request's
- * builder's), then what may be done to each. Only a draft its builder may edit links to its editor.
+ * builder's), then what may be done to each. Every name links to the version's page, which says
+ * what its state means and what comes next: the editor, for a draft its builder may edit.
  */
 export function BuiltVersionTable({
   spaceId,
@@ -83,20 +84,17 @@ export function BuiltVersionTable({
           const editor = `/builder/${spaceId}/${v.airlock_id}/${v.version}`;
           const tryIt = tryItUrl(chatUrl, v);
           return (
-            <Tr key={`${v.airlock_id}/${v.version}`} link={actions.includes("edit")}>
+            <Tr key={`${v.airlock_id}/${v.version}`} link>
               <Td>
-                {actions.includes("edit") ? (
-                  <Link href={editor} className={rowLinkClass}>
-                    {v.version}
-                  </Link>
-                ) : (
-                  v.version
-                )}
+                <Link href={editor} className={rowLinkClass}>
+                  {v.version}
+                </Link>
               </Td>
               <Td>{`${v.built_from} of ${v.opened.airlock_name}`}</Td>
               {builders && <Td>{v.built_by}</Td>}
               <Td>{stateLabel(v)}</Td>
-              <Td className="max-w-xs whitespace-normal!">
+              {/* A note keeps its lines, and a word longer than the cell (an address) breaks. */}
+              <Td className="max-w-xs whitespace-pre-wrap! wrap-anywhere">
                 {(requests ? v.publication_note : v.review_note) ?? (
                   <span className="text-ink-tertiary">—</span>
                 )}

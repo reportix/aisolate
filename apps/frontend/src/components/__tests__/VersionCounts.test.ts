@@ -41,4 +41,25 @@ describe("VersionCounts", () => {
     // Assert
     expect(html).not.toMatch(/<dd/);
   });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])(
+    "given_counts_not_there_and_failed_%s_when_rendered_then_loading_shown_%s",
+    (failed, loading) => {
+      // Arrange / Act: a read that failed has its banner above; nothing is loading any more
+      const html = renderToStaticMarkup(
+        createElement(VersionCounts, {
+          version: "trial",
+          counts: null,
+          failed,
+          onClose: () => undefined,
+        }),
+      );
+
+      // Assert
+      expect(html.includes("animate-pulse")).toBe(loading);
+    },
+  );
 });

@@ -60,7 +60,7 @@ export default function BuiltVersionPage() {
       />
       {problem && <SaveBanner message={problem} />}
       {data.review_note && (
-        <p className="max-w-2xl text-sm">
+        <p className="max-w-2xl text-sm whitespace-pre-wrap wrap-anywhere">
           <span className="text-ink-tertiary">The reviewer&apos;s note: </span>
           {data.review_note}
         </p>

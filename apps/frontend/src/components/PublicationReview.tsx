@@ -76,7 +76,11 @@ export function PublicationReview({
       <Section title="Request">
         <dl className="divide-y divide-hairline">
           <DefinitionRow label="Description">
-            {request.description || <span className="text-ink-tertiary">none</span>}
+            {request.description ? (
+              <span className="whitespace-pre-wrap wrap-anywhere">{request.description}</span>
+            ) : (
+              <span className="text-ink-tertiary">none</span>
+            )}
           </DefinitionRow>
           <DefinitionRow label="Builder">{request.built_by}</DefinitionRow>
           <DefinitionRow label="Testers">

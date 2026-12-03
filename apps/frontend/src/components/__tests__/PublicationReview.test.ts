@@ -180,4 +180,19 @@ describe("PublicationReview", () => {
     // Assert
     expect(html).not.toContain("processed");
   });
+
+  it("given_a_description_in_lines_when_review_rendered_then_its_lines_kept_and_long_words_broken", () => {
+    // Arrange
+    const shown = request({
+      description: "Shorter answers.\nSee https://example.com/a-very-long-address",
+    });
+
+    // Act
+    const html = review({ request: shown });
+
+    // Assert
+    const kept = html.match(/<span[^>]*>Shorter answers\.\nSee [^<]*<\/span>/)?.[0] ?? "";
+    expect(kept).toContain("whitespace-pre-wrap");
+    expect(kept).toContain("wrap-anywhere");
+  });
 });

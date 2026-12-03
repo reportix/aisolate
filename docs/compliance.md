@@ -32,13 +32,18 @@ it and when. What an auditor needs of it:
 - **It cannot be changed**, as the audit trail cannot: the table is append-only, and a row commits with the step it
   records.
 - **Who reads it.** The admin, the auditor and the space's developers read every row of the space, the admin and the
-  auditor also for a space that no longer exists; a builder reads the rows of their own versions
-  (`GET /v1/spaces/{space}/build/events`, [API](api.md#the-building-routes)).
+  auditor also for a space that no longer exists; a builder reads the rows of their own versions. It is read through
+  the API, `GET /v1/spaces/{space}/build/events` ([API](api.md#the-building-routes)), a space at a time: no page of
+  the AIsolate UI shows it.
+- **Where the ids of the spaces come from.** `GET /v1/spaces` and `GET /v1/build/spaces` answer an auditor who neither
+  develops nor builds anywhere `[]`. Every audit line names its space, so the Audit page and `GET /v1/audit/events` give
+  the ids of every space whose airlocks answered or refused a question while the trail retains it; the admin, who lists
+  every space, gives the others.
 - **The audit trail keeps its shape.** Every line already names the version that answered, a built version included, so
   its exchanges are as auditable as any version's; a draft's refusal is one more `refusal` line, with the reason
   `tester`. Whom a space names as builders is not a row of the record, as the space's developers are not.
 - **Who a `repaired` row names.** Whoever made a built version fit again: its builder, saving it or restarting it, or a
-  developer or the admin whose deploy or save of the opened version gave back what it needed.
+  developer or the admin whose deploy or save of the opened version found it fitting again.
 - **An `invalid` row** names why the version stopped fitting, by whoever's step found it; a later `invalid` row of the
   same version, with no `repaired` between, says it then stopped fitting for another reason.
 - **A `withdrawn` row noted `the spaces were reset`** is the end of a built version that the admin's reset of every

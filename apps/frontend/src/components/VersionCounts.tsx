@@ -7,8 +7,10 @@ import type { Counts } from "@/lib/types";
 type Props = {
   /** The version's name, for the title. */
   version: string;
-  /** Null while they load. */
+  /** Null while they load, or when they could not be read. */
   counts: Counts | null;
+  /** They could not be read: the page's banner says so, and nothing loads any more. */
+  failed?: boolean;
   onClose: () => void;
 };
 
@@ -16,7 +18,7 @@ type Props = {
  * What a built version's exchanges came to, above the list as a row's View opens: numbers alone,
  * never a question or an answer. They count what the audit still holds, so no date is promised.
  */
-export function VersionCounts({ version, counts, onClose }: Props) {
+export function VersionCounts({ version, counts, failed = false, onClose }: Props) {
   const rows: [string, number][] = counts
     ? [
         ["Exchanges", counts.exchanges],
@@ -39,7 +41,7 @@ export function VersionCounts({ version, counts, onClose }: Props) {
           ))}
         </dl>
       ) : (
-        <Skeleton className="h-24 max-w-md" />
+        !failed && <Skeleton className="h-24 max-w-md" />
       )}
       <Muted>Counted from what the audit still holds: numbers alone.</Muted>
       <div className="flex justify-end">

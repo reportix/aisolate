@@ -308,7 +308,7 @@ function CountsOf({
   return (
     <div className="grid gap-3">
       {banner && <Banner message={banner} />}
-      <VersionCounts version={v.version} counts={data} onClose={onClose} />
+      <VersionCounts version={v.version} counts={data} failed={banner !== null} onClose={onClose} />
     </div>
   );
 }

@@ -171,4 +171,19 @@ describe("BuildEditor", () => {
     const others = html.match(/<textarea[^>]*id="field-testers"[^>]*>([^<]*)<\/textarea>/)?.[1];
     expect(others).toBe("eric@example.com\nivy@example.com");
   });
+
+  // A select with nothing in it leaves a builder stuck without a word.
+  it("given_no_model_offered_when_rendered_then_it_says_so_and_who_can_change_it", () => {
+    // Arrange: the airlock, its space and AIsolate define none but the opened version's own
+    const opened = openedOf({ llm: "", models: [] });
+
+    // Act
+    const html = editor({ opened, initial: formFrom(opened, "nora@example.com") });
+
+    // Assert
+    expect(html).not.toContain("<select");
+    expect(html).toContain(
+      "No model is offered: a developer of the space defines one on the airlock or the space, or the admin one for all of AIsolate.",
+    );
+  });
 });

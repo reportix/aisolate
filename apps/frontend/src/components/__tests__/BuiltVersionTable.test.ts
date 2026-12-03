@@ -158,4 +158,40 @@ describe("BuiltVersionTable", () => {
       "Counts",
     ]);
   });
+
+  // The page that says what a state means and what comes next is every row's, not only a draft's
+  // its builder may edit.
+  it.each([
+    ["a_published_version", { state: "published" as const, testers: null }],
+    ["a_stopped_version", { state: "stopped" as const }],
+    ["a_withdrawn_version", { state: "withdrawn" as const }],
+    ["another_builders_draft_read_by_a_developer", { built_by: "guest@example.com" }],
+  ])("given_%s_when_table_rendered_then_its_name_links_to_its_page", (_, over) => {
+    // Arrange
+    const versions = [builtOf({ version: "trial", ...over })];
+
+    // Act
+    const html = table({
+      versions,
+      actionsOf: (v) => actionsOf(v, "jasmine@example.com", "developer"),
+    });
+
+    // Assert
+    const name = html.match(/<a[^>]*>trial<\/a>/)?.[0] ?? "";
+    expect(name).toContain('href="/builder/acme/acme-hr/trial"');
+  });
+
+  // A note is written in lines, and may hold a word longer than its cell (an address).
+  it("given_a_note_in_lines_when_table_rendered_then_its_lines_kept_and_long_words_broken", () => {
+    // Arrange
+    const versions = [builtOf({ review_note: "Say which contract.\nThen ask again." })];
+
+    // Act
+    const html = table({ versions });
+
+    // Assert
+    const cell = html.match(/<td[^>]*>Say which contract\.\nThen ask again\.<\/td>/)?.[0] ?? "";
+    expect(cell).toContain("whitespace-pre-wrap");
+    expect(cell).toContain("wrap-anywhere");
+  });
 });
