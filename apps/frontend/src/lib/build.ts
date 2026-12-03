@@ -21,18 +21,6 @@ export function stateLabel(v: Pick<BuiltVersion, "state" | "invalid_reason">): s
   return v.invalid_reason ? `Invalid · ${STATES[v.state]}` : STATES[v.state];
 }
 
-const SENTENCES: Record<BuiltState, string> = {
-  draft: "It is a draft, and only its builder edits it.",
-  awaiting_approval:
-    "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again.",
-  published: "It is published, so it cannot be edited: a change is a new draft built from it.",
-  stopped: "It is stopped, so it cannot be edited: restarting it makes it a draft again.",
-  withdrawn: "It is withdrawn, for good, and kept for the record.",
-};
-
-/** Where a built version stands, in a sentence that says what can still change it. */
-export const stateSentence = (state: BuiltState) => SENTENCES[state];
-
 /**
  * The letters A to Z lower-cased and nothing else, as the backend compares e-mails (R5): full
  * lower-casing would fold letters that only look the same into one person.
@@ -130,6 +118,37 @@ export function rebuildRefusal(v: BuiltVersion, me: string, opened: OpenedVersio
     return `${v.built_from}, which ${v.version} follows, is not opened for building any more`;
   }
   return null;
+}
+
+/**
+ * Where a built version stands, in a sentence that says what can still change it and is true for
+ * who reads it: its builder is told the steps that are theirs, while `opened`, the space's opened
+ * versions, still holds the one it follows; a developer or the admin who did not build it, that
+ * those steps are its builder's.
+ */
+export function stateSentence(v: BuiltVersion, me: string, opened: OpenedVersion[]): string {
+  const own = builtBy(v, me);
+  switch (v.state) {
+    case "draft":
+      return "It is a draft, and only its builder edits it.";
+    case "awaiting_approval":
+      return own
+        ? "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again."
+        : "It awaits approval, so it cannot be edited: a refusal returns it to its builder as a draft.";
+    case "published":
+      if (!own) {
+        return "It is published, so it cannot be edited: only its builder builds a new draft from it.";
+      }
+      return canBuildAgain(v, opened)
+        ? "It is published, so it cannot be edited: a change is a new draft built from it."
+        : `It is published, so it cannot be edited, and no new draft can be built from it: ${v.built_from}, which it follows, is not opened for building any more.`;
+    case "stopped":
+      return own
+        ? "It is stopped, so it cannot be edited: restarting it makes it a draft again."
+        : "It is stopped, so it cannot be edited: only its builder restarts it.";
+    case "withdrawn":
+      return "It is withdrawn, for good, and kept for the record.";
+  }
 }
 
 /**

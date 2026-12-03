@@ -1,4 +1,4 @@
-import { ApiError, Unauthorized } from "@aisolate/ui";
+import { ApiError, Unauthorized, Unreachable } from "@aisolate/ui";
 import { describe, expect, it } from "vitest";
 import {
   DRAFT_NOT_RUNNING,
@@ -411,25 +411,84 @@ describe("sentForm", () => {
 });
 
 describe("stateSentence", () => {
-  it.each<[BuiltState, string]>([
-    ["draft", "It is a draft, and only its builder edits it."],
+  it.each<[BuiltState, string, "v1_open" | "v1_closed", string]>([
+    ["draft", "its_builder", "v1_open", "It is a draft, and only its builder edits it."],
+    ["draft", "a_developer", "v1_open", "It is a draft, and only its builder edits it."],
     [
       "awaiting_approval",
+      "its_builder",
+      "v1_open",
       "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again.",
+    ],
+    // Stopping and restarting are its builder's steps alone: a reviewer is told what they can do.
+    [
+      "awaiting_approval",
+      "a_developer",
+      "v1_open",
+      "It awaits approval, so it cannot be edited: a refusal returns it to its builder as a draft.",
+    ],
+    [
+      "awaiting_approval",
+      "the_admin",
+      "v1_open",
+      "It awaits approval, so it cannot be edited: a refusal returns it to its builder as a draft.",
     ],
     [
       "published",
+      "its_builder",
+      "v1_open",
       "It is published, so it cannot be edited: a change is a new draft built from it.",
     ],
-    ["stopped", "It is stopped, so it cannot be edited: restarting it makes it a draft again."],
-    ["withdrawn", "It is withdrawn, for good, and kept for the record."],
-  ])("given_%s_version_when_said_then_a_sentence_that_reads", (state, expected) => {
-    // Arrange / Act
-    const sentence = stateSentence(state);
+    // R10: once v1 is closed the backend refuses a new draft from it.
+    [
+      "published",
+      "its_builder",
+      "v1_closed",
+      "It is published, so it cannot be edited, and no new draft can be built from it: v1, which it follows, is not opened for building any more.",
+    ],
+    [
+      "published",
+      "a_developer",
+      "v1_open",
+      "It is published, so it cannot be edited: only its builder builds a new draft from it.",
+    ],
+    [
+      "published",
+      "its_builder_a_developer",
+      "v1_open",
+      "It is published, so it cannot be edited: a change is a new draft built from it.",
+    ],
+    [
+      "stopped",
+      "its_builder",
+      "v1_open",
+      "It is stopped, so it cannot be edited: restarting it makes it a draft again.",
+    ],
+    [
+      "stopped",
+      "a_developer",
+      "v1_open",
+      "It is stopped, so it cannot be edited: only its builder restarts it.",
+    ],
+    ["withdrawn", "its_builder", "v1_open", "It is withdrawn, for good, and kept for the record."],
+    ["withdrawn", "a_developer", "v1_open", "It is withdrawn, for good, and kept for the record."],
+  ])(
+    "given_%s_version_read_by_%s_with_%s_when_said_then_a_sentence_true_for_them",
+    (state, who, open, expected) => {
+      // Arrange
+      const version = builtOf({
+        state,
+        testers: state === "published" ? null : ["nora@example.com"],
+      });
+      const opened = open === "v1_open" ? [openedOf()] : [];
 
-    // Assert
-    expect(sentence).toBe(expected);
-  });
+      // Act
+      const sentence = stateSentence(version, WHO[who][0], opened);
+
+      // Assert
+      expect(sentence).toBe(expected);
+    },
+  );
 });
 
 describe("settled", () => {
@@ -452,12 +511,16 @@ describe("settled", () => {
     expect(part).toEqual({ failed: "unknown space" });
   });
 
-  it("given_a_load_whose_sign_in_ran_out_when_settled_then_the_page_fails_as_every_page_does", async () => {
+  // onApiError takes it from the page's load: a 401 restarts the sign-in, no backend takes the UI over.
+  it.each([
+    ["whose_sign_in_ran_out", new Unauthorized()],
+    ["that_reaches_no_backend", new Unreachable("server")],
+  ])("given_a_load_%s_when_settled_then_the_page_fails_as_every_page_does", async (_, failure) => {
     // Arrange
-    const expired = Promise.reject(new Unauthorized());
+    const failed = Promise.reject(failure);
 
-    // Act / Assert: onApiError restarts the sign-in from the page's load
-    await expect(settled(expired, "Could not load acme")).rejects.toBeInstanceOf(Unauthorized);
+    // Act / Assert
+    await expect(settled(failed, "Could not load acme")).rejects.toBe(failure);
   });
 });
 

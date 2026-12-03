@@ -24,16 +24,22 @@ export default function BuiltVersionPage() {
     version: name,
   } = useParams<{ space: string; airlock: string; version: string }>();
   const me = useSession().email ?? "";
-  const { data, banner, setBanner } = useLoad(
+  const {
+    data: loaded,
+    banner,
+    setBanner,
+  } = useLoad(
     `${spaceId}/${airlockId}/${name}`,
-    (t) => api.build.get(t, spaceId, airlockId, name),
+    // The space's opened versions say whether a new draft can still be built from a published one.
+    (t) => Promise.all([api.build.get(t, spaceId, airlockId, name), api.build.opened(t, spaceId)]),
     "Could not load the version",
   );
   const { errors, busy, save } = useSave(setBanner);
   const split = splitErrors(errors);
 
-  if (!data) return <EntityLoading banner={banner} width="w-32" rows={4} cols={1} />;
+  if (!loaded) return <EntityLoading banner={banner} width="w-32" rows={4} cols={1} />;
 
+  const [data, opened] = loaded;
   const problem = banner ?? split.banner;
   // Only its builder edits it, and only as a draft; the role decides nothing here.
   const editable = actionsOf(data, me, "builder").includes("edit");
@@ -76,7 +82,7 @@ export default function BuiltVersionPage() {
           {data.invalid_reason && (
             <Banner message={`Invalid, so it runs nothing: ${data.invalid_reason}.`} />
           )}
-          <p className="text-sm text-ink-secondary">{stateSentence(data.state)}</p>
+          <p className="text-sm text-ink-secondary">{stateSentence(data, me, opened)}</p>
           <Link href="/builder" className={buttonClass("secondary")}>
             Back to Build
           </Link>
