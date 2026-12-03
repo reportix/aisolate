@@ -450,9 +450,9 @@ which tools ran, without the conversation.
   arguments is logged as `tool <name> failed` with its exception as thrown, each cause's message included, in both
   runtimes. The database's own error text, which the driver passes on, can quote a value it refused. In Python,
   which sends values untyped, that can be a tool argument; in both runtimes, the asker's e-mail or a value stored
-  in a row, when a plugin's identity join or column expression makes the database read it as another type. In Java,
-  the JDBC layer's message can quote the SQL statement, whose values are bound as parameters and are not in it. A
-  tool plugin's own exception holds whatever its code wrote.
+  in a row, when the SQL a plugin declares (its identity join, an entity's `FROM`, a column's expression) makes
+  the database read it as another type. In Java, the JDBC layer's message can quote the SQL statement, whose
+  values are bound as parameters and are not in it. A tool plugin's own exception holds whatever its code wrote.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
