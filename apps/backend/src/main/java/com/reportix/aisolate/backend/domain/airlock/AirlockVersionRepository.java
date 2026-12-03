@@ -137,14 +137,17 @@ public class AirlockVersionRepository {
   /** Postgres sends a bytea whole: chunks keep each row, and what reads one, small. */
   static final int CHUNK = 1024 * 1024;
 
-  private static final String SELECT =
-      "SELECT v.airlock_id, a.space_id, v.version, v.description, v.revision, v.created_by,"
+  /** What {@link #readRow} reads, of {@code airlock_versions v} and its airlock {@code a}. */
+  private static final String COLUMNS =
+      "v.airlock_id, a.space_id, v.version, v.description, v.revision, v.created_by,"
           + " v.created_by_name, v.created_at, v.updated_at, v.definition::text AS definition,"
           + " v.jar_digest, v.jar_size, v.jar_tools::text AS jar_tools, v.jar_handlers::text AS"
           + " jar_handlers, v.jar_rules::text AS jar_rules, v.jar_language, v.opened, v.built_from,"
           + " v.built_by, v.state, v.testers::text AS testers, v.invalid_reason,"
-          + " v.publication_note, v.review_note, v.running_since FROM airlock_versions v JOIN"
-          + " airlocks a ON a.id = v.airlock_id";
+          + " v.publication_note, v.review_note, v.running_since";
+
+  private static final String SELECT =
+      "SELECT " + COLUMNS + " FROM airlock_versions v JOIN airlocks a ON a.id = v.airlock_id";
 
   private static final TypeReference<List<JarInspector.Tool>> TOOLS = new TypeReference<>() {};
   private static final TypeReference<List<JarInspector.Handler>> HANDLERS =
@@ -457,6 +460,35 @@ public class AirlockVersionRepository {
             spaceId, builtBy, Built.State.DRAFT.stored(), Built.State.AWAITING_APPROVAL.stored())
         .query(Integer.class)
         .single();
+  }
+
+  /**
+   * Stops every draft idle for more than {@code idleDays} days and returns them, stopped: those in
+   * the state {@code draft}, Invalid or not, that started running, and last answered an exchange,
+   * longer ago than that. A request awaiting approval is not judged (R8). The newest exchange is
+   * the newest {@code exchange} line of the version in its space by when it happened ({@code ts});
+   * a {@code refusal} is no exchange.
+   *
+   * <p>One statement, which locks every row it stops, in the order of their airlock and name, the
+   * order a save of the version they follow locks them in. So a step under way on a draft is waited
+   * for, and the draft judged as that step left it; and of two backends that judge at once, the
+   * second finds stopped what the first stopped, and returns it no more. Only built rows are
+   * locked, the last rows every step locks.
+   */
+  public List<Row> stopIdle(int idleDays) {
+    return db.sql(
+            "WITH idle AS MATERIALIZED (SELECT v.airlock_id, v.version FROM airlock_versions v"
+                + " JOIN airlocks a ON a.id = v.airlock_id WHERE v.state = ? AND"
+                + " greatest(v.running_since, (SELECT max(e.ts) FROM audit_events e WHERE e.space"
+                + " = a.space_id AND e.airlock = v.airlock_id AND e.version = v.version AND"
+                + " e.event = 'exchange')) < now() - make_interval(days => ?) ORDER BY"
+                + " v.airlock_id, v.version FOR NO KEY UPDATE OF v) UPDATE airlock_versions v SET"
+                + " state = ? FROM idle, airlocks a WHERE v.airlock_id = idle.airlock_id AND"
+                + " v.version = idle.version AND a.id = v.airlock_id RETURNING "
+                + COLUMNS)
+        .params(Built.State.DRAFT.stored(), idleDays, Built.State.STOPPED.stored())
+        .query(this::readRow)
+        .list();
   }
 
   /**
