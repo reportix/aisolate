@@ -25,10 +25,12 @@ dependencies {
     // Bedrock: the Converse model alone, called synchronously over the Apache client with static keys.
     // The SDK's Netty client serves only the async client, which the airlock never streams through
     // (BedrockClient's stand-in), and STS only roles and web identity, which the catalogue's keys do
-    // not use.
+    // not use. BedrockClient builds the Apache 4 client, so the SDK's Apache 5 one would ship unused;
+    // moving to it is deferred.
     implementation("org.springframework.ai:spring-ai-bedrock-converse") {
         exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
         exclude(group = "software.amazon.awssdk", module = "sts")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
     }
     implementation(libs.mcp.sdk)
     // Traces over OTLP/HTTP; spans leave the pod only when the controller rendered the endpoint.
