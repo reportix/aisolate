@@ -26,22 +26,20 @@ that runs AIsolate, not the component. What a control leaves open is also in
 ## The record of building
 
 People who are no developers can build versions of an airlock ([Build a version](build.md)), and a second person lets
-each go live. The record says who did what. Each step of a version opened for building or built in the AIsolate UI is
-one row of `version_events`: who took it (`aisolate` for a draft the backend stopped for being idle), when, the space,
-the airlock, the version and its builder, and what the step carries: the version it was built from, a note, why a
-version is Invalid. The steps are `opened`, `closed`, `built`, `publication_asked`, `approved`, `refused`,
-`withdrawn`, `stopped`, `restarted`, `invalid` and `repaired`.
+each go live. [The record of building](security.md#the-record-of-building) holds one row for each step, with who took
+it and when. What an auditor needs of it:
 
-- **Append-only, as the audit trail is.** The table is written as the role `aisolate_audit_writer`, which may INSERT and
-  SELECT, and triggers refuse UPDATE, DELETE and TRUNCATE. A row commits with the step it records, so the record never
-  names a step that did not happen and no step happens unrecorded.
+- **It cannot be changed**, as the audit trail cannot: the table is append-only, and a row commits with the step it
+  records.
 - **Who reads it.** The admin, the auditor and the space's developers read every row of the space, the admin and the
   auditor also for a space that no longer exists; a builder reads the rows of their own versions
   (`GET /v1/spaces/{space}/build/events`, [API](api.md#the-building-routes)).
-- **The audit trail is unchanged.** Every line already names the version that answered, a built version included, so
-  its exchanges are as auditable as any version's. Whom a space names as builders is not a row of the record, as the
+- **The audit trail keeps its shape.** Every line already names the version that answered, a built version included, so
+  its exchanges are as auditable as any version's; a draft's refusal is one more `refusal` line, with the reason
+  `tester`. A `repaired` row names whoever saved or deployed the opened version that made a built version fit again,
+  a developer or the admin, not only a builder. Whom a space names as builders is not a row of the record, as the
   space's developers are not.
-- **Counts are numbers alone.** A builder sees how many exchanges a version answered and how its verifiers judged
+- **Counts are numbers alone.** A builder sees how many exchanges a version had and how its verifiers judged
   them, never what was asked, and the counts cover what the audit still retains.
 
 ## OWASP Top 10 for LLM applications (2025)

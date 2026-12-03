@@ -116,9 +116,9 @@ alone ([API](api.md#endpoints)).
 
 **A draft is tried on the cluster before it is stored.** An API server whose `AirlockVersion` definition is older
 than the backend drops `spec.draft` in silence, and a draft stored without it would answer everyone its airlock
-admits. So the backend first sends the draft as a server-side dry run, and stores it only when the answer names the
-testers it was sent with. When it does not, nothing is stored and what the cluster held under that name is removed;
-the building routes say so with `AIsolate-Cluster-Reason: definition-drops-draft` ([Install](install.md#upgrade)).
+admits. So the backend first sends the draft as a server-side dry run, and applies it to the cluster only when the answer names
+the testers it was sent with. When it does not, nothing is applied and what the cluster held under that name is
+removed; the draft stays in the backend's database, and the building routes say so with `AIsolate-Cluster-Reason: definition-drops-draft` ([Install](install.md#upgrade)).
 
 **What does not run leaves first.** A version that is stopped, withdrawn or Invalid has no document, and the backend
 removes it from the cluster first in every sync, whatever else fails and even when the install's `Global` cannot be
@@ -408,8 +408,8 @@ append-only, as `credential_events` and `audit_events` are: written as the role 
 INSERT and SELECT, with triggers that refuse UPDATE, DELETE and TRUNCATE. A row joins the transaction of its step, so
 the record never names a step that did not happen and no step happens unrecorded. The admin, the auditor and the
 space's developers read the space's record, and a builder reads the rows of their own versions
-(`GET /v1/spaces/{space}/build/events`). The audit trail needs no change: every line already names the version that
-answered.
+(`GET /v1/spaces/{space}/build/events`). The audit trail keeps its shape: every line already names the version that
+answered, and a draft's refusal is one more `refusal` line, with the reason `tester`.
 
 ## Residual risks
 
@@ -487,9 +487,9 @@ answered.
   tools, the rules and the grounding hold whatever a prompt says.
 - A deploy can break built versions. They become Invalid, visible to their builders, and run nothing, never silently
   wrong.
-- A draft's document names people. Until builders, AIsolate's documents named roles and never people; a draft's
+- A draft's document names people. Every other document names roles and never people; a draft's
   tester list is e-mails in a cluster document, and whoever reads the `AirlockVersion` resources reads them.
-- A builder may pick any model the airlock sees, one outside the network included when the admin defined one. The
+- A builder may pick any model the airlock sees, one outside the network included when the admin or a developer defined one. The
   catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike).
 - A space with many builders runs many pod pairs. The limits bound them ([Build a version](build.md#limits)).
 - A controller older than the backend, a rolled-back image for one, renders a draft without its testers: the draft
@@ -498,7 +498,9 @@ answered.
   own pods still refuse.
 - `email_verified` is not consulted, so the identity provider is trusted to release only e-mails it stands behind: a
   tester is the person the token's e-mail names.
-- An admission webhook that does not support dry runs keeps every draft out of the cluster.
+- An admission webhook that does not support dry runs keeps every new draft out of the cluster, since the dry run
+  itself fails. Nothing is deleted then: a draft the cluster already held stays as it was, its earlier testers
+  included, while the save answers `not applied`.
 - Whoever applies `AirlockVersion` documents by hand, outside the backend, owns what they write: a document without
   `spec.draft` is no draft.
 - Data leaves through the allowed destinations: in the answer, or to a model outside the network, which sees the

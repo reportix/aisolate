@@ -35,7 +35,7 @@ from your workflow](integrate.md).
 
 | Method and path | Served by | Caller | Purpose |
 |---|---|---|---|
-| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller is 403, the reason `tester` |
+| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
 | `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools}]}`, `tools` none without code. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
@@ -178,8 +178,11 @@ A token without the admin role is 403 `forbidden` and is not recorded. A reveal 
 ### The building routes
 
 The routes under `/spaces/{space}/build` and `GET /build/spaces` are the AIsolate UI's Build page, and all a builder
-who is no developer reaches: a caller who is none of the admin, a developer and a builder of the space is 403
-`You are not a builder of space …: ask its admin to add you as Builder.` A space's `builders` are e-mails, listed
+who is no developer reaches. Each route but three answers a caller who is none of the admin, a developer and a builder
+of the space 403 `You are not a builder of space …: ask its admin to add you as Builder.` The three: `GET /build/spaces`
+refuses nobody and answers `[]` to a caller who builds nowhere; `…/approve` and `…/refuse` are the developers' and the
+admin's, so a builder who is no developer is 403 `You are not a developer of space …`; and `…/build/events` also
+admits the auditor. A space's `builders` are e-mails, listed
 as its `developers` are, and an e-mail is compared once the letters A to Z of both are lower-cased. `POST /spaces`
 without `builders` starts the space with none. `PUT /spaces/{space}` without `builders` keeps the stored list, and
 `"builders": []` clears it.
@@ -196,7 +199,8 @@ A built version, the answer of the routes that read and change one:
 
 `opened` is the version it follows as it is now, in the shape of `GET …/build/opened`; `testers` is `null` once the
 version is published. A build or a save takes `{airlock_id, from, version, description, llm, prompt, tools,
-testers}`: `from` is the version it is built from, and a save cannot change `airlock_id`, `version` or `from`. The
+testers}`: `from` is the version it is built from: an opened version, or a published version the caller built, and then the
+new draft's `built_from` is the opened version that one follows, not `from`. A save cannot change `airlock_id`, `version` or `from`. The
 builder is always among the testers, whatever the form sends.
 
 - **A version that is not the caller's to read** is the `404` of a version that does not exist: a version of another
