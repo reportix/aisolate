@@ -211,7 +211,10 @@ One call sends the built project and `aisolate.yaml` as written, with the values
 to `POST /v1/spaces/{space}/deploy`, the space being `AISOLATE_SPACE`.
 Nothing is deleted. The CLI prints the deploy's warnings, the airlock when this deploy created it, then the
 version with its change count (`revision 1`, one more on every save or deploy; not the
-[revision](concepts.md#vocabulary) of its documents):
+[revision](concepts.md#vocabulary) of its documents), its endpoint and its code, and then, for each Bedrock model the
+version sees, by id, where Bedrock processes its requests, as far as the model id tells: in the Region of the model's
+URL, in one of a geography's Regions, in any commercial Region, or where AWS decides
+([The deploy call](api.md#the-deploy-call)):
 
 ```
 ⏺  Signed in as jasmine
@@ -222,6 +225,7 @@ version with its change count (`revision 1`, one more on every save or deploy; n
 ✔  version hr-space/hr-contracts/v1 (created, revision 1)
    POST https://aisolate.example.com/v1/spaces/hr-space/airlocks/hr-contracts/versions/v1/chat
    code sha256:…; tools: none; handlers: ContractsContextPreparator, SessionMemory
+⏺  model claude: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile: requests are processed in one of the Regions of its geography, eu.
    cluster: applied, the status of the AirlockVersion shows its pods
 ```
 
