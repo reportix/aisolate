@@ -65,6 +65,16 @@
       "expect": {"keep": false}
     },
     {
+      "id": "days-one",
+      "description": "One day is the least: the refusal starts below it.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "retentionDays": 1}}}
+      },
+      "expect": {"keep": true}
+    },
+    {
       "id": "days-zero",
       "description": "Kept for no day is not kept: keep says that, never retentionDays.",
       "files": {

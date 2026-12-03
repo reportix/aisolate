@@ -279,6 +279,31 @@ and the runner reads it as `ChatExchange` reads a missing draft (`draft == null 
 call whatever the stop reason, `end_turn` too; a `reasoningContent` block dropped; the input tokens `inputTokens` with
 `cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
 
+## conversations/setting.json
+
+Shared inputs: `base`, documents by file name. A case's `files` are merged over `base` by file name; the runner writes
+each document as its own file (JSON is YAML) and loads the directory. `expect` is one of three: `keep`, whether the
+Airlock of AirlockVersion `hr-v1` keeps conversations, as a pod knows it (`AirlockDocument.keepsConversations`,
+Python's `Version.keeps_conversations`); `problems`, the loader's exact lines, compared as a set; or `problem_naming`,
+a field's name: the load is refused and exactly one of its problems holds that name, whatever else is refused with it,
+since each parser words an unknown field its own way. Pinned: off unless said, so only `keep: true` keeps, and an
+Airlock without `spec.conversations`, with an empty one, with `keep: false` or with `retentionDays` alone keeps
+nothing; `retentionDays` is at least 1, which loads, and anything below it is refused with the same line by both;
+`spec.conversations` holds `keep` and `retentionDays` and no other field.
+Which types a hand-written document may use for `keep` and `retentionDays` stay each parser's own, as the URL rules of
+`llm/catalog.json` stay Java's. Jackson (3.3.0) coerces scalars: for `keep` it also takes a text (`"true"`, `"false"`)
+or a whole number (`0` is false; `1` and `-1` are true), for `retentionDays` a text (`"30"`) or a fraction, cut to its
+whole part (`1.5` is 1); the Python loader refuses each as no boolean or no integer. PyYAML (6.0.4) reads YAML 1.1:
+for `keep` it also takes `yes` and `on` (true), `no`, `off` and `~` (false), for `retentionDays` `0x1E`, `1_000`,
+`1:30` and a number beyond an `int`; Jackson refuses each. Measured on 2026-12-03, over those values and the ones both
+take (`true` and `false`, capitalised or in capitals too, and `null`): nothing is kept by default in either loader;
+what one loader takes and the other does not, the other refuses, failing the load; no value of `keep` is taken by both
+and read differently. One measured value of `retentionDays` is: `030`, a number with a leading zero, is 30 to Jackson
+and, as an octal, 24 to PyYAML; the Python runtime holds no days, it checks them and keeps `keep` alone.
+`ConfigurationLoaderTest` pins Jackson's side, `test_config.py` the Python loader's refusals. In a cluster the
+resource definition types both fields (`boolean`, `integer`), and a pod reads the documents the controller writes from
+the resource.
+
 ## Grounding
 
 One file per template (`company-hr`, `company-sales`, `auditor`, `hospital`): 121 cases. The object is `template`,

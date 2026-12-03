@@ -3,6 +3,7 @@ from aisolate import Stage
 from aisolate_runtime import config
 
 from aisolate_airlock.__main__ import seconds, size, version_of
+from aisolate_airlock.exchange import Airlock
 
 
 @pytest.mark.parametrize(("text", "expected"), [("8m", 480), ("90s", 90), ("500ms", 0.5), ("1h", 3600),
@@ -63,6 +64,15 @@ def test_given_an_airlock_that_keeps_conversations_or_none_when_mapped_then_the_
 
     # Assert
     assert airlock.keeps_conversations is keeps
+
+
+def test_given_an_airlock_built_without_the_setting_when_read_then_it_keeps_no_conversations():
+    # Arrange / Act
+    airlock = Airlock(space="acme", id="hr", version="v1", revision="7b2280eab4b5", model="ollama", roles=("employee",),
+                      callers=("acme-chat",), tools=(), data_sources=(), system_prompt="Answer HR questions.")
+
+    # Assert: off unless said
+    assert airlock.keeps_conversations is False
 
 
 @pytest.mark.parametrize(("airlock", "label"), [("sales", "v1"), ("hr", "v2")], ids=["airlock", "version"])
