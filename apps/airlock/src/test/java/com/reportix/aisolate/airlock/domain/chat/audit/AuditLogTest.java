@@ -386,7 +386,10 @@ class AuditLogTest {
     return meters.find("aisolate.exchanges").counters().stream().mapToDouble(Counter::count).sum();
   }
 
-  /** Its exponent became 1 after the record took it, which seal checks again. */
+  /**
+   * Its exponent became 3 after the record took it. Every security provider wraps under 3, so this
+   * fails in every JVM if seal stops checking the key, where the JDK's own provider refuses 1.
+   */
   private static SealingKey refusedKey() {
     return AuditSealTest.refusedBySeal((RSAPublicKey) KEY.publicKey());
   }

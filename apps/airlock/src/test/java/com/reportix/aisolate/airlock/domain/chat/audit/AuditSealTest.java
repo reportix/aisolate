@@ -22,6 +22,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
@@ -74,6 +75,9 @@ class AuditSealTest {
 
   /** 65537, the exponent of every key the backend makes. */
   private static final BigInteger F4 = RSAKeyGenParameterSpec.F4;
+
+  private static final String NOT_RSA = "public key: not an RSA key";
+  private static final String NOT_65537 = "public key: an RSA key with the exponent 65537";
 
   private static final String KEY_ID = "pk_3f9c1e7a52b04d18";
   private static final String ANOTHER_KEY_ID = "pk_00000000000000b2";
@@ -280,29 +284,42 @@ class AuditSealTest {
     KeyPairGenerator rsa2048 = KeyPairGenerator.getInstance("RSA");
     rsa2048.initialize(2048);
     return Stream.of(
-        arguments(named("an EC public key", KEY_ID), ec.generateKeyPair().getPublic().getEncoded()),
         arguments(
-            named("an RSA-2048 key", KEY_ID), rsa2048.generateKeyPair().getPublic().getEncoded()),
-        arguments(named("eight random bytes", KEY_ID), FRESH.apply(8)),
+            named("an EC public key", KEY_ID),
+            ec.generateKeyPair().getPublic().getEncoded(),
+            Set.of(NOT_RSA)),
+        arguments(
+            named("an RSA-2048 key", KEY_ID),
+            rsa2048.generateKeyPair().getPublic().getEncoded(),
+            Set.of("public key: RSA of at least 3,072 bits")),
+        arguments(named("eight random bytes", KEY_ID), FRESH.apply(8), Set.of(NOT_RSA)),
         // A backend's answer without public_key
-        arguments(named("no bytes", KEY_ID), null),
-        arguments(named("an RSA-3072 key of the exponent 3", KEY_ID), withExponent(3)),
-        // RSA under 1 encrypts nothing. A JDK may already refuse to read such a key, as no RSA key:
-        // refused either way, and on no JDK taken
-        arguments(named("an RSA-3072 key of the exponent 1", KEY_ID), withExponent(1)));
+        arguments(named("no bytes", KEY_ID), null, Set.of("public key: none")),
+        arguments(
+            named("an RSA-3072 key of the exponent 3", KEY_ID), withExponent(3), Set.of(NOT_65537)),
+        // RSA under 1 encrypts nothing. The JDK's own provider cannot read such a key, so it is
+        // refused as no RSA key; a provider registered after it may read it (Testcontainers
+        // registers BouncyCastle when it reaches Docker over TLS), and then its exponent is
+        // refused: either sentence, never taken
+        arguments(
+            named("an RSA-3072 key of the exponent 1", KEY_ID),
+            withExponent(1),
+            Set.of(NOT_RSA, NOT_65537)));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("notAuditKeys")
-  void givenBytesThatAreNoAuditKey_whenTaken_thenRefused(String keyId, byte[] publicKey) {
+  void givenBytesThatAreNoAuditKey_whenTaken_thenRefused(
+      String keyId, byte[] publicKey, Set<String> refusals) {
     // Arrange: the person's own id and key are taken, so each refusal is of what the case changed
     assertThat(SealingKey.of(KEY_ID, person.getPublic().getEncoded())).isEqualTo(key);
 
     // Act
     Throwable thrown = catchThrowable(() -> SealingKey.of(keyId, publicKey));
 
-    // Assert
+    // Assert: the pod's own sentence, so a refusal for another reason does not pass for this one
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+    assertThat(thrown.getMessage()).isIn(refusals);
   }
 
   /**
@@ -355,11 +372,11 @@ class AuditSealTest {
         refusal(
             "a key whose exponent became 1 after it was taken",
             "the exponent 65537",
-            s -> s.withKey(refusedBySeal(personsKey()))),
+            s -> s.withKey(refusedBySeal(personsKey(), personsKey().getModulus(), BigInteger.ONE))),
         refusal(
             "a key whose exponent became 3 after it was taken",
             "the exponent 65537",
-            s -> s.withKey(refusedBySeal(personsKey(), personsKey().getModulus(), THREE))),
+            s -> s.withKey(refusedBySeal(personsKey()))),
         refusal(
             "a key whose modulus became 2,048 bits after it was taken",
             "3,072 bits",
@@ -428,18 +445,17 @@ class AuditSealTest {
   }
 
   /**
-   * A key seal refuses itself: {@code real}'s modulus under the exponent 1, under which RSA
-   * encrypts nothing. Whether a JDK refuses to wrap with it is the JDK's own choice; seal never
-   * asks.
+   * A key seal refuses itself: {@code real}'s modulus under the exponent 3, which every security
+   * provider wraps with, so only seal's own check stands in its way, in every JVM.
    */
   static SealingKey refusedBySeal(RSAPublicKey real) {
-    return refusedBySeal(real, real.getModulus(), BigInteger.ONE);
+    return refusedBySeal(real, real.getModulus(), THREE);
   }
 
   /**
    * A key seal refuses itself: the record took {@code real} as it is, and it answers {@code
    * modulus} and {@code exponent} afterwards. An RSAPublicKey is an interface, whose answers the
-   * record checked once, when it was made; seal checks them again before it uses them.
+   * record checked once, when it was made; seal checks them again when it is called.
    */
   static SealingKey refusedBySeal(RSAPublicKey real, BigInteger modulus, BigInteger exponent) {
     boolean[] taken = {false};
@@ -487,8 +503,8 @@ class AuditSealTest {
 
   /**
    * The person's own modulus under an exponent of one byte, as the DER SubjectPublicKeyInfo: the
-   * JDK's own DER of the exponent 3 with its last byte, the exponent's, changed, as a JDK may make
-   * no key of the exponent 1.
+   * JDK's own DER of the exponent 3 with its last byte, the exponent's, changed, as the JDK's own
+   * provider makes no key of the exponent 1.
    */
   private static byte[] withExponent(int exponent) throws GeneralSecurityException {
     byte[] spki =

@@ -285,24 +285,26 @@ def _as_rsa(public_key: bytes) -> bytes:
     return public_key
 
 
+_NOT_RSA = "public key: not an RSA key"
+_NOT_65537 = "public key: an RSA key with the exponent 65537"
+
+# Each case with the sentences its refusal may say: the pod's own.
 NOT_AUDIT_KEYS = {
     "an EC public key": lambda person: (KEY_ID, _spki(ec.generate_private_key(ec.SECP256R1()).public_key()),
-                                        "public key: not an RSA key"),
+                                        {_NOT_RSA}),
     "an RSA-2048 key": lambda person: (KEY_ID, _spki(rsa.generate_private_key(public_exponent=65537,
                                                                               key_size=2048).public_key()),
-                                       "public key: RSA of at least 3,072 bits"),
-    "eight random bytes": lambda person: (KEY_ID, os.urandom(8), "public key: not an RSA key"),
-    "a bare PKCS#1 key": lambda person: (KEY_ID, _as_rsa(_pkcs1(person.spki)), "public key: not an RSA key"),
-    "a key of type RSASSA-PSS": lambda person: (KEY_ID, _as_rsa(_rsassa_pss(person.spki)),
-                                                "public key: not an RSA key"),
+                                       {"public key: RSA of at least 3,072 bits"}),
+    "eight random bytes": lambda person: (KEY_ID, os.urandom(8), {_NOT_RSA}),
+    "a bare PKCS#1 key": lambda person: (KEY_ID, _as_rsa(_pkcs1(person.spki)), {_NOT_RSA}),
+    "a key of type RSASSA-PSS": lambda person: (KEY_ID, _as_rsa(_rsassa_pss(person.spki)), {_NOT_RSA}),
     # A backend's answer without public_key
-    "no bytes": lambda person: (KEY_ID, None, "public key: none"),
-    "an RSA-3072 key of the exponent 3": lambda person: (KEY_ID, _with_exponent(person.spki, 3),
-                                                          "public key: an RSA key with the exponent 65537"),
-    # RSA under 1 encrypts nothing. The library refuses to read such a key ("e must be >= 3"), so it is refused as
-    # bytes that are no RSA key are, before the exponent is looked at
+    "no bytes": lambda person: (KEY_ID, None, {"public key: none"}),
+    "an RSA-3072 key of the exponent 3": lambda person: (KEY_ID, _with_exponent(person.spki, 3), {_NOT_65537}),
+    # RSA under 1 encrypts nothing. This library cannot read such a key ("e must be >= 3"), so it is refused as bytes
+    # that are no RSA key are; a later one that can would have its exponent refused: either sentence, never taken
     "an RSA-3072 key of the exponent 1": lambda person: (KEY_ID, _with_exponent(person.spki, 1),
-                                                          "public key: not an RSA key"),
+                                                          {_NOT_RSA, _NOT_65537}),
 }
 
 
@@ -310,14 +312,14 @@ NOT_AUDIT_KEYS = {
 def test_given_bytes_that_are_no_audit_key_when_taken_then_refused(case, person, key):
     # Arrange: the person's own id and key are taken, so each refusal is of what the case changed
     assert seal.sealing_key(KEY_ID, person.spki) == key
-    key_id, public_key, refusal = NOT_AUDIT_KEYS[case](person)
+    key_id, public_key, refusals = NOT_AUDIT_KEYS[case](person)
 
     # Act
     with pytest.raises(ValueError) as refused:
         seal.sealing_key(key_id, public_key)
 
-    # Assert
-    assert str(refused.value) == refusal
+    # Assert: the pod's own sentence, so a refusal for another reason does not pass for this one
+    assert str(refused.value) in refusals
 
 
 # The id is bound into every part's additional authenticated data between "|": an id of another shape could pass for
