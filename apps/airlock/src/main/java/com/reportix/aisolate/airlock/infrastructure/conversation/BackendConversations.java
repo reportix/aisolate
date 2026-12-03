@@ -56,15 +56,28 @@ public final class BackendConversations {
   /**
    * A question's time as the backend writes it, the whole string: a date of the years 0001 to 9999,
    * an upper-case {@code T}, the time with its seconds (00 to 59), a fraction of one to nine digits
-   * or none, and an upper-case {@code Z} or an offset {@code ±HH:MM} of 18 hours at most. {@link
-   * Instant#parse} alone also takes a lower-case {@code t} or {@code z}, a 60th second, the year 0
-   * and a signed year of five digits or more, which the other runtime's reader need not: the
-   * grammar is the contract, and {@code Instant.parse} then checks that the date exists.
+   * or none, and an upper-case {@code Z} or an offset {@code ±HH:MM} of 18 hours at most. With the
+   * date existing and the instant between {@link #FIRST} and {@link #LAST}, this decides what is an
+   * instant (conformance/README.md), not any parser's leniency: {@link Instant#parse} only reads
+   * what the grammar admitted, and refuses a date that does not exist.
    */
   private static final Pattern INSTANT =
       Pattern.compile(
           "(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
               + "(\\.[0-9]{1,9})?(Z|[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00))");
+
+  /** The first instant a pod holds: an offset can carry a time of the year 0001 out of it. */
+  private static final Instant FIRST = Instant.parse("0001-01-01T00:00:00Z");
+
+  /** The last instant a pod holds: an offset can carry a time of the year 9999 out of it. */
+  private static final Instant LAST = Instant.parse("9999-12-31T23:59:59.999999999Z");
+
+  /**
+   * What the token file may have around the token: space, tab, CR and LF, exactly, so that the
+   * other runtime strips the same.
+   */
+  private static final Pattern AROUND_THE_TOKEN =
+      Pattern.compile("\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z");
 
   /**
    * How long the pod waits for the backend, the person waiting with it: the open is one attempt,
@@ -211,11 +224,16 @@ public final class BackendConversations {
           || !INSTANT.matcher(at.asString()).matches()) {
         return null;
       }
+      Instant when;
       try {
-        past.add(new PastQuestion(text.asString(), Instant.parse(at.asString())));
+        when = Instant.parse(at.asString());
       } catch (DateTimeParseException notAnInstant) {
         return null;
       }
+      if (when.isBefore(FIRST) || when.isAfter(LAST)) {
+        return null;
+      }
+      past.add(new PastQuestion(text.asString(), when));
     }
     // The view's id is the one asked for: the answer's own is not read.
     return new Kept(airlock, requested, Conversation.of(requested, past), ticket.asString());
@@ -272,7 +290,7 @@ public final class BackendConversations {
 
   /** Read for every call, so that a new one is picked up. */
   private String ingestToken() throws IOException {
-    return Files.readString(tokenFile).strip();
+    return AROUND_THE_TOKEN.matcher(Files.readString(tokenFile)).replaceAll("");
   }
 
   /**

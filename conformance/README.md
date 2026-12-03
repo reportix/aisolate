@@ -334,9 +334,9 @@ reader that turns `1234567E8` into a float sees `123456700000000.0`, a different
 
 Shared inputs: `airlock` (`space`, `id`, `version`: the served version); `ingest_token`, the version's ingest token,
 and `ingest_token_file`, the exact text the runner writes into the token file the pod is given
-(`AISOLATE_AUDIT_TOKEN_FILE`): the token with a line ending, `\r\n`, as a file written by hand ends. The pod reads
-the file for every call and sends its content without leading and trailing whitespace (space, tab, `\r`, `\n`), so
-`Bearer <ingest_token>`. `user_token` is the raw value of the admitted person's token, `subject` its `sub`. `waits`
+(`AISOLATE_AUDIT_TOKEN_FILE`): the token with a tab and a space before it, a space and `\r\n` after it. The pod reads
+the file for every call and sends its content with every space, tab, CR and LF at its start and at its end removed,
+those four characters exactly and nothing else, so `Bearer <ingest_token>`. `user_token` is the raw value of the admitted person's token, `subject` its `sub`. `waits`
 are the runner's waits in milliseconds: `connect_ms`, `open_ms`, `append_ms` and `pauses_ms`, one fewer than the
 append's attempts. A pod's own waits are 2 s to connect, 3 s for the open's one attempt, 3 s for each of the
 append's three, with pauses of 200 ms and 1 s; an attempt's wait bounds it whole, connected, sent and answered, body
@@ -374,9 +374,11 @@ answers each one and closes the connection.
   each carries exactly one `Authorization`, `Bearer <ingest_token>`, exactly one `Content-Type`,
   `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. The stub received nothing but
   `open_request` and these.
-- `metrics`: each series that rose, by one, with its labels: `aisolate.conversation.opens` and
-  `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`); no
-  other series of these two rose.
+- `metrics`: a list, each element `{"name", "labels"}`: `name` is `aisolate.conversation.opens` or
+  `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`), `labels`
+  every label of the series, `airlock`, `version` and `result`. The runner asserts that the counter of that name
+  with exactly those labels rose by exactly one, and that no other series of either name rose; an empty list: none
+  rose.
 - `log`: the lines the pod's conversation code logs, in order, each `level` and `message`; a message ending in
   `<class>` ends in an exception's class name there, each runtime its own (`ConnectException`, `ConnectError`).
 - `within_ms` (`open-hangs`): the open returned within that many milliseconds.
@@ -396,15 +398,16 @@ A question's `at` is usable when the whole string matches this grammar, ASCII di
 (?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00))
 ```
 
-and its date exists (month 01 to 12, the day within its month, 29 February in a leap year alone): a year of four
-digits from 0001 to 9999, an upper-case `T`, the time with its seconds, 00 to 59, a fraction of one to nine digits
-or none, and an upper-case `Z` or an offset `±HH:MM` of 18 hours at most, which the instant is converted from. So a
-lower-case `t` or `z`, a space for the `T`, no seconds, ten fraction digits, an offset without its colon or its
-minutes or beyond 18 hours, the basic format, a 60th second, the year 0000, a signed year and a day the month does
-not have are each unusable, as `open-question-time-…` pins; `+01:00` and six fraction digits are usable. Java's
-`Instant.parse` takes a lower-case `t` or `z`, the 60th second, the year 0000 and a signed year, and Python's
-`datetime.fromisoformat` takes a space, no seconds, the basic format and an offset without its colon: each runtime
-checks the grammar first. A runtime may keep the time to the microsecond: the backend writes milliseconds.
+and two conditions hold: its date exists (month 01 to 12, the day within its month, 29 February in a leap year
+alone), and the instant it names, its time less its offset, lies within `0001-01-01T00:00:00Z` to
+`9999-12-31T23:59:59.999999999Z`, both included. In words: a year of four digits from 0001 to 9999, an upper-case
+`T`, the time with its seconds, 00 to 59, a fraction of one to nine digits or none, and an upper-case `Z` or an
+offset `±HH:MM` of 18 hours at most. An `at` that fails any of the three makes the open's answer unusable, as any
+other malformed entry does: an empty conversation, nothing appended, nothing thrown. The pattern and the two
+conditions decide, and no parser's leniency does: a runtime checks them itself, whatever its parser would take. The
+`open-question-time-…` cases pin readings a lax parser gets wrong, and the instants just outside each end; the
+usable ones pin an offset, six fraction digits, and the instants just inside each end. A runtime
+may keep a time to the microsecond: the backend writes milliseconds.
 
 Pinned: an airlock that keeps none calls nothing and records nothing, the URL set or not; the open is one attempt,
 `POST <url>/open` with `Authorization: Bearer <ingest token>`, `AIsolate-User-Token: <the person's token>` and
@@ -432,7 +435,8 @@ each one of three:
 - `{"view": "<name>", "expect_view"}`: the view of the open named so, read again now, after the steps since.
 - `{"record": {"at", "trace_id", "question"}}`: recorded in the conversation the last open step opened.
 
-`expect_requests`: what the stub, never given to the pod, received; `expect_metrics`: the series that rose. Pinned:
+`expect_requests`: a count, the number of requests the stub, never given to the pod, received over the whole
+script (`0`); `expect_metrics`: as `metrics` above, over the whole script (`[]`). Pinned:
 each person's conversations are kept by their subject and the id, `default` for none named, apart from every named
 one; a view is the conversation as it stood at its open, and a later record, in that conversation or through that
 very open, does not change it (the `view` steps); the last 20 questions are kept; nothing is called, counted or
