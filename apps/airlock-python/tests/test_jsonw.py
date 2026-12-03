@@ -37,18 +37,55 @@ def test_given_bytes_that_are_no_utf8_when_decoded_as_java_then_its_replacements
     assert text == java
 
 
-@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
-def test_given_a_document_nested_far_past_the_limit_when_read_then_refused_at_its_501st_level(read) -> None:
-    # Arrange: a million levels, closed, so that only the depth is wrong
-    document = b'{"x":' + b"[" * 1_000_000 + b"]" * 1_000_000 + b"}"
+# A megabyte each, built to make a reader slow: the first held round 1's token scanner past a minute.
+SLOW = {
+    "escaped-quotes-never-closed": b'{"message":"x","k":"' + b'\\"' * 500_000,
+    "lists": b"[" * 1_000_000,
+    "objects": b'{"a":' * 200_000,
+    "a-number": b'{"message":"x","k":' + b"1" * 1_000_000 + b"}",
+    "a-name": b'{"message":"x","' + b"a" * 1_000_000 + b'":1}',
+    "backslashes-never-closed": b'{"message":"x","k":"' + b"\\" * 1_000_000,
+}
 
+
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize("body", SLOW.values(), ids=SLOW.keys())
+def test_given_a_megabyte_built_to_be_slow_when_read_then_refused_well_within_a_second(read, body) -> None:
     # Act
     started = time.monotonic()
-    with pytest.raises(ValueError, match="nested deeper"):
-        read(document)
+    with pytest.raises(ValueError):
+        read(body)
 
-    # Assert: refused where the 501st level opens, not after reading the rest
-    assert time.monotonic() - started < 0.5
+    # Assert: measured at 3 ms at most; the bound is generous so that a loaded machine passes
+    assert time.monotonic() - started < 1.0
+
+
+# A megabyte each that a reader takes: the C parser's work and one walk over what it gave.
+ORDINARY = {
+    "one-long-message": b'{"message":"' + b"a" * 1_000_000 + b'"}',
+    "many-short-ignored-keys": b'{"message":"hi",' + b",".join(b'"k%d":%d' % (n, n) for n in range(80_000)) + b"}",
+}
+
+
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize("body", ORDINARY.values(), ids=ORDINARY.keys())
+def test_given_an_ordinary_megabyte_when_read_then_within_a_small_multiple_of_the_parser_alone(read, body) -> None:
+    # Act
+    started = time.monotonic()
+    read(body)
+
+    # Assert: measured at 1 to 6 times a bare json.loads (0.1 s at most); the bound is generous
+    assert time.monotonic() - started < 2.0
+
+
+def test_given_501_levels_within_the_parsers_own_depth_when_read_then_refused_by_the_walk() -> None:
+    # Arrange: the parser reads 501 levels; the reader's limit is 500
+    request, answer = b'{"x":' + b"[" * 500 + b"]" * 500 + b"}", b'{"x":' + b"[" * 499 + b"]" * 499 + b"}"
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="nested deeper"):
+        jsonw.read_request(request)
+    assert jsonw.read_answer(answer)["x"] is not None
 
 
 # The units the limits count, at a lowered limit of 10, as measured on Jackson 3.3.0 with the same lowered limit.

@@ -90,29 +90,27 @@ MAX_NAME = 50_000
 open's answer)."""
 MAX_STRING = 100_000_000
 """A string, decoded, in UTF-16 units: checked where Jackson reads it, so not in the request, whose ignored keys
-Jackson skips unread and whose fields hold far less."""
+Jackson skips unread."""
 
-# The tokens the limits concern: a string, a bracket, a colon, and a number long enough to pass its limit (a shorter
-# one cannot, and the regex skips it unseen), taken from its first character alone. Possessive, so that a string that
-# never ends costs one pass, not one a character.
-_TOKEN = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[\[\]{}:]|(?<![-+.0-9eE])[-+.0-9eE]{1001,}+', re.DOTALL)
+# What a number's source text holds beside its digits.
+_NOT_DIGITS = str.maketrans("", "", "+-.eE")
 
 
 def read_request(body: bytes):
     """The chat request as the Java airlock's Jackson reads it: ValueError for a body it refuses (no JSON, NaN or
     Infinity, or past one of the reader's limits), every number as its source text, as Jackson coerces a scalar into a
     String field. The encoding is detected as json.loads detects it."""
-    text = body.decode(json.detect_encoding(body), "surrogatepass")
-    _check(text, _utf8_over, strings=False)
-    return json.loads(text, parse_int=str, parse_float=str, parse_constant=_not_a_number)
+    value = _parse(body.decode(json.detect_encoding(body), "surrogatepass"), _digits)
+    _walk(value, _utf8_length, strings=False)
+    return value
 
 
 def read_answer(content: bytes):
     """The open's answer as ``BackendConversations`` reads it: decoded from UTF-8 with what Java replaces replaced,
     ValueError for an answer Jackson refuses, numbers as ``Decimal``, so a number is never mistaken for a string."""
-    text = java_text(content)
-    _check(text, _utf16_over, strings=True)
-    return json.loads(text, parse_int=decimal.Decimal, parse_float=decimal.Decimal, parse_constant=_not_a_number)
+    value = _parse(java_text(content), lambda text: decimal.Decimal(_digits(text)))
+    _walk(value, _utf16_length, strings=True)
+    return value
 
 
 def java_text(data: bytes) -> str:
@@ -121,43 +119,55 @@ def java_text(data: bytes) -> str:
     return data.decode("utf-8", _JAVA_REPLACE)
 
 
-def _check(text: str, name_over, strings: bool) -> None:
-    """ValueError at the first of the reader's limits the text passes, in one pass over it: a document nested past
-    the limit is refused at its 501st bracket, whatever follows."""
-    depth = 0
-    name = None
-    for match in _TOKEN.finditer(text):
-        token = match.group()
-        first = token[0]
-        if first == '"':
-            if strings and _utf16_over(token, MAX_STRING):
+def _parse(text: str, number):
+    """The C parser, each number through ``number``. Its own depth, the interpreter's C recursion limit (9,992 levels
+    where the pod reads a request), is far past the reader's 500, which the walk enforces: a body that passes it is
+    refused as one past 500."""
+    try:
+        return json.loads(text, parse_int=number, parse_float=number, parse_constant=_not_a_number)
+    except RecursionError:
+        raise ValueError("nested deeper than the reader takes") from None
+
+
+def _digits(text: str) -> str:
+    """A number's source text, refused past the reader's limit on its digits."""
+    if len(text.translate(_NOT_DIGITS)) > MAX_NUMBER_DIGITS:
+        raise ValueError("a number longer than the reader takes")
+    return text
+
+
+def _walk(value, name_length, strings: bool) -> None:
+    """One pass over what the parser gave, iterative so that no depth of the value can exhaust the stack: ValueError
+    at a 501st level, at a name longer than ``name_length`` allows, and with ``strings`` at a string past the limit.
+    A name given twice is seen once, its last value: the parser keeps no other (conformance/README.md)."""
+    pending = [(value, 1)] if isinstance(value, (dict, list)) else []
+    while pending:
+        node, depth = pending.pop()
+        if depth > MAX_DEPTH:
+            raise ValueError("nested deeper than the reader takes")
+        if isinstance(node, dict):
+            for name in node:
+                if name_length(name) > MAX_NAME:
+                    raise ValueError("a name longer than the reader takes")
+            node = node.values()
+        for child in node:
+            if isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
+            elif strings and isinstance(child, str) and _string_over(child):
                 raise ValueError("a string longer than the reader takes")
-            name = token
-            continue
-        if first in "[{":
-            depth += 1
-            if depth > MAX_DEPTH:
-                raise ValueError("nested deeper than the reader takes")
-        elif first in "]}":
-            depth -= 1
-        elif first == ":":
-            if name is not None and name_over(name, MAX_NAME):
-                raise ValueError("a name longer than the reader takes")
-        elif len(token) - sum(token.count(c) for c in "+-.eE") > MAX_NUMBER_DIGITS:
-            raise ValueError("a number longer than the reader takes")
-        name = None
 
 
-def _utf8_over(token: str, limit: int) -> bool:
-    """Whether a string token decodes to more than ``limit`` UTF-8 bytes; one that cannot, at four bytes a
-    character at most, is not decoded."""
-    return 4 * (len(token) - 2) > limit and len(json.loads(token).encode("utf-8", "surrogatepass")) > limit
+def _string_over(text: str) -> bool:
+    """Past the string limit in UTF-16 units; one that cannot be, at two units a character at most, is not encoded."""
+    return 2 * len(text) > MAX_STRING and _utf16_length(text) > MAX_STRING
 
 
-def _utf16_over(token: str, limit: int) -> bool:
-    """Whether a string token decodes to more than ``limit`` UTF-16 units; one that cannot, at two units a character
-    at most, is not decoded."""
-    return 2 * (len(token) - 2) > limit and len(json.loads(token).encode("utf-16-le", "surrogatepass")) // 2 > limit
+def _utf8_length(text: str) -> int:
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def _utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _not_a_number(constant: str):

@@ -336,14 +336,22 @@ they are, measured through it on 2026-12-03. A body past one is the framework's 
 integer's, its fraction's and its exponent's digits counted and never its sign, dot or `e` (`a-number-of-…`,
 `a-message-of-…`); nesting past 500 levels of objects or lists, the request's own object counted (`nested-…`); a
 name of more than 50,000 bytes of UTF-8, escapes decoded first, since Jackson reads a request as bytes
-(`a-name-of-…`). Jackson checks a string's length (100,000,000 UTF-16 units) only where it reads the string, and it
-skips an ignored key's value unread, so no request reaches that limit: `message` holds 4,000 units at most and
-`conversation` 64 in both runtimes. Neither runtime bounds a request body's size (Tomcat's `maxPostSize` is for form
-posts; Starlette reads the whole body), and Jackson limits neither a document's length nor its tokens. A lone
-surrogate (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an ordinary exchange: the model is
-sent its escape (`\uD800`), as Jackson's UTF-8 generator writes it; the audit line on stdout and in the buffer, and
-the conversation's append, carry a `?` in its place, as Java encodes its text in UTF-8; a pod's own memory keeps it
-as asked.
+(`a-name-of-…`). Jackson checks a string's length (100,000,000 UTF-16 units) only where it reads the string: an
+ignored key's value it skips unread, and neither runtime checks it; `message` and `conversation` it reads, and past
+that length the Java airlock answers the framework's 400 without a `detail` where Python answers its own 400 with the
+field's detail. Neither writes a line, and no case pins it (it would be a 100 MB body). Neither runtime bounds a
+request body's size (Tomcat's `maxPostSize` is for form posts; Starlette reads the whole body), and Jackson limits
+neither a document's length nor its tokens. One more difference no case pins, here and in the open's answer: Python's
+parser keeps a name given twice with its last value alone, so a value under the first that is nested past the limit
+or holds a name past it is read by Python and refused by Jackson, which reads every value.
+
+A lone surrogate written as an escape (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an
+ordinary exchange with its line: that, and only that, the two cases pin. What each runtime then writes was measured
+on the Java airlock on 2026-12-03 and is pinned by no Java test: the model is sent its escape (`\uD800`), as Jackson's
+UTF-8 generator writes it; the audit line on stdout and in the buffer, and the conversation's append, carry a `?` in
+its place, as Java encodes its text in UTF-8; a pod's own memory keeps it as asked. In Python, `test_chat.py` pins
+the line's and the append's `?`, `test_audit_sink.py` the `?` on stdout and in the buffer, and `test_clients.py` and
+`test_bedrock.py` the escape sent to the model.
 
 ## conversations/pod.json
 
