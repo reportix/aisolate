@@ -166,24 +166,35 @@ class VersionEventsIntegrationTest {
     assertThat(events.list(space, null, null, null, null)).hasSize(1);
   }
 
-  // A step that took a lesser role for its transaction keeps it: the record must not raise it to
-  // the backend's own in silence. The audit trail's writes run under such a role.
+  // A step that took a lesser role for its transaction keeps it: the record must neither raise it
+  // to the backend's own in silence nor leave it under the record's writer. The audit trail's
+  // writes run under such a role.
   @Test
   void givenATransactionUnderALesserRole_whenRecorded_thenItIsStillUnderThatRole() {
-    // Arrange: the record's own role is such a lesser role, and may add to the record
+    // Arrange: a lesser role of the test's own, which is neither the backend's nor the writer's:
+    // were it the writer's, a record that left its role on the transaction would pass. It needs no
+    // right, since the step only asks who it runs as. Roles are the server's, so it may exist
     String space = unique("hr");
+    String lesser = "aisolate_test_lesser_step";
+    db.sql(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '"
+                + lesser
+                + "') THEN CREATE ROLE "
+                + lesser
+                + " NOLOGIN; END IF; END $$")
+        .update();
     String backend = db.sql("SELECT current_user").query(String.class).single();
 
     // Act
     String after =
         transactions.execute(step -> {
-          db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
+          db.sql("SET LOCAL ROLE " + lesser).update();
           events.record(JASMINE, Action.OPENED, space, "contracts", "v1", null, null);
           return db.sql("SELECT current_user").query(String.class).single();
         });
 
     // Assert: still the lesser role inside, and the backend's own once the transaction ended
-    assertThat(after).isEqualTo("aisolate_audit_writer").isNotEqualTo(backend);
+    assertThat(after).isEqualTo(lesser).isNotEqualTo(backend);
     assertThat(db.sql("SELECT current_user").query(String.class).single()).isEqualTo(backend);
     assertThat(events.list(space, null, null, null, null)).hasSize(1);
   }
