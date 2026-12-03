@@ -1,8 +1,12 @@
 package com.reportix.aisolate.backend.application;
 
 import static com.reportix.aisolate.backend.support.BuildLab.AIRLOCK;
+import static com.reportix.aisolate.backend.support.BuildLab.BOTH_TOOLS;
+import static com.reportix.aisolate.backend.support.BuildLab.CODE_WITHOUT_PAYSLIPS;
 import static com.reportix.aisolate.backend.support.BuildLab.GUEST;
+import static com.reportix.aisolate.backend.support.BuildLab.PAYSLIPS_GONE;
 import static com.reportix.aisolate.backend.support.BuildLab.PROJECT;
+import static com.reportix.aisolate.backend.support.BuildLab.PROJECT_WITHOUT_PAYSLIPS;
 import static com.reportix.aisolate.backend.support.BuildLab.SPACE;
 import static com.reportix.aisolate.backend.support.BuildLab.SPACE_ID;
 import static com.reportix.aisolate.backend.support.BuildLab.errors;
@@ -36,8 +40,6 @@ import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.http.RecordedRequest;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -130,31 +132,8 @@ class BuiltVersionClusterIntegrationTest {
   private static final String TRIED =
       "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions?dryRun=All";
 
-  private static final List<String> BOTH_TOOLS = List.of("read_records", "export_payslips");
-
-  private static final String PAYSLIPS_GONE = "tools: export_payslips is not a tool v1 offers";
-
-  /** The HR plugin alone: read_records and aggregate_records, and no export_payslips any more. */
-  private static final byte[] CODE_WITHOUT_PAYSLIPS =
-      PluginJars.buildPluginJar(PluginJars.HR_TOOLS);
-
   /** Other code that still publishes the two tools v1 lists, under a stricter read_records. */
   private static final byte[] STRICTER_CODE = PluginJars.buildPluginJar(PluginJars.STRICT_HR_TOOLS);
-
-  /** v1 of an airlock as its developer deploys it once export_payslips is gone. */
-  private static final String PROJECT_WITHOUT_PAYSLIPS =
-      """
-      apiVersion: aisolate.dev/v1
-      kind: AirlockVersion
-      metadata: {name: %1$s-v1}
-      spec:
-        airlock: %1$s
-        version: v1
-        description: Answers HR questions.
-        llm: granite
-        prompt: You are the HR assistant.
-        tools: [read_records]
-      """;
 
   /** The airlock as a project file writes it: its models, without qwen. */
   private static final String AIRLOCK_WITHOUT_QWEN =
@@ -206,7 +185,7 @@ class BuiltVersionClusterIntegrationTest {
     boolean ranBefore = inCluster(airlock, "summer") != null;
 
     // Act
-    HttpResponse<String> deployed = deployWithoutPayslips(airlock, jasmine);
+    HttpResponse<String> deployed = lab.deployWithoutPayslips(airlock, jasmine);
 
     // Assert: the deploy is its developer's to make and goes through; the draft keeps its state
     // and what its builder chose, says why it runs nothing, and the record names who deployed
@@ -286,7 +265,7 @@ class BuiltVersionClusterIntegrationTest {
     // Arrange: Invalid by a deploy that took export_payslips away
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS));
-    assertThat(deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
+    assertThat(lab.deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
     Row invalid = versions.find(airlock, "summer").orElseThrow();
 
     // Act: the admin deploys v1 with both tools again
@@ -332,7 +311,7 @@ class BuiltVersionClusterIntegrationTest {
     // Arrange
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS));
-    assertThat(deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
+    assertThat(lab.deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
 
     // Act: first with the tool that is gone, then without it
     HttpResponse<String> stillBroken =
@@ -356,15 +335,54 @@ class BuiltVersionClusterIntegrationTest {
     assertThat((String) running.get("spec", "jar", "digest")).isEqualTo(digestOf(airlock));
   }
 
+  // §6.3 and §8: a request still behaves as a draft; a stopped version leaves the cluster and a
+  // restarted one comes back to its testers; on approval the tester list goes; a withdrawn version
+  // leaves for good. Each step answers for the whole space, as a save does.
+  @Test
+  void givenADraft_whenItGoesThroughTheSteps_thenTheClusterHoldsWhatEachStateRuns() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    List<HttpResponse<String>> steps = new ArrayList<>();
+
+    // Act: what the cluster holds after each step
+    steps.add(lab.step(guest, airlock, "summer", "ask", "Ready."));
+    List<String> testersAsked = names(inCluster(airlock, "summer"), "spec", "draft", "testers");
+    steps.add(lab.step(guest, airlock, "summer", "stop", null));
+    GenericKubernetesResource whileStopped = inCluster(airlock, "summer");
+    steps.add(lab.step(guest, airlock, "summer", "restart", null));
+    List<String> testersRestarted = names(inCluster(airlock, "summer"), "spec", "draft", "testers");
+    steps.add(lab.step(guest, airlock, "summer", "ask", null));
+    steps.add(lab.step(jasmine, airlock, "summer", "approve", null));
+    GenericKubernetesResource published = inCluster(airlock, "summer");
+    steps.add(lab.step(guest, airlock, "summer", "withdraw", null));
+    GenericKubernetesResource whileWithdrawn = inCluster(airlock, "summer");
+
+    // Assert
+    assertThat(steps)
+        .allSatisfy(step -> {
+          assertThat(step.statusCode()).as(step.body()).isEqualTo(200);
+          assertThat(step.headers().firstValue("AIsolate-Cluster")).hasValue("applied");
+        });
+    assertThat(testersAsked).containsExactly(GUEST, "eric@example.com");
+    assertThat(whileStopped).isNull();
+    assertThat(testersRestarted).containsExactly(GUEST, "eric@example.com");
+    assertThat(published).isNotNull();
+    assertThat((Object) published.get("spec", "draft")).isNull();
+    assertThat((String) published.get("spec", "jar", "digest")).isEqualTo(digestOf(airlock));
+    assertThat(whileWithdrawn).isNull();
+    assertThat(inCluster(airlock, "v1")).isNotNull();
+  }
+
   @Test
   void givenAWithdrawnVersion_whenTheOpenedVersionChanges_thenItIsNotChecked() {
-    // Arrange: withdrawn by SQL: nothing withdraws a version yet
+    // Arrange: withdrawn by SQL, so that the record holds its build alone
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS));
     lab.setState(airlock, "summer", "withdrawn");
 
     // Act
-    HttpResponse<String> deployed = deployWithoutPayslips(airlock, jasmine);
+    HttpResponse<String> deployed = lab.deployWithoutPayslips(airlock, jasmine);
 
     // Assert: no event, no reason
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
@@ -381,8 +399,8 @@ class BuiltVersionClusterIntegrationTest {
   @Test
   void
       givenBuiltVersionsInEveryState_whenTheOpenedVersionIsDeployedWithoutTheirTool_thenThoseThatRunBecomeInvalidAndKeepTheirState() {
-    // Arrange: one version per state, each choosing both tools (by SQL: no route publishes,
-    // stops or withdraws yet)
+    // Arrange: one version per state, each choosing both tools (by SQL, so that the record holds
+    // nothing but what the deploy adds)
     String airlock = lab.openedAirlock();
     List<String> states =
         List.of("draft", "awaiting_approval", "published", "stopped", "withdrawn");
@@ -397,7 +415,7 @@ class BuiltVersionClusterIntegrationTest {
         .update();
 
     // Act
-    HttpResponse<String> deployed = deployWithoutPayslips(airlock, jasmine);
+    HttpResponse<String> deployed = lab.deployWithoutPayslips(airlock, jasmine);
 
     // Assert
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
@@ -424,7 +442,7 @@ class BuiltVersionClusterIntegrationTest {
     lab.created(andrew, "/v1/llms", aModel(model));
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS).withLlm(model));
-    assertThat(deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
+    assertThat(lab.deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
     assertThat(delete(andrew, "/v1/llms/" + model).statusCode()).isEqualTo(204);
 
     // Act
@@ -603,7 +621,7 @@ class BuiltVersionClusterIntegrationTest {
 
   @Test
   void givenAStoppedVersion_whenTheSpaceWouldLoseItsModel_thenTheSaveGoesThrough() {
-    // Arrange: stopped by SQL: nothing stops a version yet
+    // Arrange: stopped by SQL, the step being checked elsewhere
     String space = "built-" + unique();
     String airlock = draftAnsweringWithGemma(space);
     lab.setState(airlock, "summer", "stopped");
@@ -659,7 +677,7 @@ class BuiltVersionClusterIntegrationTest {
         .once();
 
     // Act
-    HttpResponse<String> deployed = deployWithoutPayslips(airlock, jasmine);
+    HttpResponse<String> deployed = lab.deployWithoutPayslips(airlock, jasmine);
 
     // Assert: the deploy is saved and says the cluster did not take it
     assertThat(ranBefore).isTrue();
@@ -831,7 +849,7 @@ class BuiltVersionClusterIntegrationTest {
   @ValueSource(strings = {"stopped", "withdrawn", "invalid"})
   void givenABuiltVersionThatRunsNothing_whenAIsolateWouldLoseItsModel_thenTheDeleteGoesThrough(
       String why) {
-    // Arrange: by SQL: nothing stops or withdraws a version yet
+    // Arrange: by SQL, the steps being checked elsewhere
     String model = "oss-" + UUID.randomUUID().toString().substring(0, 8);
     lab.created(andrew, "/v1/llms", aModel(model));
     String airlock = lab.openedAirlock();
@@ -888,13 +906,13 @@ class BuiltVersionClusterIntegrationTest {
                     () ->
                         airlockService.updateVersion(
                             SPACE_ID, airlock, "v1", withoutPayslips, null))));
-        awaitWaitingForARow(1);
+        lab.awaitWaitingForARow(1);
         outcomes.add(
             callers.submit(() ->
                 as(
                     "guest",
                     () -> buildService.save(SPACE_ID, airlock, "summer", choosingPayslips, null))));
-        awaitWaitingForARow(2);
+        lab.awaitWaitingForARow(2);
       });
       Object deployed = outcomes.get(0).get();
       Object saved = outcomes.get(1).get();
@@ -930,35 +948,6 @@ class BuiltVersionClusterIntegrationTest {
     } finally {
       SecurityContextHolder.clearContext();
     }
-  }
-
-  /** Returns once that many sessions of this class's database wait for a row another one holds. */
-  private void awaitWaitingForARow(int sessions) {
-    Instant deadline = Instant.now().plus(Duration.ofSeconds(20));
-    int waiting;
-    do {
-      waiting =
-          db.sql(
-                  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND"
-                      + " wait_event_type = 'Lock'")
-              .query(Integer.class)
-              .single();
-      if (waiting != sessions) {
-        try {
-          Thread.sleep(20);
-        } catch (InterruptedException interrupted) {
-          Thread.currentThread().interrupt();
-          throw new IllegalStateException(interrupted);
-        }
-      }
-    } while (waiting != sessions && Instant.now().isBefore(deadline));
-    assertThat(waiting).as("sessions waiting for a row").isEqualTo(sessions);
-  }
-
-  /** v1 deployed again with the HR plugin's code alone, listing read_records alone. */
-  private HttpResponse<String> deployWithoutPayslips(String airlock, String bearer) {
-    return lab.deploy(
-        SPACE_ID, CODE_WITHOUT_PAYSLIPS, PROJECT_WITHOUT_PAYSLIPS.formatted(airlock), bearer);
   }
 
   /**

@@ -30,7 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Invalid is a reason beside the state, not a state: a version that awaits approval or is
  * published keeps what it was. A stopped and a withdrawn version are not checked: they run nothing
- * whatever becomes of the version they follow.
+ * whatever becomes of the version they follow. A stopped version is checked when it is restarted,
+ * by the same comparison ({@link #refit}).
  *
  * <p>A class of its own, since the save of a developer's version calls it and the building steps
  * call that save's service.
@@ -77,20 +78,37 @@ public class BuiltVersionRecheck {
     Space space = spaces.require(spaceId);
     Airlock airlock = airlocks.require(spaceId, airlockId);
     for (Row row : built) {
-      VersionFormDTO chosen = VersionFormDTO.from(row, JSON);
-      List<String> problems =
-          BuildRules.fitProblems(opened, global, space, airlock, chosen.llm(), chosen.tools());
-      String reason = problems.isEmpty() ? null : String.join("; ", problems);
-      String before = row.built().invalidReason();
-      if (Objects.equals(reason, before)) {
-        continue;
-      }
-      versions.setInvalidReason(airlockId, row.version(), reason);
-      if (before == null) {
-        record(Action.INVALID, spaceId, row, reason);
-      } else if (reason == null) {
-        record(Action.REPAIRED, spaceId, row, null);
-      }
+      refit(row, opened, global, space, airlock);
+    }
+  }
+
+  /**
+   * Checks one built version against the version it follows as that one is now, and marks it
+   * Invalid or repaired by comparing the reason it had with the reason it has now: {@code invalid}
+   * is recorded when it fitted and does not now, {@code repaired} when it did not and does now, and
+   * nothing when both or neither, the reason of one that still does not fit following what is wrong
+   * now. A save of the followed version checks what was built from it here; a restart checks the
+   * version it starts again, which no save checked while it was stopped.
+   *
+   * @param row the built version, its row locked by the caller: its reason is the one it had
+   * @param opened the version it follows, as stored now
+   * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void refit(Row row, Row opened, GlobalDocument global, Space space, Airlock airlock) {
+    VersionFormDTO chosen = VersionFormDTO.from(row, JSON);
+    List<String> problems =
+        BuildRules.fitProblems(opened, global, space, airlock, chosen.llm(), chosen.tools());
+    String reason = problems.isEmpty() ? null : String.join("; ", problems);
+    String before = row.built().invalidReason();
+    if (Objects.equals(reason, before)) {
+      return;
+    }
+    versions.setInvalidReason(row.airlockId(), row.version(), reason);
+    if (before == null) {
+      record(Action.INVALID, space.id(), row, reason);
+    } else if (reason == null) {
+      record(Action.REPAIRED, space.id(), row, null);
     }
   }
 

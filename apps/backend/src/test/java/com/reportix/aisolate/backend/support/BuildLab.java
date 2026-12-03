@@ -9,6 +9,8 @@ import com.reportix.aisolate.plugins.testing.PluginJars;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
  * What the builders' tests share, over the backend of the class that makes one: the space build-lab
  * with its people (jasmine develops it; guest and the auditor build in it; andrew is the admin), an
  * airlock of its own for each test with a version deployed and opened for building, the calls those
- * people make on the building routes, and a built version written in a state no route reaches.
+ * people make on the building routes, and a built version written in a state by SQL.
  */
 public final class BuildLab {
 
@@ -81,6 +83,30 @@ public final class BuildLab {
       """
       {"llm":"qwen","prompt":"You answer about contracts.","tools":["read_records"],
        "context_preparators":[],"memory_handlers":[],"verifiers":[],"llms":[]}
+      """;
+
+  /** The two tools v1 lists. */
+  public static final List<String> BOTH_TOOLS = List.of("read_records", "export_payslips");
+
+  /** Why a version choosing export_payslips no longer fits v1 once it is deployed without it. */
+  public static final String PAYSLIPS_GONE = "tools: export_payslips is not a tool v1 offers";
+
+  /** The HR plugin alone: read_records and aggregate_records, and no export_payslips any more. */
+  public static final byte[] CODE_WITHOUT_PAYSLIPS = PluginJars.buildPluginJar(PluginJars.HR_TOOLS);
+
+  /** v1 of an airlock as its developer deploys it once export_payslips is gone. */
+  public static final String PROJECT_WITHOUT_PAYSLIPS =
+      """
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: %1$s-v1}
+      spec:
+        airlock: %1$s
+        version: v1
+        description: Answers HR questions.
+        llm: granite
+        prompt: You are the HR assistant.
+        tools: [read_records]
       """;
 
   /**
@@ -213,6 +239,12 @@ public final class BuildLab {
         bearer);
   }
 
+  /** v1 of the airlock in build-lab deployed again with the HR plugin's code alone. */
+  public HttpResponse<String> deployWithoutPayslips(String airlock, String bearer) {
+    return deploy(
+        SPACE_ID, CODE_WITHOUT_PAYSLIPS, PROJECT_WITHOUT_PAYSLIPS.formatted(airlock), bearer);
+  }
+
   /** jasmine's switch, on v1 of the airlock addressed through the space. */
   public HttpResponse<String> setOpened(String space, String airlock, boolean opened) {
     return setOpened(jasmine, space, airlock, "v1", opened);
@@ -329,8 +361,31 @@ public final class BuildLab {
   }
 
   /**
-   * A built version in a state no route reaches yet, written as the building steps would leave it:
-   * running since now, its builder its only tester while it is a draft.
+   * A step that moves a built version of build-lab between its states, as the caller takes it.
+   *
+   * @param step {@code ask}, {@code approve}, {@code refuse}, {@code stop}, {@code restart} or
+   *     {@code withdraw}
+   * @param note sent as {@code {"note": …}}; null sends no body
+   */
+  public HttpResponse<String> step(
+      String bearer, String airlock, String version, String step, String note) {
+    String path = versionsOf(SPACE_ID) + "/" + airlock + "/" + version + "/" + step;
+    return note == null
+        ? send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.noBody()), bearer)
+        : post(bearer, path, JSON.writeValueAsString(Map.of("note", note)));
+  }
+
+  /** {@link #step} where it is the test's setup, which must go through: the version answered. */
+  public JsonNode stepped(String bearer, String airlock, String version, String step, String note) {
+    HttpResponse<String> response = step(bearer, airlock, version, step, note);
+    assertThat(response.statusCode()).as(step + ": " + response.body()).isEqualTo(200);
+    return JSON.readTree(response.body());
+  }
+
+  /**
+   * A built version written in a state, as the building steps would leave it: running since now,
+   * its builder its only tester while it is a draft, and after it was stopped, since a stop keeps
+   * the testers for a restart.
    */
   public void builtRow(String airlock, String version, String from, String by, String state) {
     db.get()
@@ -345,11 +400,13 @@ public final class BuildLab {
             from,
             by,
             state,
-            List.of("draft", "awaiting_approval").contains(state) ? "[\"" + by + "\"]" : null)
+            List.of("draft", "awaiting_approval", "stopped").contains(state)
+                ? "[\"" + by + "\"]"
+                : null)
         .update();
   }
 
-  /** The state a later step would have left the version in: nothing takes those steps yet. */
+  /** The state written by SQL, where a test needs no step to have taken it there. */
   public void setState(String airlock, String version, String state) {
     assertThat(
             db.get()
@@ -371,6 +428,30 @@ public final class BuildLab {
         .isEqualTo(1);
   }
 
+  /** Returns once that many sessions of the class's database wait for a row another one holds. */
+  public void awaitWaitingForARow(int sessions) {
+    Instant deadline = Instant.now().plus(Duration.ofSeconds(20));
+    int waiting;
+    do {
+      waiting =
+          db.get()
+              .sql(
+                  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND"
+                      + " wait_event_type = 'Lock'")
+              .query(Integer.class)
+              .single();
+      if (waiting != sessions) {
+        try {
+          Thread.sleep(20);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException(interrupted);
+        }
+      }
+    } while (waiting != sessions && Instant.now().isBefore(deadline));
+    assertThat(waiting).as("sessions waiting for a row").isEqualTo(sessions);
+  }
+
   /** An airlock id no other test uses. */
   public static String unique() {
     return "hr-" + UUID.randomUUID().toString().substring(0, 8);
@@ -384,6 +465,14 @@ public final class BuildLab {
                 .POST(HttpRequest.BodyPublishers.ofString(body)),
             bearer);
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+  }
+
+  public HttpResponse<String> post(String bearer, String path, String body) {
+    return send(
+        HttpRequest.newBuilder(uri(path))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)),
+        bearer);
   }
 
   public HttpResponse<String> put(String bearer, String path, String body) {

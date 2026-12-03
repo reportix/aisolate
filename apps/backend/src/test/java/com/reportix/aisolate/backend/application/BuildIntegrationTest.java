@@ -150,8 +150,8 @@ class BuildIntegrationTest {
    * build-rules, where guest and the auditor build. Its airlock rules-hr has v1 opened and v2
    * opened once and closed since; guest's draft and two versions guest published, one following
    * each of them; and a version the auditor published. rules-pay has v7 opened. rules-far is
-   * build-other's, its v1 opened by the admin. The built rows are written by SQL: nothing publishes
-   * a version yet.
+   * build-other's, its v1 opened by the admin. The built rows are written by SQL: the steps that
+   * publish a version are PublicationIntegrationTest's to check.
    */
   private void createWhatTheRulesName() {
     lab.created(
@@ -684,7 +684,7 @@ class BuildIntegrationTest {
   // the opened version the published one follows.
   @Test
   void givenAPublishedVersionTheCallerBuilt_whenTheyBuildFromIt_thenADraftFollowingWhatItFollows() {
-    // Arrange: published by SQL: nothing publishes a version yet
+    // Arrange: published by SQL, the steps that publish it being checked elsewhere
     String airlock = lab.openedAirlock();
     lab.builtRow(airlock, "live", "v1", GUEST, "published");
 
@@ -773,8 +773,8 @@ class BuildIntegrationTest {
 
   @Test
   void givenABuilderWithThreeRunningDrafts_whenTheyBuildAFourth_then409NamingTheLimit() {
-    // Arrange: three of guest's own in build-lab, one of them awaiting approval (by SQL: nothing
-    // asks for publication yet). Not counted: the auditor's draft there, and guest's own in
+    // Arrange: three of guest's own in build-lab, one of them awaiting approval (by SQL, as the
+    // request is not what is checked). Not counted: the auditor's draft there, and guest's own in
     // build-rules
     String airlock = lab.openedAirlock();
     lab.built(auditor, form(airlock, "theirs"));
@@ -1009,7 +1009,7 @@ class BuildIntegrationTest {
   @ParameterizedTest
   @ValueSource(strings = {"awaiting_approval", "published", "stopped", "withdrawn"})
   void givenAVersionThatIsNoDraftAnyMore_whenItsBuilderSavesIt_then409NamingItsState(String state) {
-    // Arrange: by SQL: nothing takes a version out of draft yet
+    // Arrange: by SQL, each state written as the steps would leave it
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "summer"));
     lab.setState(airlock, "summer", state);
@@ -1137,7 +1137,7 @@ class BuildIntegrationTest {
 
   @Test
   void givenBuiltVersionsInSeveralStates_whenListedByState_thenThoseInIt() {
-    // Arrange: by SQL: nothing takes a version out of draft yet
+    // Arrange: by SQL, each state written as the steps would leave it
     String airlock = lab.openedAirlock();
     lab.built(guest, form(airlock, "drafted"));
     lab.builtRow(airlock, "live", "v1", GUEST, "published");

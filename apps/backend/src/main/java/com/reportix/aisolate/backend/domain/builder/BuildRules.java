@@ -6,6 +6,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
+import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.space.Space;
@@ -20,6 +21,9 @@ import tools.jackson.databind.json.JsonMapper;
 public final class BuildRules {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** The most characters a note holds, counted as the prompt's limit counts them. */
+  static final int MOST_NOTE_CHARS = 2000;
 
   /**
    * What keeps a version from being opened for building; empty when nothing does. The one place
@@ -130,6 +134,68 @@ public final class BuildRules {
               + state
               + " version cannot be "
               + verb);
+    }
+  }
+
+  /**
+   * Refuses a step an Invalid version cannot take whatever its state: one that would let it be
+   * reviewed or go live while it runs nothing. Its builder repairs it first, by saving it.
+   *
+   * @param verb what the step would have done to the version: {@code approved}
+   * @throws ConflictException 409 {@code state: an Invalid version cannot be approved}
+   */
+  public static void requireValid(Built built, String verb) {
+    if (built.invalidReason() != null) {
+      throw new ConflictException("state", "an Invalid version cannot be " + verb);
+    }
+  }
+
+  /**
+   * A note as the row and the record keep it: what its builder wrote asking for publication, or
+   * what a reviewer wrote refusing it. Kept as written; a blank one is none.
+   *
+   * @param note as sent; null for none
+   * @param required a refusal's, which says why
+   * @return null for none
+   * @throws InvalidFormException 400: longer than {@value #MOST_NOTE_CHARS} characters, or none
+   *     where one is required
+   */
+  public static String note(String note, boolean required) {
+    if (note == null || note.isBlank()) {
+      if (required) {
+        throw new InvalidFormException(List.of("note: required"));
+      }
+      return null;
+    }
+    // In characters, as the limit is told and as a prompt is measured.
+    int length = note.codePointCount(0, note.length());
+    if (length > MOST_NOTE_CHARS) {
+      throw new InvalidFormException(
+          List.of("note: at most " + MOST_NOTE_CHARS + " characters, not " + length));
+    }
+    return note;
+  }
+
+  /**
+   * Refuses an approval in an airlock that already has as many published built versions as an
+   * airlock may.
+   *
+   * @param published the airlock's built versions in the state {@code published}, Invalid or not
+   * @param most {@code platform.builder.maxPublished}
+   * @throws ConflictException 409, naming the limit
+   */
+  public static void requireRoomToPublish(int published, int most) {
+    if (published >= most) {
+      String versions =
+          published + (published == 1 ? " published built version" : " published built versions");
+      throw new ConflictException(
+          "state",
+          "this airlock has "
+              + versions
+              + ", "
+              // More than the most: the limit was lowered since they were published.
+              + (published == most ? "the most" : "more than the " + most)
+              + " it may (platform.builder.maxPublished)");
     }
   }
 

@@ -12,6 +12,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Bui
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built.State;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
+import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.space.Space;
@@ -324,6 +325,116 @@ class BuildRulesTest {
 
     // Assert
     step.doesNotThrowAnyException();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "20 | 20 | state: this airlock has 20 published built versions, the most it may"
+            + " (platform.builder.maxPublished)",
+        "1 | 1 | state: this airlock has 1 published built version, the most it may"
+            + " (platform.builder.maxPublished)",
+        // The limit was lowered since they were published
+        "25 | 20 | state: this airlock has 25 published built versions, more than the 20 it may"
+            + " (platform.builder.maxPublished)"
+      })
+  void givenAnAirlockAtOrPastTheLimit_whenRoomToPublishIsRequired_then409NamingTheLimit(
+      int published, int most, String refusal) {
+    // Arrange: the airlock's published built versions, and the most it may have
+
+    // Act
+    var step = assertThatThrownBy(() -> BuildRules.requireRoomToPublish(published, most));
+
+    // Assert
+    step.isInstanceOfSatisfying(
+        ConflictException.class, refused -> assertThat(refused.fieldError()).isEqualTo(refusal));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, 1", "0, 20", "19, 20"})
+  void givenAnAirlockBelowTheLimit_whenRoomToPublishIsRequired_thenNothingIsRefused(
+      int published, int most) {
+    // Arrange: the airlock's published built versions, and the most it may have
+
+    // Act
+    var step = assertThatCode(() -> BuildRules.requireRoomToPublish(published, most));
+
+    // Assert
+    step.doesNotThrowAnyException();
+  }
+
+  // Invalid is a reason beside the state: whatever the state allows, an Invalid version runs
+  // nothing and cannot be sent for approval or approved.
+  @ParameterizedTest
+  @CsvSource({"sent for approval", "approved"})
+  void givenAnInvalidVersion_whenAStepRequiresThatItFits_then409NamingTheStep(String verb) {
+    // Arrange
+    Built invalid =
+        new Built("v1", "guest@example.com", State.DRAFT, null, "tools: x", null, null, null);
+
+    // Act
+    var step = assertThatThrownBy(() -> BuildRules.requireValid(invalid, verb));
+
+    // Assert
+    step.isInstanceOfSatisfying(
+        ConflictException.class,
+        refused ->
+            assertThat(refused.fieldError())
+                .isEqualTo("state: an Invalid version cannot be " + verb));
+    assertThatCode(() -> BuildRules.requireValid(built(State.DRAFT), verb))
+        .doesNotThrowAnyException();
+  }
+
+  static Stream<Arguments> notesTaken() {
+    String twoChars = Character.toString(0x1F600);
+    return Stream.of(
+        arguments(named("none", null), false, null),
+        arguments(named("a blank one, which is none", " \n "), false, null),
+        arguments(named("one as written, its spaces kept", " Ready. "), false, " Ready. "),
+        arguments(named("the most characters", "x".repeat(2000)), false, "x".repeat(2000)),
+        arguments(
+            named("the most characters, each held as two", twoChars.repeat(2000)),
+            false,
+            twoChars.repeat(2000)),
+        arguments(named("one where one is required", "Shorten it."), true, "Shorten it."));
+  }
+
+  @ParameterizedTest
+  @MethodSource("notesTaken")
+  void givenANoteThatBreaksNoRule_whenRead_thenAsStored(
+      String sent, boolean required, String stored) {
+    // Arrange: a request's note, or a refusal's, which is required
+
+    // Act
+    String read = BuildRules.note(sent, required);
+
+    // Assert
+    assertThat(read).isEqualTo(stored);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      nullValues = "none",
+      value = {
+        "2001 | false | note: at most 2000 characters, not 2001",
+        "2001 | true  | note: at most 2000 characters, not 2001",
+        "none | true  | note: required",
+        "0    | true  | note: required"
+      })
+  void givenANoteThatBreaksARule_whenRead_then400NamingTheField(
+      Integer characters, boolean required, String refusal) {
+    // Arrange: that many characters; none sends no note
+    String sent = characters == null ? null : "x".repeat(characters);
+
+    // Act
+    var read = assertThatThrownBy(() -> BuildRules.note(sent, required));
+
+    // Assert
+    read.isInstanceOfSatisfying(
+        InvalidFormException.class,
+        refused -> assertThat(refused.getErrors()).containsExactly(refusal));
   }
 
   private static List<String> twice(String name) {

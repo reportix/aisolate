@@ -312,8 +312,7 @@ public class BuildService {
     if (!access.developsOrAdmin(space)) {
       requireOwn(row);
     }
-    Row followed = versions.find(airlockId, row.built().from()).orElseThrow(() -> unknown(row));
-    return describe(space, airlock, row, followed, globals.document());
+    return describe(space, airlock, row);
   }
 
   /**
@@ -386,7 +385,7 @@ public class BuildService {
    * The airlock when it is the space's. Refused as a version that does not exist: a builder is told
    * no more of an airlock than its opened versions show.
    */
-  private Airlock airlockOf(String spaceId, String airlockId, String version) {
+  Airlock airlockOf(String spaceId, String airlockId, String version) {
     return airlocks
         .find(airlockId)
         .filter(airlock -> airlock.spaceId().equals(spaceId))
@@ -394,20 +393,29 @@ public class BuildService {
   }
 
   /** The built version of that name; a developer's version is none on the building routes. */
-  private Row requireBuilt(String airlockId, String version) {
+  Row requireBuilt(String airlockId, String version) {
     return versions
         .find(airlockId, version)
         .filter(row -> row.built() != null)
         .orElseThrow(() -> unknown(airlockId, version));
   }
 
-  private static AirlockNotFoundException unknown(Row row) {
+  static AirlockNotFoundException unknown(Row row) {
     return unknown(row.airlockId(), row.version());
   }
 
   /** The one 404 of the building routes, whatever is missing or not the caller's. */
-  private static AirlockNotFoundException unknown(String airlockId, String version) {
+  static AirlockNotFoundException unknown(String airlockId, String version) {
     return new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
+  }
+
+  /**
+   * A built version as the building pages show it, with the version it follows as that one is now.
+   */
+  BuiltVersionDTO describe(Space space, Airlock airlock, Row built) {
+    Row followed =
+        versions.find(built.airlockId(), built.built().from()).orElseThrow(() -> unknown(built));
+    return describe(space, airlock, built, followed, globals.document());
   }
 
   /**

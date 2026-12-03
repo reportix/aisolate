@@ -389,6 +389,60 @@ public class AirlockVersionRepository {
   }
 
   /**
+   * Moves a built version to {@code state}, with what entering it means (C3): a draft runs from
+   * now, where its idle days count from, and a published version has no testers any more. Its notes
+   * and whatever reason it is Invalid for stay. No save: {@code revision} and {@code updated_at}
+   * stay, since what its builder decided is unchanged.
+   */
+  public void setState(String airlockId, String version, Built.State state) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET state = ?, running_since = CASE WHEN ? THEN now()"
+                    + " ELSE running_since END, testers = CASE WHEN ? THEN NULL ELSE testers END"
+                    + " WHERE airlock_id = ? AND version = ? AND built_from IS NOT NULL")
+            .params(
+                state.stored(),
+                state == Built.State.DRAFT,
+                state == Built.State.PUBLISHED,
+                airlockId,
+                version)
+            .update();
+    if (updated != 1) {
+      throw new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
+    }
+  }
+
+  /**
+   * The notes of a built version's publication request. No save, as {@link #setState}.
+   *
+   * @param publicationNote what its builder wrote asking to publish it; null for none
+   * @param reviewNote what a reviewer wrote refusing that; null for none
+   */
+  public void setNotes(
+      String airlockId, String version, String publicationNote, String reviewNote) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET publication_note = ?, review_note = ? WHERE"
+                    + " airlock_id = ? AND version = ? AND built_from IS NOT NULL")
+            .params(publicationNote, reviewNote, airlockId, version)
+            .update();
+    if (updated != 1) {
+      throw new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
+    }
+  }
+
+  /**
+   * How many built versions of the airlock are published, Invalid or not: what {@code
+   * platform.builder.maxPublished} bounds. A developer's version has no state and is none of them.
+   */
+  public int countPublished(String airlockId) {
+    return db.sql("SELECT count(*) FROM airlock_versions WHERE airlock_id = ? AND state = ?")
+        .params(airlockId, Built.State.PUBLISHED.stored())
+        .query(Integer.class)
+        .single();
+  }
+
+  /**
    * How many drafts the builder runs in the space: their versions there in the state {@code draft}
    * or {@code awaiting_approval}. One that is Invalid counts too, though it runs nothing until it
    * is repaired: left out, a repair would carry its builder past the limit this count is held to.

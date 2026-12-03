@@ -5,6 +5,7 @@ import com.reportix.aisolate.backend.domain.builder.BuildService;
 import com.reportix.aisolate.backend.domain.builder.BuildSpaceDTO;
 import com.reportix.aisolate.backend.domain.builder.BuiltVersionDTO;
 import com.reportix.aisolate.backend.domain.builder.OpenedVersionDTO;
+import com.reportix.aisolate.backend.domain.builder.PublicationService;
 import com.reportix.aisolate.backend.domain.space.SpaceService;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
@@ -29,10 +30,11 @@ import org.springframework.web.bind.annotation.RestController;
  * and do to build versions from those a developer opened. These endpoints are all a builder who is
  * no developer reaches, and the only ones that name the checks admitting one ({@link
  * Access#BUILDER}, {@link Access#RECORD_READER}). The check admits to the space; which of its built
- * versions a caller reads and saves is {@link BuildService}'s to decide, by who built each. Every
- * write is applied to the cluster before it answers, and the answer says whether it was, and why
- * not when a draft was kept out of a cluster that would not keep it to its testers ({@link
- * ClusterHeader}).
+ * versions a caller reads, saves and moves between states is {@link BuildService}'s and {@link
+ * PublicationService}'s to decide, by who built each. Approving and refusing a request are the
+ * space's developers' and the admin's ({@link Access#DEVELOPER}). Every write is applied to the
+ * cluster before it answers, and the answer says whether it was, and why not when a draft was kept
+ * out of a cluster that would not keep it to its testers ({@link ClusterHeader}).
  */
 @RestController
 @RequestMapping("/v1")
@@ -41,6 +43,7 @@ public class BuildController {
 
   private final SpaceService spaceService;
   private final BuildService buildService;
+  private final PublicationService publicationService;
   private final ClusterSyncService clusterSync;
   private final Access access;
 
@@ -113,5 +116,78 @@ public class BuildController {
       @RequestBody BuildFormDTO form) {
     BuiltVersionDTO saved = buildService.save(spaceId, airlockId, version, form, ifMatch);
     return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, saved);
+  }
+
+  /** The body of a request for publication and of a refusal: {@code {"note": …}}. */
+  public record NoteDTO(String note) {
+
+    /** The note sent; null when no body or no note was. */
+    static String of(NoteDTO body) {
+      return body == null ? null : body.note();
+    }
+  }
+
+  /** Its builder asks for its publication, with a note for the reviewer or none. */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/ask")
+  @PreAuthorize(Access.BUILDER)
+  public ResponseEntity<BuiltVersionDTO> ask(
+      @PathVariable String spaceId,
+      @PathVariable String airlockId,
+      @PathVariable String version,
+      @RequestBody(required = false) NoteDTO body) {
+    BuiltVersionDTO asked = publicationService.ask(spaceId, airlockId, version, NoteDTO.of(body));
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, asked);
+  }
+
+  /**
+   * A developer of the space or the admin publishes a version that awaits approval. A builder who
+   * is no developer never reaches it, so never approves what they built (R11).
+   */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/approve")
+  @PreAuthorize(Access.DEVELOPER)
+  public ResponseEntity<BuiltVersionDTO> approve(
+      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
+    BuiltVersionDTO approved = publicationService.approve(spaceId, airlockId, version);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, approved);
+  }
+
+  /** A developer of the space or the admin returns a request to its builder, saying why. */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/refuse")
+  @PreAuthorize(Access.DEVELOPER)
+  public ResponseEntity<BuiltVersionDTO> refuse(
+      @PathVariable String spaceId,
+      @PathVariable String airlockId,
+      @PathVariable String version,
+      @RequestBody(required = false) NoteDTO body) {
+    BuiltVersionDTO refused =
+        publicationService.refuse(spaceId, airlockId, version, NoteDTO.of(body));
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, refused);
+  }
+
+  /** Its builder stops a draft or a request; it leaves the cluster. */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/stop")
+  @PreAuthorize(Access.BUILDER)
+  public ResponseEntity<BuiltVersionDTO> stop(
+      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
+    BuiltVersionDTO stopped = publicationService.stop(spaceId, airlockId, version);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, stopped);
+  }
+
+  /** Its builder restarts a stopped version as a draft. */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/restart")
+  @PreAuthorize(Access.BUILDER)
+  public ResponseEntity<BuiltVersionDTO> restart(
+      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
+    BuiltVersionDTO restarted = publicationService.restart(spaceId, airlockId, version);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, restarted);
+  }
+
+  /** Its builder, a developer of the space or the admin withdraws it, for good. */
+  @PostMapping("/spaces/{spaceId}/build/versions/{airlockId}/{version}/withdraw")
+  @PreAuthorize(Access.BUILDER)
+  public ResponseEntity<BuiltVersionDTO> withdraw(
+      @PathVariable String spaceId, @PathVariable String airlockId, @PathVariable String version) {
+    BuiltVersionDTO withdrawn = publicationService.withdraw(spaceId, airlockId, version);
+    return ClusterHeader.syncedSayingWhy(clusterSync, HttpStatus.OK, spaceId, withdrawn);
   }
 }

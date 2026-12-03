@@ -127,7 +127,19 @@ class AccessIntegrationTest {
     "jasmine,    GET,    /v1/spaces/roles-other/build/versions, false",
     "auditor,    GET,    /v1/spaces/roles-lab/build/versions, false",
     "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v, false",
-    "auditor,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, false"
+    "auditor,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, false",
+    // A built version's states: its builder asks, stops, restarts and withdraws; a developer of
+    // the space or the admin approves and refuses, which a builder who is no developer never does
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/approve, false",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/refuse, false",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/ask, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/stop, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/restart, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/withdraw, true",
+    "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/approve, true",
+    "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/refuse, true",
+    "auditor,    POST,   /v1/spaces/roles-lab/build/versions/a/v/ask, false",
+    "guest,      POST,   /v1/spaces/roles-other/build/versions/a/v/withdraw, false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {
