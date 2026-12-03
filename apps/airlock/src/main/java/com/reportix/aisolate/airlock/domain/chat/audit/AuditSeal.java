@@ -47,6 +47,12 @@ public final class AuditSeal {
   private static final List<String> TEXT_FIELDS = List.of("question", "answer", "grounding");
 
   /**
+   * The readable fields every part's additional authenticated data names, in that order, which a
+   * line must have as text: a missing one would be bound as the empty name.
+   */
+  private static final List<String> BOUND = List.of("space", "airlock", "version", "ts");
+
+  /**
    * Both digests named: the transformation's name alone leaves MGF1 on SHA-1, and a line key
    * wrapped that way opens neither in the Python airlock nor under a key a KMS holds.
    */
@@ -68,8 +74,14 @@ public final class AuditSeal {
 
   private AuditSeal() {}
 
-  /** The line with {@code "text":"clear"} after {@code client}, nothing else changed. */
+  /**
+   * The line with {@code "text":"clear"} after {@code client}, nothing else changed.
+   *
+   * @throws IllegalStateException a line without {@code client}, or one that already has {@code
+   *     text}; its message names the field
+   */
   public static ObjectNode clear(ObjectNode line) {
+    requirePlaceForText(line);
     ObjectNode clear = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : line.properties()) {
       clear.set(field.getKey(), field.getValue());
@@ -90,12 +102,16 @@ public final class AuditSeal {
    * @param random answers that many fresh random bytes; it is asked for the line key (32) first,
    *     then for one nonce (12) per part the line has, in the order question, answer, grounding,
    *     tools[0].args, tools[1].args, …
-   * @throws IllegalStateException when the JDK refuses to seal; its message holds no key and no
-   *     text
+   * @throws IllegalStateException a line {@link #clear} would refuse, one whose space, airlock,
+   *     version or ts is missing or no text (the additional authenticated data would bind an empty
+   *     name), randomness of another size than asked, or the JDK refusing to seal; its message
+   *     names what, never a value, a key or a byte
    */
   public static ObjectNode seal(ObjectNode line, SealingKey key, IntFunction<byte[]> random) {
+    requirePlaceForText(line);
+    BOUND.forEach(field -> requireName(line, field));
     try {
-      byte[] lineKeyBytes = random.apply(LINE_KEY_BYTES);
+      byte[] lineKeyBytes = fresh(random, LINE_KEY_BYTES, "the line key");
       SecretKey lineKey = new SecretKeySpec(lineKeyBytes, "AES");
       // What every part of this line is bound to; each adds its own name
       String aadOfLine =
@@ -160,7 +176,7 @@ public final class AuditSeal {
   private static ObjectNode part(
       JsonNode value, SecretKey lineKey, IntFunction<byte[]> random, String aad)
       throws GeneralSecurityException {
-    byte[] nonce = random.apply(NONCE_BYTES);
+    byte[] nonce = fresh(random, NONCE_BYTES, "a nonce");
     Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
     aes.init(Cipher.ENCRYPT_MODE, lineKey, new GCMParameterSpec(TAG_BITS, nonce));
     aes.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
@@ -189,6 +205,35 @@ public final class AuditSeal {
 
   private static boolean present(JsonNode value) {
     return !value.isMissingNode() && !value.isNull();
+  }
+
+  /**
+   * {@code text} goes after {@code client}: without it there is no place for it, and a line that
+   * already has one was marked before.
+   */
+  private static void requirePlaceForText(ObjectNode line) {
+    if (!line.has("client")) {
+      throw new IllegalStateException("the line has no client, which text follows");
+    }
+    if (line.has("text")) {
+      throw new IllegalStateException("the line already has a text");
+    }
+  }
+
+  private static void requireName(ObjectNode line, String field) {
+    JsonNode value = line.path(field);
+    if (!value.isString() || value.asString().isEmpty()) {
+      throw new IllegalStateException("the line's " + field + " is no text to bind");
+    }
+  }
+
+  /** Exactly {@code size} bytes: AES would take 16 or 24 as a weaker key. */
+  private static byte[] fresh(IntFunction<byte[]> random, int size, String what) {
+    byte[] bytes = random.apply(size);
+    if (bytes == null || bytes.length != size) {
+      throw new IllegalStateException(what + " needs " + size + " random bytes");
+    }
+    return bytes;
   }
 
   /**

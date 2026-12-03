@@ -34,9 +34,12 @@ public record SealingKey(String keyId, RSAPublicKey publicKey) {
   /**
    * @param subjectPublicKeyInfo the key's DER, which the backend's answer carries as base64
    * @throws IllegalArgumentException a key id that is not {@code pk_} and 16 hex digits, bytes that
-   *     are no RSA key, fewer than 3,072 bits
+   *     are no RSA key, fewer than 3,072 bits; null for either, as an answer without it gives
    */
   public static SealingKey of(String keyId, byte[] subjectPublicKeyInfo) {
+    if (subjectPublicKeyInfo == null) {
+      throw new IllegalArgumentException("public key: none");
+    }
     try {
       return new SealingKey(
           keyId,

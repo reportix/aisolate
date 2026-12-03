@@ -6,15 +6,20 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.support.SealOpener;
+import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import javax.crypto.BadPaddingException;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,6 +27,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.IntNode;
@@ -267,7 +274,8 @@ class AuditSealTest {
         arguments(
             named("an RSA-2048 key", KEY_ID), rsa2048.generateKeyPair().getPublic().getEncoded()),
         arguments(named("eight random bytes", KEY_ID), FRESH.apply(8)),
-        arguments(named("the key id pk_1", "pk_1"), person.getPublic().getEncoded()));
+        // A backend's answer without public_key
+        arguments(named("no bytes", KEY_ID), null));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -281,6 +289,179 @@ class AuditSealTest {
 
     // Assert
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /**
+   * The id is bound into every part's additional authenticated data between {@code |}: an id of
+   * another shape could pass for other fields, and null is a backend's answer without key_id.
+   */
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(
+      strings = {"pk_1", "pk_3f9c1e7a|2b04d18", "pk_3F9C1E7A52B04D18", "pk_3f9c1e7a52b04d181"})
+  void givenAnIdThatIsNoKeyId_whenTaken_thenRefused(String keyId) {
+    // Arrange: the person's own id and key are taken, so the refusal is of the id
+    assertThat(SealingKey.of(KEY_ID, person.getPublic().getEncoded())).isEqualTo(key);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> SealingKey.of(keyId, person.getPublic().getEncoded()));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("key id");
+  }
+
+  /** What seal is given. */
+  record Sealing(ObjectNode line, SealingKey key, IntFunction<byte[]> random) {
+
+    Sealing withRandom(IntFunction<byte[]> other) {
+      return new Sealing(line, key, other);
+    }
+
+    Sealing withKey(SealingKey other) {
+      return new Sealing(line, other, random);
+    }
+
+    Sealing changed(Consumer<ObjectNode> change) {
+      change.accept(line);
+      return this;
+    }
+  }
+
+  static Stream<Arguments> whatSealCannotUse() {
+    return Stream.of(
+        refusal("a line key of 31 bytes", "line key", s -> s.withRandom(sizes(31))),
+        refusal("a nonce of 11 bytes", "nonce", s -> s.withRandom(sizes(32, 11))),
+        refusal("no randomness at all", "line key", s -> s.withRandom(size -> null)),
+        refusal("a line without client", "client", s -> s.changed(l -> l.remove("client"))),
+        refusal("a line that says its text", "text", s -> s.changed(l -> l.put("text", "clear"))),
+        refusal("no space", "space", s -> s.changed(l -> l.remove("space"))),
+        refusal("a null airlock", "airlock", s -> s.changed(l -> l.putNull("airlock"))),
+        refusal("a version that is no text", "version", s -> s.changed(l -> l.put("version", 1))),
+        refusal("an empty ts", "ts", s -> s.changed(l -> l.put("ts", ""))),
+        refusal("a key the JDK refuses to wrap with", "sealed", s -> s.withKey(refusedByTheJdk())));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whatSealCannotUse")
+  void givenWhatSealCannotUse_whenSealed_thenRefusedNamingItWithoutTextOrKey(
+      UnaryOperator<Sealing> change, String named) {
+    // Arrange: every byte seal is given is recorded, so none of them can hide in a message
+    Sealing sealing = change.apply(new Sealing(exchange(), key, FRESH));
+    Recorder recorder = new Recorder();
+    IntFunction<byte[]> random = recorder.recording(sealing.random());
+
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditSeal.seal(sealing.line(), sealing.key(), random));
+
+    // Assert: one type, which AuditLog catches; the message names what, never a value
+    assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessageContaining(named);
+    List<String> secrets = new ArrayList<>(List.of(QUESTION, ANSWER, ARGUMENT));
+    secrets.addAll(recorder.given());
+    secrets.add(Base64.getEncoder().encodeToString(person.getPublic().getEncoded()));
+    secrets.add(((RSAPublicKey) person.getPublic()).getModulus().toString());
+    secrets.add(((RSAPublicKey) person.getPublic()).getModulus().toString(16));
+    for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
+      assertThat(String.valueOf(cause.getMessage())).doesNotContain(secrets.toArray(String[]::new));
+    }
+  }
+
+  static Stream<Arguments> linesClearCannotPlace() {
+    return Stream.of(
+        arguments(
+            named("a line without client", (Consumer<ObjectNode>) line -> line.remove("client")),
+            "client"),
+        arguments(
+            named(
+                "a line that already says its text",
+                (Consumer<ObjectNode>) line -> line.put("text", "sealed")),
+            "text"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("linesClearCannotPlace")
+  void givenALineClearCannotPlace_whenMarkedClear_thenRefusedNamingTheField(
+      Consumer<ObjectNode> change, String field) {
+    // Arrange
+    ObjectNode line = exchange();
+    change.accept(line);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditSeal.clear(line));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining(field)
+        .hasMessageNotContaining(QUESTION);
+  }
+
+  private static Arguments refusal(String name, String named, UnaryOperator<Sealing> change) {
+    return arguments(named(name, change), named);
+  }
+
+  /**
+   * A key of the scheme's size whose exponent the JDK refuses when it wraps the line key: the one
+   * refusal that comes from the JDK, after every part is sealed.
+   */
+  static SealingKey refusedByTheJdk(RSAPublicKey real) {
+    return new SealingKey(
+        KEY_ID,
+        new RSAPublicKey() {
+          @Override
+          public BigInteger getPublicExponent() {
+            return BigInteger.ONE;
+          }
+
+          @Override
+          public BigInteger getModulus() {
+            return real.getModulus();
+          }
+
+          @Override
+          public String getAlgorithm() {
+            return "RSA";
+          }
+
+          @Override
+          public String getFormat() {
+            return real.getFormat();
+          }
+
+          @Override
+          public byte[] getEncoded() {
+            return real.getEncoded();
+          }
+        });
+  }
+
+  private static SealingKey refusedByTheJdk() {
+    return refusedByTheJdk((RSAPublicKey) person.getPublic());
+  }
+
+  /** Randomness that answers these sizes in turn, whatever is asked: fresh bytes each. */
+  private static IntFunction<byte[]> sizes(int... sizes) {
+    int[] next = {0};
+    return asked -> FRESH.apply(sizes[next[0]++]);
+  }
+
+  /** Remembers every byte seal is given, as base64 and as hex. */
+  static final class Recorder {
+    private final List<String> given = new ArrayList<>();
+
+    IntFunction<byte[]> recording(IntFunction<byte[]> random) {
+      return size -> {
+        byte[] bytes = random.apply(size);
+        if (bytes != null) {
+          given.add(Base64.getEncoder().encodeToString(bytes));
+          given.add(HexFormat.of().formatHex(bytes));
+        }
+        return bytes;
+      };
+    }
+
+    List<String> given() {
+      return given;
+    }
   }
 
   /**
