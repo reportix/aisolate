@@ -67,6 +67,8 @@ class VersionFormDTOTest {
         null,
         null,
         JSON.readTree(definition),
+        null,
+        false,
         null);
   }
 

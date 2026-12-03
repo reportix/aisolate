@@ -69,7 +69,9 @@ class DocumentsTest {
         null,
         null,
         JSON.readTree(definition),
-        jar);
+        jar,
+        false,
+        null);
   }
 
   @Test

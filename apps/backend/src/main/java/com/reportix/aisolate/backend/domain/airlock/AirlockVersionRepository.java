@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.config.AirlockVersionDocument;
@@ -11,9 +12,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,7 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
  * The {@code airlock_versions} table, each row read with its airlock's space. A version is saved in
  * place; {@code revision} counts its saves. Its code is the jar the last deploy brought: the bytes
  * stay in {@code airlock_version_code} in chunks, read only when a pod fetches them; what the jar
- * holds is read with the row.
+ * holds is read with the row. A version built in the AIsolate UI has no code of its own and records
+ * what {@link Built} holds instead.
  */
 @Repository
 @RequiredArgsConstructor
@@ -35,7 +39,9 @@ public class AirlockVersionRepository {
   /**
    * One stored version, with the space of its airlock.
    *
-   * @param jar what its code holds; null before the first deploy
+   * @param jar what its code holds; null before the first deploy, and on a built version always
+   * @param opened a developer opened it for building
+   * @param built what a version built in the AIsolate UI records; null on a developer's version
    */
   public record Row(
       String airlockId,
@@ -48,7 +54,9 @@ public class AirlockVersionRepository {
       OffsetDateTime createdAt,
       OffsetDateTime updatedAt,
       JsonNode definition,
-      JarInspector.Contents jar) {
+      JarInspector.Contents jar,
+      boolean opened,
+      Built built) {
 
     /** Its resource's name, unique across the install. */
     public String name() {
@@ -58,6 +66,62 @@ public class AirlockVersionRepository {
     /** How messages and logs name it: {@code hr-contracts/v1}. */
     public String label() {
       return airlockId + "/" + version;
+    }
+  }
+
+  /**
+   * What a version built in the AIsolate UI records. It has no code of its own: it follows the
+   * opened version {@code from}, whose current code it runs.
+   *
+   * @param from the opened version of the same airlock it was built from
+   * @param by its builder's e-mail, lower-cased as {@code Emails.lower} does
+   * @param testers who may ask it while it is a draft, lower-cased the same way; null once
+   *     published
+   * @param invalidReason why it no longer fits the opened version's code; null while it fits
+   * @param publicationNote what its builder wrote when asking to publish it
+   * @param reviewNote what the reviewer wrote when refusing that
+   * @param runningSince when it was built, restarted or refused: where its idle days count from
+   */
+  public record Built(
+      String from,
+      String by,
+      State state,
+      List<String> testers,
+      String invalidReason,
+      String publicationNote,
+      String reviewNote,
+      Instant runningSince) {
+
+    public enum State {
+      DRAFT,
+      AWAITING_APPROVAL,
+      PUBLISHED,
+      STOPPED,
+      WITHDRAWN;
+
+      /** The word the row holds and the API answers: the design's name for the state. */
+      @JsonValue
+      public String stored() {
+        return name().toLowerCase(Locale.ROOT);
+      }
+
+      private static State of(String stored) {
+        return valueOf(stored.toUpperCase(Locale.ROOT));
+      }
+    }
+
+    /**
+     * Whether it runs: only a version that runs has a document and is served its code. A stopped, a
+     * withdrawn and an Invalid version run nothing.
+     */
+    public boolean runs() {
+      return invalidReason == null
+          && (state == State.DRAFT || state == State.AWAITING_APPROVAL || state == State.PUBLISHED);
+    }
+
+    /** Whether only its testers may ask it: its document carries {@code draft.testers}. */
+    public boolean isDraft() {
+      return state == State.DRAFT || state == State.AWAITING_APPROVAL;
     }
   }
 
@@ -71,13 +135,16 @@ public class AirlockVersionRepository {
       "SELECT v.airlock_id, a.space_id, v.version, v.description, v.revision, v.created_by,"
           + " v.created_by_name, v.created_at, v.updated_at, v.definition::text AS definition,"
           + " v.jar_digest, v.jar_size, v.jar_tools::text AS jar_tools, v.jar_handlers::text AS"
-          + " jar_handlers, v.jar_rules::text AS jar_rules, v.jar_language FROM airlock_versions v"
-          + " JOIN airlocks a ON a.id = v.airlock_id";
+          + " jar_handlers, v.jar_rules::text AS jar_rules, v.jar_language, v.opened, v.built_from,"
+          + " v.built_by, v.state, v.testers::text AS testers, v.invalid_reason,"
+          + " v.publication_note, v.review_note, v.running_since FROM airlock_versions v JOIN"
+          + " airlocks a ON a.id = v.airlock_id";
 
   private static final TypeReference<List<JarInspector.Tool>> TOOLS = new TypeReference<>() {};
   private static final TypeReference<List<JarInspector.Handler>> HANDLERS =
       new TypeReference<>() {};
   private static final TypeReference<List<JarInspector.RuleSet>> RULES = new TypeReference<>() {};
+  private static final TypeReference<List<String>> EMAILS = new TypeReference<>() {};
 
   private final JdbcClient db;
   private final JsonMapper json;
@@ -266,6 +333,27 @@ public class AirlockVersionRepository {
                 json.readValue(rs.getString("jar_tools"), TOOLS),
                 json.readValue(rs.getString("jar_handlers"), HANDLERS),
                 json.readValue(rs.getString("jar_rules"), RULES),
-                rs.getString("jar_language")));
+                rs.getString("jar_language")),
+        rs.getBoolean("opened"),
+        readBuilt(rs));
+  }
+
+  /** The row's built half, which is whole or absent (the constraint built_version_whole). */
+  private Built readBuilt(ResultSet rs) throws SQLException {
+    String from = rs.getString("built_from");
+    if (from == null) {
+      return null;
+    }
+    String testers = rs.getString("testers");
+    OffsetDateTime runningSince = rs.getObject("running_since", OffsetDateTime.class);
+    return new Built(
+        from,
+        rs.getString("built_by"),
+        Built.State.of(rs.getString("state")),
+        testers == null ? null : json.readValue(testers, EMAILS),
+        rs.getString("invalid_reason"),
+        rs.getString("publication_note"),
+        rs.getString("review_note"),
+        runningSince == null ? null : runningSince.toInstant());
   }
 }
