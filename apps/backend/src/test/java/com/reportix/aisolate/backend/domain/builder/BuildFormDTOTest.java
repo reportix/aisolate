@@ -93,6 +93,40 @@ class BuildFormDTOTest {
     assertThat(errors).isEqualTo(expected);
   }
 
+  static Stream<Arguments> versionNames() {
+    return Stream.of(
+        arguments("", List.of("version: required")),
+        arguments("V 2", List.of("version: " + Names.VERSION_RULE)),
+        arguments("x".repeat(32), List.of("version: " + Names.VERSION_RULE)),
+        arguments("new", List.of("version: new is reserved")),
+        arguments("summer", List.of()));
+  }
+
+  // A developer's version and a built one are named under one rule, so neither form keeps a copy
+  // of it that could drift from the other's.
+  @ParameterizedTest
+  @MethodSource("versionNames")
+  void givenAVersionName_whenEitherFormIsValidated_thenBothSayWhatTheOneRuleSays(
+      String name, List<String> expected) {
+    // Arrange: a developer's form that breaks no other rule
+    VersionFormDTO developers =
+        new VersionFormDTO(name, "", null, null, "granite", "", null, null, null);
+
+    // Act
+    List<String> rule = VersionFormDTO.nameProblems(name);
+    List<String> built = aboutTheName(FORM.withVersion(name).validate(MAX_PROMPT));
+    List<String> developed = aboutTheName(developers.validate());
+
+    // Assert
+    assertThat(rule).isEqualTo(expected);
+    assertThat(built).isEqualTo(expected);
+    assertThat(developed).isEqualTo(expected);
+  }
+
+  private static List<String> aboutTheName(List<String> errors) {
+    return errors.stream().filter(error -> error.startsWith("version: ")).toList();
+  }
+
   // R19: a Python pod reads each of the three as the end of a line, Java as a character. What
   // follows one in a prompt would be read there as lines of the version's document.
   @ParameterizedTest

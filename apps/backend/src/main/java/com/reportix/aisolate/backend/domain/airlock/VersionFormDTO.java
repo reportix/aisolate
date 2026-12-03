@@ -76,15 +76,7 @@ public record VersionFormDTO(
 
   /** One message per problem, each naming the field it is about, never its value. */
   public List<String> validate() {
-    List<String> errors = new ArrayList<>();
-    if (version.isEmpty()) {
-      errors.add("version: required");
-    } else if (!Names.VERSION_LABEL.matcher(version).matches()) {
-      errors.add("version: " + Names.VERSION_RULE);
-    } else if (version.equals("new")) {
-      // The AIsolate UI's create page is .../versions/new.
-      errors.add("version: new is reserved");
-    }
+    List<String> errors = new ArrayList<>(nameProblems(version));
     checkNames("context_preparators", contextPreparators, errors);
     checkNames("memory_handlers", memoryHandlers, errors);
     if (llm.isEmpty()) {
@@ -102,6 +94,26 @@ public record VersionFormDTO(
       }
     }
     return errors;
+  }
+
+  /**
+   * What keeps {@code version} from naming a version, as a form says it: the one rule of a
+   * version's name, a developer's or a built one's. Empty when nothing does.
+   *
+   * @param version stripped, as a form holds it
+   */
+  public static List<String> nameProblems(String version) {
+    if (version.isEmpty()) {
+      return List.of("version: required");
+    }
+    if (!Names.VERSION_LABEL.matcher(version).matches()) {
+      return List.of("version: " + Names.VERSION_RULE);
+    }
+    if (version.equals("new")) {
+      // The AIsolate UI's create page is .../versions/new.
+      return List.of("version: new is reserved");
+    }
+    return List.of();
   }
 
   /** The form as the API returns it, so no credential reaches a log line through this record. */

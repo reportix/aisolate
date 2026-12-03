@@ -75,14 +75,7 @@ public record BuildFormDTO(
     } else if (from.equals(version)) {
       errors.add("from: a version is not built from itself");
     }
-    if (version.isEmpty()) {
-      errors.add("version: required");
-    } else if (!Names.VERSION_LABEL.matcher(version).matches()) {
-      errors.add("version: " + Names.VERSION_RULE);
-    } else if (version.equals("new")) {
-      // The AIsolate UI's create page is .../versions/new.
-      errors.add("version: new is reserved");
-    }
+    errors.addAll(VersionFormDTO.nameProblems(version));
     lineBreakProblems(List.of(description))
         .forEach(problem -> errors.add("description: " + problem));
     if (llm.isEmpty()) {
