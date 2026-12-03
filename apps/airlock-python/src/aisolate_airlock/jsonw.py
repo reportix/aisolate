@@ -32,6 +32,13 @@ def _double(x: float) -> str:
     return ("-" if sign else "") + mantissa[0] + "." + (mantissa[1:] or "0") + "E" + str(len(digits) + exponent - 1)
 
 
+def _java_order(item) -> bytes:
+    """A key as Java's ``String`` orders it, by UTF-16 code unit: a ``TreeMap`` and Jackson's sorted map entries both
+    do. Python's own order is by code point, which puts a key outside the Basic Multilingual Plane after U+FFFF where
+    Java puts its surrogates before U+E000."""
+    return str(item[0]).encode("utf-16-be", "surrogatepass")
+
+
 def dumps(value, sort_keys: bool = False) -> str:
     if value is None:
         return "null"
@@ -48,7 +55,7 @@ def dumps(value, sort_keys: bool = False) -> str:
     if isinstance(value, float):
         return _double(value)
     if isinstance(value, dict):
-        items = sorted(value.items()) if sort_keys else value.items()
+        items = sorted(value.items(), key=_java_order) if sort_keys else value.items()
         return "{" + ",".join(_string(str(k)) + ":" + dumps(v, sort_keys) for k, v in items) + "}"
     if isinstance(value, (list, tuple)):
         return "[" + ",".join(dumps(v, sort_keys) for v in value) + "]"

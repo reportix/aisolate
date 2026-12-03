@@ -1,0 +1,115 @@
+"""``conformance/cases/audit/sealing.json``: the lines the Java airlock seals from given randomness, which the Python
+airlock must seal byte for byte, and one wrap of the line key by each runtime, which every runner opens."""
+
+import base64
+import copy
+from collections import deque
+
+import pytest
+
+from aisolate_airlock import jsonw, seal
+from conftest import read_case
+from support import TAMPERS, DoesNotOpen, line_key, open_sealed, tampered
+
+# The wrap this runner's own runtime made; the file holds the Java airlock's beside it.
+RUNTIME = "python"
+# The tamper table is written over the Java airlock's wrap (conformance/README.md): every runner changes the same line.
+TAMPERED = "java"
+
+VECTORS = read_case("audit", "sealing.json")
+CASES = VECTORS["cases"]
+IDS = [case["id"] for case in CASES]
+KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]["public_key"]))
+# This runtime's wrap must be there; any other the file holds is opened too.
+RUNTIMES = list(dict.fromkeys([RUNTIME, *VECTORS["wrapped_keys"]]))
+
+
+def _private_key(key: str) -> bytes:
+    return base64.b64decode(VECTORS[key]["private_key"])
+
+
+def _case(id: str) -> dict:
+    return next(case for case in CASES if case["id"] == id)
+
+
+def _randomness(case: dict) -> deque[bytes]:
+    """The file's line key, then the case's nonces: what seal asks for, in the order it asks."""
+    return deque(base64.b64decode(text) for text in [VECTORS["line_key"], *case["nonces"]])
+
+
+def _sealed_now(case: dict) -> tuple[dict, deque[bytes]]:
+    """The case's line sealed by this runtime with the case's randomness, and what of it was not asked for."""
+    randomness = _randomness(case)
+
+    def random(size: int) -> bytes:
+        # Fails when seal asks for more than the case holds, or for another size than the next has
+        following = randomness.popleft()
+        assert len(following) == size
+        return following
+
+    return seal.seal(case["line"], KEY, random), randomness
+
+
+def _sealed(case: dict, runtime: str) -> dict:
+    """The case's expected line with one runtime's wrap of the line key: a whole sealed line."""
+    line = copy.deepcopy(case["expect"]["line"])
+    line["sealed"]["wrapped_key"] = VECTORS["wrapped_keys"][runtime]
+    return line
+
+
+def _parts(line: dict) -> dict:
+    """What opening must give: each part the line has by its name, as ``open_sealed`` names it."""
+    parts = {field: line[field] for field in ("question", "answer", "grounding") if line[field] is not None}
+    parts |= {f"tools[{call}].args": tool["args"] for call, tool in enumerate(line["tools"])
+              if tool["args"] is not None}
+    return parts
+
+
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_given_a_case_when_sealed_with_its_randomness_then_the_line_of_the_case(case):
+    # Act
+    sealed, unasked = _sealed_now(case)
+
+    # Assert: the wrap is random, so the case leaves it out; the rest is pinned byte for byte
+    del sealed["sealed"]["wrapped_key"]
+    assert jsonw.dumps(sealed) == jsonw.dumps(case["expect"]["line"])
+    assert not unasked, "nonces the case holds and no part asked for"
+
+
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_given_a_case_when_sealed_then_its_wrapped_key_opens_to_the_line_key(case):
+    # Act
+    sealed, _ = _sealed_now(case)
+
+    # Assert
+    assert line_key(sealed, _private_key("key")) == base64.b64decode(VECTORS["line_key"])
+
+
+@pytest.mark.parametrize(("case", "runtime"), [(case, runtime) for case in CASES for runtime in RUNTIMES],
+                         ids=[f"{id}, wrapped by {runtime}" for id in IDS for runtime in RUNTIMES])
+def test_given_a_case_when_its_line_is_opened_with_either_runtimes_wrap_then_the_text_of_the_case(case, runtime):
+    # Arrange
+    assert runtime in VECTORS["wrapped_keys"], (
+        f"no wrapped_keys.{runtime}: the Python airlock wraps line_key under key as\n"
+        + _sealed_now(case)[0]["sealed"]["wrapped_key"])
+    sealed = _sealed(case, runtime)
+
+    # Act
+    opened = open_sealed(sealed, _private_key("key"))
+
+    # Assert: every part the line has, and no other
+    assert {part: jsonw.loads(text) for part, text in opened.items()} == _parts(case["line"])
+
+
+@pytest.mark.parametrize("tamper", TAMPERS)
+def test_given_the_exchange_when_tampered_then_it_does_not_open(tamper):
+    # Arrange: the file's line opens as it is, so only the tamper can be what stops it
+    sealed = _sealed(_case("exchange"), TAMPERED)
+    elsewhere = _sealed(_case("no-trace-id"), TAMPERED)
+    assert open_sealed(sealed, _private_key("key"))
+    changed = tampered(tamper, sealed, elsewhere, VECTORS["other_key"]["key_id"])
+    opener = _private_key("other_key" if tamper == "another-persons-key" else "key")
+
+    # Act / Assert: refused by the cipher, not for a key or a line that could not be read
+    with pytest.raises(DoesNotOpen):
+        open_sealed(changed, opener)

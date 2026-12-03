@@ -1,6 +1,8 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse
-and the egress proxy."""
+and the egress proxy; and the opener of a sealed audit line, with the changes after which a line must not open."""
 
+import base64
+import copy
 import io
 import json
 import threading
@@ -9,6 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx2
 from aisolate_runtime.identity import Principal, Unauthorized
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from aisolate_airlock import audit, jsonw
 from aisolate_airlock.app import Settings, create_app
@@ -165,6 +171,97 @@ def egress() -> tuple[ThreadingHTTPServer, list[str]]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, tunnels
+
+
+class DoesNotOpen(Exception):
+    """The cipher's own refusal, of the wrapped key or of a part (Java's ``BadPaddingException``): never a key or a
+    line that could not be read."""
+
+
+def line_key(line: dict, private_key_pkcs8: bytes) -> bytes:
+    """``SealOpener.lineKey``: the line's key, unwrapped. ``DoesNotOpen`` when the private key is not the one the
+    line key was wrapped for, or the wrapped key was changed."""
+    private_key = serialization.load_der_private_key(private_key_pkcs8, password=None)
+    wrapped_key = base64.b64decode(line["sealed"]["wrapped_key"], validate=True)
+    try:
+        return private_key.decrypt(
+            wrapped_key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    except ValueError:
+        raise DoesNotOpen("the wrapped key") from None
+
+
+def open_sealed(line: dict, private_key_pkcs8: bytes) -> dict[str, str]:
+    """``SealOpener.open``: opens a sealed audit line with the person's private key, which no pod ever holds. Each
+    part's plain JSON text by its name: ``question``, ``answer``, ``grounding``, ``tools[0].args``, … A part the line
+    does not have has no entry. ``DoesNotOpen`` when the wrapped key or any part does not open.
+
+    Written from the scheme and sharing nothing with the code that seals, so a line it opens was sealed as the scheme
+    says."""
+    aes = AESGCM(line_key(line, private_key_pkcs8))
+    sealed = line["sealed"]
+    # A missing trace id is the empty string
+    aad_of_line = "|".join(["aisolate-audit-seal/v1", line["space"], line["airlock"], line["version"], line["ts"],
+                            line["trace_id"] or "", sealed["key_id"]])
+
+    def opened(part: dict, name: str) -> str:
+        nonce, text = (base64.b64decode(part[field], validate=True) for field in ("n", "c"))
+        try:
+            return aes.decrypt(nonce, text, f"{aad_of_line}|{name}".encode("utf-8")).decode("utf-8")
+        except InvalidTag:
+            raise DoesNotOpen(name) from None
+
+    parts = sealed["parts"]
+    text = {name: opened(parts[name], name) for name in ("question", "answer", "grounding") if name in parts}
+    for call, part in enumerate(parts["tools"]):
+        if part is not None:
+            text[f"tools[{call}].args"] = opened(part, f"tools[{call}].args")
+    return text
+
+
+# The rows of the tamper table of conformance/README.md, audit/sealing.json, by id.
+TAMPERS = ["ciphertext-flipped", "tag-flipped", "nonce-flipped", "part-moved-within-the-line",
+           "sealed-moved-to-another-line", "space-changed", "airlock-changed", "version-changed", "ts-changed",
+           "trace-id-changed", "key-id-changed", "wrapped-key-flipped", "another-persons-key"]
+_CHANGED = {"space-changed": "space", "airlock-changed": "airlock", "version-changed": "version", "ts-changed": "ts",
+            "trace-id-changed": "trace_id"}
+
+
+def tampered(tamper: str, sealed_line: dict, elsewhere: dict, another_key_id: str) -> dict:
+    """A copy of a sealed line after one row of the tamper table. ``elsewhere`` is another sealed line, onto whose
+    readable fields the seal is moved; ``another_key_id`` names another person's key. ``another-persons-key`` changes
+    nothing here: there it is the private key that is another's."""
+    line = copy.deepcopy(sealed_line)
+    sealed = line["sealed"]
+    parts = sealed["parts"]
+    question = parts["question"]
+    if tamper == "ciphertext-flipped":
+        question["c"] = _flipped(question["c"], 0)
+    elif tamper == "tag-flipped":
+        question["c"] = _flipped(question["c"], -1)
+    elif tamper == "nonce-flipped":
+        question["n"] = _flipped(question["n"], 0)
+    elif tamper == "part-moved-within-the-line":
+        parts["question"] = parts["answer"]
+    elif tamper == "sealed-moved-to-another-line":
+        return {**copy.deepcopy(elsewhere), "sealed": sealed}
+    elif tamper in _CHANGED:
+        # The field's first character replaced by the next one: acme is bcme
+        field = _CHANGED[tamper]
+        line[field] = chr(ord(line[field][0]) + 1) + line[field][1:]
+    elif tamper == "key-id-changed":
+        sealed["key_id"] = another_key_id
+    elif tamper == "wrapped-key-flipped":
+        sealed["wrapped_key"] = _flipped(sealed["wrapped_key"], 0)
+    elif tamper != "another-persons-key":
+        raise ValueError(tamper)
+    return line
+
+
+def _flipped(text: str, at: int) -> str:
+    """The base64 value with the lowest bit of its first (0) or last (-1) byte inverted."""
+    data = bytearray(base64.b64decode(text, validate=True))
+    data[at] ^= 1
+    return base64.b64encode(data).decode("ascii")
 
 
 __all__ = ["ModelUnavailable", "ToolCallFailedException", "Reply"]

@@ -20,7 +20,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/audit/` | The audit event: shape and order, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | none yet: the Python airlock does not seal |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -199,7 +199,9 @@ The scheme:
 - **A part's plain text** is its JSON value in canonical form, as UTF-8: the line writer's own JSON (compact,
   non-ASCII unescaped, control characters as in `rows-hash.json`) with the keys sorted at every depth. The question
   `hi` is the four bytes `"hi"`; the arguments `{"z": {"b": 1, "a": [true, null, 0.5]}, "a": "x|y"}` are
-  `{"a":"x|y","z":{"a":[true,null,0.5],"b":1}}`.
+  `{"a":"x|y","z":{"a":[true,null,0.5],"b":1}}`. The keys are sorted by UTF-16 code unit, as Java compares a
+  `String`, which is not code-point order for a key outside the Basic Multilingual Plane: the key `😀` (U+1F600, the
+  code units D83D DE00) comes before the key U+FFFF, where code-point order puts it after.
 - **A part's additional authenticated data** is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>` as UTF-8: the line's own
   values, `<ts>` exactly as the line writes it, a null `trace_id` as the empty string, `<key_id>` the key's, and
@@ -238,7 +240,8 @@ A runner, for each case:
    `key.private_key`: the parts are those `line` has, each equal to its value as JSON. RSA-OAEP is randomised, so
    two wraps are never equal: each runtime opens the other's instead.
 
-The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03.
+The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03;
+`wrapped_keys.python` by the Python airlock (`seal.py`), the same day.
 
 The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
 After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the
