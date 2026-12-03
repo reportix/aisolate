@@ -137,8 +137,8 @@ class VersionFormDTOTest {
         "memory_handlers|[\"\"]|memory_handlers: must not contain a blank name",
         "verifiers|[\" \"]|verifiers: must not contain a blank name",
         "llm| |llm: name the model that answers, for example granite",
-        "llms|[{\"id\":\"granite\",\"provider\":\"bedrock\",\"url\":\"http://ollama:11434\","
-            + "\"model\":\"m\"}]|llms[0].provider: bedrock is not one of [ollama, openai]",
+        "llms|[{\"id\":\"granite\",\"provider\":\"vllm\",\"url\":\"http://ollama:11434\","
+            + "\"model\":\"m\"}]|llms[0].provider: vllm is not one of [ollama, openai, bedrock]",
         "llms|[{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://ollama:11434\","
             + "\"model\":\" \"}]|llms[0].model: required",
         "llms|[{\"id\":\"gpt\",\"provider\":\"openai\",\"url\":\"https://api.openai.example/v1\","

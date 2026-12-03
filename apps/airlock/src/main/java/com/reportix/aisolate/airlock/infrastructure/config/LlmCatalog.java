@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.infrastructure.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BedrockModels;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -11,8 +12,9 @@ import java.util.function.UnaryOperator;
 /**
  * The airlock's LLMs as the controller rendered them into the airlock pod's env: {@code
  * AISOLATE_LLM}, the main one's id, and {@code AISOLATE_LLM_<i>_ID}, {@code _PROVIDER}, {@code
- * _URL}, {@code _MODEL} and an optional {@code _API_KEY}, read until the first missing {@code _ID}.
- * The controller resolved the levels; the pod never does.
+ * _URL}, {@code _MODEL}, an {@code openai} one's optional {@code _API_KEY} and a {@code bedrock}
+ * one's {@code _ACCESS_KEY_ID} and {@code _SECRET_ACCESS_KEY}, read until the first missing {@code
+ * _ID}. The controller resolved the levels; the pod never does.
  *
  * @param main the id of the LLM that answers the exchange, one of {@code entries}
  */
@@ -41,6 +43,14 @@ public record LlmCatalog(String main, List<Entry> entries) {
 
     public Entry(String id, String provider, String url, String model, String apiKey) {
       this(id, provider, url, model, apiKey, null, null, null);
+    }
+
+    /**
+     * The same model at another URL, its keys and its Region kept: the Region is the one the
+     * catalog's URL named, which signs the requests wherever they go.
+     */
+    public Entry withUrl(String url) {
+      return new Entry(id, provider, url, model, apiKey, accessKeyId, secretAccessKey, region);
     }
 
     /** Without the keys: an entry ends up in logs and failure messages. */
@@ -73,13 +83,17 @@ public record LlmCatalog(String main, List<Entry> entries) {
     Set<String> ids = new HashSet<>();
     for (int i = 0; env.apply("AISOLATE_LLM_" + i + "_ID") != null; i++) {
       String prefix = "AISOLATE_LLM_" + i + "_";
+      boolean bedrock = AirlockVersionDocument.BEDROCK.equals(env.apply(prefix + "PROVIDER"));
       Entry entry =
           new Entry(
               env.apply(prefix + "ID"),
               env.apply(prefix + "PROVIDER"),
               env.apply(prefix + "URL"),
               env.apply(prefix + "MODEL"),
-              blank(env.apply(prefix + "API_KEY")) ? null : env.apply(prefix + "API_KEY"));
+              blank(env.apply(prefix + "API_KEY")) ? null : env.apply(prefix + "API_KEY"),
+              bedrock ? env.apply(prefix + "ACCESS_KEY_ID") : null,
+              bedrock ? env.apply(prefix + "SECRET_ACCESS_KEY") : null,
+              bedrock ? BedrockModels.region(env.apply(prefix + "URL")) : null);
       for (String field : List.of("ID", "URL", "MODEL")) {
         if (blank(env.apply(prefix + field))) {
           throw new IllegalStateException(prefix + field + " is blank");
@@ -97,6 +111,9 @@ public record LlmCatalog(String main, List<Entry> entries) {
                 + " is not one of "
                 + AirlockVersionDocument.PROVIDERS);
       }
+      if (bedrock) {
+        checkBedrock(entry, prefix);
+      }
       entries.add(entry);
     }
     if (!ids.contains(main)) {
@@ -104,6 +121,20 @@ public record LlmCatalog(String main, List<Entry> entries) {
           "AISOLATE_LLM " + main + " is none of the AISOLATE_LLM_<i>_ID");
     }
     return new LlmCatalog(main, List.copyOf(entries));
+  }
+
+  /** Its keys and its Region: Bedrock signs every request with both. */
+  private static void checkBedrock(Entry entry, String prefix) {
+    if (blank(entry.accessKeyId())) {
+      throw new IllegalStateException(prefix + "ACCESS_KEY_ID is blank");
+    }
+    if (blank(entry.secretAccessKey())) {
+      throw new IllegalStateException(prefix + "SECRET_ACCESS_KEY is blank");
+    }
+    if (entry.region() == null) {
+      throw new IllegalStateException(
+          "model " + entry.id() + ": the URL " + BedrockModels.REGION_RULE);
+    }
   }
 
   private static boolean blank(String value) {

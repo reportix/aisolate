@@ -68,8 +68,8 @@ class LlmFormDTOTest {
             + "\"model\":\"gpt-4o-mini\"}|",
         "{\"id\":\"gpt\",\"provider\":\"openai\",\"url\":\"http://ollama:11434/v1\","
             + "\"model\":\"granite4.1:8b\",\"api_key\":\"ollama\"}|",
-        "{\"id\":\"titan\",\"provider\":\"bedrock\",\"url\":\"https://bedrock.example\","
-            + "\"model\":\"c\"}|llms[0].provider: bedrock is not one of [ollama, openai]",
+        "{\"id\":\"qwen\",\"provider\":\"vllm\",\"url\":\"http://vllm:8000/v1\","
+            + "\"model\":\"c\"}|llms[0].provider: vllm is not one of [ollama, openai, bedrock]",
         "{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://ollama:11434\",\"model\":\"g\",\"api_key\":\"sk\"}|llms[0].api_key:"
             + " an Ollama model takes no API key",
         "{\"id\":\"gpt\",\"provider\":\"openai\",\"url\":\"https://api.openai.com/v1?key=sk\",\"model\":\"m\"}|llms[0].url:"

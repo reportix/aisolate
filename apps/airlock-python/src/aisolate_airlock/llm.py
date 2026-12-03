@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import httpx2
 from aisolate import LlmError
+from aisolate_runtime import bedrock
 from prometheus_client import Counter
 
 from aisolate_airlock import converse, sigv4, tracing
@@ -41,7 +42,7 @@ class Reply:
     output_tokens: int | None = None
 
 
-PROVIDERS = ("ollama", "openai")
+PROVIDERS = ("ollama", "openai", "bedrock")
 
 
 def _functions(tools: list[dict]) -> list[dict]:
@@ -387,11 +388,24 @@ class Bedrock(_Model):
         raise self._cannot_embed()
 
 
+def _bedrock(env: Mapping[str, str], prefix: str, args: tuple) -> Bedrock:
+    """Its keys and its Region, checked: Bedrock signs every request with both."""
+    for key in ("ACCESS_KEY_ID", "SECRET_ACCESS_KEY"):
+        if not (env.get(prefix + key) or "").strip():
+            raise ValueError(f"{prefix}{key} is blank")
+    region = bedrock.region(env[prefix + "URL"])
+    if region is None:
+        raise ValueError(f"model {env[prefix + 'ID']}: the URL {bedrock.REGION_RULE}")
+    return Bedrock(*args, region=region,
+                   credentials=sigv4.StaticCredentials(env[prefix + "ACCESS_KEY_ID"], env[prefix + "SECRET_ACCESS_KEY"]))
+
+
 def catalog(env: Mapping[str, str], read_timeout: float = 90.0, transport=None,
             sync_transport=None) -> tuple[str, dict[str, Ollama | OpenAi | Bedrock]]:
     """The main model's id and every model by id, from ``AISOLATE_LLM`` and ``AISOLATE_LLM_<i>_*`` (0 until the
-    first missing ``_ID``; ``_API_KEY`` optional); ValueError, refusing the start, for what the pod cannot serve. No
-    defaults."""
+    first missing ``_ID``; an ``openai`` model's ``_API_KEY`` optional, a ``bedrock`` model's ``_ACCESS_KEY_ID`` and
+    ``_SECRET_ACCESS_KEY`` required, the Region its URL names signing its requests); ValueError, refusing the start,
+    for what the pod cannot serve. No defaults."""
     llms: dict[str, Ollama | OpenAi | Bedrock] = {}
     i = 0
     while f"AISOLATE_LLM_{i}_ID" in env:
@@ -405,7 +419,12 @@ def catalog(env: Mapping[str, str], read_timeout: float = 90.0, transport=None,
         if provider not in PROVIDERS:
             raise ValueError(f"model {id}: provider {provider} is not one of [{', '.join(PROVIDERS)}]")
         args = (id, env[prefix + "URL"], env[prefix + "MODEL"], read_timeout, transport, sync_transport)
-        llms[id] = OpenAi(*args, api_key=env.get(prefix + "API_KEY")) if provider == "openai" else Ollama(*args)
+        if provider == "bedrock":
+            llms[id] = _bedrock(env, prefix, args)
+        elif provider == "openai":
+            llms[id] = OpenAi(*args, api_key=env.get(prefix + "API_KEY"))
+        else:
+            llms[id] = Ollama(*args)
         i += 1
     main = env.get("AISOLATE_LLM") or ""
     if not main.strip():

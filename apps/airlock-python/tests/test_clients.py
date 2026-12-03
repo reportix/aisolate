@@ -6,7 +6,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
-from aisolate_airlock import llm, mcp_client, tracing
+from aisolate_airlock import llm, mcp_client, sigv4, tracing
 from conftest import SPANS
 
 pytestmark = pytest.mark.anyio
@@ -302,19 +302,38 @@ async def test_given_openai_server_failing_when_asked_then_model_unavailable(fai
     assert "sk-test" not in str(failed.value)
 
 
-@pytest.mark.parametrize(("provider", "kind"), [("ollama", llm.Ollama), ("openai", llm.OpenAi)])
-def test_given_a_provider_when_the_catalog_is_read_then_its_client(provider, kind):
+@pytest.mark.parametrize(("provider", "kind", "url"), [
+    ("ollama", llm.Ollama, "http://models:11434/v1"),
+    ("openai", llm.OpenAi, "http://models:11434/v1"),
+    ("bedrock", llm.Bedrock, "https://bedrock-runtime.eu-central-1.amazonaws.com")])
+def test_given_a_provider_when_the_catalog_is_read_then_its_client(provider, kind, url):
     # Arrange
     env = {"AISOLATE_LLM": "m", "AISOLATE_LLM_0_ID": "m", "AISOLATE_LLM_0_PROVIDER": provider,
-           "AISOLATE_LLM_0_URL": "http://models:11434/v1", "AISOLATE_LLM_0_MODEL": "x",
-           "AISOLATE_LLM_0_API_KEY": "sk-secret-77"}
+           "AISOLATE_LLM_0_URL": url, "AISOLATE_LLM_0_MODEL": "x", "AISOLATE_LLM_0_API_KEY": "sk-secret-77",
+           "AISOLATE_LLM_0_ACCESS_KEY_ID": "AKIDSECRET78", "AISOLATE_LLM_0_SECRET_ACCESS_KEY": "aws-secret-79"}
 
     # Act
     _, llms = llm.catalog(env)
 
     # Assert
     assert type(llms["m"]) is kind and llms["m"].provider == provider
-    assert "sk-secret-77" not in repr(llms["m"])
+    assert all(secret not in repr(llms["m"]) for secret in ("sk-secret-77", "aws-secret-79"))
+
+
+def test_given_a_bedrock_model_when_the_catalog_is_read_then_it_signs_for_its_urls_region_with_its_keys():
+    # Arrange
+    env = {"AISOLATE_LLM": "claude", "AISOLATE_LLM_0_ID": "claude", "AISOLATE_LLM_0_PROVIDER": "bedrock",
+           "AISOLATE_LLM_0_URL": "https://bedrock-runtime.eu-west-3.amazonaws.com",
+           "AISOLATE_LLM_0_MODEL": "eu.anthropic.claude-haiku-5-5", "AISOLATE_LLM_0_ACCESS_KEY_ID": "AKIDEXAMPLE",
+           "AISOLATE_LLM_0_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
+
+    # Act
+    _, llms = llm.catalog(env)
+
+    # Assert
+    assert llms["claude"].region == "eu-west-3"
+    assert llms["claude"]._credentials.credentials() == sigv4.Credentials(
+        "AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")
 
 
 @pytest.mark.parametrize("model,temperature", [

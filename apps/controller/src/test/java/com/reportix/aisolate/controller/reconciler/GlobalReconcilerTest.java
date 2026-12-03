@@ -27,7 +27,7 @@ class GlobalReconcilerTest {
         "ollama|http://ollama.elsewhere.example:11434|Ready|llms[gemma].url: the host"
             + " ollama.elsewhere.example is not allowed",
         "gpt|https://models.example.com|Invalid|spec.llms[2].provider gpt is not one of [ollama,"
-            + " openai]"
+            + " openai, bedrock]"
       })
   void givenAGlobalLlm_whenReconciled_thenTheStatusNamesWhatNoReleaseServes(
       String provider, String url, String phase, String problem) {

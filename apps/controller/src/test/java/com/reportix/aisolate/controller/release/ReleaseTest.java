@@ -342,7 +342,8 @@ class ReleaseTest {
     assertThat(release.problemsOf("Airlock", FF))
         .singleElement()
         .satisfies(p ->
-            assertThat(p).contains("spec.llms[0].provider gpt is not one of [ollama, openai]"));
+            assertThat(p)
+                .contains("spec.llms[0].provider gpt is not one of [ollama, openai, bedrock]"));
     assertThat(release.problemsOf("AirlockVersion", FF_V1))
         .containsExactly("its Airlock founders-finance is invalid");
     assertThat(release.serves("Airlock", HR)).isTrue();

@@ -84,7 +84,8 @@ class AirlockReconcilerTest {
     assertThat(status.problems())
         .singleElement()
         .satisfies(p ->
-            assertThat(p).contains("spec.llms[0].provider gpt is not one of [ollama, openai]"));
+            assertThat(p)
+                .contains("spec.llms[0].provider gpt is not one of [ollama, openai, bedrock]"));
   }
 
   @ParameterizedTest(name = "{0}")

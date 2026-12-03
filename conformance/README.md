@@ -24,7 +24,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
 | `cases/llm/catalog.json` | The LLMs and data sources an airlock sees over the three levels, its main LLM, and the loader's refusals | `Configuration.llmsOf`, `mainLlmOf`, `dataSourcesOf`, `ConfigurationLoader` | `libs/config` `LlmCatalogConformanceTest` | `libs/runtime-python/tests/conformance/test_llm_catalog.py` |
-| `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id or a model that cannot embed or chat | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
+| `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id, a model that cannot embed or chat, or refused credentials or access | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency) |
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
 
@@ -193,23 +193,36 @@ either the catalog of `Airlock hr`: `llms` (`{id, provider, url, model}`, sorted
 main LLM, `null` while it names none) and `data_sources` (`{id, url, secretRef}`, sorted by id); or `problems`: the
 loader's exact lines, compared as a set. Pinned: the levels are the Global, the airlock's Space and the airlock; a
 nearer id replaces the farther entry whole; no Global reads as an empty one; one Global, named `aisolate`; an LLM
-entry needs a valid id (once per list), provider `ollama` or `openai`, a url and a model, and may name its key's
-Secret (`secretRef`); `spec.llm` may be absent (the airlock runs nothing until `aisolate deploy` brings it) and
-must resolve when present.
-The URL rules (no credential, a host) stay Java's alone, as for data sources.
+entry needs a valid id (once per list), provider `ollama`, `openai` or `bedrock`, a url and a model, and may name its
+key's Secret (`secretRef`); a `bedrock` entry must name its Secret, which holds its access keys, so a version, which
+holds no credential, cannot define one, and its URL's host must name its AWS Region (`llm/bedrock.json`'s `regions`),
+both checked after the entry's other fields; `spec.llm` may be absent (the airlock runs nothing until `aisolate deploy`
+brings it) and must resolve when present.
+The URL rules (no credential, a host) stay Java's alone, as for data sources; the Region rule is both runtimes'.
 
 ## llm/errors.json
 
 Shared input: `env`, the airlock pod's LLM env. A case's `env` is merged over it (`null` removes the variable) and
 the runner reads the catalog as the pod does at its start: `expect.main` and `expect.llms` (in env order), or
-`expect.start_error`, the exact message refusing the start. A call case points every `AISOLATE_LLM_<i>_URL`'s
-scheme, host and port at a stub model server (its path kept: an `openai` entry's `/v1` stays) answering
-`server.status` with `server.body`, calls `llm(call.llm)` then `embed` or `chat` with `call.input`, and checks
-`expect.request` (the path; each listed body key with that value; each listed header, by lower-case name, with
-that value, `null` for absent; `null`: nothing sent), then one of `result`, `error` (an `LlmError` /
-`LlmException` with exactly that message) or `failure` (raises, but no `LlmError` / `LlmException`). The 501 and
-400 bodies are Ollama's own (0.40.6, 2026-10-19); the `gpt` entry is OpenAI-compatible (provider `openai`, its key
-`sk-test-1234`).
+`expect.start_error`, the exact message refusing the start. A call case reads the catalog from its env as written,
+then points every model's URL at a stub model server, its scheme, host and port (its path kept: an `openai` entry's
+`/v1` stays): read first, so a `bedrock` model keeps the Region its URL named, which signs its requests (Java through
+`LlmCatalog.Entry.withUrl`, Python by setting the model's `url`). The stub answers `server.status` with
+`server.body` and adds `server.headers` (optional) to the response's headers. The runner calls `llm(call.llm)` then
+`embed` or `chat` with `call.input`, and checks `expect.request` (the path; each listed body key with that value;
+each listed header, by lower-case name, with that value, `null` for absent; `header_patterns`, by lower-case name, a
+regular expression the header matches in full; `null`: nothing sent), then one of `result`, `error` (an `LlmError` /
+`LlmException` with exactly that message) or `failure` (raises, but no `LlmError` / `LlmException`). Whatever the
+case, `ROW-SECRET-7731` is in neither the raised error, printed with its causes, nor the captured log. The 501 and 400
+bodies are Ollama's own (0.40.6, 2026-10-19); the `gpt` entry is OpenAI-compatible (provider `openai`, its key
+`sk-test-1234`); the `claude` entry is a Bedrock model (provider `bedrock`), with AWS's example access key
+`AKIDEXAMPLE`. Pinned for it: the start refuses a blank `_ACCESS_KEY_ID`, then a blank `_SECRET_ACCESS_KEY`, then a
+URL that names no Region, after the provider check; a chat is one Converse request, signed with Signature Version 4
+for the Region of the URL as written (`header_patterns` on `authorization` and `x-amz-date`); embed is refused before
+any request; a refusal is classified by its `x-amzn-ErrorType` code alone, its body holding `ROW-SECRET-7731` in place
+of the conversation a refusal can quote: refused credentials (`UnrecognizedClientException`,
+`InvalidSignatureException`) and refused access (`AccessDeniedException`) are the plain sentences, anything else
+(`ValidationException`, `ThrottlingException`, `InternalServerException`) a failure.
 
 ## llm/bedrock.json
 

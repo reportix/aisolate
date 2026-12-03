@@ -233,7 +233,7 @@ class ConfigurationLoaderTest {
             + " spec.access.clients \"kn ime\" has a space in it",
         // The versions file comes first in name order: the first provider is founders-finance-v1's
         "provider: ollama|provider: gpt|founders-finance-v1: spec.llms[0].provider gpt is not"
-            + " one of [ollama, openai]",
+            + " one of [ollama, openai, bedrock]",
         "provider: ollama|provider: \" \"|founders-finance-v1: spec.llms[0].provider is required",
         "url: http://ollama.aisolate.svc:11434|url: http://ollama.aisolate.svc:11434/?apiKey=x"
             + "|Global aisolate: spec.llms[0].url carries the parameter apiKey",
