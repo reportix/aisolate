@@ -1,11 +1,19 @@
 package com.reportix.aisolate.backend.domain.builder;
 
+import com.reportix.aisolate.backend.domain.airlock.Airlock;
+import com.reportix.aisolate.backend.domain.airlock.AirlockService;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
+import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
+import com.reportix.aisolate.backend.domain.space.Space;
+import com.reportix.aisolate.config.GlobalDocument;
+import com.reportix.aisolate.config.Llm;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import tools.jackson.databind.json.JsonMapper;
 
 /** What the building steps allow, as rules over stored rows: no database, no caller. */
@@ -30,13 +38,62 @@ public final class BuildRules {
   }
 
   /**
+   * The models a version built from {@code opened} may choose: those every version of its airlock
+   * sees (the airlock's, its space's and AIsolate's), each id once and as the nearest level defines
+   * it, which is the one a version naming that id answers with; without the ids {@code opened}
+   * defines for itself. A built version's document carries those models of its own for the
+   * handlers, and under one of their ids its pods would answer with that model, whatever its
+   * airlock, its space or AIsolate define under the same id. So a built version's model is always
+   * one the admin and the developers keep in the catalogue.
+   *
+   * <p>The one derivation of it: what a builder is offered, what a build and a save are checked
+   * against and what a deploy re-checks against are this list.
+   */
+  public static List<OpenedVersionDTO.Model> modelsOffered(
+      Row opened, GlobalDocument global, Space space, Airlock airlock) {
+    List<String> itsOwn = ownModelIds(opened);
+    Map<String, List<Llm>> levels = AirlockService.airlockLlmLevels(global, space, airlock);
+    return levels.values().stream()
+        .flatMap(List::stream)
+        .map(Llm::id)
+        .distinct()
+        .filter(id -> !itsOwn.contains(id))
+        .map(id -> AirlockVersion.MainLlm.of(id, levels))
+        .map(llm -> new OpenedVersionDTO.Model(llm.id(), llm.model()))
+        .toList();
+  }
+
+  /** The ids of the models a version defines for itself. */
+  private static List<String> ownModelIds(Row version) {
+    return VersionFormDTO.from(version, JSON).llms().stream().map(LlmFormDTO::id).toList();
+  }
+
+  /**
+   * {@link #fitProblems(Row, List, String, List)} against {@link #modelsOffered}: the check of a
+   * build, of a save and of the re-check after the opened version was saved.
+   */
+  public static List<String> fitProblems(
+      Row opened,
+      GlobalDocument global,
+      Space space,
+      Airlock airlock,
+      String llm,
+      List<String> tools) {
+    List<String> modelIds =
+        modelsOffered(opened, global, space, airlock).stream()
+            .map(OpenedVersionDTO.Model::id)
+            .toList();
+    return fitProblems(opened, modelIds, llm, tools);
+  }
+
+  /**
    * What keeps a built version's choice from fitting the version it follows; empty when it fits.
    * The tools are those the opened version lists, not all its code publishes: what its developer
-   * left out is not offered. The model is one every version of the airlock sees, never one the
-   * opened version defines for itself, which no other version's document would resolve.
+   * left out is not offered. The model is one of {@link #modelsOffered}, never under an id the
+   * opened version defines for itself, which says so in its own words.
    *
    * @param opened the version it follows, as stored now
-   * @param modelIds the ids of the models the airlock sees: its own, its space's and AIsolate's
+   * @param modelIds the ids of {@link #modelsOffered}
    * @param llm the model chosen, by id; none chosen is the form's to refuse, not a problem here
    * @param tools the tools chosen; a blank one is the form's to refuse
    */
@@ -49,7 +106,9 @@ public final class BuildRules {
         .distinct()
         .forEach(tool ->
             problems.add("tools: " + tool + " is not a tool " + opened.version() + " offers"));
-    if (!llm.isEmpty() && !modelIds.contains(llm)) {
+    if (ownModelIds(opened).contains(llm)) {
+      problems.add("llm: " + llm + " is " + opened.version() + "'s own model");
+    } else if (!llm.isEmpty() && !modelIds.contains(llm)) {
       problems.add("llm: no model named " + llm + " in this airlock, its space or AIsolate");
     }
     return List.copyOf(problems);

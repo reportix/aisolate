@@ -3,7 +3,6 @@ package com.reportix.aisolate.backend.domain.builder;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockNotFoundException;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
-import com.reportix.aisolate.backend.domain.airlock.AirlockService;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
@@ -13,7 +12,6 @@ import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.reportix.aisolate.config.GlobalDocument;
-import com.reportix.aisolate.config.Llm;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -75,12 +73,13 @@ public class BuiltVersionRecheck {
             .find(airlockId, openedVersion)
             .orElseThrow(() ->
                 new AirlockNotFoundException(airlockId + "/" + openedVersion, "unknown version"));
-    List<String> modelIds =
-        modelIds(globals.document(), spaces.require(spaceId), airlocks.require(spaceId, airlockId));
+    GlobalDocument global = globals.document();
+    Space space = spaces.require(spaceId);
+    Airlock airlock = airlocks.require(spaceId, airlockId);
     for (Row row : built) {
       VersionFormDTO chosen = VersionFormDTO.from(row, JSON);
       List<String> problems =
-          BuildRules.fitProblems(opened, modelIds, chosen.llm(), chosen.tools());
+          BuildRules.fitProblems(opened, global, space, airlock, chosen.llm(), chosen.tools());
       String reason = problems.isEmpty() ? null : String.join("; ", problems);
       String before = row.built().invalidReason();
       if (Objects.equals(reason, before)) {
@@ -98,14 +97,5 @@ public class BuiltVersionRecheck {
   private void record(Action action, String spaceId, Row row, String note) {
     events.record(
         access.actor(), action, spaceId, row.airlockId(), row.version(), row.built().by(), note);
-  }
-
-  /** The ids of the models every version of the airlock sees: what a built version picks among. */
-  private static List<String> modelIds(GlobalDocument global, Space space, Airlock airlock) {
-    return AirlockService.airlockLlmLevels(global, space, airlock).values().stream()
-        .flatMap(List::stream)
-        .map(Llm::id)
-        .distinct()
-        .toList();
   }
 }

@@ -404,12 +404,12 @@ class BuildIntegrationTest {
     // Act
     HttpResponse<String> response = lab.get(guest, OPENED);
 
-    // Assert: no built version answers with v1's own model, and its id would pick the airlock's
+    // Assert: no built version answers with v1's own model, nor with the airlock's under its id
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     JsonNode offered = opened(response, airlock);
     assertThat(offered.path("llm").asString()).isEmpty();
-    assertThat(offered.path("models").valueStream())
-        .contains(JSON.readTree("{\"id\":\"qwen\",\"model\":\"qwen3.6:27b-q4_K_M\"}"));
+    assertThat(offered.path("models").valueStream().map(model -> model.path("id").asString()))
+        .containsExactly("granite", "gemma", "oss");
   }
 
   // A body without the field must not read as false and close a version nobody asked to close.
@@ -623,7 +623,7 @@ class BuildIntegrationTest {
         broken(
             "llm: the opened version's own",
             form.withLlm("mistral"),
-            "llm: no model named mistral in this airlock, its space or AIsolate"));
+            "llm: mistral is v1's own model"));
     rows.add(broken("llm: none picked", form.withLlm(""), "llm: pick the model that answers"));
     rows.add(
         broken(
@@ -1012,7 +1012,7 @@ class BuildIntegrationTest {
         .containsExactlyInAnyOrder(
             "prompt: at most 8000 characters, not 8001",
             "tools: aggregate_records is not a tool v1 offers",
-            "llm: no model named mistral in this airlock, its space or AIsolate",
+            "llm: mistral is v1's own model",
             "testers: eric is no e-mail");
     assertThat(JSON.readTree(lab.read(guest, airlock, "summer").body())).isEqualTo(draft);
   }

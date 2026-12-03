@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -195,14 +194,22 @@ class DocumentsTest {
    * tools it lists, a model of its own that answers, and its code under the digest given.
    */
   private static AirlockVersionRepository.Row opened(String digest) {
+    return opened(digest, "qwen");
+  }
+
+  /**
+   * @param itsOwn the id of the model v1 defines for itself, and answers with
+   */
+  private static AirlockVersionRepository.Row opened(String digest, String itsOwn) {
     String definition =
         """
-        {"llm":"qwen","prompt":"You answer about contracts.",
+        {"llm":"%1$s","prompt":"You answer about contracts.",
          "tools":["read_records","aggregate_records"],
          "context_preparators":["HandbookPreparator"],"memory_handlers":["WindowMemory"],
          "verifiers":["SalaryVerifier"],
-         "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3"}]}
-        """;
+         "llms":[{"id":"%1$s","provider":"ollama","url":"http://ollama:11434","model":"qwen3"}]}
+        """
+            .formatted(itsOwn);
     JarInspector.Contents code =
         new JarInspector.Contents(
             digest,
@@ -310,8 +317,8 @@ class DocumentsTest {
     assertThat(spec.llm()).isEqualTo("granite");
     assertThat(spec.prompt()).isEqualTo("You answer about summer contracts.");
     assertThat(spec.tools()).containsExactly("read_records");
-    // What runs around the model is the opened version's, read from it and copied nowhere; the
-    // model v1 defines for itself stays v1's
+    // What runs around the model is the opened version's, read from it and copied nowhere, with
+    // the models v1 defines for itself: its handlers may ask for them
     assertThat(spec.preLLM()).isEqualTo(followed.spec().preLLM());
     assertThat(spec.postLLM()).isEqualTo(followed.spec().postLLM());
     assertThat(documents.get("hr-contracts-summer").verifierHandlers())
@@ -321,7 +328,10 @@ class DocumentsTest {
         .isEqualTo(
             new AirlockVersionDocument.Jar(
                 "sha256:ab", List.of("read_records", "aggregate_records"), "python"));
-    assertThat(spec.llms()).isEmpty();
+    assertThat(spec.llms())
+        .isEqualTo(followed.spec().llms())
+        .extracting(Llm::id)
+        .containsExactly("qwen");
     // Only its testers may ask it
     assertThat(spec.draft()).isEqualTo(new AirlockVersionDocument.Draft(TESTERS));
     // And the loader a pod reads its documents with takes it, as a draft
@@ -403,24 +413,21 @@ class DocumentsTest {
         .containsExactly("hr-contracts-v1");
   }
 
-  @Test
-  void givenAnInvalidVersion_whenRendered_thenNoDocument() {
-    // Arrange: a draft that no longer fits v1, in each state that would otherwise run
-    List<AirlockVersionRepository.Row> invalid =
-        Stream.of(
-                AirlockVersionRepository.Built.State.DRAFT,
-                AirlockVersionRepository.Built.State.AWAITING_APPROVAL,
-                AirlockVersionRepository.Built.State.PUBLISHED)
-            .map(state -> built(state, TESTERS, "tools: export_payslips is not a tool v1 offers"))
-            .toList();
+  @ParameterizedTest
+  @ValueSource(strings = {"draft", "awaiting_approval", "published"})
+  void givenAnInvalidVersion_whenRendered_thenNoDocument(String state) {
+    // Arrange: a version that no longer fits v1, in a state that would otherwise run
+    AirlockVersionRepository.Row invalid =
+        built(
+            AirlockVersionRepository.Built.State.of(state).orElseThrow(),
+            TESTERS,
+            "tools: export_payslips is not a tool v1 offers");
 
     // Act
-    List<Map<String, AirlockVersionDocument>> documents =
-        invalid.stream().map(row -> rendered(opened("sha256:ab"), row)).toList();
+    Map<String, AirlockVersionDocument> documents = rendered(opened("sha256:ab"), invalid);
 
     // Assert: it runs nothing until its builder repairs it
-    assertThat(documents)
-        .allSatisfy(byName -> assertThat(byName).containsOnlyKeys("hr-contracts-v1"));
+    assertThat(documents).containsOnlyKeys("hr-contracts-v1");
   }
 
   // The rules ship in the code: what was built must run the code its developer deployed last, and
@@ -441,6 +448,29 @@ class DocumentsTest {
     // Assert
     assertThat(before.spec().jar().digest()).isEqualTo("sha256:ab");
     assertThat(after.spec().jar().digest()).isEqualTo("sha256:cd");
+    assertThat(servedRevision(after)).isNotEqualTo(servedRevision(before));
+  }
+
+  // A built version's handlers are the opened version's, and a handler may ask at run time for a
+  // model its version defines for itself. Those models come with the handlers: read from the
+  // version it follows at every render, so they change when its developer deploys other ones.
+  @Test
+  void
+      givenTheOpenedVersionRedeployedWithAnotherModelOfItsOwn_whenRendered_thenTheBuiltDocumentCarriesIt() {
+    // Arrange: the built version's row is the same before and after the deploy
+    AirlockVersionRepository.Row published =
+        built(AirlockVersionRepository.Built.State.PUBLISHED, null, null);
+    AirlockVersionDocument before =
+        rendered(opened("sha256:ab", "qwen"), published).get("hr-contracts-summer");
+
+    // Act
+    AirlockVersionDocument after =
+        rendered(opened("sha256:ab", "nomic"), published).get("hr-contracts-summer");
+
+    // Assert: v1's own models, while it still answers with the model its builder chose
+    assertThat(before.spec().llms()).extracting(Llm::id).containsExactly("qwen");
+    assertThat(after.spec().llms()).extracting(Llm::id).containsExactly("nomic");
+    assertThat(after.spec().llm()).isEqualTo("granite");
     assertThat(servedRevision(after)).isNotEqualTo(servedRevision(before));
   }
 

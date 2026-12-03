@@ -3,7 +3,6 @@ package com.reportix.aisolate.backend.domain.builder;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
-import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import tools.jackson.databind.json.JsonMapper;
@@ -12,7 +11,8 @@ import tools.jackson.databind.json.JsonMapper;
  * What a version runs, which for a version built in the AIsolate UI is not what its row holds. Its
  * row holds what its builder decides: the model, the prompt, the tools. Its handlers and its code
  * are those of the version it follows, read from that version every time and copied nowhere: the
- * rules ship in the code, and a copy would keep a rule loose after its developer tightened it.
+ * rules ship in the code, and a copy would keep a rule loose after its developer tightened it. The
+ * models that version defines for itself come with them: its handlers may ask for one at run time.
  *
  * <p>The one place that says so. The version's document, the code its pods are served and what a
  * save of the catalogue must leave it with are all read from here, so none of them can take a built
@@ -27,9 +27,9 @@ public record Effective(VersionFormDTO form, JarInspector.Contents jar) {
 
   /**
    * What the version runs: a developer's version, its own definition and code; a built version that
-   * runs, its own model, prompt and tools with the handlers and the current code of the version it
-   * follows, and no model of its own; a built version that runs nothing (stopped, withdrawn or
-   * Invalid), nothing.
+   * runs, its own model, prompt and tools with the handlers, the current code and the own models of
+   * the version it follows; a built version that runs nothing (stopped, withdrawn or Invalid),
+   * nothing.
    *
    * @param versionOfTheAirlock a version of the same airlock by its name, as stored now; null for
    *     none
@@ -62,9 +62,9 @@ public record Effective(VersionFormDTO form, JarInspector.Contents jar) {
                 own.prompt(),
                 own.tools(),
                 theirs.verifiers(),
-                // The models the followed version defines are its own: a built version answers
-                // with one its airlock sees.
-                List.of()),
+                // For the handlers. The model that answers is never one of them: a builder is
+                // offered none of their ids, and a version naming one is Invalid (BuildRules).
+                theirs.llms()),
             followed.jar()));
   }
 }

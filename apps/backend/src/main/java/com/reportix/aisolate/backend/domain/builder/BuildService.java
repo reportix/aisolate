@@ -20,7 +20,6 @@ import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.GlobalDocument;
-import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Names;
 import com.reportix.aisolate.identity.Emails;
 import com.reportix.aisolate.identity.IdentityProperties;
@@ -137,7 +136,8 @@ public class BuildService {
       Row followed = named ? followed(spaceId, airlock, form, builder, errors) : null;
       GlobalDocument global = globals.document();
       if (followed != null) {
-        errors.addAll(fitProblems(followed, global, space, airlock, form));
+        errors.addAll(
+            BuildRules.fitProblems(followed, global, space, airlock, form.llm(), form.tools()));
         String tooLong =
             form.version().isEmpty()
                 ? null
@@ -266,7 +266,8 @@ public class BuildService {
       List<String> testers = form.testersWith(built.by());
       List<String> errors = new ArrayList<>(form.validate(properties.maxPromptChars()));
       errors.addAll(BuildFormDTO.testerProblems(testers));
-      errors.addAll(fitProblems(followed, global, space, airlock, form));
+      errors.addAll(
+          BuildRules.fitProblems(followed, global, space, airlock, form.llm(), form.tools()));
       if (!errors.isEmpty()) {
         throw new InvalidFormException(errors);
       }
@@ -391,14 +392,6 @@ public class BuildService {
     return new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
   }
 
-  /** {@link BuildRules#fitProblems} of the form's choice, over the models the airlock sees. */
-  private static List<String> fitProblems(
-      Row followed, GlobalDocument global, Space space, Airlock airlock, BuildFormDTO form) {
-    List<String> modelIds =
-        modelsSeen(global, space, airlock).stream().map(OpenedVersionDTO.Model::id).toList();
-    return BuildRules.fitProblems(followed, modelIds, form.llm(), form.tools());
-  }
-
   /**
    * @param followed the version the built one follows, as it is now
    */
@@ -429,10 +422,10 @@ public class BuildService {
 
   /**
    * What the opened version offers a version built from it: its prompt and model to start from, the
-   * tools it lists to tick among, the models its airlock sees to pick among. The model it answers
-   * with is named only when it is one of those: when the version defines it for itself the id is
-   * left empty, since no built version can answer with it, and a model its airlock defines under
-   * the same id would be another model.
+   * tools it lists to tick among, the models to pick among ({@link BuildRules#modelsOffered}). The
+   * model it answers with is named only when it is one of those: when the version defines it for
+   * itself the id is left empty, since no built version can answer with it, and a model its airlock
+   * defines under the same id would be another model, which is not offered either.
    */
   public OpenedVersionDTO describeOpened(Space space, Airlock airlock, Row row) {
     return describeOpened(space, airlock, row, globals.document());
@@ -450,7 +443,7 @@ public class BuildService {
         itsOwn ? "" : form.llm(),
         form.prompt(),
         toolsListed(form, row.jar()),
-        modelsSeen(global, space, airlock),
+        BuildRules.modelsOffered(row, global, space, airlock),
         properties.maxPromptChars());
   }
 
@@ -463,22 +456,6 @@ public class BuildService {
     return form.tools().stream()
         .flatMap(name -> jar.tools().stream().filter(tool -> tool.name().equals(name)).limit(1))
         .map(tool -> new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource()))
-        .toList();
-  }
-
-  /**
-   * The models every version of the airlock sees, each id once and as the nearest level defines it,
-   * which is the one a version naming that id answers with.
-   */
-  private static List<OpenedVersionDTO.Model> modelsSeen(
-      GlobalDocument global, Space space, Airlock airlock) {
-    Map<String, List<Llm>> levels = AirlockService.airlockLlmLevels(global, space, airlock);
-    return levels.values().stream()
-        .flatMap(List::stream)
-        .map(Llm::id)
-        .distinct()
-        .map(id -> AirlockVersion.MainLlm.of(id, levels))
-        .map(llm -> new OpenedVersionDTO.Model(llm.id(), llm.model()))
         .toList();
   }
 }

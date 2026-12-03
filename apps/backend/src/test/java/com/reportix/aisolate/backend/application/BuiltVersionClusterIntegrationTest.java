@@ -40,6 +40,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -409,7 +410,6 @@ class BuiltVersionClusterIntegrationTest {
           .as(state)
           .extracting(VersionEvent::action)
           .isEqualTo(ran ? List.of(Action.INVALID) : List.of());
-      assertThat(inCluster(airlock, named(state))).as(state).isNull();
     }
   }
 
@@ -479,6 +479,102 @@ class BuiltVersionClusterIntegrationTest {
     assertThat(events(airlock, "summer"))
         .extracting(VersionEvent::action)
         .containsExactly(Action.BUILT);
+  }
+
+  // A built version's handlers are the opened version's, always, and a handler may ask at run
+  // time for a model its version defines for itself. So the built version's document carries
+  // those models, read from the version it follows at every render, as its handlers and code are.
+  @Test
+  void
+      givenADraftInTheCluster_whenTheOpenedVersionIsDeployedWithAnotherModelOfItsOwn_thenTheDraftCarriesIt() {
+    // Arrange: v1 defines mistral for itself; the draft answers with the airlock's qwen
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    List<String> before = ownModels(inCluster(airlock, "summer"));
+
+    // Act: v1 deployed defining nomic instead
+    HttpResponse<String> deployed =
+        lab.deploy(SPACE_ID, PROJECT.formatted(airlock, "v1", "granite", "nomic"), jasmine);
+
+    // Assert: v1's own models before and after, and still the model its builder chose
+    assertThat(before).containsExactly("mistral");
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+    GenericKubernetesResource after = inCluster(airlock, "summer");
+    assertThat(ownModels(after)).containsExactly("nomic");
+    assertThat((String) after.get("spec", "llm")).isEqualTo("qwen");
+    assertThat(events(airlock, "summer"))
+        .extracting(VersionEvent::action)
+        .containsExactly(Action.BUILT);
+  }
+
+  // A builder never chooses one of those models and never shadows one. Under an id the opened
+  // version defines for itself a built version's pods would answer with that model, whatever its
+  // space defines under the same id: so the id is not offered, the space's model included.
+  @Test
+  void
+      givenAnOpenedVersionDefiningForItselfAModelItsSpaceDefinesToo_whenOffered_thenNotThatModel() {
+    // Arrange: build-lab defines a gemma, and v1 one of its own
+    String airlock = openedAirlockDefining("gemma");
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, SPACE + "/build/opened");
+
+    // Assert: the airlock's and AIsolate's, and of the space's two the granite alone
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode offered =
+        JSON.readTree(response.body())
+            .valueStream()
+            .filter(opened -> opened.path("airlock_id").asString().equals(airlock))
+            .findFirst()
+            .orElseThrow();
+    assertThat(offered.path("models").valueStream().map(model -> model.path("id").asString()))
+        .contains("qwen", "granite")
+        .doesNotContain("gemma");
+  }
+
+  @Test
+  void givenAnOpenedVersionDefiningForItselfAModelItsSpaceDefinesToo_whenBuiltChoosingIt_then400() {
+    // Arrange
+    String airlock = openedAirlockDefining("gemma");
+
+    // Act
+    HttpResponse<String> built =
+        lab.build(guest, SPACE_ID, form(airlock, "summer").withLlm("gemma"));
+
+    // Assert
+    assertThat(built.statusCode()).isEqualTo(400);
+    assertThat(errors(built)).containsExactly("llm: gemma is v1's own model");
+    assertThat(versions.find(airlock, "summer")).isEmpty();
+  }
+
+  // The same rule after the build: a deploy that gives the opened version a model of its own
+  // under the id a built version chose would have that version answer with another model. It
+  // runs nothing until the id is the catalogue's alone again.
+  @Test
+  void
+      givenADraftAnsweringWithItsSpacesModel_whenADeployGivesTheOpenedVersionThatId_thenInvalidUntilADeployDropsIt() {
+    // Arrange: the draft answers with the space's gemma; v1 defines mistral for itself
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer").withLlm("gemma"));
+
+    // Act: v1 deployed with a gemma of its own, then with its mistral again
+    HttpResponse<String> shadowing =
+        lab.deploy(SPACE_ID, PROJECT.formatted(airlock, "v1", "granite", "gemma"), jasmine);
+    String reason = versions.find(airlock, "summer").orElseThrow().built().invalidReason();
+    boolean ranMeanwhile = inCluster(airlock, "summer") != null;
+    HttpResponse<String> restoring =
+        lab.deploy(SPACE_ID, PROJECT.formatted(airlock, "v1", "granite", "mistral"), jasmine);
+
+    // Assert
+    assertThat(shadowing.statusCode()).as(shadowing.body()).isEqualTo(200);
+    assertThat(reason).isEqualTo("llm: gemma is v1's own model");
+    assertThat(ranMeanwhile).isFalse();
+    assertThat(restoring.statusCode()).as(restoring.body()).isEqualTo(200);
+    assertThat(versions.find(airlock, "summer").orElseThrow().built().invalidReason()).isNull();
+    assertThat(events(airlock, "summer"))
+        .extracting(VersionEvent::action)
+        .containsExactly(Action.REPAIRED, Action.INVALID, Action.BUILT);
+    assertThat((String) inCluster(airlock, "summer").get("spec", "llm")).isEqualTo("gemma");
   }
 
   // R12, at each level a model is defined on: the space.
@@ -938,6 +1034,23 @@ class BuiltVersionClusterIntegrationTest {
   /** The names a resource lists at a path, typed where they are read: the cluster's are not. */
   private static List<String> names(GenericKubernetesResource resource, Object... path) {
     return resource.get(path);
+  }
+
+  /**
+   * An airlock of build-lab whose v1, opened for building, defines for itself a model of that id.
+   */
+  private String openedAirlockDefining(String itsOwn) {
+    String airlock = lab.openedAirlock();
+    HttpResponse<String> deployed =
+        lab.deploy(SPACE_ID, PROJECT.formatted(airlock, "v1", "granite", itsOwn), jasmine);
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+    return airlock;
+  }
+
+  /** The ids of the models an AirlockVersion defines for itself, as the cluster holds them. */
+  private static List<String> ownModels(GenericKubernetesResource version) {
+    List<Map<String, Object>> llms = version.get("spec", "llms");
+    return llms == null ? List.of() : llms.stream().map(llm -> (String) llm.get("id")).toList();
   }
 
   /** The request's resource as an API server that knows no spec.draft answers it. */

@@ -6,11 +6,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.backend.domain.airlock.Airlock;
+import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built.State;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
+import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
+import com.reportix.aisolate.backend.domain.space.Space;
+import com.reportix.aisolate.config.GlobalDocument;
+import com.reportix.aisolate.config.Llm;
+import com.reportix.aisolate.config.Metadata;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +26,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class BuildRulesTest {
 
@@ -97,8 +105,7 @@ class BuildRulesTest {
           true,
           null);
 
-  private static final String NO_MISTRAL =
-      "llm: no model named mistral in this airlock, its space or AIsolate";
+  private static final String MISTRAL_ITS_OWN = "llm: mistral is v1's own model";
 
   static Stream<Arguments> choices() {
     return Stream.of(
@@ -121,13 +128,19 @@ class BuildRulesTest {
             List.of("tools: drop_tables is not a tool v1 offers")),
         // R6: the models are the airlock's, its space's and AIsolate's, never the opened version's
         arguments(
-            named("a model only the opened version defines", List.of("read_records")),
+            named("a model the opened version defines for itself", List.of("read_records")),
             "mistral",
-            List.of(NO_MISTRAL)),
+            List.of(MISTRAL_ITS_OWN)),
         arguments(
-            named("a tool not offered, chosen twice, and an unknown model", twice("drop_tables")),
+            named("a model nobody defines", List.of("read_records")),
+            "nope",
+            List.of("llm: no model named nope in this airlock, its space or AIsolate")),
+        arguments(
+            named(
+                "a tool not offered, chosen twice, and the version's own model",
+                twice("drop_tables")),
             "mistral",
-            List.of("tools: drop_tables is not a tool v1 offers", NO_MISTRAL)),
+            List.of("tools: drop_tables is not a tool v1 offers", MISTRAL_ITS_OWN)),
         // No model picked is the form's to refuse, not a model that fits nowhere
         arguments(named("no model picked", List.of("read_records")), "", List.of()));
   }
@@ -136,7 +149,7 @@ class BuildRulesTest {
   @MethodSource("choices")
   void givenAChoice_whenChecked_thenTheProblemsItHas(
       List<String> tools, String llm, List<String> expected) {
-    // Arrange: the models every version of the airlock sees, without v1's own mistral
+    // Arrange: the models a version built from v1 may choose
     List<String> modelIds = List.of("qwen", "granite", "oss");
 
     // Act
@@ -145,6 +158,99 @@ class BuildRulesTest {
     // Assert
     assertThat(problems).isEqualTo(expected);
   }
+
+  // A built version's document carries the models the version it follows defines for itself, for
+  // its handlers. Under one of their ids its pods would answer with that model, whatever the
+  // catalogue defines under the same id: so none of those ids is offered, the catalogue's
+  // included.
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "mistral | qwen:qwen3.6, granite:granite4.1:3b, gemma:gemma3:4b, oss:gpt-oss",
+        "gemma   | qwen:qwen3.6, granite:granite4.1:3b, oss:gpt-oss",
+        "qwen    | granite:granite4.1:3b, gemma:gemma3:4b, oss:gpt-oss",
+        "oss     | qwen:qwen3.6, granite:granite4.1:3b, gemma:gemma3:4b"
+      })
+  void givenAnOpenedVersionWithAModelOfItsOwn_whenAskedWhatABuiltVersionMayChoose_thenNotThatId(
+      String itsOwn, String offered) {
+    // Arrange: the airlock defines qwen and a granite before the space's; the space granite and
+    // gemma; AIsolate oss. v1 defines one model for itself
+    Row opened = opened(itsOwn);
+
+    // Act
+    List<OpenedVersionDTO.Model> models = BuildRules.modelsOffered(opened, GLOBAL, SPACE, AIRLOCK);
+
+    // Assert: nearest first, each id once and as the nearest level defines it
+    assertThat(models.stream().map(model -> model.id() + ":" + model.model()))
+        .containsExactly(offered.split(", "));
+  }
+
+  /** {@link #OPENED}, defining for itself one model of that id. */
+  private static Row opened(String itsOwn) {
+    ObjectNode definition = ((ObjectNode) OPENED.definition()).deepCopy();
+    ((ObjectNode) definition.path("llms").path(0)).put("id", itsOwn);
+    return new Row(
+        OPENED.airlockId(),
+        OPENED.spaceId(),
+        OPENED.version(),
+        OPENED.description(),
+        OPENED.revision(),
+        OPENED.createdBy(),
+        OPENED.createdByName(),
+        OPENED.createdAt(),
+        OPENED.updatedAt(),
+        definition,
+        OPENED.jar(),
+        true,
+        null);
+  }
+
+  private static LlmFormDTO model(String id, String model) {
+    return new LlmFormDTO(id, "ollama", "http://ollama:11434", model, null, null);
+  }
+
+  private static final GlobalDocument GLOBAL =
+      new GlobalDocument(
+          new Metadata(GlobalDocument.NAME),
+          new GlobalDocument.Spec(
+              List.of(new Llm("oss", "ollama", "http://ollama:11434", "gpt-oss", null)), null));
+
+  private static final Space SPACE =
+      new Space(
+          "hr-space",
+          "HR",
+          "",
+          List.of("jasmine@example.com"),
+          List.of("guest@example.com"),
+          List.of(),
+          List.of(model("granite", "granite4.1:8b"), model("gemma", "gemma3:4b")),
+          List.of(),
+          "jasmine",
+          null,
+          null,
+          null,
+          null);
+
+  private static final Airlock AIRLOCK =
+      new Airlock(
+          "hr-assistant",
+          "hr-space",
+          1,
+          1,
+          "jasmine",
+          null,
+          null,
+          null,
+          new AirlockFormDTO(
+              "hr-assistant",
+              "HR assistant",
+              "",
+              List.of(),
+              List.of("*"),
+              null,
+              List.of(model("qwen", "qwen3.6"), model("granite", "granite4.1:3b")),
+              null));
 
   @ParameterizedTest
   @CsvSource({

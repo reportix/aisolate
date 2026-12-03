@@ -15,7 +15,8 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param tools the tools it lists, in its order; a tool its code publishes and it does not list is
  *     not offered
  * @param models the models a built version may pick: the airlock's, its space's and AIsolate's,
- *     nearest first, each id once; never the opened version's own
+ *     nearest first, each id once, without the ids the opened version defines for itself ({@link
+ *     BuildRules#modelsOffered})
  * @param maxPromptChars the longest prompt a builder may write
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
