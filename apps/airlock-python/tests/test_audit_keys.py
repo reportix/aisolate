@@ -1,11 +1,15 @@
 """``AuditKeysTest`` for the Python airlock: the pod's client of the backend's key endpoint, and its cache."""
 
-import json
+import base64
+import contextlib
+import threading
 import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NamedTuple
 
 import pytest
+from conftest import read_case
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from aisolate_airlock import audit_keys, seal
 from aisolate_airlock.audit_keys import KEPT, MAX_ENTRIES, AuditKeys, AuditKeyUnavailable, keys_url_of
@@ -48,19 +52,96 @@ def test_given_an_ingest_url_when_the_keys_url_is_derived_then_its_last_segment_
     assert keys == "http://backend.ns.svc:8085/v1/audit/keys"
 
 
-def test_given_a_person_when_their_key_is_asked_then_the_backend_is_asked_with_the_token_and_the_four_names(
-        backend, keys):
-    # Act
-    key = keys.key_of("acme", "hr", "v1", "8f2c-eric")
+SHARED = read_case("audit", "keys.json")
 
-    # Assert: the version's ingest token, stripped as the sink sends it, and the four names in this order
-    [request] = backend.key_requests
-    assert request.authorization == "Bearer the-ingest-token"
-    assert request.content_type == "application/json"
-    assert request.body == '{"space":"acme","airlock":"hr","version":"v1","subject":"8f2c-eric"}'
-    assert key.key_id == AuditBackend.KEY_ID
-    assert key.public_key.public_bytes(serialization.Encoding.DER,
-                                       serialization.PublicFormat.SubjectPublicKeyInfo) == AuditBackend.public_key()
+
+class _Received(NamedTuple):
+    """One request as the runner's server received it."""
+
+    method: str
+    path: str
+    headers: dict
+    body: str
+
+
+@contextlib.contextmanager
+def _answering(case: dict):
+    """The runner's own server in place of the backend's ingest port: it records each request and answers the case's
+    status and body, or, without a status, closes the connection without an answer."""
+    received: list[_Received] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self._answer()
+
+        def do_GET(self):
+            self._answer()
+
+        def do_PUT(self):
+            self._answer()
+
+        def _answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
+            received.append(_Received(self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+            if case["status"] is None:
+                return  # HTTP/1.0: the connection closes, no status line was written
+            answer = case["body"].encode("utf-8")
+            self.send_response(case["status"])
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", received
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("case", SHARED["cases"], ids=[c["id"] for c in SHARED["cases"]])
+def test_given_the_backends_answer_when_a_key_is_asked_then_the_request_and_the_outcome_are_the_shared_cases(
+        case, token, now):
+    # Arrange
+    token.write_text(SHARED["token_file"])
+    asker = {**SHARED["asker"], **case.get("asker", {})}
+    expect = case["expect"]
+
+    with _answering(case) as (base, received):
+        keys = AuditKeys(keys_url_of(base + SHARED["ingest_path"]), str(token), clock=lambda: now[0])
+        # Act
+        try:
+            key, refused = keys.key_of(asker["space"], asker["airlock"], asker["version"], asker["subject"]), None
+        except AuditKeyUnavailable as unavailable:
+            key, refused = None, unavailable
+        finally:
+            keys.close()
+
+    # Assert
+    if expect.get("asked", True):
+        request = SHARED["request"]
+        [sent] = received
+        assert (sent.method, sent.path, sent.body) == (request["method"], request["path"], request["body"])
+        assert {name: sent.headers.get(name.lower()) for name in request["headers"]} == request["headers"]
+    else:
+        assert received == []
+    if "key" in expect:
+        assert refused is None
+        assert key.key_id == expect["key"]["key_id"]
+        assert _spki(key.public_key) == base64.b64decode(expect["key"]["public_key"])
+    else:
+        assert key is None
+        assert (refused.__cause__, refused.__context__) == (None, None)
+        if "unavailable" in expect:
+            assert str(refused) == expect["unavailable"]
+        else:
+            assert str(refused).startswith(expect["unavailable_prefix"])
+
 
 
 def test_given_a_key_in_the_cache_when_asked_again_within_the_hour_then_the_backend_is_not_asked(backend, keys, now):
@@ -158,29 +239,12 @@ def _answers(status: int, body: str):
 
 
 _USABLE = key_answer(AuditBackend.KEY_ID, AuditBackend.public_key(), seal.ALGORITHM)
-_RSA_2048 = _spki(rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key())
-_NO_USABLE_KEY = "the backend answered 200 with no usable key"
 
-# What the backend does instead of answering a usable key, and the refusal's message.
+# Whether a failure is kept, which the shared cases do not tell: a status, a 200 that is no key, and no answer at all,
+# from a port nothing listens on or without a token to ask with, which keys.json cannot serve. The refusal's message.
 ANSWERS_THAT_ARE_NO_USABLE_KEY = {
-    "403": (_answers(403, ""), "the backend answered 403"),
-    "429": (_answers(429, ""), "the backend answered 429"),
     "503": (_answers(503, ""), "the backend answered 503"),
-    "500": (_answers(500, ""), "the backend answered 500"),
-    "a 200 that is no JSON": (_answers(200, "<html>ok</html>"), _NO_USABLE_KEY),
-    "a 200 that is no JSON object": (_answers(200, "[]"), _NO_USABLE_KEY),
-    "a 200 naming RSA-OAEP": (_answers(200, key_answer(AuditBackend.KEY_ID, AuditBackend.public_key(), "RSA-OAEP")),
-                              _NO_USABLE_KEY),
-    "a 200 holding an RSA-2048 key": (_answers(200, key_answer(AuditBackend.KEY_ID, _RSA_2048, seal.ALGORITHM)),
-                                      _NO_USABLE_KEY),
-    "a 200 with the key id pk_1": (_answers(200, key_answer("pk_1", AuditBackend.public_key(), seal.ALGORITHM)),
-                                   _NO_USABLE_KEY),
-    "a 200 without public_key": (_answers(200, json.dumps({"key_id": AuditBackend.KEY_ID,
-                                                           "algorithm": seal.ALGORITHM})), _NO_USABLE_KEY),
-    "a 200 without key_id": (_answers(200, json.dumps({k: v for k, v in json.loads(_USABLE).items()
-                                                       if k != "key_id"})), _NO_USABLE_KEY),
-    "a 200 whose public_key is no base64": (_answers(200, json.dumps({**json.loads(_USABLE),
-                                                                      "public_key": "not base64!"})), _NO_USABLE_KEY),
+    "a 200 that is no JSON": (_answers(200, "<html>ok</html>"), "the backend answered 200 with no usable key"),
     "a closed port": (lambda backend, token: backend.pause(), "the backend could not be asked: ConnectError"),
     "no token file": (lambda backend, token: token.unlink(), "the backend could not be asked: FileNotFoundError"),
 }

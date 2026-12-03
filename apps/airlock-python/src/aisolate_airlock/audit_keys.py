@@ -31,9 +31,9 @@ ASKING_THREADS = 16
 
 
 class AuditKeyUnavailable(Exception):
-    """The pod could not have the asker's audit key from the backend: any answer but a usable 200, or no answer. Its
-    text is the status or the failure's type, never the subject, which names the person; nothing is chained to it, so
-    nothing the backend said reaches a log."""
+    """The pod could not have the asker's audit key from the backend: any answer but a usable 200, no answer, or a
+    request it could not send, for a name UTF-8 cannot encode. Its text is the status or the failure's type, never the
+    subject, which names the person; nothing is chained to it, so nothing the backend said reaches a log."""
 
 
 def keys_url_of(ingest_url: str) -> str:
@@ -75,8 +75,9 @@ class AuditKeys:
         looks with :meth:`kept_key_of` first and asks this on :attr:`threads` only for a key it does not keep.
 
         ``AuditKeyUnavailable`` for any status but 200, a 200 that is no key of the scheme (not a JSON object, another
-        algorithm than ``RSA-OAEP-256``, a key id or a key :func:`seal.sealing_key` refuses, either missing), or no
-        answer at all. ``RuntimeError`` without an ingest: a pod without one has no backend to ask."""
+        algorithm than ``RSA-OAEP-256``, a key that is not standard base64 with its padding, a key id or a key
+        :func:`seal.sealing_key` refuses, either missing), or no answer at all; and, without asking, a name UTF-8
+        cannot encode. ``RuntimeError`` without an ingest: a pod without one has no backend to ask."""
         if not self.enabled:
             raise RuntimeError("no ingest, so no audit keys")
         kept = self.kept_key_of(subject)
@@ -106,6 +107,10 @@ class AuditKeys:
             return None
 
     def _ask(self, space: str, airlock: str, version: str, subject: str) -> SealingKey:
+        # A name UTF-8 cannot encode, an unpaired surrogate, makes no request: the Java airlock's encoder would write it
+        # as ?, and the subject could then name another person, whose key the backend would answer
+        if not all(_encodable(name) for name in (space, airlock, version, subject)):
+            raise AuditKeyUnavailable("the backend was not asked: a name is not UTF-8 text")
         body = jsonw.dumps({"space": space, "airlock": airlock, "version": version, "subject": subject})
         failed = None
         try:
@@ -127,6 +132,17 @@ class AuditKeys:
         return key
 
 
+def _encodable(name: str | None) -> bool:
+    """A name the request can carry as it is: None too, which the backend refuses itself."""
+    if name is None:
+        return True
+    try:
+        name.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _usable(answer: bytes) -> SealingKey | None:
     """The answer's key, or None when it is none: the answer's text is never quoted."""
     try:
@@ -136,6 +152,7 @@ def _usable(answer: bytes) -> SealingKey | None:
         public_key = key.get("public_key")
         if not isinstance(public_key, str):
             return None
+        # validate: standard base64 with its padding alone, as the backend writes it; no URL-safe alphabet, no line break
         return seal.sealing_key(key.get("key_id"), base64.b64decode(public_key, validate=True))
     except Exception:  # noqa: BLE001 - not JSON, not base64, no key of the scheme: no usable key, whatever it was
         return None
