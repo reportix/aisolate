@@ -200,6 +200,61 @@
       }
     },
     {
+      "id": "tool-call-beside-blank-text",
+      "description": "A tool call beside blank text: the assistant message keeps its toolUse block and carries no text block, which Converse would refuse.",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"},
+        {
+          "role": "assistant",
+          "content": " \n",
+          "tool_calls": [{"id": "tooluse_kXt2", "name": "read_records", "arguments": {"who": "elena"}}]
+        },
+        {"role": "tool", "name": "read_records", "content": "{\"rows\":[{\"holidays_left\":12}]}"}
+      ],
+      "tools": [
+        {
+          "name": "read_records",
+          "description": "Reads an employee's HR records",
+          "input_schema": "{\"type\":\"object\",\"properties\":{\"who\":{\"type\":\"string\"}},\"required\":[\"who\"]}"
+        }
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]},
+            {
+              "role": "assistant",
+              "content": [{"toolUse": {"toolUseId": "tooluse_kXt2", "name": "read_records", "input": {"who": "elena"}}}]
+            },
+            {
+              "role": "user",
+              "content": [
+                {
+                  "toolResult": {"toolUseId": "tooluse_kXt2", "content": [{"text": "{\"rows\":[{\"holidays_left\":12}]}"}]}
+                }
+              ]
+            }
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "toolConfig": {
+            "tools": [
+              {
+                "toolSpec": {
+                  "name": "read_records",
+                  "description": "Reads an employee's HR records",
+                  "inputSchema": {"json": {"type": "object", "properties": {"who": {"type": "string"}}, "required": ["who"]}}
+                }
+              }
+            ]
+          },
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
       "id": "format-request",
       "messages": [
         {"role": "system", "content": "You answer from the HR records."},
@@ -256,6 +311,28 @@
       }
     },
     {
+      "id": "blank-assistant-left-out",
+      "description": "A blank model reply counts as none: left out as the empty one is.",
+      "messages": [
+        {"role": "system", "content": "You answer from the HR records."},
+        {"role": "user", "content": "How many holidays has Elena left?"},
+        {"role": "assistant", "content": " \n"},
+        {"role": "user", "content": "Use the tools to answer."}
+      ],
+      "expect": {
+        "path": "/model/eu.anthropic.claude-haiku-5-5/converse",
+        "body": {
+          "messages": [
+            {"role": "user", "content": [{"text": "How many holidays has Elena left?"}]},
+            {"role": "user", "content": [{"text": "Use the tools to answer."}]}
+          ],
+          "system": [{"text": "You answer from the HR records."}],
+          "inferenceConfig": {},
+          "requestMetadata": {"messageType": "USER"}
+        }
+      }
+    },
+    {
       "id": "arn-model-id",
       "description": "An inference profile's ARN as the model: its : and / are %3A and %2F in the path, which the signer encodes again for its canonical request.",
       "model": "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0",
@@ -291,6 +368,28 @@
       }
     },
     {
+      "id": "two-text-blocks",
+      "description": "Two text blocks are one text, joined with nothing between them.",
+      "body": {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Hello"}, {"text": ", world."}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 9, "outputTokens": 4, "totalTokens": 13},
+        "metrics": {"latencyMs": 210}
+      },
+      "expect": {"text": "Hello, world.", "tool_calls": [], "input_tokens": 9, "output_tokens": 4}
+    },
+    {
+      "id": "empty-reply",
+      "description": "An answer without content: no text is read as an empty text, as the exchange reads a missing draft.",
+      "body": {
+        "output": {"message": {"role": "assistant", "content": []}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 412, "outputTokens": 0, "totalTokens": 412},
+        "metrics": {"latencyMs": 150}
+      },
+      "expect": {"text": "", "tool_calls": [], "input_tokens": 412, "output_tokens": 0}
+    },
+    {
       "id": "tool-use-beside-text",
       "description": "Amazon Nova's way: its reasoning in a text block beside the toolUse. The text is kept.",
       "body": {
@@ -312,6 +411,27 @@
         "tool_calls": [{"id": "tooluse_kXt2", "name": "read_records", "arguments": {"who": "elena"}}],
         "input_tokens": 530,
         "output_tokens": 48
+      }
+    },
+    {
+      "id": "tool-use-under-end-turn",
+      "description": "A toolUse block under the stop reason end_turn: the call is read whatever the stop reason.",
+      "body": {
+        "output": {
+          "message": {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "tooluse_q9Lm", "name": "read_records", "input": {"who": "elena"}}}]
+          }
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 530, "outputTokens": 21, "totalTokens": 551},
+        "metrics": {"latencyMs": 300}
+      },
+      "expect": {
+        "text": "",
+        "tool_calls": [{"id": "tooluse_q9Lm", "name": "read_records", "arguments": {"who": "elena"}}],
+        "input_tokens": 530,
+        "output_tokens": 21
       }
     },
     {

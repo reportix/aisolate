@@ -101,6 +101,7 @@ class ConverseConformanceTest {
     assertThat(expect.isObject())
         .as("no expect; Java sent path %s body %s", sent.rawPath(), sent.body())
         .isTrue();
+    assertThat(sent.method()).isEqualTo("POST");
     assertThat(sent.rawPath()).isEqualTo(expect.path("path").asString());
     assertThat(JSON.readTree(sent.body())).isEqualTo(expect.path("body"));
   }
@@ -124,6 +125,8 @@ class ConverseConformanceTest {
 
   @Test
   void givenTheAnswerFormat_whenClosed_thenTheCasesAdaptedSchema() {
+    // Arrange: the answer format's schema, ANSWER_FORMAT_SCHEMA, read from the prompts' file
+
     // Act
     String closed = BedrockChat.closedSchema(ANSWER_FORMAT_SCHEMA);
 
@@ -238,11 +241,14 @@ class ConverseConformanceTest {
         .toList();
   }
 
-  /** What the loop reads of a reply: its text, its tool calls and its tokens. */
+  /**
+   * What the loop reads of a reply: its text, its tool calls and its tokens. No text reads as an
+   * empty one, as the exchange reads a missing draft.
+   */
   private static JsonNode readOf(ChatResponse reply) {
     AssistantMessage said = reply.getResult().getOutput();
     ObjectNode read = JSON.createObjectNode();
-    read.put("text", said.getText());
+    read.put("text", said.getText() == null ? "" : said.getText());
     ArrayNode calls = read.putArray("tool_calls");
     said.getToolCalls()
         .forEach(call ->

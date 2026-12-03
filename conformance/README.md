@@ -241,8 +241,8 @@ its own (the signature is not compared), and `adapted_schema`. Two lists in plac
   of `entry.model`. Each runner converts them to its own types and sends them; the stub answers with text. The Java
   runner sends them through the chat client the agent loop builds: a run of `tool` messages is one
   `ToolResponseMessage`, as the tool-calling advisor builds it, and the tools are callbacks whose definitions alone are
-  read. `expect` is the path as sent, percent-encoding kept, and the whole body, compared as JSON: key order is not
-  pinned (Java writes a tool's input schema and a call's arguments with their keys sorted).
+  read. `expect` is the path as sent, percent-encoding kept, and the whole body, compared as JSON; every request is a
+  `POST`. Java writes a tool's input schema and a call's arguments in an order of its own (key order is not compared).
 - `answers`: `body`, a Converse answer the stub returns, and `expect`, what is read of it: `text`, `tool_calls` (`id`,
   `name`, `arguments` as an object), `input_tokens` and `output_tokens`.
 
@@ -251,15 +251,18 @@ The expected values were produced by the Java runtime: Spring AI's Converse modu
 `inferenceConfig`, `requestMetadata` `{"messageType": "USER"}`, and the system text as a `system` list. Pinned: the
 system text is one `system` block; two user messages in a row stay two (Converse accepts them, so nothing is merged);
 an assistant message with no text (blank counts as none) and no tool call is left out, since Converse refuses one
-without content; an assistant message with tool calls and no text carries its `toolUse` blocks and no text block; the
-results of one assistant's calls are one user message with one `toolResult` block each, in the order of the calls, the
-result as a `text` block; the tools are `toolConfig.tools[].toolSpec`, the input schema parsed under
-`inputSchema.json`; no `temperature`; `outputConfig` on the format request alone, a `json_schema` named
-`response_schema` holding `adapted_schema`, which is the answer format's schema with `"additionalProperties": false` at
-the end of every object whose `type` is `object` (replacing, and moving to the end, any value it had), written compact;
-the model is percent-encoded in the path, an ARN's `:` and `/` as `%3A` and `%2F`. Read: the text, kept beside a
-`toolUse` too (Amazon Nova writes its reasoning as text beside the call); a `reasoningContent` block dropped; the input
-tokens `inputTokens` with `cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
+without content; an assistant message with tool calls and no text, or blank text, carries its `toolUse` blocks and no
+text block; the results of one assistant's calls are one user message with one `toolResult` block each, in the order
+of the calls, the result as a `text` block with no `status`; the tools are `toolConfig.tools[].toolSpec`, the input
+schema parsed under `inputSchema.json`; no `temperature`; `outputConfig` on the format request alone, a `json_schema`
+named `response_schema` holding `adapted_schema`, which is the answer format's schema with
+`"additionalProperties": false` at the end of every object whose `type` is `object` (replacing, and moving to the end,
+any value it had), written compact; the model is percent-encoded in the path, an ARN's `:` and `/` as `%3A` and `%2F`.
+Read: the text blocks' text joined with nothing between them, kept beside a `toolUse` too (Amazon Nova writes its
+reasoning as text beside the call); an answer without content read as the text `""`: Java's `getText()` is null there,
+and the runner reads it as `ChatExchange` reads a missing draft (`draft == null ? "" : draft`); a `toolUse` read as a
+call whatever the stop reason, `end_turn` too; a `reasoningContent` block dropped; the input tokens `inputTokens` with
+`cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
 
 ## Grounding
 
