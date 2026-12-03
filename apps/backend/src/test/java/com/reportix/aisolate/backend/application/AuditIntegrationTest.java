@@ -179,13 +179,23 @@ class AuditIntegrationTest {
     assertThat(response.statusCode()).isEqualTo(400);
   }
 
-  @Test
-  void givenTheIngestPath_whenPostedToTheApiPort_then404() {
+  /** Each gives the bearer sent for a line of the space under test. */
+  static Stream<Arguments> ingestPathsOnTheApiPort() {
+    UnaryOperator<String> admin = s -> admin();
+    return Stream.of(
+        arguments("/v1/audit/events", named("the version's ingest token", tokenFor("hr", "v1"))),
+        arguments("/v1/audit/events", named("an admin's token", admin)),
+        // what the handlers' mapping decodes to the ingest path
+        arguments("/v1/audit/%65vents", named("an admin's token", admin)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("ingestPathsOnTheApiPort")
+  void givenTheIngestPath_whenPostedToTheApiPort_then404(String path, UnaryOperator<String> token) {
     // Arrange
-    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/audit/events"))
-            .header("Authorization", "Bearer " + token)
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .header("Authorization", "Bearer " + token.apply(space))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(line(space, airlock, "q")))
             .build();

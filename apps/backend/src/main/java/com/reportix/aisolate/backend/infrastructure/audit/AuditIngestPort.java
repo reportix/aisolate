@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Objects;
 import org.apache.catalina.connector.Connector;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
@@ -59,10 +60,14 @@ public class AuditIngestPort {
                   throws ServletException, IOException {
                 boolean onIngestPort =
                     request.getLocalPort() == auditIngestConnector.getLocalPort();
-                String uri = request.getRequestURI();
+                // The path as the container decoded it, which is what the handlers' mapping
+                // matches: judged by the raw URI, /v1/audit/%65vents would pass on the API port
+                // and reach the ingest.
+                String path =
+                    request.getServletPath() + Objects.toString(request.getPathInfo(), "");
                 boolean ingest =
-                    ("POST".equals(request.getMethod()) && PATH.equals(uri))
-                        || ("GET".equals(request.getMethod()) && uri.startsWith(CODE_PATH + "/"));
+                    ("POST".equals(request.getMethod()) && PATH.equals(path))
+                        || ("GET".equals(request.getMethod()) && path.startsWith(CODE_PATH + "/"));
                 if (onIngestPort != ingest) {
                   response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                   response.setContentType("application/problem+json");
