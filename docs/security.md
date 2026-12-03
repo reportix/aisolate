@@ -162,17 +162,16 @@ answer ever reads "access denied".
 
 ## Credentials
 
-Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an
-API key, and a model on Amazon Bedrock has two keys, an AWS access key id and its secret. The URL is stored and shown; the user, the password and the keys are typed once. The backend seals
-them with AES-256-GCM under `AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the
-Secret's name (`secret_ref`), with a fresh nonce per row and the name as associated data, so a ciphertext moved
-to another row does not open. It writes the same values into one Secret per credential, owned by the `Global`,
-`Space` or `Airlock` resource that defines it, and the rows keep only its name. The backend's Role may create
-and delete Secrets, never read, list or patch them: the Secret is for the pods, the row is the backend's own
-copy.
-No password sits in a
-document, and no pod reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster
-stores them; AIsolate uses no external secret store.
+Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an API
+key, and a model on Amazon Bedrock has two keys, an AWS access key id and its secret. The URL is stored and shown;
+the user, the password and the keys are typed once. The backend seals them with AES-256-GCM under
+`AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the Secret's name (`secret_ref`),
+with a fresh nonce per row and the name as associated data, so a ciphertext moved to another row does not open. It
+writes the same values into one Secret per credential, owned by the `Global`, `Space` or `Airlock` resource that
+defines it, and the rows keep only its name. The backend's Role may create and delete Secrets, never read, list or
+patch them: the Secret is for the pods, the row is the backend's own copy. No password sits in a document, and no
+pod reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster stores them; AIsolate
+uses no external secret store.
 
 An admin reads a credential back. `POST /v1/credentials/{secretRef}/reveal` answers it to a caller with the
 realm role `aisolate-admin` whose login is fresher than five minutes, by the token's `auth_time`
@@ -428,7 +427,8 @@ airlock writes it after the fact and reads it back nowhere.
   operator's ([Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)).
 - Where Bedrock processes a request is not AIsolate's to prove. AIsolate reads the model id and
   `platform.llms.bedrock.crossRegion` refuses the kinds it does not admit, but AWS does the routing; the record is
-  AWS's own, `additionalEventData.inferenceRegion` in CloudTrail ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)).
+  AWS's own, `additionalEventData.inferenceRegion` in CloudTrail for a request through a profile; a model id's
+  request was processed in the event's `awsRegion` ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)).
 - Models differ. A family the live tests did not prove may behave differently in tool calls or in the format request;
   the fallback to words covers a refused schema, and [Amazon Bedrock](bedrock.md#what-was-proven) lists what was proven.
 - A model outside the network, Bedrock included, receives the prompts, passages and tool results under its

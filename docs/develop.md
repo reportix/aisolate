@@ -228,7 +228,7 @@ URL, in one of a geography's Regions, in any commercial Region, or where AWS dec
 ✔  version hr-space/hr-contracts/v1 (created, revision 1)
    POST https://aisolate.example.com/v1/spaces/hr-space/airlocks/hr-contracts/versions/v1/chat
    code sha256:…; tools: none; handlers: ContractsContextPreparator, SessionMemory
-⏺  model claude: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile: requests are processed in one of the Regions of its geography, eu.
+⏺  model nova: eu.amazon.nova-micro-v1:0 is a geography profile: requests are processed in one of the Regions of its geography, eu.
    cluster: applied, the status of the AirlockVersion shows its pods
 ```
 

@@ -35,11 +35,11 @@ spec:
     roles: [ceo]                              # who may ask every airlock of the space; may be empty; the identity provider's role names, exact
   llms:                                          # its airlocks', beside the global ones
     - {id: qwen, provider: ollama, url: http://ollama.example.com:11434, model: "qwen3.6:27b-q4_K_M"}
-    - id: claude                                 # Amazon Bedrock: its two keys are typed in the AIsolate UI, which sets secretRef
+    - id: nova                                   # Amazon Bedrock: its two keys are typed in the AIsolate UI, which sets secretRef
       provider: bedrock
       url: https://bedrock-runtime.eu-central-1.amazonaws.com
-      model: eu.anthropic.claude-haiku-4-5-20251001-v1:0
-      secretRef: aisolate-llm-claude-x7k2qa      # keys accessKeyId and secretAccessKey
+      model: eu.amazon.nova-micro-v1:0
+      secretRef: aisolate-llm-nova-x7k2qa        # keys accessKeyId and secretAccessKey
   dataSources: []                                # shared by every airlock of the space
 ---
 apiVersion: aisolate.dev/v1
@@ -271,9 +271,10 @@ The loader refuses a set of documents and names the file, the document and the f
   or a `dataSources` of its own, unknown fields there;
 - a second `Global`, or one not named `aisolate`;
 - an LLM without an id, with a bad id or one its list holds twice, without a `url` or a `model`, or with a
-  provider the airlock pod has no client for (`ollama`, `openai` and `bedrock` are the providers), or with an `apiKey`: an
-  `openai` model names its key's Secret (`secretRef`), which only AIsolate sets; a `bedrock` one without its `secretRef` (which refuses a version's own, whose models take none), or whose
-  URL names no AWS Region;
+  provider the airlock pod has no client for (`ollama`, `openai` and `bedrock` are the providers), or with an
+  `apiKey`: an `openai` model names its key's Secret (`secretRef`), which only AIsolate sets; a `bedrock` one
+  without its `secretRef` (which refuses a version's own, whose models take none), or whose URL names no AWS
+  Region;
 - a data source without an id, with an id other than lowercase letters, digits, `_` or `-`, or with an id its
   document lists twice;
 - a version that lists tools or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool in

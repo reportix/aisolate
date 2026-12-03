@@ -612,6 +612,6 @@ Nothing is deleted: a project that names another version adds one beside the fir
 The response carries `airlock: {id, name, created}`, `version: {version, created, revision, endpoint}`,
 `jar: {digest, tools, handlers}`, `warnings`, `notices` and `cluster: {applied, problem}`. A warning names what the code
 and the file leave unused. A notice says, for each Bedrock model the version sees (its airlock's, its space's and the
-install's, by id), where Bedrock processes its requests, as far as its model id tells: `model claude:
-eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile: requests are processed in one of the Regions of
-its geography, eu.`; the list is empty without one.
+install's, by id), where Bedrock processes its requests, as far as its model id tells: `model nova:
+eu.amazon.nova-micro-v1:0 is a geography profile: requests are processed in one of the Regions of its geography,
+eu.`; the list is empty without one.

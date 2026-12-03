@@ -11,11 +11,11 @@ airlock runtimes, Java and Python, do it, and one conformance suite pins what th
 
 ```yaml
 llms:
-  - id: claude
+  - id: nova
     provider: bedrock
     url: https://bedrock-runtime.eu-central-1.amazonaws.com
-    model: eu.anthropic.claude-haiku-4-5-20251001-v1:0
-    secretRef: aisolate-llm-claude-x7k2qa
+    model: eu.amazon.nova-micro-v1:0
+    secretRef: aisolate-llm-nova-x7k2qa
 ```
 
 `model` is a model id or an inference profile id, exactly as Bedrock names it. The `secretRef` names the Secret
@@ -75,11 +75,10 @@ form says so only then; a new provider or URL asks for the keys again.
 
 The policy allows `bedrock:InvokeModel` and nothing else, on the inference profiles the models name and on the
 foundation models behind them. A profile routes a request to several Regions, and Bedrock checks the permission on
-the foundation model in the Region that processes it, so the foundation-model ARN carries a `*` for the Region: for
-a global profile that is every commercial Region. For a global profile Bedrock checks the Region-less
-`arn:aws:bedrock:::foundation-model/<model>` with `aws:RequestedRegion` set to `unspecified`; the `*` policy covers it,
-but an organisation whose service control policy denies Regions must allow `unspecified`, or global profiles answer
-`AccessDeniedException` with valid keys.
+the foundation model in the Region that processes it, so the foundation-model ARN carries a `*` for the Region. For a
+global profile Bedrock checks the Region-less `arn:aws:bedrock:::foundation-model/<model>` with `aws:RequestedRegion`
+set to `unspecified`; the `*` covers it, but an organisation whose service control policy denies Regions must allow
+`unspecified`, or global profiles answer `AccessDeniedException` with valid keys.
 
 ```json
 {
@@ -89,8 +88,8 @@ but an organisation whose service control policy denies Regions must allow `unsp
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
       "Resource": [
-        "arn:aws:bedrock:<region>:<account>:inference-profile/eu.anthropic.claude-haiku-4-5-20251001-v1:0",
-        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+        "arn:aws:bedrock:<region>:<account>:inference-profile/eu.amazon.nova-micro-v1:0",
+        "arn:aws:bedrock:*::foundation-model/amazon.nova-micro-v1:0"
       ]
     }
   ]
@@ -98,9 +97,11 @@ but an organisation whose service control policy denies Regions must allow `unsp
 ```
 
 `<region>` is the Region of the model's URL and `<account>` the AWS account id. A model id (`qwen.qwen3-32b-v1:0`)
-needs only the foundation-model ARN, with the Region you call; add one pair of lines per model. To narrow the `*`
-Region, list every destination Region `aws bedrock get-inference-profile` shows for the profile, and keep the list
-current as AWS adds Regions.
+needs only the foundation-model ARN, with the Region you call; add one pair of lines per model. For a geography
+profile the `*` can be narrowed: list every destination Region `aws bedrock get-inference-profile` shows for the
+profile, and keep the list current as AWS adds Regions. A global profile keeps the `*`, or adds the Region-less
+`arn:aws:bedrock:::foundation-model/<model>` to the list: no list of Regions covers that ARN, and without it the
+profile's requests are denied.
 
 ## The egress
 
@@ -162,7 +163,9 @@ A version that sees a Bedrock model the setting does not admit is `Invalid` and 
 `Global` is left out of every catalog instead, with the problem on the `Global`'s status, and a version whose main LLM
 it is is held back. The problem reads
 `<model> is a global profile, which platform.llms.bedrock.crossRegion geography does not admit`
-([What the controller checks](release.md#what-the-controller-checks)).
+([What the controller checks](release.md#what-the-controller-checks)). The setting judges `provider: bedrock` models
+only: an `openai` model pointed at Bedrock's OpenAI-compatible endpoint is not judged, as that path is not supported
+([The provider](#the-provider)).
 
 **The limit.** AIsolate reads the name and AWS does the routing. The setting prevents a mistake or a developer's
 choice; it does not prove where a request was processed. The record of that is AWS's own, in CloudTrail, as
@@ -178,7 +181,8 @@ aws cloudtrail lookup-events --region eu-central-1 \
 ```
 
 `awsRegion` is the Region of the endpoint that received the request and `inferenceRegion` the Region that processed
-it. An empty `inferenceRegion` column means a model id, processed in `awsRegion`. A request sent to one Region through an `eu.` profile was measured processed in another Region of the profile.
+it; `inferenceRegion` is empty for a request on a model id (processed in `awsRegion`). A request sent to one Region
+through an `eu.` profile was measured processed in another Region of the profile.
 
 ## What the service showed
 
@@ -250,7 +254,7 @@ UTC, on one account.
 | Amazon Nova | `eu.amazon.nova-micro-v1:0` | geography profile | the same | all four cases passed; the model refused the schema and the format request was asked again in words: the fallback, proven live | the same |
 | Moonshot Kimi | `global.moonshotai.kimi-k3` | global profile | a Region whose models are all behind inference profiles | all four cases passed; format with the schema | all four cases passed; format with the schema |
 | OpenAI gpt-oss | `openai.gpt-oss-20b-1:0` | model id | in-Region | plain, tools and the exchange passed; the format request failed | the same |
-| Anthropic Claude | Haiku 4.5 | geography profile in each kind of Region | both kinds | not proven | not proven |
+| Anthropic Claude | Haiku 4.5 | geography profile | both kinds | not proven | not proven |
 | Meta Llama | 3.2 3B and 1B, `eu.` profiles | geography profile | in-Region | not proven | not proven |
 | Z.ai GLM | 5.3, `global.zai.glm-5.3` | global profile | profiles only | not proven | not proven |
 
@@ -265,9 +269,9 @@ What did not pass, and why:
   model's. In an airlock the loop asks again once and then shows the answer as written; the whole exchange passed in
   both runtimes.
 - **Anthropic Claude: not proven.** The account had not submitted Anthropic's use case details, so Bedrock answered
-  `ResourceNotFoundException: Model use case details have not been submitted for this account`. It will be run once they are. Until it
-  runs, Claude is not called supported, though the format request's schema rule (every object closed) was measured against Haiku on
-  2026-12-02.
+  `ResourceNotFoundException: Model use case details have not been submitted for this account`. It will be run once
+  they are. Until it runs, Claude is not called supported, though the format request's schema rule (every object
+  closed) was measured against Haiku on 2026-12-02.
 - **Meta Llama 3.2, 3B and 1B:** Bedrock answered that the model version has reached the end of its life.
 - **Z.ai GLM 5.3:** `AccessDeniedException`, the model is not available for this account. Both runtimes reported
   the sentence `access was denied; the credentials may not invoke it, or the account lacks the model`, the first
