@@ -142,6 +142,20 @@ describe("BuildEditor", () => {
     expect(html.match(/type="checkbox"/g)).toHaveLength(3);
   });
 
+  // A builder is a tester of their own draft, and is still refused by it when its airlock does not
+  // admit them: no role it lists, or no account where the chat signs in. The help must not say
+  // otherwise.
+  it("given_editor_when_rendered_then_the_testers_help_says_the_builder_too_needs_the_airlock", () => {
+    // Arrange / Act
+    const html = editor();
+
+    // Assert
+    expect(html).not.toContain("You always may");
+    expect(html).toContain(
+      "Each of them, you included, asks it only with a role its airlock admits, signed in where the chat signs in.",
+    );
+  });
+
   it("given_testers_when_rendered_then_the_builder_shown_apart_and_the_others_one_a_line", () => {
     // Arrange
     const initial = {

@@ -218,7 +218,7 @@ export function BuildEditor({
       <Field
         {...problems.field("testers")}
         label="Testers"
-        help={`Who may ask the draft, one e-mail a line, at most ${MOST_TESTERS} with you; each still needs a role its airlock admits. You always may.`}
+        help={`Who may ask the draft besides you, one e-mail a line, at most ${MOST_TESTERS} with you. Each of them, you included, asks it only with a role its airlock admits, signed in where the chat signs in.`}
         optional
       >
         <div className="grid gap-2">

@@ -5,10 +5,12 @@ import {
   fromQuery,
   keepLink,
   loadSettings,
+  openChatVersion,
   pickAirlock,
   pickAirlockVersion,
   saveSettings,
   takeLink,
+  withoutLink,
 } from "../settings";
 
 function memoryStorage(): Storage {
@@ -123,37 +125,41 @@ describe("followLink", () => {
     expect(read).toEqual({ settings: STORED, followed: false, notice: null });
   });
 
-  it("given_the_links_version_not_listed_when_settings_read_then_the_stored_ones_and_why_not", () => {
-    // Arrange: a draft that runs nothing, or whose testers do not hold the person signed in
-    const link = fromQuery("?airlock=acme-hr&version=short");
+  // The chat cannot tell why a version is not listed for the person: it does not run, its airlock
+  // does not admit them (no role it lists, a builder at another provider than the chat's), or they
+  // are none of its testers. One sentence true of all three, whichever it is.
+  it.each([
+    // a draft that runs nothing, or whose testers do not hold the person signed in
+    [
+      "a_version_its_airlock_lists_for_others",
+      "?airlock=acme-hr&version=short",
+      "short",
+      "acme-hr",
+    ],
+    // an airlock that does not admit the person: their own draft's builder among them
+    [
+      "an_airlock_that_does_not_admit_the_person",
+      "?airlock=payroll&version=trial",
+      "trial",
+      "payroll",
+    ],
+  ])(
+    "given_the_links_version_of_%s_not_listed_when_settings_read_then_the_stored_ones_and_a_sentence_true_of_every_cause",
+    (_, search, version, airlock) => {
+      // Arrange
+      const link = fromQuery(search);
 
-    // Act
-    const read = followLink(STORED, link, listing);
+      // Act
+      const read = followLink(STORED, link, listing);
 
-    // Assert: never another version of acme-hr in silence
-    expect(read).toEqual({
-      settings: STORED,
-      followed: false,
-      notice:
-        "This link names version short of acme-hr, which you cannot ask: it is not running, or you are not one of its testers.",
-    });
-  });
-
-  it("given_the_links_airlock_not_listed_when_settings_read_then_the_stored_ones_and_why_not", () => {
-    // Arrange: an airlock that does not admit the person, or a name that is wrong
-    const link = fromQuery("?airlock=payroll&version=trial");
-
-    // Act
-    const read = followLink(STORED, link, listing);
-
-    // Assert
-    expect(read).toEqual({
-      settings: STORED,
-      followed: false,
-      notice:
-        "This link names version trial of payroll, which you cannot ask: it is not running, or you are not one of its testers.",
-    });
-  });
+      // Assert: never another version in silence, and no cause named that may not be the one
+      expect(read).toEqual({
+        settings: STORED,
+        followed: false,
+        notice: `This link names version ${version} of ${airlock}, which you cannot ask: it is not running, its airlock does not admit you, or you are not one of its testers.`,
+      });
+    },
+  );
 
   it.each([
     [
@@ -340,5 +346,88 @@ describe("pickAirlockVersion", () => {
     const chosen = pickAirlockVersion(configured, available);
     // Assert
     expect(chosen).toEqual(picked);
+  });
+});
+
+describe("openChatVersion", () => {
+  const airlock = (...versions: string[]): AirlockListing => ({
+    id: "acme-hr",
+    name: "HR",
+    description: "",
+    versions: versions.map((version) => ({ version, description: "", endpoint: "", tools: [] })),
+  });
+  /** The open chat: a builder's Try it on their draft trial. */
+  const CHAT = { airlockId: "acme-hr", version: "trial" };
+  const GONE = {
+    version: "trial",
+    notice:
+      "Version trial of HR is no longer available to you: it is not running, or you are not one of its testers. Choose another of its versions to go on.",
+  };
+
+  it("given_the_chats_version_still_listed_when_the_listing_is_read_again_then_it_and_no_notice", () => {
+    // Arrange / Act
+    const read = openChatVersion(CHAT, [airlock("v1", "trial")]);
+
+    // Assert
+    expect(read).toEqual({ version: "trial", notice: null });
+  });
+
+  // From the chat, each of these is the same thing: the listing it reads again, at the token's
+  // renewal or any other, has no trial for the person any more.
+  it.each([
+    ["the_draft_stopped", airlock("v1")],
+    ["the_draft_withdrawn", airlock("v1")],
+    ["the_draft_made_invalid_by_a_deploy", airlock("v1", "v2")],
+    ["the_person_taken_off_its_testers", airlock("v1")],
+  ])(
+    "given_%s_when_the_listing_is_read_again_then_the_chat_keeps_its_version_and_says_why",
+    (_, after) => {
+      // Arrange: the chat talked to trial while it was listed
+
+      // Act
+      const read = openChatVersion(CHAT, [after]);
+
+      // Assert: never the airlock's newest in silence; the person chooses another
+      expect(read).toEqual(GONE);
+    },
+  );
+
+  it("given_a_chat_stored_without_a_version_when_read_then_its_airlocks_newest", () => {
+    // Arrange: a chat kept from before an airlock had versions
+    const chat = { airlockId: "acme-hr", version: "" };
+
+    // Act
+    const read = openChatVersion(chat, [airlock("v9", "v10")]);
+
+    // Assert
+    expect(read).toEqual({ version: "v10", notice: null });
+  });
+
+  it("given_the_chats_airlock_gone_when_read_then_no_version_notice", () => {
+    // Arrange: the airlock's own notice says it, and its chats stay closed
+
+    // Act
+    const read = openChatVersion(CHAT, []);
+
+    // Assert
+    expect(read).toEqual({ version: "trial", notice: null });
+  });
+});
+
+describe("withoutLink", () => {
+  it.each([
+    ["https://chat.example.com/?airlock=acme-hr&version=trial", "https://chat.example.com/"],
+    // What else the address holds stays.
+    [
+      "https://chat.example.com/?lang=en&airlock=acme-hr&version=trial#top",
+      "https://chat.example.com/?lang=en#top",
+    ],
+    ["https://chat.example.com/", "https://chat.example.com/"],
+  ])("given_address_%s_when_the_link_was_taken_then_%s", (address, expected) => {
+    // Arrange / Act: so that a reload does not take the link again and close the open chat
+    const left = withoutLink(address);
+
+    // Assert
+    expect(left).toBe(expected);
   });
 });

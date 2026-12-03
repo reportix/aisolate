@@ -26,9 +26,11 @@ import { NotConnected, accessToken, signOut, useAIsolateUser } from "@/lib/aisol
 import {
   followLink,
   keepLink,
+  openChatVersion,
   pickAirlockVersion,
   settingsStore,
   takeLink,
+  withoutLink,
   type Settings,
 } from "@/lib/settings";
 import type { Message } from "@/lib/types";
@@ -115,6 +117,9 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
     if (linkTaken.current) return;
     linkTaken.current = true;
     const read = followLink(settingsStore.getSnapshot(), takeLink(window.location.search), found);
+    // Taken once: a reload must not take it again and close the chat it opened.
+    const left = withoutLink(window.location.href);
+    if (left !== window.location.href) window.history.replaceState(window.history.state, "", left);
     setLinkNotice(read.notice);
     if (!read.followed) return;
     settingsStore.set(read.settings);
@@ -169,11 +174,15 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
   const unavailable = Boolean(listing && airlockId && !current);
   // What the pill offers: an open chat its own airlock, a new chat every airlock.
   const offered = activeChat ? (current ? [current] : []) : (listing ?? []);
-  // Which of its versions answers: the chat's own (a new chat's setting) while the airlock lists
-  // it, else its newest. An airlock that runs no version yet takes no message.
+  // Which of its versions answers. An open chat's own, always: one the listing no longer has for
+  // the person is kept, said, and answers nothing until the person picks another. A new chat's
+  // setting while the airlock lists it, else its newest. An airlock that runs no version yet takes
+  // no message.
   const versions = current?.versions ?? [];
-  const version = pickAirlockVersion(activeChat ?? settings, offered).version;
-  const ready = Boolean(current && version);
+  const own = activeChat && listing ? openChatVersion(activeChat, listing) : null;
+  const version = own ? own.version : pickAirlockVersion(activeChat ?? settings, offered).version;
+  const versionGone = own?.notice ?? null;
+  const ready = Boolean(current && version && !versionGone);
   const pickerState: PickerState =
     banner?.message === LISTING_FAILED
       ? "failed"
@@ -313,6 +322,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
               />
             )}
             {unavailable && !banner && <Banner message={UNAVAILABLE} />}
+            {versionGone && !banner && <Banner message={versionGone} />}
             {linkNotice && (
               <Banner
                 message={linkNotice}
@@ -340,7 +350,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
                   <AirlockPicker
                     options={offered}
                     selected={airlockId}
-                    version={versions.length === 1 ? version : undefined}
+                    version={versions.length === 1 && !versionGone ? version : undefined}
                     state={pickerState}
                     onPick={onPickAirlock}
                   />
