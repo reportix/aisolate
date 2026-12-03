@@ -50,6 +50,10 @@ export function fromQuery(search: string): Partial<Settings> {
   return airlockId ? { airlockId, version: query.get("version") ?? "" } : {};
 }
 
+/** The backend's rules for an airlock's id and a version's name (`Names.SLUG`, `VERSION_LABEL`). */
+const AIRLOCK_ID = /^[a-z]([a-z0-9-]{0,39}[a-z0-9])$/;
+const VERSION_NAME = /^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/;
+
 /**
  * What a link makes of the settings once the chat knows what it lists for the person signed in: the
  * airlock and the version it names when listed, else the stored ones and, in plain words, why the
@@ -69,9 +73,13 @@ export function followLink(
   // Named alone, an airlock is its newest version: any the chat lists for the person.
   const listed = airlock && (!version || airlock.versions.some((v) => v.version === version));
   if (listed) return { settings: { ...stored, airlockId, version }, followed: true, notice: null };
-  const notice = version
-    ? `This link names version ${version} of ${airlockId}, which you cannot ask: it is not running, or you are not one of its testers.`
-    : `This link names ${airlockId}, which you cannot ask: it is not running, or it does not admit you.`;
+  // A link is anyone's to write: what it says is repeated only when it has the shape of a name.
+  const named = AIRLOCK_ID.test(airlockId) && (!version || VERSION_NAME.test(version));
+  const notice = !named
+    ? "This link names no airlock or version this chat can ask."
+    : version
+      ? `This link names version ${version} of ${airlockId}, which you cannot ask: it is not running, or you are not one of its testers.`
+      : `This link names ${airlockId}, which you cannot ask: it is not running, or it does not admit you.`;
   return { settings: stored, followed: false, notice };
 }
 

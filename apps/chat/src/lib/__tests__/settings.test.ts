@@ -182,6 +182,25 @@ describe("followLink", () => {
       expect(read).toEqual(expected);
     },
   );
+  it.each([
+    ["an_airlock_that_is_no_name", "?airlock=%3Cb%3Ecall%20us%3C%2Fb%3E&version=trial"],
+    ["a_version_that_is_no_name", "?airlock=acme-hr&version=Call%20us%20now"],
+    ["an_airlock_too_long_for_a_name", `?airlock=${"a".repeat(42)}`],
+    ["a_version_too_long_for_a_name", `?airlock=acme-hr&version=${"v".repeat(32)}`],
+  ])("given_a_link_naming_%s_when_settings_read_then_the_notice_repeats_nothing", (_, search) => {
+    // Arrange: a link is anyone's to write; the notice shows only what has the shape of a name
+    const link = fromQuery(search);
+
+    // Act
+    const read = followLink(STORED, link, listing);
+
+    // Assert
+    expect(read).toEqual({
+      settings: STORED,
+      followed: false,
+      notice: "This link names no airlock or version this chat can ask.",
+    });
+  });
 });
 
 describe("keepLink and takeLink", () => {
