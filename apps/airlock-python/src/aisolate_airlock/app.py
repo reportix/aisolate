@@ -5,7 +5,6 @@ Java's order: token 401, body 400, audit 503, airlock 404, admission 403."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import time
@@ -72,10 +71,9 @@ def _chat_request(body: bytes) -> tuple[str, str | None]:
     @Valid). A 400's detail names the field at fault, never its value: the message is judged first, so a request
     wrong in both answers the same whatever order the checks run in."""
     try:
-        # Jackson reads a JSON scalar into a String field as its source text, so a number is kept as written, its
-        # sign and exponent too; and it refuses NaN and Infinity, which Python's json would take.
-        request = json.loads(body, parse_int=str, parse_float=str, parse_constant=_not_a_number)
-    except (ValueError, RecursionError):
+        # As the Java airlock's Jackson reads it, within its reader's limits; a number as its source text.
+        request = jsonw.read_request(body)
+    except ValueError:
         raise _BadRequest(MESSAGE_INVALID) from None
     if not isinstance(request, dict):
         raise _BadRequest(MESSAGE_INVALID)
@@ -95,10 +93,6 @@ def _as_text(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     return value
-
-
-def _not_a_number(constant: str):
-    raise ValueError(f"{constant} is no JSON number")
 
 
 class _Refused(Exception):

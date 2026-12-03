@@ -714,3 +714,35 @@ async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends
     [line] = lines(out)
     assert (line["outcome"], line["reason"], line["conversation"]) == ("error", "internal", "conversation-0012")
     assert model.calls == []
+
+
+async def test_given_a_body_nested_far_past_the_reader_limit_when_asked_then_400_at_once(caplog):
+    # Arrange: 100,000 levels, closed
+    model = Model()
+    client, out = harness(model)
+    body = b'{"message":"hi","x":' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+
+    # Act
+    started = time.monotonic()
+    response = await client.post(PATH, content=body, headers={**GOOD, "Content-Type": "application/json"})
+
+    # Assert: the framework's 400, as Java answers it, without a line, a model call or a RecursionError
+    assert time.monotonic() - started < 1.0
+    assert response.status_code == 400
+    assert (out.getvalue(), model.calls) == ("", [])
+    assert "Recursion" not in caplog.text
+
+
+async def test_given_an_answer_whose_question_is_no_utf8_when_asked_then_handed_over_as_java_decodes_it(
+        backend, ingest_token_file):
+    # Arrange: a question's text with a byte UTF-8 has no place for, which Java replaces and does not refuse
+    backend.open_answer = (b'{"conversation":"conversation-0017","questions":[{"text":"What is my \xff notice?",'
+                           b'"at":"2026-12-03T10:15:30.123Z"}],"ticket":"t-1"}')
+    model = Model("Three months.")
+    client, _ = lab(model, backend, ingest_token_file)
+
+    # Act
+    streamed(await ask(client, KEEPER, ERIC, "And for a manager?", "conversation-0017"))
+
+    # Assert
+    assert "Conversation conversation-0017, asked before: [What is my � notice?]" in prompt(model, 0)

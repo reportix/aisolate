@@ -121,13 +121,15 @@ class ConversationBackend:
     A conversation is the person's, by the ``sub`` of the person's token it is handed (read, not verified: the pod's own
     check admitted the token), and its space, airlock and id. It takes the one ingest token it was given and keeps
     every request it receives: path, header names lower-case with the first value of each, body. Stopped, nothing
-    listens on its port. ``at_append``, when set, is called as each append arrives, its result kept in ``seen``."""
+    listens on its port. ``at_append``, when set, is called as each append arrives, its result kept in ``seen``;
+    ``open_answer``, when set, is the open's answer, these bytes as they are."""
 
     def __init__(self, ingest_token: str):
         self.ingest_token = ingest_token
         self.requests: list[tuple[str, dict[str, str], str]] = []
         self.at_append = None
         self.seen: list = []
+        self.open_answer: bytes | None = None
         self._conversations: dict[tuple[str, ...], list[dict]] = {}
         self._tickets: dict[str, tuple[str, ...]] = {}
         backend = self
@@ -162,6 +164,8 @@ class ConversationBackend:
         if headers.get("authorization") != f"Bearer {self.ingest_token}":
             return self._answer(request, 403, {"status": 403, "detail": "forbidden"})
         sent = json.loads(body)
+        if request.path == "/v1/conversations/open" and self.open_answer is not None:
+            return self._send(request, 200, self.open_answer)
         if request.path == "/v1/conversations/open":
             claims = claims_of(headers.get("aisolate-user-token"))
             if claims is None:
@@ -185,7 +189,10 @@ class ConversationBackend:
 
     @staticmethod
     def _answer(request: BaseHTTPRequestHandler, status: int, body: dict) -> None:
-        data = json.dumps(body).encode("utf-8")
+        ConversationBackend._send(request, status, json.dumps(body).encode("utf-8"))
+
+    @staticmethod
+    def _send(request: BaseHTTPRequestHandler, status: int, data: bytes) -> None:
         request.send_response(status)
         request.send_header("Content-Type", "application/json")
         # Never a connection kept open: one would outlive a stop.

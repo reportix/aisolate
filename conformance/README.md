@@ -330,6 +330,17 @@ conversations `"12345678"`, `"1234567E8"` and `"-12345678"`, exactly as written,
 reader that turns `1234567E8` into a float sees `123456700000000.0`, a different text); `12345678.5` (a dot) and
 `true` (four letters) reach the check and fail it, with the conversation's `detail`.
 
+The reader's limits are Jackson 3.3.0's, its `StreamReadConstraints` defaults, which the Java airlock leaves as
+they are, measured through it on 2026-12-03. A body past one is the framework's 400, no line (Java's carries no
+`detail`, so the cases give none): a number of more than 1,000 digits wherever it is, an ignored key's too, its
+integer's, its fraction's and its exponent's digits counted and never its sign, dot or `e` (`a-number-of-…`,
+`a-message-of-…`); nesting past 500 levels of objects or lists, the request's own object counted (`nested-…`); a
+name of more than 50,000 bytes of UTF-8, escapes decoded first, since Jackson reads a request as bytes
+(`a-name-of-…`). Jackson checks a string's length (100,000,000 UTF-16 units) only where it reads the string, and it
+skips an ignored key's value unread, so no request reaches that limit: `message` holds 4,000 units at most and
+`conversation` 64 in both runtimes. Neither runtime bounds a request body's size (Tomcat's `maxPostSize` is for form
+posts; Starlette reads the whole body), and Jackson limits neither a document's length nor its tokens.
+
 ## conversations/pod.json
 
 Shared inputs: `airlock` (`space`, `id`, `version`: the served version); `ingest_token`, the version's ingest token,
@@ -429,6 +440,20 @@ is 0), `trace_id` as recorded, `null` included, and the question; a 200 or a 201
 failure or a wait run out is tried again, up to three attempts with the one body; anything else is not; given up,
 it is counted `failed` once and logged by the last status or exception's class. `conversation_opened …
 questions=<n>` counts the questions of the view.
+
+The open's answer is read as `BackendConversations` reads it, decoded to text and then read by Jackson 3.3.0
+within the same limits as the request, measured through it on 2026-12-03, and an answer past one is unusable,
+counted and logged as any other (`200`): a number of more than 1,000 digits under any key (`open-number-of-…`);
+nesting past 500 levels, the answer's own object counted (`open-nested-…`); a name of more than 50,000 UTF-16
+units, escapes decoded (`open-name-of-…`: units here, where a request's names count UTF-8 bytes, since Jackson reads
+the answer as text); a string of more than 100,000,000 units; and a byte-order mark at its start
+(`open-byte-order-mark`: Java keeps it in the decoded text and its reader refuses it). These cases send the answer
+as a string, so that each runner's own reader can still read this file. What no case can say, since a case's body
+is always sent as valid UTF-8: the answer is decoded as Java decodes it, a malformed sequence replaced by U+FFFD and
+never refused, an encoded surrogate (`ED` then `A0` to `BF`) one sequence where Python's `replace` would take each
+byte; the Python runtime follows Java there (measured alike on 200,529 byte strings). A string past 100,000,000
+units is no case either, being 100 MB. One difference no case pins: Java decodes in the charset a `charset`
+parameter of the answer's `Content-Type` names, Python always in UTF-8; the backend sends none.
 
 `in_process`, for an airlock that keeps conversations in a pod without the URL: `steps`, run in order on one pod,
 each one of three:

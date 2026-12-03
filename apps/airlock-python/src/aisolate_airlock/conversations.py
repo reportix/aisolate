@@ -10,13 +10,11 @@ id; no class here prints one in its repr, nor a ``Conversation``, whose repr pri
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
 from collections import deque
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -292,9 +290,9 @@ def _opened(content: bytes) -> tuple[str, list[PastQuestion]] | None:
     """The ticket and the questions, or None when the answer is not C2's: nothing in it is trusted, keys it does not
     know are ignored, and one malformed question makes the whole answer unusable."""
     try:
-        # As Jackson reads it: NaN refused, and a number of any length taken (Python's int stops at 4,300 digits).
-        answer = json.loads(content, parse_int=Decimal, parse_float=Decimal, parse_constant=_no_json)
-    except (ValueError, RecursionError):
+        # As BackendConversations reads it: decoded as Java decodes, within the limits of Jackson's reader.
+        answer = jsonw.read_answer(content)
+    except ValueError:
         return None
     if not isinstance(answer, dict):
         return None
@@ -329,7 +327,3 @@ def _instant(at: str) -> datetime | None:
         return (datetime(year, month, day, hour, minute, second, microsecond) - offset).replace(tzinfo=UTC)
     except (ValueError, OverflowError):  # no such date; an offset carried the instant out of the years 0001 to 9999
         return None
-
-
-def _no_json(constant: str):
-    raise ValueError(f"{constant} is no JSON number")
