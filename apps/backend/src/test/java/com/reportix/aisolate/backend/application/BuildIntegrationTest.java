@@ -1037,8 +1037,8 @@ class BuildIntegrationTest {
     assertThat(versions.find(airlock, "autumn")).isEmpty();
   }
 
-  // A deploy of the opened version marks what no longer fits it; here the mark is written by SQL,
-  // since no deploy checks built versions yet.
+  // What marks a draft Invalid is a deploy of the version it follows; here the mark is written by
+  // SQL, since the save is what is checked.
   @Test
   void
       givenADraftMarkedInvalid_whenItsBuilderSavesAFormThatFits_thenTheReasonGoesAndARepairedEvent() {

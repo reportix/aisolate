@@ -83,11 +83,24 @@ public final class BuildLab {
        "context_preparators":[],"memory_handlers":[],"verifiers":[],"llms":[]}
       """;
 
-  /** The tools' data source, as the last field of a space's form. */
+  /**
+   * The tools' data source, as the last field of a space's form. It names its Secret, which only a
+   * backend without a cluster takes.
+   */
   public static final String DATA_SOURCE =
       """
       "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
                        "secret_ref":"%s-ds-acme-hr-abc123"}]
+      """;
+
+  /**
+   * The same data source bringing its login, which a backend with a cluster keeps as a Secret
+   * there: it takes no name of a Secret it did not give out itself.
+   */
+  private static final String DATA_SOURCE_WITH_LOGIN =
+      """
+      "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
+                       "username":"reader","password":"hunter2"}]
       """;
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -99,14 +112,23 @@ public final class BuildLab {
 
   private final IntSupplier port;
   private final Supplier<JdbcClient> db;
+  private final boolean cluster;
 
   /**
    * A test class makes its lab with its own fields, before Spring fills them in: the port and the
    * database are asked for when a call needs them, never earlier.
+   *
+   * @param cluster whether the backend applies what it saves to a cluster
    */
-  public BuildLab(IntSupplier port, Supplier<JdbcClient> db) {
+  public BuildLab(IntSupplier port, Supplier<JdbcClient> db, boolean cluster) {
     this.port = port;
     this.db = db;
+    this.cluster = cluster;
+  }
+
+  /** The lab of a backend without a cluster. */
+  public BuildLab(IntSupplier port, Supplier<JdbcClient> db) {
+    this(port, db, false);
   }
 
   /**
@@ -131,8 +153,13 @@ public final class BuildLab {
          "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"},
                  {"id":"gemma","provider":"ollama","url":"http://ollama:11434","model":"gemma3:4b"}],
         """
-            + DATA_SOURCE.formatted(SPACE_ID)
+            + dataSource(SPACE_ID)
             + "}");
+  }
+
+  /** The tools' data source as this backend takes it, as the last field of the space's form. */
+  public String dataSource(String space) {
+    return cluster ? DATA_SOURCE_WITH_LOGIN : DATA_SOURCE.formatted(space);
   }
 
   /**
@@ -171,9 +198,14 @@ public final class BuildLab {
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
   }
 
+  /** A deploy of the project file with the three tools' code. */
   public HttpResponse<String> deploy(String space, String project, String bearer) {
+    return deploy(space, CODE, project, bearer);
+  }
+
+  public HttpResponse<String> deploy(String space, byte[] code, String project, String bearer) {
     Map<String, Object> parts = new LinkedHashMap<>();
-    parts.put("jar", new Http.FilePart("project.jar", CODE));
+    parts.put("jar", new Http.FilePart("project.jar", code));
     parts.put("documents", project);
     return send(
         Http.multipart(

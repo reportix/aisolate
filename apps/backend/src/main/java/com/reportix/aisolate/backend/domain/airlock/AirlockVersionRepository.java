@@ -347,6 +347,48 @@ public class AirlockVersionRepository {
   }
 
   /**
+   * The versions built from {@code from} that are a draft, await approval or are published, by
+   * name, each row locked until the caller's transaction ends: what a save of the version they
+   * follow re-checks. One marked Invalid is among them, since the save may repair it; a stopped and
+   * a withdrawn one are not, since no save of another version changes what they are.
+   *
+   * @param from a version of the airlock, whose own row the caller holds already: a draft's save
+   *     takes the two in the same order
+   */
+  public List<Row> lockBuiltFrom(String airlockId, String from) {
+    return db.sql(
+            SELECT
+                + " WHERE v.airlock_id = ? AND v.built_from = ? AND v.state IN (?, ?, ?) ORDER BY"
+                + " v.version FOR NO KEY UPDATE OF v")
+        .params(
+            airlockId,
+            from,
+            Built.State.DRAFT.stored(),
+            Built.State.AWAITING_APPROVAL.stored(),
+            Built.State.PUBLISHED.stored())
+        .query(this::readRow)
+        .list();
+  }
+
+  /**
+   * Marks a built version Invalid, or as fitting the version it follows again. No save: {@code
+   * revision} and {@code updated_at} stay, so the page its builder read before still saves.
+   *
+   * @param reason why it no longer fits; null when it fits again
+   */
+  public void setInvalidReason(String airlockId, String version, String reason) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET invalid_reason = ? WHERE airlock_id = ? AND version ="
+                    + " ? AND built_from IS NOT NULL")
+            .params(reason, airlockId, version)
+            .update();
+    if (updated != 1) {
+      throw new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
+    }
+  }
+
+  /**
    * How many drafts the builder runs in the space: their versions there in the state {@code draft}
    * or {@code awaiting_approval}. One that is Invalid counts too, though it runs nothing until it
    * is repaired: left out, a repair would carry its builder past the limit this count is held to.

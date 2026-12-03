@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.infrastructure.cluster;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
@@ -31,6 +32,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -47,6 +49,10 @@ import tools.jackson.databind.json.JsonMapper;
  * then its Airlocks, then their AirlockVersions), each created or replaced, and every space again
  * now and then, so a failed apply heals. A version's code stays here: its pods fetch it from the
  * ingest port. Failures are reported, never thrown: the database is the source of truth.
+ *
+ * <p>Nothing is deleted from the cluster by a sync but the AirlockVersion of a version built in the
+ * AIsolate UI that runs nothing any more (stopped, withdrawn or Invalid: it has no document), and
+ * that of a draft the cluster stored without its testers ({@link #DROPS_DRAFT}).
  */
 @Component
 @RequiredArgsConstructor
@@ -61,6 +67,16 @@ public class ClusterSyncService {
 
   /** Under ingress-nginx's default 60 s read timeout, so the answer still reaches the caller. */
   public static final Duration PODS_PATIENCE = Duration.ofSeconds(45);
+
+  /**
+   * What a sync answers when the API server gave a draft back without {@code spec.draft}: it prunes
+   * what its definition of AirlockVersion does not know, in silence, and Helm installs a chart's
+   * CRDs on the first install only, so an upgraded install may still hold the older definition.
+   * Such a draft would answer everyone its airlock admits.
+   */
+  static final String DROPS_DRAFT =
+      "the cluster's AirlockVersion definition is older than this backend and drops spec.draft:"
+          + " apply this release's CRDs, then save again";
 
   private static final int CONFLICT_TRIES = 5;
 
@@ -204,18 +220,36 @@ public class ClusterSyncService {
 
   private Cluster applySpace(String spaceId) {
     try {
-      List<Object> documents =
-          Documents.toDocuments(
-              spaces.require(spaceId), airlocks.list(spaceId), versions.listInSpace(spaceId));
+      Space space = spaces.require(spaceId);
+      List<Airlock> ofTheSpace = airlocks.list(spaceId);
+      List<AirlockVersionRepository.Row> rows = versions.listInSpace(spaceId);
+      List<Object> documents = Documents.toDocuments(space, ofTheSpace, rows);
       KubernetesClient k8s = client.getObject();
+      boolean draftDropped = false;
       for (Class<?> kind : APPLY_ORDER) {
-        documents.stream()
-            .filter(kind::isInstance)
-            .forEach(document ->
-                createOrUpdate(
-                    k8s.genericKubernetesResources(CONTEXTS.get(ConfigurationLoader.kind(document)))
-                        .inNamespace(properties.namespace())
-                        .resource(toResource(document))));
+        for (Object document : documents) {
+          if (!kind.isInstance(document)) {
+            continue;
+          }
+          Resource<GenericKubernetesResource> resource =
+              k8s.genericKubernetesResources(CONTEXTS.get(ConfigurationLoader.kind(document)))
+                  .inNamespace(properties.namespace())
+                  .resource(toResource(document));
+          GenericKubernetesResource stored = createOrUpdate(resource);
+          if (document instanceof AirlockVersionDocument version
+              && !keepsItsTesters(version, stored)) {
+            // Deleted before the next document is applied: as stored it is no draft, and the
+            // controller would run it for everyone its airlock admits. The rest of the space is
+            // still applied: one draft must not hold back what a developer deployed.
+            resource.delete();
+            draftDropped = true;
+          }
+        }
+      }
+      removeWhatRunsNothing(k8s, rows, documents);
+      if (draftDropped) {
+        log.warn("space {} not applied whole to the cluster: {}", spaceId, DROPS_DRAFT);
+        return Cluster.failed(DROPS_DRAFT);
       }
       log.info(
           "space {} applied to namespace {}: {} document(s)",
@@ -226,6 +260,57 @@ public class ClusterSyncService {
     } catch (RuntimeException failed) {
       log.warn("space {} could not be applied to the cluster", spaceId, failed);
       return Cluster.failed(describe(failed));
+    }
+  }
+
+  /**
+   * Whether the API server stored the version as it was sent where its testers are concerned: a
+   * version that is no draft has none to keep; a draft must come back with the list it went with,
+   * an empty one included. Read from the answer to the write itself, so nothing can change the
+   * resource in between.
+   */
+  private static boolean keepsItsTesters(
+      AirlockVersionDocument sent, GenericKubernetesResource stored) {
+    List<String> testers = sent.spec().draftTesters();
+    return testers == null || testers.equals(stored.get("spec", "draft", "testers"));
+  }
+
+  /**
+   * A built version that runs nothing has no document, and its AirlockVersion must leave the
+   * cluster: the controller's pods go with the resource that owns them, and nothing else would ever
+   * take it away. One list of the namespace, then a delete for each resource named as such a row of
+   * this space. Whatever else the namespace holds is left alone: other spaces' versions, and a
+   * resource no row names, which is not the backend's to judge. Version names are unique across the
+   * install, so a name is this space's row or nobody's.
+   *
+   * @param rows every version of the space's airlocks
+   * @param documents what was just applied for them
+   */
+  private void removeWhatRunsNothing(
+      KubernetesClient k8s, List<AirlockVersionRepository.Row> rows, List<Object> documents) {
+    Set<String> applied =
+        documents.stream()
+            .filter(AirlockVersionDocument.class::isInstance)
+            .map(document -> ((AirlockVersionDocument) document).name())
+            .collect(Collectors.toSet());
+    Set<String> runNothing =
+        rows.stream()
+            .filter(row -> row.built() != null)
+            .map(AirlockVersionRepository.Row::name)
+            .filter(name -> !applied.contains(name))
+            .collect(Collectors.toSet());
+    if (runNothing.isEmpty()) {
+      // Most spaces: nothing was built in them, or all of it runs.
+      return;
+    }
+    var resources =
+        k8s.genericKubernetesResources(AIRLOCK_VERSIONS).inNamespace(properties.namespace());
+    for (GenericKubernetesResource resource : resources.list().getItems()) {
+      String name = resource.getMetadata().getName();
+      if (runNothing.contains(name)) {
+        resources.withName(name).delete();
+        log.info("AirlockVersion {} removed from the cluster: it runs nothing", name);
+      }
     }
   }
 
@@ -355,12 +440,13 @@ public class ClusterSyncService {
    * syncs apart; the controller's status write between update's read and its PUT is still a 409:
    * read again and retry, as client-go's RetryOnConflict does, instead of leaving the cluster a
    * save behind.
+   *
+   * @return the resource as the API server answered the write: what it stored
    */
-  static <T extends HasMetadata> void createOrUpdate(Resource<T> resource) {
+  static <T extends HasMetadata> T createOrUpdate(Resource<T> resource) {
     for (int attempt = 1; ; attempt++) {
       try {
-        resource.createOr(NonDeletingOperation::update);
-        return;
+        return resource.createOr(NonDeletingOperation::update);
       } catch (KubernetesClientException failed) {
         if (failed.getCode() != HttpURLConnection.HTTP_CONFLICT || attempt == CONFLICT_TRIES) {
           throw failed;
