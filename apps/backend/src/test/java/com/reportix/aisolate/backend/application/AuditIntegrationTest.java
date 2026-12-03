@@ -120,6 +120,26 @@ class AuditIntegrationTest {
     assertThat(verify(space, airlock, auditor()).path("events").asLong()).isZero();
   }
 
+  @ParameterizedTest
+  @CsvSource({"code, SPACE/hr, v1", "code/SPACE, hr, v1", "code, SPACE, hr/v1"})
+  void
+      givenTheVersionsCodeToken_whenIngestingUnderNamesThatSpellWhatItSigns_then403AndNothingStored(
+          String asSpace, String asAirlock, String asVersion) {
+    // Arrange: the code token signs code/<space>/<airlock>/<version>, and these three names joined
+    // by slashes are that text as well. No version has a name with a slash
+    String codeToken = AuditIngestToken.ofCode(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String namedSpace = asSpace.replace("SPACE", space);
+    String namedAirlock = asAirlock.replace("SPACE", space);
+    String line = line(namedSpace, namedAirlock, asVersion, "q");
+
+    // Act
+    HttpResponse<String> response = ingest(codeToken, line);
+
+    // Assert: refused as any token that is not the version's
+    assertThat(response.statusCode()).isEqualTo(403);
+    assertThat(verify(namedSpace, namedAirlock, auditor()).path("events").asLong()).isZero();
+  }
+
   @Test
   void givenTheAirlocksToken_whenTwoLinesIngested_thenEachIsStoredAndTheSecondChainsToTheFirst() {
     // Arrange

@@ -52,9 +52,10 @@ public class AuditKeyService {
    * @param token the bearer the pod sent; null without one
    * @param json the request's body; null without one
    * @throws AuditException in this order: 401 without a token; 400 for a body that is no request;
-   *     403 for a token that is not the ingest token of the version the request names; 400 for a
-   *     subject no key can be for; 429 when the person has no key and the airlock made its new keys
-   *     of this minute; 503 when the key service cannot make one now
+   *     403 for a token that is not the ingest token of the version the request names, which it is
+   *     of no name with a slash ({@link AuditIngestToken#matches}); 400 for a subject no key can be
+   *     for; 429 when the person has no key and the airlock made its new keys of this minute; 503
+   *     when the key service cannot make one now
    */
   public Issued keyFor(String token, String json) {
     if (token == null || token.isBlank()) {
@@ -63,7 +64,8 @@ public class AuditKeyService {
     Request request = parse(json);
     // before the subject is judged and before anything is looked up: a caller the token does not
     // admit learns nothing but that
-    if (!admitted(token, request)) {
+    if (!AuditIngestToken.matches(
+        properties.ingestKey(), token, request.space(), request.airlock(), request.version())) {
       throw new AuditException(HttpStatus.FORBIDDEN, "forbidden");
     }
     try {
@@ -77,8 +79,8 @@ public class AuditKeyService {
     if (stored.isPresent()) {
       return issued(stored.get());
     }
-    // the airlock's, over all its versions; neither name holds a slash, so the two never read as
-    // another airlock's
+    // the airlock's, over all its versions; the token check took no name with a slash, so the two
+    // never read as another airlock's
     if (!limiter.tryAcquire(request.space() + "/" + request.airlock())) {
       throw new AuditException(
           HttpStatus.TOO_MANY_REQUESTS, "too many new keys for this airlock in the last minute");
@@ -128,20 +130,6 @@ public class AuditKeyService {
       throw AuditException.invalid(field + ": required, a non-blank string");
     }
     return value.asString();
-  }
-
-  /**
-   * Whether the token is the ingest token of the version the request names. A name with a slash is
-   * no version's, whatever the token: the token signs the three names joined by slashes, so a
-   * version's code token, which signs {@code code/<space>/<airlock>/<version>}, would otherwise be
-   * the ingest token of the space {@code code} and an airlock named {@code <space>/<airlock>}.
-   */
-  private boolean admitted(String token, Request request) {
-    return request.space().indexOf('/') < 0
-        && request.airlock().indexOf('/') < 0
-        && request.version().indexOf('/') < 0
-        && AuditIngestToken.matches(
-            properties.ingestKey(), token, request.space(), request.airlock(), request.version());
   }
 
   private static Issued issued(PersonKey key) {
