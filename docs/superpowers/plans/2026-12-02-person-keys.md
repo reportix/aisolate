@@ -89,8 +89,10 @@ differently; where the two differ, the code and this list are right.
   `CHECK` on the same bound.
 - **The key service names its master key:** `KeyService.masterKeyRef()` answers the reference new keys are wrapped
   under, or `KeyServiceUnavailableException` without a master key, and `PersonKeyDirectory.isCurrent` tells, without
-  unwrapping, a row of the present provider and master key from any other. Nothing acts on a row that is not
-  current, and the master key is not rotated: a new one opens none of the stored keys.
+  unwrapping, a row of the present provider and master key from any other. With the key service down, `isCurrent`
+  throws `KeyServiceUnavailableException` for a row of its own provider, and answers `false` for another provider's
+  without asking the key service. Nothing acts on a row that is not current, and the master key is not rotated: a
+  new one opens none of the stored keys.
 - **The master key** is decoded with the standard base64 alphabet, and surrounding whitespace is stripped.
 - **The provider** is stripped before it is compared. Its refusal names `AISOLATE_AUDIT_KEYS_PROVIDER` and does not
   show the value, and `KeyServiceProperties.toString` prints neither the master key nor a provider it does not know: a
@@ -113,9 +115,10 @@ differently; where the two differ, the code and this list are right.
   than the block in Task 3; `docs/architecture.md` and `docs/install.md` name the key directory where they list what
   the backend's database keeps, and `docs/install.md` says to keep the Secret's backup apart from the database's.
 - **The chart** has a sixth render invariant: only the backend's Deployment names the Secret. And a seventh: the
-  generated Secret carries `helm.sh/resource-policy: keep`, so Helm never deletes the master key, not on an uninstall,
-  a rollback or once an existing Secret is named. Its README says the master key is handed to the backend's pod
-  alone, that the controller's Role reads every Secret of the namespace, and that the master key is not rotated.
+  generated Secret carries `helm.sh/resource-policy: keep`, so Helm keeps the master key on an uninstall, on a rollback
+  and once an existing Secret is named. An upgrade that is run with `--cleanup-on-fail` and fails still deletes a
+  Secret that upgrade created. Its README says the master key is handed to the backend's pod alone, that the
+  controller's Role reads every Secret of the namespace, and that the master key is not rotated.
   The parameter's row in `chart/README.md` and its property in `chart/values.schema.json` were written by hand: both
   generated files were already behind `values.yaml` on the chart's `main`, and a regeneration would have carried
   that older drift into this change.
