@@ -1,5 +1,5 @@
 {
-  "description": "What a pod does with a person's conversation (C6). An airlock that keeps none: no call, an empty conversation under the id the request named or default, nothing recorded. One that keeps them in a pod given the backend's URL: after admission the open (C2), POST <url>/open with the version's ingest token as the bearer and the person's token in AIsolate-User-Token, each sent once, through no proxy and following no redirect; any answer but a 200 whose body holds a non-blank string ticket and a list of questions, each an object with a string text and a string at in the grammar conformance/README.md states, gives an empty conversation and no append; then, for an exchange answered, the append (C4), POST <url>/exchanges with the ingest token and never the person's token, three attempts at most, tried again after a network failure, a wait run out or a 5xx, never after anything else. Memory never fails an exchange: nothing here throws. One that keeps them in a pod without the URL: the pod's own memory (in_process), with no call.",
+  "description": "What a pod does with a person's conversation (C6). An airlock that keeps none: no call, an empty conversation under the id the request named or default, nothing recorded. One that keeps them in a pod given the backend's URL: after admission the open (C2), POST <url>/open with the version's ingest token as the bearer and the person's token in AIsolate-User-Token, each sent once, through no proxy and following no redirect; any answer but a 200 whose body holds a non-blank string ticket (blank: nothing but space, tab, CR and LF) and a list of questions, each an object with a string text and a string at that the three rules of conformance/README.md admit (its pattern, a date that exists, an instant within 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z), gives an empty conversation and no append; then, for an exchange answered, the append (C4), POST <url>/exchanges with the ingest token and never the person's token, three attempts at most, tried again after a network failure, a wait run out or a 5xx, never after anything else. Memory never fails an exchange: nothing here throws. One that keeps them in a pod without the URL: the pod's own memory (in_process), with no call.",
   "airlock": {"space": "hr-space", "id": "hr-contracts", "version": "v1"},
   "ingest_token": "ingest-token-v1",
   "ingest_token_file": "\t ingest-token-v1 \r\n",
@@ -266,11 +266,11 @@
     },
     {
       "id": "open-blank-ticket",
-      "description": "A blank ticket is none.",
+      "description": "A blank ticket is none: one that is empty once every space, tab, CR and LF at its start and at its end is removed.",
       "keep": true,
       "backend": true,
       "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
-      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}], "ticket": " "}},
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}], "ticket": " \t\r\n "}},
       "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
       "expect": {
         "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
@@ -278,6 +278,40 @@
         "append_requests": [],
         "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
         "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-ticket-no-break-space",
+      "description": "A ticket of U+00A0 alone is not blank: nothing but space, tab, CR and LF is removed, though Python's str.strip() would remove it too. The conversation opens and the append carries that ticket.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}], "ticket": "\u00a0"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "append": [201],
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}]},
+        "append_requests": [{"path": "/v1/conversations/exchanges", "body": {"ticket": "\u00a0", "at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"}}],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}, {"name": "aisolate.conversation.appends", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "stored"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=1"}]
+      }
+    },
+    {
+      "id": "open-ticket-ideographic-space",
+      "description": "A ticket of U+3000 alone is not blank: nothing but space, tab, CR and LF is removed, though Java's String.isBlank() would call it blank. The conversation opens and the append carries that ticket.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}], "ticket": "\u3000"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "append": [201],
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}]},
+        "append_requests": [{"path": "/v1/conversations/exchanges", "body": {"ticket": "\u3000", "at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"}}],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}, {"name": "aisolate.conversation.appends", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "stored"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=1"}]
       }
     },
     {

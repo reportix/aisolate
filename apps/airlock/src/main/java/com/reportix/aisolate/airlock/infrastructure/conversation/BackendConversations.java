@@ -73,11 +73,11 @@ public final class BackendConversations {
   private static final Instant LAST = Instant.parse("9999-12-31T23:59:59.999999999Z");
 
   /**
-   * What the token file may have around the token: space, tab, CR and LF, exactly, so that the
-   * other runtime strips the same.
+   * What the token file may have around the token, and all a blank ticket holds: space, tab, CR and
+   * LF, exactly, so that the other runtime strips the same. {@link String#strip} and {@link
+   * String#isBlank} take more, and not what Python's {@code str.strip()} takes.
    */
-  private static final Pattern AROUND_THE_TOKEN =
-      Pattern.compile("\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z");
+  private static final Pattern AROUND = Pattern.compile("\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z");
 
   /**
    * How long the pod waits for the backend, the person waiting with it: the open is one attempt,
@@ -111,7 +111,8 @@ public final class BackendConversations {
 
   /**
    * @param base the backend's conversation endpoints, {@code …/v1/conversations}
-   * @param tokenFile the version's ingest token, read for every call, as {@code AuditSink} reads it
+   * @param tokenFile the version's ingest token, read for every call, the space, tab, CR and LF
+   *     around it removed and nothing else
    */
   public BackendConversations(URI base, Path tokenFile, MeterRegistry meters, Waits waits) {
     String endpoints = base.toString().replaceAll("/+$", "");
@@ -208,7 +209,7 @@ public final class BackendConversations {
     JsonNode questions = answer.get("questions");
     if (ticket == null
         || !ticket.isString()
-        || ticket.asString().isBlank()
+        || AROUND.matcher(ticket.asString()).replaceAll("").isEmpty()
         || questions == null
         || !questions.isArray()) {
       return null;
@@ -290,7 +291,7 @@ public final class BackendConversations {
 
   /** Read for every call, so that a new one is picked up. */
   private String ingestToken() throws IOException {
-    return AROUND_THE_TOKEN.matcher(Files.readString(tokenFile)).replaceAll("");
+    return AROUND.matcher(Files.readString(tokenFile)).replaceAll("");
   }
 
   /**
