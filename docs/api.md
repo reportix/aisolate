@@ -464,8 +464,9 @@ Content-Type: application/json
 ```
 
 200 `{"key_id": "pk_00000000000000a1", "public_key": "MIIB…", "algorithm": "RSA-OAEP-256"}`: `public_key` is the key's
-DER SubjectPublicKeyInfo in base64, an RSA key of 3,072 bits, and `algorithm` how the pod wraps a line's key with it.
-A pod refuses any other algorithm and any other key. A body sent without `Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
+DER SubjectPublicKeyInfo in standard base64 with its padding, an RSA key of 3,072 bits, and `algorithm` how the pod
+wraps a line's key with it. A pod refuses any other algorithm and any other key, and a key written otherwise (without
+its padding, in the URL-safe alphabet or broken into lines). A body sent without `Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
 
 | Status | When |
 |---|---|
@@ -473,15 +474,16 @@ A pod refuses any other algorithm and any other key. A body sent without `Conten
 | 400 | A body that is no request: larger than 4 KiB, not a JSON object, or a `space`, `airlock`, `version` or `subject` that is not a non-blank string |
 | 403 | A token that is not the ingest token of the version the body names; a name that holds a slash is no version's |
 | 400 | A `subject` no key can be for |
-| 200 | The person has a key: it is answered whatever the limit and the key service say |
+| 200 | The person has a key: it is answered whatever the limit and the key service say, and so is a key the present master key did not wrap, with a WARN in the backend's log naming the key ([Person keys](security.md#person-keys)) |
 | 429 | The person has no key and the airlock made its new keys of the last minute: `platform.audit.keys.newPerMinute`, default 60, [Configuration](configuration.md) |
 | 503 | The key service cannot make a key now |
 | 200 | The person had no key and one was made |
 
 The limit is per airlock, over all its versions, counts the attempts to make a key (a person who has one is never counted) and is kept in memory, so each
 backend replica counts its own. A creation the key service refuses (503) counts against the minute, and pods that ask
-at once for one new person each count one. Nothing in a refusal quotes the subject, the token or a key. A pod treats
-every answer but a usable 200 alike: with `platform.audit.failClosed` on, the default, the request is refused with 503 `audit unavailable`, or with
+at once for one new person each count one. Nothing in a refusal quotes the subject, the token or a key. A pod does
+not ask for a name UTF-8 cannot encode (an unpaired surrogate), which written as `?` could name another person, and
+treats it as it treats every answer but a usable 200: with `platform.audit.failClosed` on, the default, the request is refused with 503 `audit unavailable`, or with
 it off the exchange is answered and its line dropped ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 ## The trace endpoints

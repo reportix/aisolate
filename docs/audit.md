@@ -23,7 +23,9 @@ with, and its lines say `"text": "clear"`.
    the backend for the asker's key: `POST /v1/audit/keys` on the same port 8085, with the airlock's **ingest
    token**, for the token's `sub` ([API](api.md#post-v1auditkeys)). The pod keeps at most 10,000 keys, each for one
    hour, in memory, so a person who asked within the hour costs no request. It holds public keys only. A request
-   the airlock refuses with a 403 is sealed with the key too.
+   the airlock refuses with a 403 is sealed with the key too. While the key endpoint does not answer, a person whose
+   key the pod holds is not held up, in either runtime. In the Python runtime at most 16 askers without a key wait on
+   the backend at once, on threads of the key client's own; the others queue behind them.
 2. The airlock pod seals the line and writes it to its buffer: one file per line on an `emptyDir` of the pod
    (`/var/lib/aisolate/audit`, at most 64 MB of lines), so a restarted container keeps what was not sent. The sealed
    line is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
@@ -31,13 +33,19 @@ with, and its lines say `"text": "clear"`.
 3. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
    with the airlock's **ingest token**, and deletes it once the backend took it.
    While the backend is away it retries, in order: no line overtakes another. The backend takes sealed lines only:
-   a line that is not sealed is refused with 400.
+   a line that is not sealed is refused with 400. A line refused with 400 is never sent again, since it would hold
+   back every line after it: the pod logs it, deletes it and counts it in `aisolate.audit.dropped`. The backend and
+   the airlock images of one version go together: the chart pins them together. A pod of an earlier version writes
+   clear lines, which this backend refuses, so they are dropped; such a pod logs each one but does not count it,
+   since counting a refused line starts with this version. The migration removes the `question` and `answer`
+   columns of the table, so going back to an earlier backend needs the database restored from before it.
 4. **Fail closed.** When the buffer is full, or the asker's key cannot be had (the backend does not answer, refuses
    or answers no usable key), the pod refuses the request with 503 `audit unavailable` (for the key, only the request whose asker's key cannot be had; a failure is not kept, so the next request asks again): no exchange
    runs that the trail could not keep. An exchange already admitted is always kept. A pod with an ingest never
    writes a clear line instead. Chart value `platform.audit.failClosed` (default `true`); `false` keeps answering
    and drops the lines that do not fit or have no key, counted in `aisolate.audit.dropped`, which also counts a line
-   that could not be built or sealed. `aisolate.audit.buffered.bytes` is the buffer's fill.
+   that could not be built or sealed and one the backend refused (step 3). `aisolate.audit.buffered.bytes` is the
+   buffer's fill.
 
 ### Storage
 

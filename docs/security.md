@@ -15,7 +15,7 @@ One is partly built and one has a known limit; the table says which.
 | 1 | Access control | Who may ask, and what may they see? | The token is validated in the airlock pod and again in the MCP server; the space's and the airlock's roles admit the user; the rules are compiled into the SQL of every tool call ([The gates](#the-gates), [Rules become SQL](#rules-become-sql), [Deny is silent](#deny-is-silent)) | Built. Known limit: an aggregate's minimum group size holds per query, not across queries ([Residual risks](#residual-risks)) |
 | 2 | Isolation | What can the agent reach? | Each airlock is a pod pair of its own, the airlock pod and its MCP server, in a default-deny namespace with one NetworkPolicy per pod; neither pod holds a ServiceAccount token ([Pod isolation](#pod-isolation), [Network policies](#network-policies)) | Built |
 | 3 | Restriction | What crosses between the model and the data? | Only the tools the airlock lists run, with arguments validated against the catalog and at most three calls per exchange; an answer without evidence becomes "I don't know"; only text leaves ([The gates](#the-gates), gates 3, 5 and 6) | Built |
-| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked ([Sealed text](#sealed-text)) | Partly: both hops inside the cluster are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
+| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked ([Sealed text](#sealed-text)) | Partly: the three hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
 | 5 | Entity protection | How exposed is each component? | Images are pinned by digest and hold no shell and no package manager; an airlock's pods run non-root, without capabilities and with a read-only root filesystem, under the restricted Pod Security Standard; an airlock's code is checked against its digest at every start; a sandbox runtime (gVisor, Kata) can be set for every pod ([Pod isolation](#pod-isolation), [Where an airlock's code comes from](#where-an-airlocks-code-comes-from)) | Built |
 | 6 | Secure management | Who can change what runs? | The documents come from a repository through the organisation's review, or from the AIsolate UI; no credential is in a document, and every store, reveal and delete of one is recorded ([Release](release.md), [Credentials](#credentials)) | Built |
 | 7 | Visibility | What happened? | One audit line per exchange and per refusal, append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
@@ -203,7 +203,11 @@ the master key `AISOLATE_AUDIT_KEY`. That key is a Secret of its own, apart from
 be held and backed up separately. The person and the purpose are the associated data, so a wrapped key moved to
 another person's row, or to the other purpose, does not open. Each row records which master key wrapped it, as a
 short hash, so a changed key is told from a damaged row. The master key is not rotated: a new one opens none of the
-stored keys, and this version cannot wrap them again.
+stored keys, and this version cannot wrap them again. A person keeps the key stored for them all the same, so after
+the master key changed, every line sealed for that person is sealed under a key the present master key does not open.
+The backend says so: at start one ERROR with the number of persons whose `audit-text` key the present key service and
+master key did not wrap, and a WARN naming the key id, the space, the airlock and the version, never the person, each
+time the key endpoint serves such a key.
 
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
@@ -370,8 +374,9 @@ which tools ran, without the conversation.
 - **Without a key there is no clear line.** A pod with the backend never writes the text in clear. When it cannot
   have the asker's key it refuses the request with 503 `audit unavailable`; with `platform.audit.failClosed` off it
   answers and drops the line, counted in `aisolate.audit.dropped`.
-- **The backend takes sealed lines only.** A line that is not sealed, or that still carries a part in clear, is
-  refused with 400. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
+- **The backend takes sealed lines only.** It refuses with 400 a line whose question, answer, grounding or tool
+  arguments are not sealed: one whose `text` is not `sealed`, that still carries one of those parts in clear, or
+  whose `sealed` is no seal. It checks no more than that: the readable fields are stored as the pod wrote them. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
 - **AIsolate opens a sealed line for nobody yet.** Only the person's private key opens it, and neither the pod nor
@@ -430,11 +435,11 @@ which tools ran, without the conversation.
   Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
   backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
   and in every export, and a headless pod's stdout lines are clear.
-- When an exchange fails unexpectedly, the pod logs the failure with its stack trace. An exception that a handler or
-  a client raised and that quotes the text it was handling puts that text in the pod's own log, in clear. The
-  sealed line is unaffected. Such an exception can come from the airlock's handlers or from AIsolate's own code and
-  libraries (the grounding, the model and tool clients, their parsing): the pod's log is then as sensitive as the
-  text.
+- The pod's log is the stdout a SIEM collects. AIsolate's own log lines never hold the text: an exchange that fails
+  unexpectedly is logged by the type and the frames of each exception in its chain, without the messages, which
+  could quote it, in both runtimes. An airlock's own handler code sees the text while the exchange runs and can log
+  it itself, in clear, to that same stdout; so can a handler that raises an `LlmException` (Python: `LlmError`)
+  holding it, since the pod logs that exception's sentence as written. The sealed line is unaffected.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
@@ -473,7 +478,7 @@ which tools ran, without the conversation.
 - Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster, and so is the
   pod's request to the backend's ingest port, where it asks a person's public key: nothing authenticates the
   backend to the pod, so something that can answer in its place could hand the pod a key of its own and read the
-  lines sealed with it (it would already read the other hops in clear). TLS there is the organisation's service mesh
+  lines sealed with it. TLS there is the organisation's service mesh
   or certificates.
 - DNS tunnelling through kube-dns stays open; only Cilium's DNS rules or a CoreDNS without upstream forwarding
   close it.
