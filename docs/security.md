@@ -411,9 +411,10 @@ which tools ran, without the conversation.
   The trail is as trustworthy as
   every jar the airlock loads, and the airlock's developer answers for that code
   ([Residual risks](#residual-risks)).
-- **Fail closed.** A pod that cannot keep a line, or cannot have the asker's key to seal it with, refuses new
-  questions (503 `audit unavailable`) rather than answer one the trail would miss
-  ([Audit](audit.md#how-a-line-reaches-the-backend)).
+- **Fail closed.** With `platform.audit.failClosed` on, the default, a pod whose buffer is full refuses every new
+  question, and a pod that cannot have the asker's key refuses that asker's request alone, each with 503
+  `audit unavailable`, rather than answer one the trail would miss; askers whose key it holds or can have are
+  answered ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 ## Residual risks
 
@@ -424,8 +425,8 @@ which tools ran, without the conversation.
   token the request is made with. The backend makes at most `platform.audit.keys.newPerMinute` new keys a minute
   (default 60) for one airlock, over all its versions, and answers 429 beyond. The count is in memory, so each
   backend replica counts its own. A key already made is never refused. Code that spends the airlock's minute makes
-  every new asker of all that airlock's versions get 503 for up to a minute, and the keys it made stay in
-  `person_keys`.
+  every new asker of all that airlock's versions get 503 for up to a minute, or, with `platform.audit.failClosed`
+  off, be answered with their lines dropped; and the keys it made stay in `person_keys`.
 - Who asked which airlock, and when, stays readable on a sealed line: the space, airlock, version and revision, the
   user and the client, the time and the trace id, the outcome and its reason, the tools' names, data sources, row
   counts and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures' counts, the model, the

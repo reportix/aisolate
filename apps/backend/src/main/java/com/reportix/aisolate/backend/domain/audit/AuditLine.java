@@ -110,9 +110,10 @@ public record AuditLine(String body, String digest, Columns columns) {
   }
 
   /**
-   * The table takes no text, whatever a pod sends: the line says it is sealed, carries none of the
-   * parts a pod seals and carries the seal they went into. A refusal names a field, never its
-   * value.
+   * The table takes no question, answer, grounding or tool arguments in clear: the line says it is
+   * sealed, carries none of the parts a pod seals and carries the seal they went into. No more is
+   * checked: the readable fields are stored as the pod wrote them. A refusal names a field, never
+   * its value.
    */
   private static void requireSealed(Map<String, Object> line) {
     if (!SEALED.equals(line.get("text"))) throw AuditException.invalid("text: sealed is required");

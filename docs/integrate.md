@@ -29,7 +29,7 @@ The header must be exactly `Accept: application/json` (or `application/*`): an `
 `text/event-stream`, as many HTTP clients send by default, gets the stream, so set it explicitly in the tool.
 
 The request body is `{"message": …}`, at most 4,000 characters. An exchange that cannot finish is a problem
-document, not a partial answer: 503 when the model server is not available, or `audit unavailable` when the exchange's audit line cannot be kept or, with `platform.audit.failClosed` on (the default), the asker's key cannot be had (the exchange does not run), 500 otherwise. An exchange runs at
+document, not a partial answer: 503 when the model server is not available, or, with `platform.audit.failClosed` on (the default), `audit unavailable` when the exchange's audit line cannot be kept or the asker's key cannot be had (the exchange does not run; with the rule off it runs and its line is dropped), 500 otherwise. An exchange runs at
 most `AISOLATE_EXCHANGE_MAX_DURATION` (eight minutes by default), so give the HTTP step a longer timeout than
 that. The other statuses are the stream's: [Errors](api.md#errors).
 
