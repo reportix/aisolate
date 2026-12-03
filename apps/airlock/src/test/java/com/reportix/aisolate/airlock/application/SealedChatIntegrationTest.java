@@ -190,17 +190,19 @@ class SealedChatIntegrationTest {
     assertThat(BACKEND.keyRequests()).hasSize(1);
   }
 
-  @Test
-  void givenTheKeyEndpointDown_whenAPersonAsks_then503AndTheModelIsNotCalled() {
+  @ParameterizedTest
+  @ValueSource(strings = {"text/event-stream", "application/json"})
+  void givenTheKeyEndpointDown_whenAPersonAsks_then503AndTheModelIsNotCalled(String accept) {
     // Arrange: failing closed, the install's default
     BACKEND.failKeysFrom(1);
     script();
 
     // Act
-    HttpResponse<String> response = chat("application/json");
+    HttpResponse<String> response = chat(accept);
 
-    // Assert: refused before the exchange, so nothing to keep
+    // Assert: refused before the exchange, the stream not yet opened, so nothing to keep
     assertThat(response.statusCode()).isEqualTo(503);
+    assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
     assertThat(JSON.readTree(response.body()).path("detail").asString())
         .isEqualTo("audit unavailable");
     assertThat(model.prompts()).isEmpty();
