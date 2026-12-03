@@ -136,9 +136,11 @@ def _utf8(text: str) -> bytes:
     """As Java's ``String.getBytes(UTF_8)``, which the Java airlock writes a part's text and its additional
     authenticated data with: an unpaired surrogate, the one character UTF-8 cannot encode, is written ``?``, so a
     line whose text holds one is sealed as the Java airlock seals it, where refusing it would leave the exchange
-    without a line. Not as Java in one case: a high and a low surrogate that two strings brought together are a
-    pair, one character, in Java's string, and stay two unpaired surrogates in Python's, two ``?``."""
-    return text.encode("utf-8", "replace")
+    without a line."""
+    # Java's string is UTF-16: a high and a low surrogate that two strings brought together are a pair there, one
+    # character, where Python keeps two. Read as UTF-16, they are one here too, and only the unpaired stay
+    as_java_holds_it = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+    return as_java_holds_it.encode("utf-8", "replace")
 
 
 def _as_written(line: dict, field: str) -> str:

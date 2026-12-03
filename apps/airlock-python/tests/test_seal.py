@@ -184,15 +184,26 @@ def test_given_keys_outside_the_basic_plane_when_sealed_then_its_text_sorts_them
     assert open_sealed(sealed, person.pkcs8)["tools[0].args"] == '{"a":3,"\U0001F600":1,"\uffff":2}'
 
 
-def test_given_a_question_with_an_unpaired_surrogate_when_sealed_then_its_text_holds_a_question_mark(person, key):
-    # Arrange: half of a pair, as a request's JSON can escape it; UTF-8 has no bytes for it
-    line = {**_exchange(), "question": "hi \ud83d"}
+# What Java's getBytes(UTF_8) writes for each, measured on the Java airlock's own seal. Its string is UTF-16, so a high
+# half and the low half after it are a pair, one character, however the string came to hold them; Python keeps two.
+SURROGATES = {
+    "an unpaired half": ("hi \ud83d", '"hi ?"'),
+    "a high half then a low half": ("\ud83d" + "\ude00", '"\U0001F600"'),
+    "a low half then a high half": ("\ude00" + "\ud83d", '"??"'),
+}
+
+
+@pytest.mark.parametrize("case", SURROGATES)
+def test_given_a_question_with_surrogates_when_sealed_then_its_text_is_as_java_writes_it(case, person, key):
+    # Arrange: a request's JSON can escape one half, and two chunks of an answer can end and begin with one each
+    question, as_java_writes_it = SURROGATES[case]
+    line = {**_exchange(), "question": question}
 
     # Act
     sealed = seal.seal(line, key)
 
-    # Assert: the byte Java's getBytes(UTF_8) writes in its place, so both runtimes seal the same text
-    assert open_sealed(sealed, person.pkcs8)["question"] == '"hi ?"'
+    # Assert: the pair's one character, and ? for a half that stays unpaired, which UTF-8 cannot encode
+    assert open_sealed(sealed, person.pkcs8)["question"] == as_java_writes_it
 
 
 def test_given_a_bound_field_with_an_unpaired_surrogate_when_sealed_then_its_parts_are_bound_to_a_question_mark(
