@@ -106,7 +106,13 @@ class AccessIntegrationTest {
     "guest,      GET,    /v1/monitoring,                      false",
     "guest,      POST,   /v1/credentials/any/reveal,          false",
     "guest,      PUT,    /v1/spaces/roles-lab,                false",
-    "guest,      DEPLOY, /v1/spaces/roles-lab/deploy,         false"
+    "guest,      DEPLOY, /v1/spaces/roles-lab/deploy,         false",
+    "guest,      PUT,    /v1/spaces/roles-lab/airlocks/a/versions/v/opened, false",
+    // The versions opened for building: the space's builders, its developers and the admin
+    "guest,      GET,    /v1/spaces/roles-lab/build/opened,   true",
+    "guest,      GET,    /v1/spaces/roles-other/build/opened, false",
+    "jasmine,    GET,    /v1/spaces/roles-lab/build/opened,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/opened,   false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {
@@ -174,6 +180,25 @@ class AccessIntegrationTest {
     assertThat(JSON.readTree(response.body()).path("detail").asString())
         .isEqualTo(
             "You are not a developer of space roles-other: ask its admin to add you as Developer.");
+  }
+
+  // The refusal through the route, end to end: the check throws it, and the answer says it. A space
+  // that does not exist is refused in the same words, so the answer tells nobody which spaces do.
+  @ParameterizedTest(name = "{0} in {1}")
+  @CsvSource({"auditor, roles-lab", "auditor, roles-nowhere", "guest, roles-nowhere"})
+  void givenNoRoleInTheSpaceOrNoSuchSpace_whenOpenedAreListed_then403SayingWhomToAsk(
+      String caller, String space) {
+    // Arrange: the auditor is nothing in roles-lab; guest builds there and nowhere else
+
+    // Act
+    HttpResponse<String> response =
+        send(caller, "GET", "/v1/spaces/" + space + "/build/opened", "");
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(403);
+    assertThat(JSON.readTree(response.body()).path("detail").asString())
+        .isEqualTo(
+            "You are not a builder of space " + space + ": ask its admin to add you as Builder.");
   }
 
   // The spaces' own list carries each space's developers, models and data sources: a builder is

@@ -325,6 +325,18 @@ public class AirlockService {
       GlobalDocument global, Space space, Airlock airlock, VersionFormDTO form) {
     Map<String, List<Llm>> levels = new LinkedHashMap<>();
     levels.put("version", LlmFormDTO.toLlms(form.llms()));
+    levels.putAll(airlockLlmLevels(global, space, airlock));
+    return levels;
+  }
+
+  /**
+   * The LLMs every version of the airlock sees, by level, nearest first: the airlock's, its space's
+   * and the global ones. A version's own come before them ({@link #llmLevels}) and are seen by that
+   * version alone.
+   */
+  public static Map<String, List<Llm>> airlockLlmLevels(
+      GlobalDocument global, Space space, Airlock airlock) {
+    Map<String, List<Llm>> levels = new LinkedHashMap<>();
     levels.put("airlock", LlmFormDTO.toLlms(airlock.llms()));
     levels.put("space", LlmFormDTO.toLlms(space.llms()));
     levels.put("global", global.spec().llms());
@@ -533,6 +545,7 @@ public class AirlockService {
         row.updatedAt(),
         form,
         AirlockVersion.MainLlm.of(form.llm(), llmLevels(global, space, airlock, form)),
-        row.jar());
+        row.jar(),
+        row.opened());
   }
 }

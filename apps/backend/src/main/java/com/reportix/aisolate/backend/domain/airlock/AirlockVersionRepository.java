@@ -251,6 +251,20 @@ public class AirlockVersionRepository {
   }
 
   /**
+   * Opens the version for building, or closes it. No save: {@code revision} and {@code updated_at}
+   * stay, so a page read before the switch still saves.
+   */
+  public void setOpened(String airlockId, String version, boolean opened) {
+    int updated =
+        db.sql("UPDATE airlock_versions SET opened = ? WHERE airlock_id = ? AND version = ?")
+            .params(opened, airlockId, version)
+            .update();
+    if (updated != 1) {
+      throw new AirlockNotFoundException(airlockId + "/" + version, "unknown version");
+    }
+  }
+
+  /**
    * The version's code bytes into {@code out}, a chunk at a time, each its own query: a slow pod
    * holds no connection. A deploy in between mixes two codes; the pod's digest check refuses that.
    */

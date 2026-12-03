@@ -14,6 +14,7 @@ import tools.jackson.databind.annotation.JsonNaming;
  * first deploy. {@code revision} counts the saves of this version.
  *
  * @param mainLlm the LLM its {@code llm} names, null when that resolves to nothing
+ * @param opened a developer opened it for building; a switch beside the version, not a save of it
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(
@@ -28,7 +29,8 @@ public record AirlockVersion(
     OffsetDateTime updatedAt,
     VersionFormDTO form,
     MainLlm mainLlm,
-    JarInspector.Contents jar) {
+    JarInspector.Contents jar,
+    boolean opened) {
 
   /**
    * @param from where it is defined: {@code version}, {@code airlock}, {@code space} or {@code
