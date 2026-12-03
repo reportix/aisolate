@@ -411,8 +411,10 @@ append-only, as `credential_events` and `audit_events` are: written as the role 
 INSERT and SELECT, with triggers that refuse UPDATE, DELETE and TRUNCATE. A row joins the transaction of its step, so
 the record never names a step that did not happen and no step happens unrecorded. The admin, the auditor and the
 space's developers read the space's record, and a builder reads the rows of their own versions
-(`GET /v1/spaces/{space}/build/events`). The audit trail keeps its shape: every line already names the version that
-answered, and a draft's refusal is one more `refusal` line, with the reason `tester`.
+(`GET /v1/spaces/{space}/build/events`). The record is kept by the names of the space, the airlock and the version,
+and outlives a space: a space created later under the same id shows those rows. The audit trail keeps its shape: every
+line already names the version that answered, and a draft's refusal is one more `refusal` line, with the reason
+`tester`.
 
 ## Residual risks
 

@@ -14,6 +14,7 @@ import static com.reportix.aisolate.backend.support.BuildLab.form;
 import static com.reportix.aisolate.backend.support.BuildLab.send;
 import static com.reportix.aisolate.backend.support.BuildLab.unique;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.airlock.AirlockService;
@@ -432,10 +433,11 @@ class BuiltVersionClusterIntegrationTest {
   }
 
   // The reason is what its builder reads to repair it: it must say what is wrong now, and a
-  // version must not be called repaired while the model it answers with is gone.
+  // version must not be called repaired while the model it answers with is gone. The record says
+  // it too, so that it tells what the version was Invalid for at any time.
   @Test
   void
-      givenAnInvalidVersionWhoseModelWentSince_whenTheOpenedVersionOffersItsToolAgain_thenStillInvalidForTheModel() {
+      givenAnInvalidVersionWhoseModelWentSince_whenTheOpenedVersionOffersItsToolAgain_thenStillInvalidForTheModelAndRecordedSo() {
     // Arrange: a model for all of AIsolate that only this draft answers with. Once the draft is
     // Invalid nothing keeps the model, and the admin deletes it
     String model = "oss-" + UUID.randomUUID().toString().substring(0, 8);
@@ -449,14 +451,40 @@ class BuiltVersionClusterIntegrationTest {
     HttpResponse<String> deployed =
         lab.deploy(SPACE_ID, PROJECT.formatted(airlock, "v1", "granite", "mistral"), jasmine);
 
-    // Assert: still Invalid, for what is wrong now, and nothing recorded: it never ran in between
+    // Assert: still Invalid, for what is wrong now, which an invalid row by who deployed names
+    String modelGone = "llm: no model named " + model + " in this airlock, its space or AIsolate";
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
     assertThat(versions.find(airlock, "summer").orElseThrow().built().invalidReason())
-        .isEqualTo("llm: no model named " + model + " in this airlock, its space or AIsolate");
+        .isEqualTo(modelGone);
+    assertThat(events(airlock, "summer"))
+        .extracting(VersionEvent::action, VersionEvent::note)
+        .containsExactly(
+            tuple(Action.INVALID, modelGone),
+            tuple(Action.INVALID, PAYSLIPS_GONE),
+            tuple(Action.BUILT, "from v1"));
+    assertThat(events(airlock, "summer").getFirst().actor()).isEqualTo("jasmine@example.com");
+    assertThat(inCluster(airlock, "summer")).isNull();
+  }
+
+  // A row says a change: a re-check that finds the version Invalid for the reason it had writes
+  // none.
+  @Test
+  void givenAnInvalidVersion_whenTheOpenedVersionIsDeployedAgainLackingTheSameTool_thenNoNewRow() {
+    // Arrange: Invalid by a deploy that took export_payslips away
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS));
+    assertThat(lab.deployWithoutPayslips(airlock, jasmine).statusCode()).isEqualTo(200);
+
+    // Act
+    HttpResponse<String> deployed = lab.deployWithoutPayslips(airlock, andrew);
+
+    // Assert
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+    assertThat(versions.find(airlock, "summer").orElseThrow().built().invalidReason())
+        .isEqualTo(PAYSLIPS_GONE);
     assertThat(events(airlock, "summer"))
         .extracting(VersionEvent::action)
         .containsExactly(Action.INVALID, Action.BUILT);
-    assertThat(inCluster(airlock, "summer")).isNull();
   }
 
   // §6.2: the rules ship in the code, so what was built must run what its developer deployed last.

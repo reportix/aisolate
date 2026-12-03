@@ -376,6 +376,22 @@ public class AirlockVersionRepository {
   }
 
   /**
+   * Every built version of the install that is not withdrawn, by airlock and name, each row locked
+   * until the caller's transaction ends, as the delete that follows would lock it: what the spaces'
+   * reset ends. A step that withdraws one at the same moment is waited for, and the row judged as
+   * it left it.
+   */
+  public List<Row> lockBuiltNotWithdrawn() {
+    return db.sql(
+            SELECT
+                + " WHERE v.built_from IS NOT NULL AND v.state <> ? ORDER BY v.airlock_id,"
+                + " v.version FOR UPDATE OF v")
+        .param(Built.State.WITHDRAWN.stored())
+        .query(this::readRow)
+        .list();
+  }
+
+  /**
    * Marks a built version Invalid, or as fitting the version it follows again. No save: {@code
    * revision} and {@code updated_at} stay, so the page its builder read before still saves.
    *

@@ -57,7 +57,8 @@ public class BuiltVersionRecheck {
    * the order a draft's own save takes the two in.
    *
    * <p>The reason of a version that was Invalid and still does not fit follows what is wrong now,
-   * with nothing recorded: it ran nothing before and runs nothing after.
+   * and when it changes an {@code invalid} row names the new one, so that the record says what the
+   * version was Invalid for at any time.
    *
    * @param openedVersion the version just saved, opened for building now or closed since
    * @throws AirlockNotFoundException the airlock is not in the space, or has no such version
@@ -85,10 +86,11 @@ public class BuiltVersionRecheck {
   /**
    * Checks one built version against the version it follows as that one is now, and marks it
    * Invalid or repaired by comparing the reason it had with the reason it has now: {@code invalid}
-   * is recorded when it fitted and does not now, {@code repaired} when it did not and does now, and
-   * nothing when both or neither, the reason of one that still does not fit following what is wrong
-   * now. A save of the followed version checks what was built from it here; a restart checks the
-   * version it starts again, which no save checked while it was stopped.
+   * is recorded with the reason when it fitted and does not now, or does not fit for another reason
+   * than it had; {@code repaired} when it did not and does now; nothing when it fits as it did, or
+   * does not fit for the reason it had. A save of the followed version checks what was built from
+   * it here; a restart checks the version it starts again, which no save checked while it was
+   * stopped. Either row names whoever's step caused the check.
    *
    * @param row the built version, its row locked by the caller: its reason is the one it had
    * @param opened the version it follows, as stored now
@@ -105,10 +107,10 @@ public class BuiltVersionRecheck {
       return;
     }
     versions.setInvalidReason(row.airlockId(), row.version(), reason);
-    if (before == null) {
-      record(Action.INVALID, space.id(), row, reason);
-    } else if (reason == null) {
+    if (reason == null) {
       record(Action.REPAIRED, space.id(), row, null);
+    } else {
+      record(Action.INVALID, space.id(), row, reason);
     }
   }
 

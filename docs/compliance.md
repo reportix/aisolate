@@ -39,6 +39,11 @@ it and when. What an auditor needs of it:
   `tester`. Whom a space names as builders is not a row of the record, as the space's developers are not.
 - **Who a `repaired` row names.** Whoever made a built version fit again: its builder, saving it or restarting it, or a
   developer or the admin whose deploy or save of the opened version gave back what it needed.
+- **An `invalid` row** names why the version stopped fitting, by whoever's step found it; a later `invalid` row of the
+  same version, with no `repaired` between, says it then stopped fitting for another reason.
+- **A `withdrawn` row noted `the spaces were reset`** is the end of a built version that the admin's reset of every
+  space (`DELETE /v1/spaces`) deleted, by that admin, written in the reset's transaction; a version withdrawn before
+  the reset has no second one.
 - **Counts are numbers alone.** A builder sees how many exchanges a version had and how its verifiers judged
   them, never what was asked, and the counts cover what the audit still retains.
 

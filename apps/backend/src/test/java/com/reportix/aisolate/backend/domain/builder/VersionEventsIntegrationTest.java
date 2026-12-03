@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.builder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 
 import com.reportix.aisolate.backend.BackendApplication;
@@ -26,6 +27,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -47,6 +51,9 @@ class VersionEventsIntegrationTest {
 
   private static final String GUEST = "guest@example.com";
   private static final String NORA = "nora@example.com";
+
+  /** The admin, who resets the spaces. */
+  private static final String ANDREW = "andrew@example.com";
 
   @Autowired VersionEvents events;
   @Autowired AirlockVersionRepository versions;
@@ -421,15 +428,73 @@ class VersionEventsIntegrationTest {
     assertThat(versions.list(airlock)).hasSize(2);
 
     // Act
-    SpacesDeletedDTO deleted = spaces.deleteAll();
+    SpacesDeletedDTO deleted = resetByTheAdmin();
 
-    // Assert: the opened version goes with the draft that follows it, and the record keeps both
+    // Assert: the opened version goes with the draft that follows it, and the record keeps both,
+    // with the draft's end
     assertThat(deleted.versions()).isGreaterThanOrEqualTo(2);
     assertThat(versions.list(airlock)).isEmpty();
     assertThat(db.sql("SELECT count(*) FROM spaces").query(Integer.class).single()).isZero();
     assertThat(events.list(space, null, null, null, null))
         .extracting(VersionEvent::action)
-        .containsExactly(Action.BUILT, Action.OPENED);
+        .containsExactly(Action.WITHDRAWN, Action.BUILT, Action.OPENED);
+  }
+
+  // The reset ends every built version it deletes, and the record, which outlives them, says so:
+  // one withdrawn row for each that was not withdrawn already, by the admin who reset, in the
+  // reset's transaction.
+  @Test
+  void
+      givenBuiltVersionsInEveryState_whenSpacesAreReset_thenEachNotWithdrawnIsWithdrawnByTheAdmin() {
+    // Arrange: one built version in each state, by SQL, so that the record holds nothing else
+    String space = unique("hr");
+    String airlock = unique("contracts");
+    developersVersion(space, airlock);
+    List<String> states =
+        List.of("draft", "awaiting_approval", "published", "stopped", "withdrawn");
+    for (String state : states) {
+      db.sql(
+              "INSERT INTO airlock_versions (airlock_id, version, definition, built_from, built_by,"
+                  + " state, running_since) VALUES (?, ?, '{}'::jsonb, 'v1', ?, ?, now())")
+          .params(airlock, state.replace('_', '-'), GUEST, state)
+          .update();
+    }
+
+    // Act
+    resetByTheAdmin();
+
+    // Assert
+    String reset = "the spaces were reset";
+    assertThat(events.list(space, null, null, null, null))
+        .extracting(
+            VersionEvent::version,
+            VersionEvent::action,
+            VersionEvent::actor,
+            VersionEvent::builtBy,
+            VersionEvent::note)
+        .containsExactlyInAnyOrder(
+            tuple("draft", Action.WITHDRAWN, ANDREW, GUEST, reset),
+            tuple("awaiting-approval", Action.WITHDRAWN, ANDREW, GUEST, reset),
+            tuple("published", Action.WITHDRAWN, ANDREW, GUEST, reset),
+            tuple("stopped", Action.WITHDRAWN, ANDREW, GUEST, reset));
+  }
+
+  /** What the admin's {@code DELETE /v1/spaces} runs, under the admin's token. */
+  private SpacesDeletedDTO resetByTheAdmin() {
+    Jwt token =
+        Jwt.withTokenValue("token")
+            .header("alg", "none")
+            .claim("sub", "andrew")
+            .claim("email", ANDREW)
+            .claim("preferred_username", "andrew")
+            .build();
+    SecurityContextHolder.getContext()
+        .setAuthentication(new JwtAuthenticationToken(token, List.of()));
+    try {
+      return spaces.deleteAll();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
   }
 
   /** A name no other test of the class uses: they share the record, and the reset takes all. */
