@@ -163,7 +163,7 @@ answer ever reads "access denied".
 ## Credentials
 
 Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an
-API key. The URL is stored and shown; the user, the password and the key are typed once. The backend seals
+API key, and a model on Amazon Bedrock has two keys, an AWS access key id and its secret. The URL is stored and shown; the user, the password and the keys are typed once. The backend seals
 them with AES-256-GCM under `AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the
 Secret's name (`secret_ref`), with a fresh nonce per row and the name as associated data, so a ciphertext moved
 to another row does not open. It writes the same values into one Secret per credential, owned by the `Global`,
@@ -238,7 +238,7 @@ except through the ingress.
 | ingress controller | airlock pod `:8080` | the airlock's chat path |
 | ingress controller | discovery pod `:8080` | discovery, `/.well-known/` and any chat path no airlock's rule matches (404), through the release Service |
 | airlock pod | its own MCP server `:8081` | `POST /mcp` with the token, the only ingress the MCP server's policy admits |
-| airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog | the model API |
+| airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog, a Bedrock model's endpoint included | the model API; a Bedrock request is signed and passes through the egress proxy unchanged when its host is proxied ([Amazon Bedrock](bedrock.md#the-egress)) |
 | airlock pod, MCP server | the admin's peer for the host of every data source the airlock resolves | the data sources' roles |
 | airlock pod, MCP server, discovery pod | the identity provider | JWKS and discovery, directly or through the egress proxy |
 | airlock pod, MCP server, discovery pod | kube-dns | port 53 |
@@ -284,7 +284,7 @@ of what every airlock's context preparators read, and on an airlock only those w
 | Indirect prompt injection: a document carries instructions | the passages in the model's context | no credential in the prompt; passages and handler context travel in a user-role `<context>` message the preamble calls data, never in the system message; only the airlock's governed tools are callable; only text leaves | a wrong figure or misleading advice: `AnswerVerifier` handlers annotate, they do not block |
 | Ranking leak: filtering after top-k reveals a restricted passage by its absence | the search query | the audience and owner predicates in the `WHERE` clause, before `ORDER BY` and `LIMIT`, as the template has them | the handler author's invariant |
 | Embedding egress: questions and sections go to the embedding model | the embedding call | an LLM of the airlock's catalog, a local Ollama in the demo | a confidential corpus needs an embedding model inside the network |
-| Model egress: an OpenAI-compatible model outside the network receives the questions, passages and tool results | the main LLM and code's `llm(id)` calls | its host must be one the admin mapped (`platform.egress.hosts`); its API key stays in a Secret, never in a document, a response or a log line | choose a provider whose terms fit the data; a key with the least scope |
+| Model egress: an OpenAI-compatible or Bedrock model outside the network receives the questions, passages and tool results | the main LLM and code's `llm(id)` calls | its host must be one the admin mapped (`platform.egress.hosts`); its API key or Bedrock access keys stay in a Secret, never in a document, a response or a log line; no error or log line carries a Bedrock response body, which can quote the conversation | choose a provider whose terms fit the data; a key with the least scope (for Bedrock, the IAM policy of [Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)) |
 
 ## Audit trail
 
@@ -423,5 +423,15 @@ airlock writes it after the fact and reads it back nowhere.
   A role allowed `aggregate` with a minimum group size can therefore learn an individual's value with a few
   calls, and a prompt injection can make the model place them. Give `aggregate` only to roles that may know the
   values it sums.
+- A Bedrock model's access keys are long-lived: they do not expire. They sit in a Secret and in the pod's
+  environment, as an API key does, and an airlock's code in the pod can read the environment. Rotation is the
+  operator's ([Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)).
+- Where Bedrock processes a request is not AIsolate's to prove. AIsolate reads the model id and
+  `platform.llms.bedrock.crossRegion` refuses the kinds it does not admit, but AWS does the routing; the record is
+  AWS's own, `additionalEventData.inferenceRegion` in CloudTrail ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)).
+- Models differ. A family the live tests did not reach may behave differently in tool calls or in the format request;
+  the fallback to words covers a refused schema, and [Amazon Bedrock](bedrock.md#what-was-proven) lists what was proven.
+- A model outside the network, Bedrock included, receives the prompts, passages and tool results under its
+  provider's terms. Choosing a provider whose terms fit the data stays the operator's decision.
 - Data leaves through the allowed destinations: in the answer, or to a model outside the network, which sees the
   prompt by design.
