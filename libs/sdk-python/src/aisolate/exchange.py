@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol, overload
+from typing import Any, ClassVar, Protocol, overload
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,8 +54,15 @@ class Conversation:
     nothing here lists the person's other conversations or another person's, and nothing answers an earlier
     answer. Java: ``Conversation``."""
 
+    MAX_QUESTIONS: ClassVar[int] = 20
+    """The most earlier questions a handler is handed: the last ones."""
+
     id: str = "default"
     questions: tuple[PastQuestion, ...] = ()
+
+    def __post_init__(self) -> None:
+        # As Java's Conversation.of: the cap lives here, whoever builds one, and a list given cannot change it after.
+        object.__setattr__(self, "questions", tuple(self.questions)[-self.MAX_QUESTIONS:])
 
 
 @dataclass(frozen=True, slots=True)
