@@ -99,9 +99,17 @@ public class GovernedToolsConfig {
           .build();
     } catch (RuntimeException failure) {
       // Never let a driver message (which embeds the statement) reach the model: a fixed sentence,
-      // and for the airlock what kind of failure it was and on which data source.
+      // and for the airlock what kind of failure it was and on which data source. Nor the log: the
+      // types, the frames and the SQLSTATE say what failed where; the database's log has its text.
       ToolError error = ToolError.of(failure);
-      log.error("tool {} failed: {}", tool, error.code(), failure);
+      List<String> states = ToolError.sqlStates(failure);
+      log.error(
+          "tool {} failed: {}{}{}{}",
+          tool,
+          error.code(),
+          states.isEmpty() ? "" : " (SQLSTATE " + String.join(", ", states) + ")",
+          System.lineSeparator(),
+          FailureTrace.withoutMessages(failure));
       Map<String, Object> meta = new HashMap<>();
       meta.put("error", error.code());
       meta.put("data_source", dataSourceOf(tool));

@@ -19,6 +19,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
+| `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs it: the error, the SQLSTATEs, each exception's type with its frames, never a message | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | none yet |
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
@@ -160,6 +161,20 @@ a database error with that SQLSTATE, `network` one of `refused`, `unknown_host`,
 socket's own exception wrapped in a driver error without a SQLSTATE, `cause` what it wraps, nothing at all an
 error of the plugin's own), and `error`. A class-28 SQLSTATE anywhere wins: a pool's timeout wraps the login it last
 tried.
+
+## errors/failure-log.json
+
+Shared inputs, `fixture`: the `table` to seed, the plugin's `data_source`, its default `entity` and
+`identity_attribute`, the `rule_set` governing the entity, the caller's `claims`, which the version the runner serves
+admits, and the `tool` called. A case: `entity` and `identity_join` (the plugin's, the e-mail claim bound to its `?`),
+or `raises`: the plugin's code fails with a runtime error holding `message`, wrapping a database error with
+`cause.sqlstate` and `cause.message` when given. `expect`: the result's `error` and `text`, unchanged from
+`errors/data-source.json`; `log`, per runtime, the failure's log record without its frame lines: `tool <name> failed:
+<error>`, then ` (SQLSTATE <a>, <b>)` when the failure wraps database errors with a state of five digits or capital
+letters, then on the next lines each exception's type, the outermost first, each cause's after `Caused by: `, each
+followed by its frames; `absent`, what must be nowhere in the captured log (the stored value, the bound e-mail, the
+statement, the plugin's sentence). The runners log at INFO, as the pods do. The two runtimes raise their own types:
+Java's are the reference for the shape, each runtime's names its own.
 
 ## audit/
 

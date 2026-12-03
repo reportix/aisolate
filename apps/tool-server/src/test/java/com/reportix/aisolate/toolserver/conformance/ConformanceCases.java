@@ -30,8 +30,11 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Reading {@code conformance/cases} the way every runner of both runtimes does. */
-final class ConformanceCases {
+/**
+ * Reading {@code conformance/cases} the way every runner of both runtimes does; public for the
+ * runners that sit beside the class they run.
+ */
+public final class ConformanceCases {
 
   /** {@code 78000.00} stays exact. */
   static final JsonMapper JSON =
@@ -44,7 +47,7 @@ final class ConformanceCases {
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
           .build();
 
-  static JsonNode file(String... path) {
+  public static JsonNode file(String... path) {
     String dir = System.getProperty("aisolate.conformance.dir");
     if (dir == null) {
       throw new IllegalStateException("the build passes aisolate.conformance.dir");
@@ -53,19 +56,19 @@ final class ConformanceCases {
   }
 
   /** One argument per case, named by its id. */
-  static Stream<org.junit.jupiter.params.provider.Arguments> cases(JsonNode file) {
+  public static Stream<org.junit.jupiter.params.provider.Arguments> cases(JsonNode file) {
     return StreamSupport.stream(file.path("cases").spliterator(), false)
         .map(c -> arguments(named(c.path("id").asString(), c)));
   }
 
-  static Object value(JsonNode node) {
+  public static Object value(JsonNode node) {
     return node == null || node.isNull() || node.isMissingNode()
         ? null
         : JSON.treeToValue(node, Object.class);
   }
 
   /** The entity as a plugin declares it, from a fixture. */
-  static Entity entity(JsonNode fixture) {
+  public static Entity entity(JsonNode fixture) {
     Map<String, Column> columns = new LinkedHashMap<>();
     for (JsonNode c : fixture.path("columns")) {
       columns.put(
