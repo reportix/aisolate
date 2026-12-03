@@ -447,13 +447,15 @@ which tools ran, without the conversation.
   it, as it can log the text itself, in clear, to that same stdout. The sealed line is unaffected.
 - The tool server pod logs to its stdout too, in both runtimes, and sealing does not reach that log. During a tool
   call, AIsolate's own code writes names and codes there: a call that fails other than on its arguments is logged
-  as `tool <name> failed: <error>`, with `(SQLSTATE <code>, …)` for the database errors the failure is or wraps,
-  then the type and the frames of each exception in its chain, without the messages, in both runtimes. A message
-  could quote a value the database refused (in Python, which sends values untyped, a tool argument; in both
-  runtimes, the asker's e-mail or a value stored in a row, when the SQL a plugin declares makes the database read
-  it as another type), the SQL statement (Java's JDBC layer), or whatever a tool plugin's code wrote; the
-  database's own log has the database's text. A tool plugin's own code sees the arguments and the rows while the
-  call runs and can log them itself, in clear, to that same stdout, as a handler can.
+  as `tool <name> on <data source> failed: <error>`, with `(SQLSTATE <code>, …)` for the database errors the
+  failure is or wraps, then the type and the frames of each exception in its chain, without the messages, in both
+  runtimes. A JVM error in Java (out of memory, an internal error) is not the call's failure: it is left to the MCP
+  library, which logs it whole. In Python, an exit or a cancellation is not caught either. A message could quote a
+  value the database refused (in Python, which sends values untyped, a tool argument; in both runtimes, the asker's
+  e-mail or a value stored in a row, when the SQL a plugin declares makes the database read it as another type),
+  the SQL statement (Java's JDBC layer), or whatever a tool plugin's code wrote; the database's own log has the
+  database's text. A tool plugin's own code sees the arguments and the rows while the call runs and can log them
+  itself, in clear, to that same stdout, as a handler can.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
