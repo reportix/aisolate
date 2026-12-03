@@ -4,6 +4,7 @@ import com.reportix.aisolate.config.BedrockModels;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * The installation-level part of what the controller renders: what the chart decided at install
@@ -193,19 +194,31 @@ public record ControllerProperties(
 
   public record Llms(Bedrock bedrock) {
     public Llms {
-      bedrock = bedrock == null ? new Bedrock(null) : bedrock;
+      bedrock = bedrock == null ? new Bedrock(BedrockModels.CrossRegion.ANY) : bedrock;
     }
   }
 
   /**
-   * @param crossRegion the chart's {@code platform.llms.bedrock.crossRegion}: {@code any} (unset),
-   *     {@code geography} or {@code none}; a version that sees a Bedrock model it does not admit is
-   *     held back, and a global one is left out of every catalog. Another value refuses to bind and
-   *     the controller does not start
+   * @param crossRegion the chart's {@code platform.llms.bedrock.crossRegion}, which judges every
+   *     Bedrock model a version sees, whether defined on the Global, a space, an airlock or the
+   *     version: {@code any} (also when absent), {@code geography} or {@code none}. A version that
+   *     sees a Bedrock model it does not admit is held back, and a global one is left out of every
+   *     catalog
    */
   public record Bedrock(BedrockModels.CrossRegion crossRegion) {
     public Bedrock {
       crossRegion = crossRegion == null ? BedrockModels.CrossRegion.ANY : crossRegion;
+    }
+
+    /**
+     * The setting as written, read exactly ({@link BedrockModels.CrossRegion#of}): Spring's own
+     * conversion to the enum is lenient, so a blank value would bind as absent, which admits every
+     * model, and {@code GEOGRAPHY} or {@code Geo-graphy} would bind. Any value but the three, blank
+     * included, refuses to bind and the controller does not start.
+     */
+    @ConstructorBinding
+    public Bedrock(String crossRegion) {
+      this(crossRegion == null ? null : BedrockModels.CrossRegion.of(crossRegion));
     }
   }
 

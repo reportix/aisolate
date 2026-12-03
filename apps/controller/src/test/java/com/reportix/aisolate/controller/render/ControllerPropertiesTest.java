@@ -147,12 +147,12 @@ class ControllerPropertiesTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"geography, GEOGRAPHY", "none, NONE", "any, ANY", "'', ANY"})
+  @CsvSource({"geography, GEOGRAPHY", "none, NONE", "any, ANY", ", ANY"})
   void givenSettingsYaml_whenBound_thenTheBedrockCrossRegionBindsAndDefaultsToAny(
       String written, BedrockModels.CrossRegion bound) throws IOException {
     // Arrange: the chart's platform.llms.bedrock.crossRegion, or a settings.yaml without it
     String yaml =
-        written.isEmpty()
+        written == null
             ? """
             aisolate:
               controller:
@@ -173,24 +173,27 @@ class ControllerPropertiesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"eu", "global"})
-  void givenAnUnknownCrossRegion_whenBound_thenTheBindingFails(String written) {
-    // Arrange
+  @ValueSource(strings = {"eu", "global", "", " ", "GEOGRAPHY", "Geo-graphy"})
+  void givenACrossRegionOtherThanTheThree_whenBound_thenTheBindingFails(String written) {
+    // Arrange: written, so a blank value is not an absent one
     String yaml =
         """
         aisolate:
           controller:
-            llms: {bedrock: {crossRegion: %s}}
+            llms: {bedrock: {crossRegion: "%s"}}
         """
             .formatted(written);
 
     // Act
     Throwable thrown = catchThrowable(() -> bind(yaml));
 
-    // Assert: the controller does not start on a setting it cannot read
+    // Assert: the controller does not start on a setting it cannot read, nor on one read leniently
     assertThat(thrown)
         .isInstanceOf(BindException.class)
-        .hasMessageContaining("aisolate.controller.llms.bedrock.cross-region");
+        .rootCause()
+        .hasMessage(
+            "platform.llms.bedrock.crossRegion is any, geography or none, not \"%s\""
+                .formatted(written));
   }
 
   @ParameterizedTest

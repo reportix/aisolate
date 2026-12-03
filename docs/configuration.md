@@ -192,12 +192,14 @@ through; the airlock pods' replicas and the runtime class of every pod; CORS ori
 their traces; `audit.url`, `audit.failClosed` and `audit.stdout`, where and how the airlock pods hand over their
 audit lines (an empty URL without the AIsolate UI); `code.url`, the backend's code endpoint the pods fetch an
 airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
-`llms.bedrock.crossRegion`, the chart's `platform.llms.bedrock.crossRegion`, the Bedrock model ids an airlock
-may name: `any` (the default, also when unset), `geography` (model ids and geography profiles, such as `eu.…`) or
-`none` (model ids alone). A version that sees a Bedrock model the setting does not admit is `Invalid` and runs
-nothing, as for a host the admin did not map; a global one is left out of every catalog, with the problem on the
-`Global`'s status ([What the controller checks](release.md#what-the-controller-checks)). Another value refuses
-to bind and the controller does not start.
+`llms.bedrock.crossRegion`, the chart's `platform.llms.bedrock.crossRegion`, the Bedrock models a version may see,
+whether defined on the `Global`, a space, an airlock or the version: `any` (the default, also when the key is
+absent), `geography` (model ids and geography profiles, such as `eu.…`) or `none` (model ids alone). A version that
+sees a Bedrock model the setting does not admit is `Invalid` and runs nothing, as for a host the admin did not map;
+a global one is left out of every catalog, with the problem on the `Global`'s status ([What the controller
+checks](release.md#what-the-controller-checks)). The value is read exactly: any other, a blank one, `GEOGRAPHY` or
+`Geo-graphy` included, refuses to bind and the controller does not start. It judges `provider: bedrock` models
+only.
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest
 token Secret and code token Secret are derived from. Label keys and hosts with dots are written
 bracketed (`"[kubernetes.io/metadata.name]"`, `"[acme-db.aisolate.svc]"`), or the map binding splits

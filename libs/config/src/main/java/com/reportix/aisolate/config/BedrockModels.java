@@ -174,7 +174,7 @@ public final class BedrockModels {
         }
       }
       throw new IllegalArgumentException(
-          "platform.llms.bedrock.crossRegion is any, geography or none, not " + value);
+          "platform.llms.bedrock.crossRegion is any, geography or none, not \"" + value + "\"");
     }
 
     public boolean admits(Kind kind) {
