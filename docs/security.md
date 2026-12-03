@@ -499,6 +499,15 @@ line already names the version that answered, and a draft's refusal is one more 
 - A space with many builders runs many pod pairs. The limits bound them ([Build a version](build.md#limits)).
 - A controller older than the backend, a rolled-back image for one, renders a draft without its testers: the draft
   then answers everyone its airlock admits, never more.
+- A backend older than the release that brought builders, started on a database that holds built versions, does not
+  know them and applies every one, stopped and withdrawn ones included, as an ordinary version that answers everyone
+  its airlock admits. Going back is done as [Install](install.md#upgrade) says.
+- Applying an older definition of `AirlockVersion` while drafts run makes the API server drop their tester lists from
+  what it holds. The backend's next sync of each space, after a write in it or its periodic one
+  (`AISOLATE_CLUSTER_RESYNC`, five minutes by default), finds that and removes such a draft from the cluster, unless
+  the API server refuses the install's `Global` then, when the sync removes only what runs nothing; until it is
+  removed, a draft the controller renders again (on its own resync, its restart, or any change to the resource)
+  answers everyone its airlock admits. [Install](install.md#upgrade) says what to do instead.
 - A discovery pod older than this release lists a draft to everyone its airlock admits. Only the listing: the draft's
   own pods still refuse.
 - `email_verified` is not consulted, so the identity provider is trusted to release only e-mails it stands behind: a

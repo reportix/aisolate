@@ -146,6 +146,46 @@ database, and it runs once the CRDs are applied and the space is applied again, 
 five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
 without its testers ([Residual risks](security.md#residual-risks)).
 
+**Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
+and a backend older than the release that brought builders does not know built versions: it applies every one of them,
+stopped and withdrawn ones included, as an ordinary version without code that answers everyone its airlock admits (one
+that chose tools is held back by the controller, as a version without code that lists tools is). It also writes them
+over what this release applied, so their testers are gone even under this release's controller. So before an older
+backend starts:
+
+1. To keep this database, withdraw every built version first, on the Build page or with
+   `POST /v1/spaces/{space}/build/versions/{airlock}/{version}/withdraw` as the admin: the record keeps who ended each,
+   and the backend takes them out of the cluster.
+2. Stop the backend, and note the names of the built versions' `AirlockVersion` resources, the rows
+   `built_from IS NOT NULL`:
+
+   ```bash
+   kubectl -n aisolate scale deployment/backend --replicas=0
+   kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate -At \
+     -c "SELECT airlock_id || '-' || version FROM airlock_versions WHERE built_from IS NOT NULL" > built-versions.txt
+   ```
+
+3. Either restore the database's backup from before the upgrade, which holds no record of building (what was recorded
+   since is lost with it), or delete the built versions' rows, which no other row refers to; the record stays:
+
+   ```bash
+   kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate \
+     -c "DELETE FROM airlock_versions WHERE built_from IS NOT NULL"
+   ```
+
+4. Delete their `AirlockVersion` resources, which an older backend never removes, then roll the backend and the
+   controller back together:
+
+   ```bash
+   xargs -r kubectl -n aisolate delete airlockversion --ignore-not-found < built-versions.txt
+   ```
+
+**Never apply an older definition of `AirlockVersion` under a running backend while drafts exist**, a chart's `crds/`
+of an older release included. The API server then drops the drafts' tester lists from what it holds, and a draft the
+controller renders again answers everyone its airlock admits until the backend's next sync of its space removes it
+([Residual risks](security.md#residual-risks)). Have every draft stopped or withdrawn first, or stop the backend and
+delete the drafts' `AirlockVersion` resources, then apply the older definitions.
+
 ## Verify
 
 ```bash
