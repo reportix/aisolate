@@ -52,8 +52,9 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Nothing is deleted from the cluster by a sync but the AirlockVersion of a version built in the
  * AIsolate UI that runs nothing any more (stopped, withdrawn or Invalid: it has no document), and
- * that of a draft the cluster would not keep to its testers ({@link #DROPS_DRAFT}). A draft is
- * tried on the cluster, as a server-side dry run, before it is stored there.
+ * that of a draft the cluster would not keep to its testers ({@link #DROPS_DRAFT}). What runs
+ * nothing is removed before the space's documents are applied, and whatever becomes of them. A
+ * draft is tried on the cluster, as a server-side dry run, before it is stored there.
  */
 @Component
 @RequiredArgsConstructor
@@ -267,14 +268,31 @@ public class ClusterSyncService {
     }
   }
 
+  /**
+   * One space: first what runs nothing is removed, then its documents are applied. The removal and
+   * each draft fail on their own: the failure is kept, the rest goes on, and the sync fails at its
+   * end. A document that is no draft stops the apply where it fails, as it always did. The caller
+   * is told the first thing that failed; what failed after it is in the log.
+   */
   private Outcome applySpace(String spaceId) {
+    String problem = null;
+    boolean draftDropped = false;
     try {
       Space space = spaces.require(spaceId);
       List<Airlock> ofTheSpace = airlocks.list(spaceId);
       List<AirlockVersionRepository.Row> rows = versions.listInSpace(spaceId);
       List<Object> documents = Documents.toDocuments(space, ofTheSpace, rows);
       KubernetesClient k8s = client.getObject();
-      boolean draftDropped = false;
+      // First, and whatever becomes of the applies: a version that runs nothing must not keep
+      // its pods because the API server refuses another document of the space. Gone before the
+      // version it follows is applied, it never runs beside that version's new code either.
+      try {
+        removeWhatRunsNothing(k8s, rows, documents);
+      } catch (RuntimeException failed) {
+        log.warn(
+            "space {}: what runs nothing could not be removed from the cluster", spaceId, failed);
+        problem = describe(failed);
+      }
       for (Class<?> kind : APPLY_ORDER) {
         for (Object document : documents) {
           if (!kind.isInstance(document)) {
@@ -282,9 +300,17 @@ public class ClusterSyncService {
           }
           if (document instanceof AirlockVersionDocument version
               && version.spec().draftTesters() != null) {
-            // A draft the cluster would not keep to its testers is not applied. The rest of the
-            // space still is: one draft must not hold back what a developer deployed.
-            draftDropped |= !applyDraft(k8s, version);
+            // A draft that is not applied, kept out of the cluster or failed, holds nothing
+            // back: the documents after it are what a developer deployed.
+            try {
+              if (!applyDraft(k8s, version)) {
+                draftDropped = true;
+                problem = problem == null ? DROPS_DRAFT : problem;
+              }
+            } catch (RuntimeException failed) {
+              log.warn("space {}: draft {} could not be applied", spaceId, version.name(), failed);
+              problem = problem == null ? describe(failed) : problem;
+            }
             continue;
           }
           createOrUpdate(
@@ -293,21 +319,23 @@ public class ClusterSyncService {
                   .resource(toResource(document)));
         }
       }
-      removeWhatRunsNothing(k8s, rows, documents);
-      if (draftDropped) {
-        log.warn("space {} not applied whole to the cluster: {}", spaceId, DROPS_DRAFT);
-        return new Outcome(Cluster.failed(DROPS_DRAFT), Reason.DEFINITION_DROPS_DRAFT);
+      if (problem == null) {
+        log.info(
+            "space {} applied to namespace {}: {} document(s)",
+            spaceId,
+            properties.namespace(),
+            documents.size());
+        return Outcome.of(Cluster.ok());
       }
-      log.info(
-          "space {} applied to namespace {}: {} document(s)",
-          spaceId,
-          properties.namespace(),
-          documents.size());
-      return Outcome.of(Cluster.ok());
     } catch (RuntimeException failed) {
       log.warn("space {} could not be applied to the cluster", spaceId, failed);
-      return Outcome.of(Cluster.failed(describe(failed)));
+      problem = problem == null ? describe(failed) : problem;
     }
+    if (draftDropped) {
+      log.warn("space {} not applied whole to the cluster: {}", spaceId, DROPS_DRAFT);
+    }
+    return new Outcome(
+        Cluster.failed(problem), draftDropped ? Reason.DEFINITION_DROPS_DRAFT : null);
   }
 
   /**
@@ -405,12 +433,15 @@ public class ClusterSyncService {
    * resource no row names, which is not the backend's to judge. Version names are unique across the
    * install, so a name is this space's row or nobody's.
    *
+   * <p>A resource the cluster will not delete does not keep the others: each is tried.
+   *
    * @param rows every version of the space's airlocks
-   * @param documents what was just applied for them
+   * @param documents what they are rendered as: a version that runs nothing is not among them
+   * @throws RuntimeException the first failure, once every resource was tried
    */
   private void removeWhatRunsNothing(
       KubernetesClient k8s, List<AirlockVersionRepository.Row> rows, List<Object> documents) {
-    Set<String> applied =
+    Set<String> rendered =
         documents.stream()
             .filter(AirlockVersionDocument.class::isInstance)
             .map(document -> ((AirlockVersionDocument) document).name())
@@ -419,7 +450,7 @@ public class ClusterSyncService {
         rows.stream()
             .filter(row -> row.built() != null)
             .map(AirlockVersionRepository.Row::name)
-            .filter(name -> !applied.contains(name))
+            .filter(name -> !rendered.contains(name))
             .collect(Collectors.toSet());
     if (runNothing.isEmpty()) {
       // Most spaces: nothing was built in them, or all of it runs.
@@ -427,12 +458,22 @@ public class ClusterSyncService {
     }
     var resources =
         k8s.genericKubernetesResources(AIRLOCK_VERSIONS).inNamespace(properties.namespace());
+    RuntimeException first = null;
     for (GenericKubernetesResource resource : resources.list().getItems()) {
       String name = resource.getMetadata().getName();
-      if (runNothing.contains(name)) {
+      if (!runNothing.contains(name)) {
+        continue;
+      }
+      try {
         resources.withName(name).delete();
         log.info("AirlockVersion {} removed from the cluster: it runs nothing", name);
+      } catch (RuntimeException failed) {
+        log.warn("AirlockVersion {} runs nothing and was not removed: {}", name, describe(failed));
+        first = first == null ? failed : first;
       }
+    }
+    if (first != null) {
+      throw first;
     }
   }
 

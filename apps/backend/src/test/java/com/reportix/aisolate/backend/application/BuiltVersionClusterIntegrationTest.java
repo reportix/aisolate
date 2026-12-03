@@ -546,6 +546,35 @@ class BuiltVersionClusterIntegrationTest {
     assertThat(modelsOf(lab.get(jasmine, path))).contains("qwen");
   }
 
+  // What a deploy makes Invalid leaves the cluster in the deploy's own sync, even when that sync
+  // cannot apply the space: left there, it would go on answering with the tool its developer
+  // just withdrew, on the code of before, for as long as the cluster refuses.
+  @Test
+  void givenADeployThatMakesADraftInvalid_whenTheClusterRefusesTheSpace_thenTheDraftIsGoneFromIt() {
+    // Arrange: the draft runs with both tools; the API server then refuses the Space's update
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer").withTools(BOTH_TOOLS));
+    boolean ranBefore = inCluster(airlock, "summer") != null;
+    server
+        .expect()
+        .put()
+        .withPath("/apis/aisolate.dev/v1/namespaces/aisolate/spaces/" + SPACE_ID)
+        .andReturn(403, "{}")
+        .once();
+
+    // Act
+    HttpResponse<String> deployed = deployWithoutPayslips(airlock, jasmine);
+
+    // Assert: the deploy is saved and says the cluster did not take it
+    assertThat(ranBefore).isTrue();
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+    assertThat(JSON.readTree(deployed.body()).path("cluster").path("applied").asBoolean())
+        .isFalse();
+    assertThat(versions.find(airlock, "summer").orElseThrow().built().invalidReason())
+        .isEqualTo(PAYSLIPS_GONE);
+    assertThat(inCluster(airlock, "summer")).isNull();
+  }
+
   // Review Focus 1 as a builder meets it. The draft is saved and runs nowhere, and the answer says
   // why with a fixed word, for the Build page to put into a sentence. The failure's text stays in
   // the backend's log: a builder is told nothing else of the cluster.

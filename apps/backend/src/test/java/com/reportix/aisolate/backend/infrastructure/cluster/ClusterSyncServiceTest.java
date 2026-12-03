@@ -20,7 +20,9 @@ import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Status;
 import io.fabric8.kubernetes.api.model.StatusBuilder;
+import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.http.RecordedRequest;
@@ -184,6 +186,101 @@ class ClusterSyncServiceTest {
     assertThat(outcome).isEqualTo(Cluster.ok());
     assertThat(inCluster("applied-by-hand-v1")).isNotNull();
     assertThat(inCluster(BUILT)).isNull();
+  }
+
+  // What runs nothing leaves the cluster whatever else fails. The removal goes first, so no
+  // document the API server refuses afterwards can leave a stopped version its pods.
+  @Test
+  void
+      givenAStoppedVersionInTheClusterAndASpaceTheClusterRefuses_whenApplied_thenTheVersionIsGone() {
+    // Arrange: applied whole while it was a draft. Stopped since, and the API server now refuses
+    // the Space's update, as it would a backend that lost the right to it
+    theClusterTriesTheDraft("created", RecordedRequest::getUtf8Body);
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.DRAFT, TESTERS));
+    Cluster whileADraft = sync.sync("hr-acme");
+    boolean ranBefore = inCluster(BUILT) != null;
+    when(versions.listInSpace("hr-acme"))
+        .thenReturn(List.of(opened(), built(Built.State.STOPPED, TESTERS)));
+    server.expect().put().withPath(PATH + "/hr-acme").andReturn(403, "{}").always();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the sync failed for the Space, and the stopped version is gone all the same
+    assertThat(whileADraft).isEqualTo(Cluster.ok());
+    assertThat(ranBefore).isTrue();
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("PUT", PATH + "/hr-acme");
+    assertThat(inCluster(BUILT)).isNull();
+  }
+
+  // The removal failing must not cost the space its apply either: what a developer deployed still
+  // reaches the cluster, and the caller is told of the delete, the first thing that failed.
+  @Test
+  void
+      givenAClusterThatWillNotDeleteWhatRunsNothing_whenApplied_thenTheRestIsAppliedAndTheSyncFails() {
+    // Arrange: a stopped version's resource, and an API server that fails to delete it
+    create(BUILT);
+    server.expect().delete().withPath(VERSIONS + "/" + BUILT).andReturn(500, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert
+    assertThat(inCluster("hr-contracts-v1")).isNotNull();
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("DELETE", VERSIONS + "/" + BUILT);
+  }
+
+  // One resource the cluster will not delete must not keep another version's pods running.
+  @ParameterizedTest
+  @ValueSource(strings = {"summer", "autumn"})
+  void givenTwoVersionsThatRunNothingAndOneTheClusterWillNotDelete_whenApplied_thenTheOtherIsGone(
+      String notDeleted) {
+    // Arrange: whichever of the two the cluster lists first
+    String other = notDeleted.equals("summer") ? "autumn" : "summer";
+    create("hr-contracts-summer");
+    create("hr-contracts-autumn");
+    server
+        .expect()
+        .delete()
+        .withPath(VERSIONS + "/hr-contracts-" + notDeleted)
+        .andReturn(500, "{}")
+        .always();
+    ClusterSyncService sync =
+        syncOf(
+            opened(),
+            built("summer", Built.State.STOPPED, TESTERS),
+            built("autumn", Built.State.WITHDRAWN, TESTERS));
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert
+    assertThat(inCluster("hr-contracts-" + other)).isNull();
+    assertThat(inCluster("hr-contracts-" + notDeleted)).isNotNull();
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("DELETE", "hr-contracts-" + notDeleted);
+  }
+
+  // A draft that cannot be applied, for whatever cause, fails the sync at its end and holds
+  // nothing back: the documents after it are a developer's deploy as much as those before it.
+  @Test
+  void givenADraftWhoseDryRunFails_whenApplied_thenTheVersionAfterItIsAppliedAndTheSyncFails() {
+    // Arrange: the draft comes before the version it follows, as rows come by name. The API
+    // server answers its dry run with an error, which is no dropped spec.draft
+    server.expect().post().withPath(VERSIONS + DRY_RUN).andReturn(500, "{}").always();
+    ClusterSyncService sync = syncOf(built(Built.State.DRAFT, TESTERS), opened());
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the caller is told of the dry run, not of a definition that drops drafts
+    assertThat(inCluster("hr-contracts-v1")).isNotNull();
+    assertThat(inCluster(BUILT)).isNull();
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("POST", VERSIONS + DRY_RUN);
   }
 
   // Review Focus 1. Helm installs a chart's CRDs on the first install only, so an upgraded install
@@ -434,9 +531,18 @@ class ClusterSyncServiceTest {
     when(airlocks.list("hr-acme")).thenReturn(List.of(CONTRACTS));
     when(versions.listInSpace("hr-acme")).thenReturn(List.of(rows));
     when(globals.document()).thenReturn(GlobalDocument.empty());
+    // The backend's client tries a 5xx again, ten times and ever more slowly: minutes for a test
+    // of an API server that keeps failing. This one gives up at once, and fails the same way.
+    KubernetesClient impatient =
+        new KubernetesClientBuilder()
+            .withConfig(
+                new ConfigBuilder(client.getConfiguration())
+                    .withRequestRetryBackoffLimit(0)
+                    .build())
+            .build();
     return new ClusterSyncService(
         new ClusterProperties("aisolate"),
-        new StaticListableBeanFactory(Map.of("client", client))
+        new StaticListableBeanFactory(Map.of("client", impatient))
             .getBeanProvider(KubernetesClient.class),
         spaces,
         airlocks,
@@ -475,10 +581,15 @@ class ClusterSyncServiceTest {
 
   /** The version summer that guest built from v1, in that state. */
   private static Row built(Built.State state, List<String> testers) {
+    return built("summer", state, testers);
+  }
+
+  /** A version of that name that guest built from v1, in that state. */
+  private static Row built(String version, Built.State state, List<String> testers) {
     return new Row(
         "hr-contracts",
         "hr-acme",
-        "summer",
+        version,
         "",
         1,
         "guest",
