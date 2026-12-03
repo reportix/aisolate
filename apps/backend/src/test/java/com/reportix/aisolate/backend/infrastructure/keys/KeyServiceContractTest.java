@@ -42,6 +42,9 @@ abstract class KeyServiceContractTest {
   /** The same implementation on another master key. */
   protected abstract KeyService serviceOnAnotherMasterKey();
 
+  /** The same implementation with no master key: it makes and opens nothing. */
+  protected abstract KeyService serviceWithoutAMasterKey();
+
   CreatedKey pair;
   CreatedKey dataKey;
 
@@ -220,6 +223,45 @@ abstract class KeyServiceContractTest {
     // Assert
     unwrapped.isInstanceOfSatisfying(KeyUnreadableException.class, reason(Reason.KEY_CHANGED));
     assertThat(anotherRef).isNotEqualTo(created.masterKeyRef());
+  }
+
+  @ParameterizedTest
+  @EnumSource(KeyPurpose.class)
+  void givenACreatedKey_whenTheMasterKeyRefIsAsked_thenItIsTheReferenceTheKeyCarries(
+      KeyPurpose purpose) {
+    // Arrange
+    CreatedKey created = created(purpose);
+
+    // Act
+    String masterKeyRef = service().masterKeyRef();
+
+    // Assert
+    assertThat(masterKeyRef).isNotBlank().isEqualTo(created.masterKeyRef());
+  }
+
+  @Test
+  void givenAServiceOnAnotherMasterKey_whenTheMasterKeyRefIsAsked_thenAnotherReference() {
+    // Arrange
+    KeyService another = serviceOnAnotherMasterKey();
+
+    // Act
+    String masterKeyRef = another.masterKeyRef();
+    String createdUnder = another.createDataKey(SUBJECT, KeyPurpose.MEMORY).masterKeyRef();
+
+    // Assert: its own, so a key of the first service is told from one of this service by it
+    assertThat(masterKeyRef).isEqualTo(createdUnder).isNotEqualTo(service().masterKeyRef());
+  }
+
+  @Test
+  void givenNoMasterKey_whenTheMasterKeyRefIsAsked_thenUnavailable() {
+    // Arrange
+    KeyService service = serviceWithoutAMasterKey();
+
+    // Act
+    var asked = assertThatThrownBy(service::masterKeyRef);
+
+    // Assert: refused as a creation is, and no reference that a stored key could be compared with
+    asked.isInstanceOf(KeyServiceUnavailableException.class);
   }
 
   @ParameterizedTest

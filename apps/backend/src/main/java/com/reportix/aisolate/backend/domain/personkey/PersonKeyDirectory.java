@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.personkey;
 import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyServiceUnavailableException;
 import com.reportix.aisolate.backend.infrastructure.keys.KeySubject;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException.Reason;
@@ -87,6 +88,21 @@ public class PersonKeyDirectory {
       throw new KeyUnreadableException(Reason.PROVIDER_CHANGED, null);
     }
     return keys.unwrap(key.subject(), key.purpose(), key.wrappedKey(), key.masterKeyRef());
+  }
+
+  /**
+   * Whether the key was wrapped as the present key service wraps: its row names that service's
+   * provider and the master key it wraps under now. For telling, without unwrapping, a key the
+   * present key service can open from one wrapped under another master key or by another provider,
+   * which it does not open. A current key whose bytes are damaged does not open either: only {@link
+   * #unwrap} tells that.
+   *
+   * @throws KeyServiceUnavailableException when the row is this provider's and the key service
+   *     cannot name its master key
+   */
+  public boolean isCurrent(PersonKey key) {
+    // the provider first, as in unwrap: another provider's row is judged without the key service
+    return keys.provider().equals(key.provider()) && keys.masterKeyRef().equals(key.masterKeyRef());
   }
 
   private static String newKeyId() {

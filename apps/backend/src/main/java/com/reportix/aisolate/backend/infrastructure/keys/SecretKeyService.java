@@ -73,6 +73,12 @@ public final class SecretKeyService implements KeyService {
   }
 
   @Override
+  public String masterKeyRef() {
+    requireMasterKey();
+    return masterKeyRef;
+  }
+
+  @Override
   public CreatedKey createKeyPair(String subject, KeyPurpose purpose) {
     byte[] aad = aad(subject, purpose);
     requireKind(purpose, KeyPurpose.Kind.KEY_PAIR);

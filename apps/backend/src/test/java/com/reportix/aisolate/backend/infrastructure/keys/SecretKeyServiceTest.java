@@ -26,6 +26,8 @@ class SecretKeyServiceTest extends KeyServiceContractTest {
 
   private final KeyService onMaster = new SecretKeyService(MASTER, false);
   private final KeyService onOther = new SecretKeyService(OTHER, false);
+  // as a backend outside a cluster starts when the variable is not set
+  private final KeyService withoutAMasterKey = new SecretKeyService("", false);
 
   @Override
   protected KeyService service() {
@@ -35,6 +37,11 @@ class SecretKeyServiceTest extends KeyServiceContractTest {
   @Override
   protected KeyService serviceOnAnotherMasterKey() {
     return onOther;
+  }
+
+  @Override
+  protected KeyService serviceWithoutAMasterKey() {
+    return withoutAMasterKey;
   }
 
   @Test

@@ -65,6 +65,11 @@ class PersonKeyDirectoryIntegrationTest {
         }
 
         @Override
+        public String masterKeyRef() {
+          throw new KeyServiceUnavailableException("the key service is down", null);
+        }
+
+        @Override
         public CreatedKey createKeyPair(String subject, KeyPurpose purpose) {
           throw new KeyServiceUnavailableException("the key service is down", null);
         }
@@ -152,6 +157,11 @@ class PersonKeyDirectoryIntegrationTest {
       @Override
       public String provider() {
         return keys.provider();
+      }
+
+      @Override
+      public String masterKeyRef() {
+        return keys.masterKeyRef();
       }
 
       @Override
@@ -386,6 +396,75 @@ class PersonKeyDirectoryIntegrationTest {
         e -> assertThat(e.reason()).isEqualTo(Reason.PROVIDER_CHANGED));
     assertThat(askedAfterwards.keyId()).isEqualTo(row.text("key_id"));
     assertThat(rowsOf(subject)).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(KeyPurpose.class)
+  void givenAKeyJustCreated_whenAskedWhetherItIsCurrent_thenItIs(KeyPurpose purpose) {
+    // Arrange
+    String subject = subject();
+    PersonKey created = directory.getOrCreate(subject, purpose);
+
+    // Act: the second time from the row as the table answers it
+    boolean current = directory.isCurrent(created);
+    boolean currentAsStored = directory.isCurrent(directory.find(subject, purpose).orElseThrow());
+
+    // Assert
+    assertThat(current).isTrue();
+    assertThat(currentAsStored).isTrue();
+  }
+
+  @ParameterizedTest
+  @MethodSource("rowsOfAnotherKeyService")
+  void givenARowOfAnotherKeyService_whenAskedWhetherItIsCurrent_thenItIsNot(
+      UnaryOperator<Row> another) {
+    // Arrange: two rows as the key service in use writes them, one of them changed in one column
+    Row own = Row.valid();
+    Row changed = another.apply(Row.valid());
+    insert(own);
+    insert(changed);
+    PersonKey ownKey = directory.find(own.text("subject"), KeyPurpose.MEMORY).orElseThrow();
+    PersonKey changedKey = directory.find(changed.text("subject"), KeyPurpose.MEMORY).orElseThrow();
+
+    // Act
+    boolean ownIsCurrent = directory.isCurrent(ownKey);
+    boolean changedIsCurrent = directory.isCurrent(changedKey);
+
+    // Assert: it is the change alone that makes the row another key service's
+    assertThat(ownIsCurrent).isTrue();
+    assertThat(changedIsCurrent).isFalse();
+  }
+
+  static Stream<Arguments> rowsOfAnotherKeyService() {
+    return Stream.of(
+        arguments(
+            named(
+                "another master key's reference",
+                (UnaryOperator<Row>) row -> row.with("master_key_ref", "00000000"))),
+        arguments(
+            named(
+                "another provider", (UnaryOperator<Row>) row -> row.with("provider", "aws-kms"))));
+  }
+
+  @Test
+  void
+      givenTheKeyServiceIsDown_whenAskedWhetherAKeyIsCurrent_thenUnavailableForItsOwnProviderAlone() {
+    // Arrange: a key service that cannot name its master key, and a row of each provider
+    PersonKeyDirectory down = new PersonKeyDirectory(repository, DOWN);
+    PersonKey own = directory.getOrCreate(subject(), KeyPurpose.MEMORY);
+    Row row = Row.valid().with("provider", "aws-kms");
+    insert(row);
+    PersonKey anotherProviders =
+        directory.find(row.text("subject"), KeyPurpose.MEMORY).orElseThrow();
+
+    // Act
+    var askedOfItsOwn = assertThatThrownBy(() -> down.isCurrent(own));
+    boolean anotherProvidersIsCurrent = down.isCurrent(anotherProviders);
+
+    // Assert: no answer rather than a wrong one, since the key may be current once the key service
+    // is back; another provider's row is not current whatever the master key
+    askedOfItsOwn.isInstanceOf(KeyServiceUnavailableException.class);
+    assertThat(anotherProvidersIsCurrent).isFalse();
   }
 
   @Test
