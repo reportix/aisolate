@@ -5,6 +5,7 @@ import com.reportix.aisolate.backend.domain.airlock.ConflictException;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.audit.AuditException;
 import com.reportix.aisolate.backend.domain.credential.CredentialException;
+import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
 import com.reportix.aisolate.backend.domain.space.SpaceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -37,9 +38,9 @@ public class GlobalExceptionHandler {
     return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "forbidden");
   }
 
-  /** The one 403 that says why: the caller can ask the space's admin for the role. */
-  @ExceptionHandler(NotDeveloperException.class)
-  ProblemDetail notDeveloper(NotDeveloperException e, HttpServletRequest request) {
+  /** The two 403s that say why: the caller can ask the space's admin for the role. */
+  @ExceptionHandler({NotDeveloperException.class, NotBuilderException.class})
+  ProblemDetail notOfTheSpace(RuntimeException e, HttpServletRequest request) {
     log.warn("403 {} {}: {}", request.getMethod(), request.getRequestURI(), e.getMessage());
     return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
   }

@@ -41,6 +41,7 @@ class DocumentsTest {
           "HR",
           "People data.",
           List.of("nora@example.com"),
+          List.of("guest@example.com"),
           List.of("ceo", "hr"),
           List.of(LlmFormDTO.of(NOMIC)),
           List.of(new DataSourceFormDTO("acme_hr", DB, "hr-space-ds-acme-hr-a1b2c3", null, null)),
@@ -174,5 +175,20 @@ class DocumentsTest {
         .isEqualTo(new AirlockDocument.Access(List.of(), List.of("*")));
     assertThat(idleDocument.spec().llms()).isEmpty();
     assertThat(configuration.versionsOf("hr-idle")).isEmpty();
+  }
+
+  // Who develops a space and who builds in it is the backend's to know: the cluster is told the
+  // roles that may ask, never a person.
+  @Test
+  void givenASpaceWithBuilders_whenItsDocumentIsRendered_thenItNamesNoPerson() {
+    // Arrange: hr-space lists a developer and a builder, each by e-mail
+
+    // Act
+    String rendered = ConfigurationLoader.toYaml(List.of(Documents.toSpace(SPACE)));
+
+    // Assert: the space and its roles are there, so the check below reads a whole document
+    assertThat(rendered).contains("hr-space", "ceo");
+    assertThat(rendered)
+        .doesNotContain("nora@example.com", "guest@example.com", "@", "developers", "builders");
   }
 }

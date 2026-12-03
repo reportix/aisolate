@@ -309,7 +309,7 @@ class AirlockFormDTOTest {
     List<String> errors;
     if (kind.equals("space")) {
       // The same rule on create and on update: both read the form.
-      SpaceFormDTO space = new SpaceFormDTO("acme", label, null, null, null, null, null);
+      SpaceFormDTO space = new SpaceFormDTO("acme", label, null, null, null, null, null, null);
       name = space.name();
       errors = space.validate();
     } else {

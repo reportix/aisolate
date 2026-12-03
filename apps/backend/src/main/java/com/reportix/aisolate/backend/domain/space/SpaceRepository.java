@@ -7,6 +7,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -15,8 +16,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The {@code spaces} table: identity in columns; developers, roles, LLMs and data sources as
- * definition JSON.
+ * The {@code spaces} table: identity in columns; developers, builders, roles, LLMs and data sources
+ * as definition JSON.
  */
 @Repository
 @RequiredArgsConstructor
@@ -122,6 +123,9 @@ public class SpaceRepository {
 
   /** The form without the fields that have their own columns, and without credentials. */
   private String toDefinition(SpaceFormDTO form) {
+    // What a request without builders means is the save's to decide, before it reaches the row: an
+    // absent list written here would take every builder off the space.
+    Objects.requireNonNull(form.builders(), "builders");
     ObjectNode definition = json.valueToTree(form);
     definition.remove(List.of("id", "name", "description"));
     return json.writeValueAsString(definition);
@@ -134,6 +138,8 @@ public class SpaceRepository {
         rs.getString("name"),
         rs.getString("description"),
         definition.developers(),
+        // A space saved before spaces had builders holds no such key: nobody builds in it.
+        definition.builders() == null ? List.of() : definition.builders(),
         definition.roles(),
         definition.llms(),
         definition.dataSources(),

@@ -61,8 +61,10 @@ public class SpaceService {
     return transactions.execute(status -> {
       spaces.lockNames();
       SpaceFormDTO form =
-          submitted.withIdFromName(
-              id -> spaces.find(id).isPresent() || airlockService.clusterNameOwner(id).isPresent());
+          submitted
+              .withIdFromName(id ->
+                  spaces.find(id).isPresent() || airlockService.clusterNameOwner(id).isPresent())
+              .withBuildersIfAbsent(List.of());
       DataSourceSecrets.Owner owner = DataSourceSecrets.Owner.ofSpace(form.id());
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), List.of()));
@@ -82,7 +84,8 @@ public class SpaceService {
   /**
    * The stored row is read locked, so a concurrent save cannot keep a Secret this one replaces. A
    * save that would leave a version without its main LLM or a data source its code reads is refused
-   * ({@link AirlockService#requireVersionsStillResolve}).
+   * ({@link AirlockService#requireVersionsStillResolve}). A request that names no builders keeps
+   * those the space has ({@link SpaceFormDTO#withBuildersIfAbsent}).
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
@@ -99,7 +102,8 @@ public class SpaceService {
           submitted
               .withDataSources(
                   DataSourceSecrets.keepRefs(stored.dataSources(), submitted.dataSources()))
-              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()));
+              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()))
+              .withBuildersIfAbsent(stored.builders());
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());

@@ -2,6 +2,8 @@ package com.reportix.aisolate.backend.infrastructure.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -10,14 +12,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.reportix.aisolate.backend.domain.builder.BuildSpaceDTO;
+import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -29,11 +38,25 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 class AccessTest {
 
   private static final String DEVELOPER = "dora@example.com";
+  private static final String BUILDER = "guest@example.com";
+  private static final String LEGAL_DEVELOPER = "someone@example.com";
+
+  private static final String ADMIN_AUTHORITY = "ROLE_AISOLATE_ADMIN";
+  private static final String AUDITOR_AUTHORITY = "ROLE_AISOLATE_AUDITOR";
+
+  // By code point, not as characters: an editor that normalises the file would write the Kelvin
+  // sign as the K it must not be taken for.
+  private static final String KELVIN_SIGN = Character.toString(0x212A);
+  private static final String DOTLESS_I = Character.toString(0x0131);
 
   private final SpaceRepository spaces = mock(SpaceRepository.class);
   private final Access access = new Access(spaces);
-  private final Space hr = space("hr-acme", DEVELOPER);
-  private final Space legal = space("legal-acme", "someone@example.com");
+
+  /** dora develops it; guest and erik build in it. */
+  private final Space hr = space("hr-acme", DEVELOPER, BUILDER, "erik@example.com");
+
+  /** Its developer is on its builders' list too, and hr-acme's developer builds in it. */
+  private final Space legal = space("legal-acme", LEGAL_DEVELOPER, LEGAL_DEVELOPER, DEVELOPER);
 
   @AfterEach
   void clearHolders() {
@@ -41,12 +64,13 @@ class AccessTest {
     RequestContextHolder.resetRequestAttributes();
   }
 
-  private static Space space(String id, String developer) {
+  private static Space space(String id, String developer, String... builders) {
     return new Space(
         id,
         id,
         "",
         List.of(developer),
+        List.of(builders),
         List.of(),
         List.of(),
         List.of(),
@@ -58,11 +82,28 @@ class AccessTest {
   }
 
   private static void signIn(String email, String... authorities) {
-    Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").claim("email", email).build();
+    signIn(Map.of("email", email), authorities);
+  }
+
+  /** A token with these claims and a subject, which every token has. */
+  private static void signIn(Map<String, Object> claims, String... authorities) {
+    Jwt.Builder jwt = Jwt.withTokenValue("token").header("alg", "none").claim("sub", "4f1c-sub");
+    claims.forEach(jwt::claim);
     SecurityContextHolder.getContext()
         .setAuthentication(
             new JwtAuthenticationToken(
-                jwt, Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
+                jwt.build(), Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
+  }
+
+  /** Who calls, for a table of callers: the token's claims and what the realm grants it. */
+  private record Caller(Map<String, Object> claims, String... authorities) {
+    static Caller of(String email, String... authorities) {
+      return new Caller(email == null ? Map.of() : Map.of("email", email), authorities);
+    }
+
+    void signIn() {
+      AccessTest.signIn(claims, authorities);
+    }
   }
 
   private static void startRequest() {
@@ -178,7 +219,7 @@ class AccessTest {
 
   @Test
   void givenTheAdmin_whenAnyCheckRuns_thenNoSpaceIsRead() {
-    signIn("admin@example.com", "ROLE_AISOLATE_ADMIN");
+    signIn("admin@example.com", ADMIN_AUTHORITY);
     startRequest();
 
     assertThat(access.developer("hr-acme")).isTrue();
@@ -186,18 +227,326 @@ class AccessTest {
     assertThat(access.auditReader()).isTrue();
     assertThat(access.auditedSpaces()).isNull();
     assertThat(access.developedSpaces()).isNull();
+    assertThat(access.builder("hr-acme")).isTrue();
+    assertThat(access.recordReader("hr-acme")).isTrue();
 
     verifyNoInteractions(spaces);
   }
 
   @Test
   void givenTheAuditor_whenTheAuditChecksRun_thenNoSpaceIsRead() {
-    signIn("auditor@example.com", "ROLE_AISOLATE_AUDITOR");
+    signIn("auditor@example.com", AUDITOR_AUTHORITY);
     startRequest();
 
     assertThat(access.auditReader()).isTrue();
     assertThat(access.auditedSpaces()).isNull();
+    assertThat(access.recordReader("hr-acme")).isTrue();
 
     verifyNoInteractions(spaces);
+  }
+
+  /** Those the building endpoints of hr-acme admit. */
+  static Stream<Arguments> whoBuildsInHr() {
+    return Stream.of(
+        arguments(named("the admin", Caller.of("admin@example.com", ADMIN_AUTHORITY))),
+        arguments(named("a developer of the space", Caller.of(DEVELOPER))),
+        arguments(named("a builder of the space", Caller.of(BUILDER))),
+        arguments(
+            named(
+                "a builder whose token writes the e-mail in another case",
+                Caller.of("Guest@EXAMPLE.com"))));
+  }
+
+  /** Those they refuse: nobody the space lists, however close their e-mail looks. */
+  static Stream<Arguments> whoDoesNotBuildInHr() {
+    return Stream.of(
+        arguments(named("someone the space does not list", Caller.of("nora@example.com"))),
+        arguments(named("a developer and builder of another space", Caller.of(LEGAL_DEVELOPER))),
+        arguments(named("a token without an e-mail", Caller.of(null))),
+        arguments(named("a token whose e-mail is empty", Caller.of(""))),
+        arguments(
+            named(
+                "a dotless i for a builder's i, which equalsIgnoreCase takes for one",
+                Caller.of("er" + DOTLESS_I + "k@example.com"))),
+        arguments(
+            named(
+                "the Kelvin sign for a builder's k, which lower-casing folds into one",
+                Caller.of("eri" + KELVIN_SIGN + "@example.com"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoBuildsInHr")
+  void givenTheAdminADeveloperOrABuilderOfTheSpace_whenBuilderRuns_thenAdmitted(Caller caller) {
+    // Arrange
+    caller.signIn();
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    boolean admitted = access.builder("hr-acme");
+
+    // Assert
+    assertThat(admitted).isTrue();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoDoesNotBuildInHr")
+  void givenAnyoneElse_whenBuilderRuns_thenRefusedSayingWhomToAsk(Caller caller) {
+    // Arrange
+    caller.signIn();
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    var refusal = assertThatThrownBy(() -> access.builder("hr-acme"));
+
+    // Assert
+    refusal
+        .isInstanceOf(NotBuilderException.class)
+        .hasMessage("You are not a builder of space hr-acme: ask its admin to add you as Builder.");
+  }
+
+  @Test
+  void givenTheAuditor_whenBuilderRuns_thenRefused() {
+    // Arrange: the auditor reads the record, and builds nothing
+    signIn("auditor@example.com", AUDITOR_AUTHORITY);
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    var refusal = assertThatThrownBy(() -> access.builder("hr-acme"));
+
+    // Assert
+    refusal.isInstanceOf(NotBuilderException.class);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoBuildsInHr")
+  void givenTheAdminADeveloperOrABuilderOfTheSpace_whenRecordReaderRuns_thenAdmitted(
+      Caller caller) {
+    // Arrange
+    caller.signIn();
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    boolean admitted = access.recordReader("hr-acme");
+
+    // Assert
+    assertThat(admitted).isTrue();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoDoesNotBuildInHr")
+  void givenAnyoneElse_whenRecordReaderRuns_thenRefusedAsBuilderRefuses(Caller caller) {
+    // Arrange
+    caller.signIn();
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    var refusal = assertThatThrownBy(() -> access.recordReader("hr-acme"));
+
+    // Assert
+    refusal
+        .isInstanceOf(NotBuilderException.class)
+        .hasMessage("You are not a builder of space hr-acme: ask its admin to add you as Builder.");
+  }
+
+  // A refusal says nothing about which spaces exist.
+  @Test
+  void givenASpaceThatDoesNotExist_whenTheBuildersChecksRun_thenRefusedAsForOneTheyAreNotOf() {
+    // Arrange: guest builds in hr-acme; no space has the other id
+    signIn(BUILDER);
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+    when(spaces.find("no-such-space")).thenReturn(Optional.empty());
+    when(spaces.find("legal-acme")).thenReturn(Optional.of(legal));
+
+    // Act
+    var unknownToBuilder = assertThatThrownBy(() -> access.builder("no-such-space"));
+    var unknownToRecordReader = assertThatThrownBy(() -> access.recordReader("no-such-space"));
+    var notTheirs = assertThatThrownBy(() -> access.builder("legal-acme"));
+
+    // Assert: the same refusal, each naming only the id that was asked for
+    String refused = "You are not a builder of space %s: ask its admin to add you as Builder.";
+    unknownToBuilder
+        .isInstanceOf(NotBuilderException.class)
+        .hasMessage(refused.formatted("no-such-space"));
+    unknownToRecordReader
+        .isInstanceOf(NotBuilderException.class)
+        .hasMessage(refused.formatted("no-such-space"));
+    notTheirs.isInstanceOf(NotBuilderException.class).hasMessage(refused.formatted("legal-acme"));
+  }
+
+  // The property this role stands on: being a builder opens the building endpoints and nothing
+  // that a developer, the auditor or the admin reaches.
+  @Test
+  void givenABuilderWhoIsNoDeveloper_whenEveryOtherCheckRuns_thenEachRefusesAndNoSpaceIsTheirs() {
+    // Arrange
+    signIn(BUILDER);
+    startRequest();
+    when(spaces.list()).thenReturn(List.of(hr, legal));
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    var developer = assertThatThrownBy(() -> access.developer("hr-acme"));
+    boolean admin = access.admin();
+    boolean developerAnywhere = access.developerAnywhere();
+    boolean auditReader = access.auditReader();
+    boolean developsOrAdmin = access.developsOrAdmin(hr);
+    List<String> audited = access.auditedSpaces();
+    List<String> developed = access.developedSpaces();
+    List<Space> visible = access.visible(List.of(hr, legal));
+    String roleInTheSpace = access.withCallerRole(hr).callerRole();
+
+    // Assert
+    developer.isInstanceOf(NotDeveloperException.class);
+    assertThat(List.of(admin, developerAnywhere, auditReader, developsOrAdmin)).containsOnly(false);
+    assertThat(audited).isEmpty();
+    assertThat(developed).isEmpty();
+    assertThat(visible).isEmpty();
+    assertThat(roleInTheSpace).isNull();
+  }
+
+  @Test
+  void givenARequest_whenBuilderRunsFirst_thenItReadsOneSpaceAndNoList() {
+    // Arrange
+    signIn(BUILDER);
+    startRequest();
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+
+    // Act
+    boolean builder = access.builder("hr-acme");
+    boolean recordReader = access.recordReader("hr-acme");
+
+    // Assert: a building endpoint costs one lookup per check, never every space
+    assertThat(builder).isTrue();
+    assertThat(recordReader).isTrue();
+    verify(spaces, times(2)).find("hr-acme");
+    verify(spaces, never()).list();
+  }
+
+  static Stream<Arguments> whoDevelopsOrIsAdmin() {
+    return Stream.of(
+        arguments(named("the admin", Caller.of("admin@example.com", ADMIN_AUTHORITY)), true),
+        arguments(named("a developer of the space", Caller.of(DEVELOPER)), true),
+        arguments(named("a builder of the space", Caller.of(BUILDER)), false),
+        arguments(named("the auditor", Caller.of("auditor@example.com", AUDITOR_AUTHORITY)), false),
+        arguments(named("a developer of another space", Caller.of(LEGAL_DEVELOPER)), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("whoDevelopsOrIsAdmin")
+  void givenACaller_whenDevelopsOrAdmin_thenOnlyTheAdminAndTheSpacesDevelopers(
+      Caller caller, boolean expected) {
+    // Arrange
+    caller.signIn();
+
+    // Act
+    boolean developsOrAdmin = access.developsOrAdmin(hr);
+
+    // Assert
+    assertThat(developsOrAdmin).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> buildSpaces() {
+    return Stream.of(
+        arguments(
+            named("the admin: every space", Caller.of("admin@example.com", ADMIN_AUTHORITY)),
+            List.of(
+                new BuildSpaceDTO("hr-acme", "hr-acme", "", "admin"),
+                new BuildSpaceDTO("legal-acme", "legal-acme", "", "admin"))),
+        arguments(
+            named("a developer of one who builds in the other", Caller.of(DEVELOPER)),
+            List.of(
+                new BuildSpaceDTO("hr-acme", "hr-acme", "", "developer"),
+                new BuildSpaceDTO("legal-acme", "legal-acme", "", "builder"))),
+        arguments(
+            named("a builder of one", Caller.of(BUILDER)),
+            List.of(new BuildSpaceDTO("hr-acme", "hr-acme", "", "builder"))),
+        arguments(
+            named("one on both lists of a space: its developer", Caller.of(LEGAL_DEVELOPER)),
+            List.of(new BuildSpaceDTO("legal-acme", "legal-acme", "", "developer"))),
+        arguments(
+            named("the auditor: none", Caller.of("auditor@example.com", AUDITOR_AUTHORITY)),
+            List.of()),
+        arguments(named("someone no space lists: none", Caller.of("nora@example.com")), List.of()),
+        arguments(named("a token without an e-mail: none", Caller.of(null)), List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("buildSpaces")
+  void givenACaller_whenBuildSpaces_thenTheSpacesTheyBuildInEachWithTheirRole(
+      Caller caller, List<BuildSpaceDTO> expected) {
+    // Arrange
+    caller.signIn();
+
+    // Act
+    List<BuildSpaceDTO> theirs = access.buildSpaces(List.of(hr, legal));
+
+    // Assert
+    assertThat(theirs).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> emailClaims() {
+    Map<String, Object> listed = Map.of("email", List.of("guest@example.com"));
+    String kelvin = "eri" + KELVIN_SIGN + "@example.com";
+    return Stream.of(
+        arguments(named("in another case", Map.of("email", "Guest@EXAMPLE.com")), BUILDER),
+        arguments(named("with a letter that is no A to Z", Map.of("email", kelvin)), kelvin),
+        arguments(named("none", Map.of()), null),
+        arguments(named("empty", Map.of("email", "")), null),
+        arguments(named("blank", Map.of("email", "  ")), null),
+        arguments(named("no string", listed), null));
+  }
+
+  @ParameterizedTest(name = "an e-mail claim {0}")
+  @MethodSource("emailClaims")
+  void givenAToken_whenCallerEmail_thenItsEmailWithTheLettersAToZLowerCasedOrNull(
+      Map<String, Object> claims, String expected) {
+    // Arrange
+    signIn(claims);
+
+    // Act
+    String email = access.callerEmail();
+
+    // Assert
+    assertThat(email).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> actorClaims() {
+    return Stream.of(
+        arguments(
+            named(
+                "an e-mail: as sent",
+                Map.of("email", "Guest@EXAMPLE.com", "preferred_username", "guest")),
+            "Guest@EXAMPLE.com"),
+        arguments(named("no e-mail: the username", Map.of("preferred_username", "guest")), "guest"),
+        arguments(
+            named("a blank e-mail: the username", Map.of("email", " ", "preferred_username", "g")),
+            "g"),
+        arguments(named("neither: the subject", Map.of()), "4f1c-sub"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("actorClaims")
+  void givenAToken_whenActor_thenTheEmailAsSentElseTheUsername(
+      Map<String, Object> claims, String expected) {
+    // Arrange
+    signIn(claims);
+
+    // Act
+    String actor = access.actor();
+
+    // Assert
+    assertThat(actor).isEqualTo(expected);
+  }
+
+  @Test
+  void givenNobodySignedIn_whenTheCallerIsAsked_thenNoEmailAndNoActor() {
+    // Arrange: work outside a request, where no token is bound
+
+    // Act
+    String email = access.callerEmail();
+    String actor = access.actor();
+
+    // Assert
+    assertThat(email).isNull();
+    assertThat(actor).isNull();
   }
 }
