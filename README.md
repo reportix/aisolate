@@ -41,8 +41,7 @@ CLI to trying the airlock: [docs/develop.md](docs/develop.md).
 - [Concepts](docs/concepts.md): what an airlock is, who decides what, the vocabulary.
 - [Install](docs/install.md): the helm install, and what the cluster, the identity provider, the databases and the model server must provide.
 - [Develop](docs/develop.md): the CLI, your first airlock, its tools, handlers and rules.
-- [Build](docs/build.md): for people who are no developers: build a version of an airlock in the AIsolate UI, try it
-  with testers, and ask for its publication.
+- [Build](docs/build.md): for people who are no developers: build a version of an airlock in the AIsolate UI, try it with testers, and ask for its publication.
 - [Integrate](docs/integrate.md): call an airlock from a workflow tool such as n8n or KNIME.
 - [API](docs/api.md): connect a client; every endpoint, the chat endpoint, SSE events, errors.
 - [Amazon Bedrock](docs/bedrock.md): Bedrock as a model provider: keys, IAM policy, egress, where requests are processed, what the live tests proved.

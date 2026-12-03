@@ -114,13 +114,12 @@ that the airlock admits are refused `tester` by a draft. A tester the airlock do
 `client`, as anyone else is. A draft with no testers admits nobody. `GET /v1/airlocks` lists a draft to its testers
 alone ([API](api.md#endpoints)).
 
-**A draft is tried on the cluster before it is applied.** An API server whose `AirlockVersion` definition is older
-than the backend drops `spec.draft` in silence, and a draft applied without it would answer everyone its airlock
-admits. So the backend first sends the draft as a server-side dry run, and applies it to the cluster only when the
-answer names
-the testers it was sent with. When it does not, nothing is applied and what the cluster held under that name is
-removed; the draft stays in the backend's database, and the building routes say so with `AIsolate-Cluster-Reason:
-definition-drops-draft` ([Install](install.md#upgrade)).
+**A draft is tried on the cluster before it is applied.** An API server whose `AirlockVersion` definition is older than
+the backend drops `spec.draft` in silence, and a draft applied without it would answer everyone its airlock admits. So
+the backend first sends the draft as a server-side dry run, and applies it to the cluster only when the answer names the
+testers it was sent with. When it does not, nothing is applied and what the cluster held under that name is removed; the
+draft stays in the backend's database, and the building routes say so with
+`AIsolate-Cluster-Reason: definition-drops-draft` ([Install](install.md#upgrade)).
 
 **What does not run leaves first.** A version that is stopped, withdrawn or Invalid has no document, and the backend
 removes it from the cluster first in every sync, whatever else fails and even when the install's `Global` cannot be
@@ -140,8 +139,8 @@ serves both. With two providers, a token of one domain presented in the other is
 ([Roles](concepts.md#vocabulary)); the identity provider authenticates the people and holds who has them. A
 space lists its developers by e-mail: they edit in the UI and are no askers. It lists its builders by e-mail too: they
 build versions from the ones a developer opened, in the UI, and are no askers either. People live in the identity
-provider
-alone. AIsolate holds no service account there and no user directory: it never searches, creates, invites or deletes a person.
+provider alone. AIsolate holds no service account there and no user directory: it never searches, creates, invites or
+deletes a person.
 
 | Claim | Example | Used for |
 |---|---|---|
@@ -493,9 +492,8 @@ answered, and a draft's refusal is one more `refusal` line, with the reason `tes
   wrong.
 - A draft's document names people. Every other document names roles and never people; a draft's
   tester list is e-mails in a cluster document, and whoever reads the `AirlockVersion` resources reads them.
-- A builder may pick any model the airlock sees, one outside the network included when the admin or a developer
-  defined one. The
-  catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike).
+- A builder may pick any model the airlock sees, one outside the network included when the admin or a developer defined
+  one. The catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike).
 - A space with many builders runs many pod pairs. The limits bound them ([Build a version](build.md#limits)).
 - A controller older than the backend, a rolled-back image for one, renders a draft without its testers: the draft
   then answers everyone its airlock admits, never more.

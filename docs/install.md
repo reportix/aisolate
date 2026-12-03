@@ -131,23 +131,20 @@ builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's
 `helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
 (`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and
 `running_since`) and the table `version_events`, the record of building
-([Security](security.md#the-record-of-building));
-every version that exists keeps what it was.
+([Security](security.md#the-record-of-building)); every version that exists keeps what it was.
 
 **On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
-installs a chart's `crds/` on the first install
-only and never changes them afterwards, so an upgraded cluster still holds the older `AirlockVersion` definition,
-which does not know `spec.draft`. Apply the chart's CRDs, the files of `chart/crds/` in the chart's repository at the
-tag of the release you upgrade to, with
+installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still
+holds the older `AirlockVersion` definition, which does not know `spec.draft`. Apply the chart's CRDs, the files of
+`chart/crds/` in the chart's repository at the tag of the release you upgrade to, with
 `kubectl apply --server-side --force-conflicts -f chart/crds`. Until you do, the API server drops `spec.draft` in
-silence, and a draft the cluster applied without it would
-answer everyone its airlock admits. The backend does not let that happen: it tries each draft on the cluster as a
-dry run first, keeps it out when the answer would lose its testers, and removes what the cluster held under its
-name. The building routes then answer `AIsolate-Cluster: not applied` with `AIsolate-Cluster-Reason:
-definition-drops-draft`, and the Build page says why; the draft stays in the backend's database, and it runs once the
-CRDs are applied and the space is applied again, by the next save or the backend's five-minute resync. Upgrade the
-controller with the backend too: a controller older than the backend renders a draft without its testers
-([Residual risks](security.md#residual-risks)).
+silence, and a draft the cluster applied without it would answer everyone its airlock admits. The backend does not let
+that happen: it tries each draft on the cluster as a dry run first, keeps it out when the answer would lose its testers,
+and removes what the cluster held under its name. The building routes then answer `AIsolate-Cluster: not applied` with
+`AIsolate-Cluster-Reason: definition-drops-draft`, and the Build page says why; the draft stays in the backend's
+database, and it runs once the CRDs are applied and the space is applied again, by the next save or the backend's
+five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
+without its testers ([Residual risks](security.md#residual-risks)).
 
 ## Verify
 

@@ -208,10 +208,9 @@ document has no code of its own either: its handlers and its `jar` are those of 
 version is now, and it carries the models that version defines for itself, for its handlers.
 
 The e-mails are none blank, none with a space, each with an `@`, none repeated (two that differ in the case of A to Z
-alone are one).
-A document that holds U+0085, U+2028 or U+2029, line breaks that YAML 1.1 reads and Java's writer leaves as they are,
-is refused by the Python loader; the backend refuses those characters in what a builder writes, the prompt, the
-description and the testers.
+alone are one). A document that holds U+0085, U+2028 or U+2029, line breaks that YAML 1.1 reads and Java's writer leaves
+as they are, is refused by the Python loader; the backend refuses those characters in what a builder writes, the prompt,
+the description and the testers.
 
 ## .env
 
@@ -296,9 +295,8 @@ The loader refuses a set of documents and names the file, the document and the f
   `<airlock>-<version>`; without `prompt`; without `llm`, or whose `llm` resolves to nothing (`hr-contracts-v1:
   llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an `access`
   or a `dataSources` of its own, unknown fields there;
-- an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or
-  no `@`, or one
-  twice;
+- an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or no
+  `@`, or one twice;
 - a second `Global`, or one not named `aisolate`;
 - an LLM without an id, with a bad id or one its list holds twice, without a `url` or a `model`, or with a
   provider the airlock pod has no client for (`ollama`, `openai` and `bedrock` are the providers), or with an

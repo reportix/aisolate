@@ -271,29 +271,26 @@ publishes and the version does not list is not offered. A version without code, 
 opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
 version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
 
-**A built version runs your code.** It has no code of its own: its pods fetch the opened version's current artifact,
-and it runs that version's handlers. So a deploy that tightens a rule holds at once for everything built from it,
-and its pods restart on the new code. A deploy, or a save of the opened version, checks every version built from it
-again, in the same transaction,
-whatever its state but stopped and withdrawn. A built version that no longer fits becomes Invalid and runs nothing: a
-tool it chose is no longer listed, or the model it chose is now one the opened version defines for itself. It comes
-back in two ways. Your next deploy or save that gives back what it needs, the tool or the model, repairs every built
-version it makes fit again at once, a published one included, and the record holds a `repaired` row under your name.
-Or its builder repairs a draft by saving it with a choice that fits. A published version cannot be edited: unless a
-change of yours makes it fit, its builder replaces it with a new draft, which is another version with a name and an
-endpoint of its own and needs your approval, and the Invalid one is withdrawn. A deploy, or a save of the airlock, the
-space or the install's models, that would take away a model a running built version uses is refused instead, until the
-model is defined at another level or that built version is withdrawn; a save of the opened version is not checked this
-way. A stopped version is checked when its builder restarts it.
+**A built version runs your code.** It has no code of its own: its pods fetch the opened version's current artifact, and
+it runs that version's handlers. So a deploy that tightens a rule holds at once for everything built from it, and its
+pods restart on the new code. A deploy, or a save of the opened version, checks every version built from it again, in
+the same transaction, whatever its state but stopped and withdrawn. A built version that no longer fits becomes Invalid
+and runs nothing: a tool it chose is no longer listed, or the model it chose is now one the opened version defines for
+itself. It comes back in two ways. Your next deploy or save that gives back what it needs, the tool or the model,
+repairs every built version it makes fit again at once, a published one included, and the record holds a `repaired` row
+under your name. Or its builder repairs a draft by saving it with a choice that fits. A published version cannot be
+edited: unless a change of yours makes it fit, its builder replaces it with a new draft, which is another version with a
+name and an endpoint of its own and needs your approval, and the Invalid one is withdrawn. A deploy, or a save of the
+airlock, the space or the install's models, that would take away a model a running built version uses is refused
+instead, until the model is defined at another level or that built version is withdrawn; a save of the opened version is
+not checked this way. A stopped version is checked when its builder restarts it.
 
-**Review a request.** When a builder asks for publication, the space's **Publication requests** page lists it. It
-shows the two prompts side by side, the model, the tools kept and left out, the builder, the testers and how many test
-exchanges ran. Approve it, and the version is published for everyone its airlock admits; the approval names the save
-you read, and is refused when the builder saved since. Or refuse it with a note, which is required, and it returns to
-its builder as a draft. A version that is Invalid cannot be approved: refuse it, which returns it to its builder, or
-repair it with a deploy as
-above. You
-can approve a version you built yourself, as you may deploy any version.
+**Review a request.** When a builder asks for publication, the space's **Publication requests** page lists it. It shows
+the two prompts side by side, the model, the tools kept and left out, the builder, the testers and how many test
+exchanges ran. Approve it, and the version is published for everyone its airlock admits; the approval names the save you
+read, and is refused when the builder saved since. Or refuse it with a note, which is required, and it returns to its
+builder as a draft. A version that is Invalid cannot be approved: refuse it, which returns it to its builder, or repair
+it with a deploy as above. You can approve a version you built yourself, as you may deploy any version.
 
 **Withdraw.** You and the admin can withdraw any built version of the space, from the **Built versions** of its
 airlock's page. A withdrawn version runs nothing, for good, and stays in the record.

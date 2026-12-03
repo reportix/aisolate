@@ -217,7 +217,6 @@ The chat reads `NEXT_PUBLIC_AISOLATE_URL` (the release host) and an optional
 ([`apps/chat`](../apps/chat/README.md)). The AIsolate UI reads `NEXT_PUBLIC_AISOLATE_URL`,
 `NEXT_PUBLIC_OIDC_AUTHORITY` (the operators' provider: demo realm `aisolate`), `NEXT_PUBLIC_OIDC_CLIENT_ID` (`aisolate-ui`) and an optional
 `NEXT_PUBLIC_TRACE_URL` (a trace viewer with `{trace_id}`, for an audit event's View trace) and an optional
-`NEXT_PUBLIC_CHAT_URL` (the sample chat's address, where a built version's **Try it** opens: the chat reads
-`?airlock=` and
-`?version=` from it; without it the row offers the endpoint to copy) at build time, the
+`NEXT_PUBLIC_CHAT_URL` (the sample chat's address, where a built version's **Try it** opens: the chat reads `?airlock=`
+and `?version=` from it; without it the row offers the endpoint to copy) at build time, the
 image's build arguments ([`apps/frontend`](../apps/frontend/README.md)). The Help menu's Documentation link is `NEXT_PUBLIC_AISOLATE_DOCS_URL` (the docs on aisolate.ai by default) and its Source link `NEXT_PUBLIC_AISOLATE_SOURCE_URL` (the GitHub repository by default), so a fork's build points users at the fork's source (AGPL-3.0 section 13).

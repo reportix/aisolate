@@ -76,16 +76,14 @@ case-sensitively and untrimmed, `*` among the roles is no wildcard; the `azp` is
 callers admits any present `azp`; no listed role refuses as `role`, a missing or non-string `azp` as `client`; the
 role is checked first. A draft's testers are checked last, only for a token the airlock admits, so a tester the
 airlock does not admit is refused `role` or `client` as anyone else is: the token's `email` must be a non-empty string
-(an empty
-e-mail is no tester, whatever the list holds) that equals an entry once the letters `A` to `Z` of both are lower-cased
-(Java `Emails.lower`, Python
-`admission.lower_ascii`), else the refusal is `tester`. Nothing else is folded and nothing is trimmed, and neither
-runtime may use its language's own lower-casing or case-blind comparison (`toLowerCase`, `str.lower()`,
-`equalsIgnoreCase`): their tables differ (Java 25 lower-cases 27 capitals of Unicode 16.0 that Python 3.13 leaves
-alone) and they fold letters that only look like a plain one into it (the Kelvin sign into `k`, a dotless `ı`
-into `i`). The cases added for this hold their letters outside ASCII as JSON escapes (`\u212a` for the Kelvin
-sign), so that no editor normalises one into the plain letter it must not be taken for; the dotless `ı`, which
-no normalisation changes, is written as it is.
+(an empty e-mail is no tester, whatever the list holds) that equals an entry once the letters `A` to `Z` of both are
+lower-cased (Java `Emails.lower`, Python `admission.lower_ascii`), else the refusal is `tester`. Nothing else is folded
+and nothing is trimmed, and neither runtime may use its language's own lower-casing or case-blind comparison
+(`toLowerCase`, `str.lower()`, `equalsIgnoreCase`): their tables differ (Java 25 lower-cases 27 capitals of Unicode 16.0
+that Python 3.13 leaves alone) and they fold letters that only look like a plain one into it (the Kelvin sign into `k`,
+a dotless `ı` into `i`). The cases added for this hold their letters outside ASCII as JSON escapes (`\u212a` for the
+Kelvin sign), so that no editor normalises one into the plain letter it must not be taken for; the dotless `ı`, which no
+normalisation changes, is written as it is.
 So every draft refuses a machine client and a token without an e-mail, and a draft with no testers admits nobody.
 The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of

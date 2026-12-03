@@ -36,8 +36,7 @@ it and when. What an auditor needs of it:
   (`GET /v1/spaces/{space}/build/events`, [API](api.md#the-building-routes)).
 - **The audit trail keeps its shape.** Every line already names the version that answered, a built version included, so
   its exchanges are as auditable as any version's; a draft's refusal is one more `refusal` line, with the reason
-  `tester`. Whom a space names as builders is not a row of the record, as the
-  space's developers are not.
+  `tester`. Whom a space names as builders is not a row of the record, as the space's developers are not.
 - **Who a `repaired` row names.** Whoever made a built version fit again: its builder, saving it or restarting it, or a
   developer or the admin whose deploy or save of the opened version gave back what it needed.
 - **Counts are numbers alone.** A builder sees how many exchanges a version had and how its verifiers judged
