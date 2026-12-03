@@ -147,8 +147,18 @@ function dataSourceBody(row: DataSourceInput): Partial<DataSourceInput> {
 
 /** A model row as a save sends it, as dataSourceBody does: its API key only when typed. */
 function llmBody(row: LlmInput): LlmInput {
-  const apiKey = row.api_key?.trim() ?? "";
   const body: LlmInput = { id: row.id, provider: row.provider, url: row.url, model: row.model };
+  if (row.provider === "bedrock") {
+    // Two keys, together: a Bedrock model has no API key.
+    const accessKeyId = row.access_key_id?.trim() ?? "";
+    const secretAccessKey = row.secret_access_key?.trim() ?? "";
+    if (accessKeyId || secretAccessKey) {
+      body.access_key_id = accessKeyId;
+      body.secret_access_key = secretAccessKey;
+    } else if (row.secret_ref) body.secret_ref = row.secret_ref;
+    return body;
+  }
+  const apiKey = row.api_key?.trim() ?? "";
   if (apiKey) body.api_key = apiKey;
   else if (row.secret_ref) body.secret_ref = row.secret_ref;
   return body;

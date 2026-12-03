@@ -1,17 +1,20 @@
 package com.reportix.aisolate.controller.support;
 
+import com.reportix.aisolate.config.BedrockModels;
 import com.reportix.aisolate.controller.render.ControllerProperties;
 import java.util.List;
 import java.util.Map;
 
 /**
  * An installation's settings as the chart writes them, for every controller test: the model on the
- * model host, the HR database and the trace collector mapped to peers, a hosted model behind the
- * egress proxy.
+ * model host, the HR database and the trace collector mapped to peers, a hosted model and Bedrock
+ * in one Region behind the egress proxy, and Bedrock held to model ids and geography profiles.
  */
 public final class TestSettings {
 
   public static final String PROXIED_HOST = "models.example.com";
+
+  public static final String BEDROCK_HOST = "bedrock-runtime.eu-central-1.amazonaws.com";
 
   public static final ControllerProperties SETTINGS =
       new ControllerProperties(
@@ -52,7 +55,8 @@ public final class TestSettings {
                       Map.of("app", "tempo"),
                       "port",
                       4318)),
-              new ControllerProperties.Proxy(true, "egress", 3128, List.of(PROXIED_HOST))),
+              new ControllerProperties.Proxy(
+                  true, "egress", 3128, List.of(PROXIED_HOST, BEDROCK_HOST))),
           new ControllerProperties.AirlockPods(1, ""),
           "http://chat.localtest.me",
           new ControllerProperties.Observability("http://tempo.aisolate-monitoring.svc:4318"),
@@ -66,7 +70,9 @@ public final class TestSettings {
           new ControllerProperties.Audit(
               "http://backend.aisolate.svc:8085/v1/audit/events", "test-ingest-key", true, true),
           new ControllerProperties.Code("http://backend.aisolate.svc:8085/v1/code"),
-          new ControllerProperties.Scheduling(Map.of(), List.of()));
+          new ControllerProperties.Scheduling(Map.of(), List.of()),
+          new ControllerProperties.Llms(
+              new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)));
 
   /** The same installation with the egress proxy on or off. */
   public static ControllerProperties withProxy(ControllerProperties s, boolean enabled) {
@@ -87,7 +93,8 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
-        s.scheduling());
+        s.scheduling(),
+        s.llms());
   }
 
   /** The same installation sending its traces to {@code endpoint}; blank for nowhere. */
@@ -104,7 +111,8 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
-        s.scheduling());
+        s.scheduling(),
+        s.llms());
   }
 
   /** The same installation with every pod the controller renders under {@code runtimeClass}. */
@@ -121,7 +129,8 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
-        s.scheduling());
+        s.scheduling(),
+        s.llms());
   }
 
   /** The same installation without the AIsolate UI's backend: no audit ingest, no code to fetch. */
@@ -138,7 +147,8 @@ public final class TestSettings {
         s.resources(),
         new ControllerProperties.Audit("", "", true, true),
         new ControllerProperties.Code(""),
-        s.scheduling());
+        s.scheduling(),
+        s.llms());
   }
 
   /**
@@ -158,7 +168,8 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
-        scheduling);
+        scheduling,
+        s.llms());
   }
 
   private TestSettings() {}

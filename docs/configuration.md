@@ -22,6 +22,8 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_CLUSTER_RESYNC` | `PT5M` | How often the backend applies every space again, so a save the cluster did not take (an API server away) heals |
 | `AISOLATE_AUDIT_INGEST_KEY` | empty | The install's key every airlock's audit ingest token is derived from, the chart's Secret `audit-ingest`, shared with the controller alone. Empty: the ingest takes no line ([Audit](audit.md)) |
 | `AISOLATE_CREDENTIALS_KEY` | empty | The key the backend seals model API keys and data source logins with in its `credentials` table: 32 or more characters, from which the AES-256 key is derived. The chart's Secret `credentials-key`, read by the backend pod alone. Required with `AISOLATE_CLUSTER_NAMESPACE`; an empty key then, or any key under 32 characters, stops the backend at start. Lose it and every stored credential reads as 409 `stored under another key` ([Security](security.md#credentials)) |
+| `AISOLATE_AUDIT_KEY` | empty | The master key the backend wraps every person's keys under in its `person_keys` table ([Security](security.md#person-keys)): 32 random bytes, base64-encoded (`openssl rand -base64 32`). The chart's Secret `audit-key`, handed to the backend pod alone and apart from the credentials key, so the two can be held and backed up separately. Required with `AISOLATE_CLUSTER_NAMESPACE`; an empty key then, or any value that is not 32 bytes in base64, stops the backend at start. Lose it and no person's key opens again |
+| `AISOLATE_AUDIT_KEYS_PROVIDER` | `secret` | The key service that wraps a person's keys. `secret`: the backend itself, under `AISOLATE_AUDIT_KEY`. Any other value stops the backend at start |
 | `AISOLATE_CREDENTIALS_REVEAL_CLIENTS` | `aisolate-ui` | The OIDC clients (`azp`) whose tokens may reveal a credential, comma-separated; any other client, the CLI included, is 403 `not from the AIsolate UI` |
 | `AISOLATE_CREDENTIALS_REVEAL_MAX_AGE` | `PT5M` | The oldest login, by the token's `auth_time`, that may reveal a credential; an older one is 403 `sign in again to reveal` |
 | `AISOLATE_AUDIT_INGEST_PORT` | `8085` | The pods' port: the airlock pods hand their audit lines over on it, both pods fetch their airlock's code there; it answers `POST /v1/audit/events` and `GET /v1/code/…` alone |
@@ -49,8 +51,10 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 | `AISOLATE_PLUGINS_DIR`, `AISOLATE_PLUGIN_DIGESTS` | empty | Local runs and tests only, without `AISOLATE_CODE_DIGEST`: a directory of code and the `sha256:` digests it must hold; nothing renders them in a cluster |
 | `AISOLATE_DATASOURCE_<i>_ID`, `_URL`, `_USERNAME`, `_PASSWORD` | unset | Every data source the version resolves (its airlock's, its space's and the global ones), `<i>` from 0 in the order of the ids: id and URL as values, user and password from that source's Secret. A handler reaches one through `aisolate.dataSource(id)` |
 | `AISOLATE_LLM` | required | The main LLM's id, the one that answers; always one of the `AISOLATE_LLM_<i>_ID` |
-| `AISOLATE_LLM_<i>_ID`, `_PROVIDER`, `_URL`, `_MODEL` | required | Every LLM the airlock sees (its own, its space's and the global ones, the nearest of an id), `<i>` from 0 in the order of the ids, read until the first missing `_ID`. A blank one, an id twice or a provider other than `ollama` or `openai` refuses the start; no default. Code reaches one through `aisolate.llm(id)` |
+| `AISOLATE_LLM_<i>_ID`, `_PROVIDER`, `_URL`, `_MODEL` | required | Every LLM the airlock sees (its own, its space's and the global ones, the nearest of an id), `<i>` from 0 in the order of the ids, read until the first missing `_ID`. A blank one, an id twice or a provider other than `ollama`, `openai` or `bedrock` refuses the start, and so does a `bedrock` one without both its keys or whose URL names no AWS Region (its host holds `bedrock-runtime.<region>`, as in `https://bedrock-runtime.eu-central-1.amazonaws.com`); no default. Code reaches one through `aisolate.llm(id)` |
 | `AISOLATE_LLM_<i>_API_KEY` | unset | An `openai` LLM's API key, from its Secret: the bearer of its requests, none without one |
+| `AISOLATE_LLM_<i>_ACCESS_KEY_ID` | unset | A `bedrock` LLM's AWS access key id, from its Secret's `accessKeyId`; required for one. With the secret below and the Region its URL names, it signs every request (Signature Version 4) |
+| `AISOLATE_LLM_<i>_SECRET_ACCESS_KEY` | unset | That access key's secret, from its Secret's `secretAccessKey`; required for a `bedrock` LLM |
 | `AISOLATE_MODEL_READ_TIMEOUT` | `90s` | A stuck model becomes an `error` event |
 | `AISOLATE_EXCHANGE_MAX_DURATION` | `8m` | The budget of one exchange, checked before each model round and after each tool call |
 | `MANAGEMENT_OTLP_TRACING_ENDPOINT` | unset | The trace collector's OTLP/HTTP base URL; the pod appends `/v1/traces`. Unset or blank: no span leaves the pod ([Observability](observability.md#traces)) |
@@ -124,8 +128,10 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 The controller derives both tokens from the install's ingest key (`AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, the chart's
 Secret `audit-ingest`),
 so each admits one version's lines or one version's code and nothing else. A pod only reads the file. An
-`openai` LLM's API key and a data source's login reach the pods as variables from their own Secrets
-(`AISOLATE_LLM_<i>_API_KEY`, `AISOLATE_DATASOURCE_<i>_USERNAME`, `_PASSWORD`), never as files.
+`openai` LLM's API key, a `bedrock` LLM's two keys and a data source's login reach the pods as variables from
+their own Secrets, never as files: `AISOLATE_LLM_<i>_API_KEY` from the Secret's `apiKey`;
+`AISOLATE_LLM_<i>_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from its `accessKeyId` and `secretAccessKey`;
+`AISOLATE_DATASOURCE_<i>_USERNAME`, `_PASSWORD`. An LLM's keys reach the airlock pod alone.
 
 ### The code
 
@@ -185,7 +191,15 @@ and a port; a wider block or a missing port refuses to bind and the controller d
 through; the airlock pods' replicas and the runtime class of every pod; CORS origins; `observability.otlpEndpoint`, where the pods send
 their traces; `audit.url`, `audit.failClosed` and `audit.stdout`, where and how the airlock pods hand over their
 audit lines (an empty URL without the AIsolate UI); `code.url`, the backend's code endpoint the pods fetch an
-airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI).
+airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
+`llms.bedrock.crossRegion`, the chart's `platform.llms.bedrock.crossRegion`, the Bedrock models a version may see,
+whether defined on the `Global`, a space, an airlock or the version: `any` (the default, also when the key is
+absent), `geography` (model ids and geography profiles, such as `eu.…`) or `none` (model ids alone). A version that
+sees a Bedrock model the setting does not admit is `Invalid` and runs nothing, as for a host the admin did not map;
+a global one is left out of every catalog, with the problem on the `Global`'s status ([What the controller
+checks](release.md#what-the-controller-checks)). The value is read exactly: any other, a blank one, `GEOGRAPHY` or
+`Geo-graphy` included, refuses to bind and the controller does not start. It judges `provider: bedrock` models
+only.
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest
 token Secret and code token Secret are derived from. Label keys and hosts with dots are written
 bracketed (`"[kubernetes.io/metadata.name]"`, `"[acme-db.aisolate.svc]"`), or the map binding splits

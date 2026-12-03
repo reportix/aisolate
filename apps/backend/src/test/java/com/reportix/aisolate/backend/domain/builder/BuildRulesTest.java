@@ -208,7 +208,7 @@ class BuildRulesTest {
   }
 
   private static LlmFormDTO model(String id, String model) {
-    return new LlmFormDTO(id, "ollama", "http://ollama:11434", model, null, null);
+    return new LlmFormDTO(id, "ollama", "http://ollama:11434", model, null, null, null, null);
   }
 
   private static final GlobalDocument GLOBAL =

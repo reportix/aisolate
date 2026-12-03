@@ -525,7 +525,7 @@ class AirlockIntegrationTest {
             "version: 1 to 31 lowercase letters, digits or dashes, not starting or ending with a"
                 + " dash",
             "context_preparators: must not contain a blank name",
-            "llms[0].provider: mistral is not one of [ollama, openai]",
+            "llms[0].provider: mistral is not one of [ollama, openai, bedrock]",
             "llms[1].api_key: a version's model takes no API key; define the model on its airlock",
             "tools: must not contain a blank name")
         .anySatisfy(e -> assertThat(e).startsWith("llms[0].url: carries a password"));
@@ -1001,7 +1001,7 @@ class AirlockIntegrationTest {
     HttpResponse<String> created = post(rita, "/v1/llms", gemma);
     HttpResponse<String> again = post(rita, "/v1/llms", gemma);
     HttpResponse<String> invalid =
-        post(rita, "/v1/llms", "{\"id\":\"Gemma\",\"provider\":\"bedrock\",\"url\":\"\"}");
+        post(rita, "/v1/llms", "{\"id\":\"Gemma\",\"provider\":\"vllm\",\"url\":\"\"}");
     assertThat(
             post(jasmine, SPACE + "/airlocks", "{\"id\":\"global-app\",\"name\":\"G\"}")
                 .statusCode())
@@ -1031,7 +1031,7 @@ class AirlockIntegrationTest {
     assertThat(errors(invalid))
         .containsExactly(
             "id: 1 to 41 lowercase letters, digits, _ or -, starting with a letter or digit",
-            "provider: bedrock is not one of [ollama, openai]",
+            "provider: vllm is not one of [ollama, openai, bedrock]",
             "url: required",
             "model: required");
     assertThat(JSON.readTree(version.body()).path("main_llm").path("from").asString())

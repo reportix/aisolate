@@ -694,7 +694,8 @@ public final class Renderer {
 
   /**
    * The LLM that answers by id, and every LLM the version sees, indexed in id order: the airlock
-   * pod reads its catalog here, never from the documents. An API key stays in its Secret.
+   * pod reads its catalog here, never from the documents. A model's keys stay in its Secret: an
+   * {@code openai} one's API key, a {@code bedrock} one's access key id and secret.
    */
   private static List<EnvVar> buildLlmEnv(Target t) {
     List<EnvVar> env = new ArrayList<>();
@@ -706,7 +707,10 @@ public final class Renderer {
       env.add(buildEnv(prefix + "PROVIDER", llm.provider()));
       env.add(buildEnv(prefix + "URL", llm.url()));
       env.add(buildEnv(prefix + "MODEL", llm.model()));
-      if (notBlank(llm.secretRef())) {
+      if (notBlank(llm.secretRef()) && AirlockVersionDocument.BEDROCK.equals(llm.provider())) {
+        env.add(buildSecretEnv(prefix + "ACCESS_KEY_ID", llm.secretRef(), "accessKeyId"));
+        env.add(buildSecretEnv(prefix + "SECRET_ACCESS_KEY", llm.secretRef(), "secretAccessKey"));
+      } else if (notBlank(llm.secretRef())) {
         env.add(buildSecretEnv(prefix + "API_KEY", llm.secretRef(), "apiKey"));
       }
     }

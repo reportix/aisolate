@@ -1,0 +1,143 @@
+{
+  "description": "The rules of a model with provider bedrock. regions: the AWS Region read from a model's url, the label after the host's first bedrock-runtime or bedrock-runtime-fips label when it is a Region code, null when the host names none (the url is then refused); only a url written scheme://host names one, never //host, a jdbc: one or a host in brackets, which the two runtimes' parsers read differently. residency: where Bedrock processes a model's requests, by its id: kind (the enum's name in lower case: model_id, geography, global, unknown), the geography code of a geography profile (null for the other kinds), and the exact notice the form and the deploy show, which names the url's Region for a model id. cross_region: whether platform.llms.bedrock.crossRegion (setting) admits the model, problem the exact refusal or null when it is admitted. The geography codes and model providers are the lists measured on 2026-12-02: an id outside them is unknown.",
+  "regions": [
+    {"url": "https://bedrock-runtime.eu-central-1.amazonaws.com", "region": "eu-central-1"},
+    {"url": "https://bedrock-runtime-fips.us-east-1.amazonaws.com", "region": "us-east-1"},
+    {"url": "https://vpce-0a1b2c3d-4e5f.bedrock-runtime.eu-west-1.vpce.amazonaws.com", "region": "eu-west-1"},
+    {"url": "https://bedrock-runtime.us-gov-west-1.amazonaws.com", "region": "us-gov-west-1"},
+    {"url": "https://bedrock-runtime.cn-north-1.amazonaws.com.cn", "region": "cn-north-1"},
+    {"url": "https://BEDROCK-RUNTIME.EU-CENTRAL-1.AMAZONAWS.COM:443/", "region": "eu-central-1"},
+    {"url": "https://bedrock.eu-central-1.amazonaws.com", "region": null},
+    {"url": "https://bedrock-runtime.amazonaws.com", "region": null},
+    {"url": "https://bedrock-runtime.example.com", "region": null},
+    {"url": "https://models.example.com", "region": null},
+    {"url": "http://127.0.0.1:8080", "region": null},
+    {"url": "//bedrock-runtime.eu-central-1.amazonaws.com", "region": null},
+    {"url": "jdbc:https://bedrock-runtime.eu-central-1.amazonaws.com", "region": null},
+    {"url": "https://[bedrock-runtime.eu-central-1.amazonaws.com]", "region": null},
+    {"url": "https://[bedrock-runtime.eu-central-1.amazonaws.com", "region": null},
+    {"url": "https://[v1.bedrock-runtime.eu-central-1.amazonaws.com]", "region": null},
+    {"url": "https://user@[bedrock-runtime.eu-central-1.amazonaws.com]", "region": null}
+  ],
+  "residency": [
+    {
+      "model": "amazon.nova-micro-v1:0",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "model_id",
+      "geography": null,
+      "notice": "amazon.nova-micro-v1:0 is a model id: requests are processed in the Region of its URL, eu-central-1."
+    },
+    {
+      "model": "anthropic.claude-haiku-5-5",
+      "url": "https://models.example.com",
+      "kind": "model_id",
+      "geography": null,
+      "notice": "anthropic.claude-haiku-5-5 is a model id: requests are processed in the Region of its URL."
+    },
+    {
+      "model": "us.amazon.nova-micro-v1:0",
+      "url": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "kind": "geography",
+      "geography": "us",
+      "notice": "us.amazon.nova-micro-v1:0 is a geography profile: requests are processed in one of the Regions of its geography, us."
+    },
+    {
+      "model": "us-gov.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.us-gov-west-1.amazonaws.com",
+      "kind": "geography",
+      "geography": "us-gov",
+      "notice": "us-gov.anthropic.claude-haiku-5-5 is a geography profile: requests are processed in one of the Regions of its geography, us-gov."
+    },
+    {
+      "model": "eu.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "geography",
+      "geography": "eu",
+      "notice": "eu.anthropic.claude-haiku-5-5 is a geography profile: requests are processed in one of the Regions of its geography, eu."
+    },
+    {
+      "model": "apac.amazon.nova-micro-v1:0",
+      "url": "https://bedrock-runtime.ap-southeast-2.amazonaws.com",
+      "kind": "geography",
+      "geography": "apac",
+      "notice": "apac.amazon.nova-micro-v1:0 is a geography profile: requests are processed in one of the Regions of its geography, apac."
+    },
+    {
+      "model": "au.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.ap-southeast-2.amazonaws.com",
+      "kind": "geography",
+      "geography": "au",
+      "notice": "au.anthropic.claude-haiku-5-5 is a geography profile: requests are processed in one of the Regions of its geography, au."
+    },
+    {
+      "model": "jp.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "geography",
+      "geography": "jp",
+      "notice": "jp.anthropic.claude-haiku-5-5 is a geography profile: requests are processed in one of the Regions of its geography, jp."
+    },
+    {
+      "model": "ca.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "geography",
+      "geography": "ca",
+      "notice": "ca.anthropic.claude-haiku-5-5 is a geography profile: requests are processed in one of the Regions of its geography, ca."
+    },
+    {
+      "model": "global.anthropic.claude-haiku-5-5",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "global",
+      "geography": null,
+      "notice": "global.anthropic.claude-haiku-5-5 is a global profile: requests are processed in any commercial AWS Region."
+    },
+    {
+      "model": "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "unknown",
+      "geography": null,
+      "notice": "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0 is no model id or profile AIsolate can place: AWS decides where requests are processed."
+    },
+    {
+      "model": "sa.amazon.nova-micro-v1:0",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "unknown",
+      "geography": null,
+      "notice": "sa.amazon.nova-micro-v1:0 is no model id or profile AIsolate can place: AWS decides where requests are processed."
+    },
+    {
+      "model": "newco.chat-v1",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "unknown",
+      "geography": null,
+      "notice": "newco.chat-v1 is no model id or profile AIsolate can place: AWS decides where requests are processed."
+    },
+    {
+      "model": "nova-micro",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "unknown",
+      "geography": null,
+      "notice": "nova-micro is no model id or profile AIsolate can place: AWS decides where requests are processed."
+    },
+    {
+      "model": "",
+      "url": "https://bedrock-runtime.eu-central-1.amazonaws.com",
+      "kind": "unknown",
+      "geography": null,
+      "notice": " is no model id or profile AIsolate can place: AWS decides where requests are processed."
+    }
+  ],
+  "cross_region": [
+    {"setting": "any", "model": "amazon.nova-micro-v1:0", "problem": null},
+    {"setting": "any", "model": "eu.anthropic.claude-haiku-5-5", "problem": null},
+    {"setting": "any", "model": "global.anthropic.claude-haiku-5-5", "problem": null},
+    {"setting": "any", "model": "sa.amazon.nova-micro-v1:0", "problem": null},
+    {"setting": "geography", "model": "amazon.nova-micro-v1:0", "problem": null},
+    {"setting": "geography", "model": "eu.anthropic.claude-haiku-5-5", "problem": null},
+    {"setting": "geography", "model": "global.anthropic.claude-haiku-5-5", "problem": "global.anthropic.claude-haiku-5-5 is a global profile, which platform.llms.bedrock.crossRegion geography does not admit"},
+    {"setting": "geography", "model": "sa.amazon.nova-micro-v1:0", "problem": "sa.amazon.nova-micro-v1:0 is no model id or profile AIsolate can place, which platform.llms.bedrock.crossRegion geography does not admit"},
+    {"setting": "none", "model": "amazon.nova-micro-v1:0", "problem": null},
+    {"setting": "none", "model": "eu.anthropic.claude-haiku-5-5", "problem": "eu.anthropic.claude-haiku-5-5 is a geography profile, which platform.llms.bedrock.crossRegion none does not admit"},
+    {"setting": "none", "model": "global.anthropic.claude-haiku-5-5", "problem": "global.anthropic.claude-haiku-5-5 is a global profile, which platform.llms.bedrock.crossRegion none does not admit"},
+    {"setting": "none", "model": "sa.amazon.nova-micro-v1:0", "problem": "sa.amazon.nova-micro-v1:0 is no model id or profile AIsolate can place, which platform.llms.bedrock.crossRegion none does not admit"}
+  ]
+}

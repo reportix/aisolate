@@ -10,6 +10,8 @@ import com.reportix.aisolate.sdk.LlmException;
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -20,9 +22,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
 import org.springframework.web.client.RestClient;
@@ -39,6 +44,9 @@ class LlmErrorsConformanceTest {
   private static final JsonMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
+  /** What a Bedrock refusal's body holds: it can quote the conversation. */
+  private static final String SENTINEL = "ROW-SECRET-7731";
+
   private static final JsonNode FILE = read();
 
   static Stream<Arguments> starts() {
@@ -53,7 +61,7 @@ class LlmErrorsConformanceTest {
   @MethodSource("starts")
   void givenPodEnv_whenTheCatalogIsRead_thenItsLlmsOrTheStartError(JsonNode c) {
     // Arrange
-    Map<String, String> env = env(c, null);
+    Map<String, String> env = env(c);
     LlmCatalog[] read = new LlmCatalog[1];
 
     // Act
@@ -74,7 +82,9 @@ class LlmErrorsConformanceTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("calls")
-  void givenStubServer_whenCodeCallsAnLlm_thenTheRequestAndItsResultOrError(JsonNode c) {
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenStubServer_whenCodeCallsAnLlm_thenTheRequestAndItsResultOrError(
+      JsonNode c, CapturedOutput output) {
     // Arrange
     List<Request> received = new ArrayList<>();
     HttpServer server = serve(c.path("server"), received);
@@ -83,7 +93,9 @@ class LlmErrorsConformanceTest {
     try {
       Llms llms =
           Llms.connect(
-              LlmCatalog.read(env(c, "http://127.0.0.1:" + server.getAddress().getPort())::get),
+              onStub(
+                  LlmCatalog.read(env(c)::get),
+                  "http://127.0.0.1:" + server.getAddress().getPort()),
               RestClient.builder(),
               ObservationRegistry.NOOP,
               new RetryTemplate(RetryPolicy.builder().maxRetries(0).build()),
@@ -116,6 +128,14 @@ class LlmErrorsConformanceTest {
                 assertThat(sent.headers().get(header.getKey()))
                     .as(header.getKey())
                     .isEqualTo(header.getValue().isNull() ? null : header.getValue().asString()));
+        request
+            .path("header_patterns")
+            .properties()
+            .forEach(header ->
+                assertThat(sent.headers().get(header.getKey()))
+                    .as(header.getKey())
+                    .isNotNull()
+                    .matches(header.getValue().asString()));
       }
       if (expect.has("error")) {
         assertThat(thrown)
@@ -127,9 +147,17 @@ class LlmErrorsConformanceTest {
         assertThat(thrown).isNull();
         assertThat(asJson(returned[0])).isEqualTo(JSON.writeValueAsString(expect.path("result")));
       }
+      assertThat(thrown == null ? "" : printed(thrown)).doesNotContain(SENTINEL);
+      assertThat(output).doesNotContain(SENTINEL);
     } finally {
       server.stop(0);
     }
+  }
+
+  private static String printed(Throwable thrown) {
+    StringWriter out = new StringWriter();
+    thrown.printStackTrace(new PrintWriter(out));
+    return out.toString();
   }
 
   /** What the stub received; header names lower-case, the first value of each. */
@@ -165,7 +193,9 @@ class LlmErrorsConformanceTest {
     };
   }
 
-  /** Answers every request with the case's status and body, and records what it received. */
+  /**
+   * Answers every request with the case's status, headers and body, and records what it received.
+   */
   private static HttpServer serve(JsonNode answer, List<Request> received) {
     try {
       HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -184,6 +214,13 @@ class LlmErrorsConformanceTest {
             byte[] body =
                 answer.isNull() ? new byte[0] : JSON.writeValueAsBytes(answer.path("body"));
             exchange.getResponseHeaders().add("Content-Type", "application/json");
+            answer
+                .path("headers")
+                .properties()
+                .forEach(header ->
+                    exchange
+                        .getResponseHeaders()
+                        .add(header.getKey(), header.getValue().asString()));
             exchange.sendResponseHeaders(
                 answer.isNull() ? 500 : answer.path("status").asInt(), body.length);
             exchange.getResponseBody().write(body);
@@ -196,8 +233,8 @@ class LlmErrorsConformanceTest {
     }
   }
 
-  /** The file's env with the case's merged over it; every URL on the stub, its path kept. */
-  private static Map<String, String> env(JsonNode c, String stub) {
+  /** The file's env with the case's merged over it. */
+  private static Map<String, String> env(JsonNode c) {
     Map<String, String> env = new HashMap<>();
     FILE.path("env").properties().forEach(e -> env.put(e.getKey(), e.getValue().asString()));
     c.path("env")
@@ -209,11 +246,19 @@ class LlmErrorsConformanceTest {
             env.put(e.getKey(), e.getValue().asString());
           }
         });
-    if (stub != null) {
-      env.replaceAll((name, value) ->
-          name.endsWith("_URL") ? value.replaceFirst("^https?://[^/]+", stub) : value);
-    }
     return env;
+  }
+
+  /**
+   * The catalog as read, every model's URL on the stub, its path kept. Read first, so a Bedrock
+   * model keeps the Region its URL named, which signs its requests.
+   */
+  private static LlmCatalog onStub(LlmCatalog read, String stub) {
+    return new LlmCatalog(
+        read.main(),
+        read.entries().stream()
+            .map(entry -> entry.withUrl(entry.url().replaceFirst("^https?://[^/]+", stub)))
+            .toList());
   }
 
   private static Stream<Arguments> cases(boolean calls) {

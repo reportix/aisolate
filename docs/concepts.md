@@ -32,7 +32,7 @@ user's roles admit them to an airlock and select the rules; the airlock lists th
 | Exchange | One request and its answer. |
 | Audit record | The one JSON line the airlock pod writes for every exchange and every refused request, kept by AIsolate's backend in an append-only, hash-chained table (and printed to stdout for a SIEM): who asked what (a machine client by its client id), the outcome, the tools called with their row counts, the evidence ids, the verdicts, the model's tokens and the duration. See [Audit](audit.md) and [Audit trail](security.md#audit-trail). |
 | Stage | Where in an exchange a handler or a tool runs: Pre-LLM, LLM or Post-LLM. See [Stages](#stages). |
-| LLM | A model a version may use, by id: `{id, provider, url, model}`, the provider `ollama` or `openai` (an OpenAI-compatible server, with an optional API key kept as a Secret). It has no type: the same entry chats or embeds as far as its model can. Defined globally by the admin, on the space, the airlock or the version ([Where LLMs and data sources are defined](#where-llms-and-data-sources-are-defined)). A version names its main LLM, the one that answers, by id (`llm: granite`); its code names any other (`aisolate.llm("nomic")`). |
+| LLM | A model a version may use, by id: `{id, provider, url, model}`, the provider `ollama`, `openai` (an OpenAI-compatible server, with an optional API key kept as a Secret) or `bedrock` (Amazon Bedrock, with an AWS access key kept as a Secret; [Amazon Bedrock](bedrock.md)). It has no type: the same entry chats or embeds as far as its model can. Defined globally by the admin, on the space, the airlock or the version ([Where LLMs and data sources are defined](#where-llms-and-data-sources-are-defined)). A version names its main LLM, the one that answers, by id (`llm: granite`); its code names any other (`aisolate.llm("nomic")`). |
 | Data source | A database the version's code reads, by id: a URL and a Secret with the user and password of its role. A tool plugin names the one its entities live in; a handler asks for one by id. Defined globally by the admin, on the space or the airlock, never on a version: a login belongs to an owner that outlives one version. |
 | Context preparator | A `ContextPreparator` handler of the version's code, listed by the version. It reads its data source and adds passages to the model's context before the model is asked. |
 | Egress map | The admin's `platform.egress.hosts`: each host a URL of the global level, a space, an airlock or a version may name, with its NetworkPolicy peer. |
@@ -61,6 +61,8 @@ LLM are the version's alone.
   namespaces.
 - Every space inherits every global entry, and any developer may read them: a global data source is open to every
   space's code.
+- A `bedrock` model needs its two keys, which only a Secret holds, so it is defined globally, on a space or on an
+  airlock, never on a version.
 - What must hold is the result: the version's `llm` resolves, and every data source its code names does.
 
 ## Stages

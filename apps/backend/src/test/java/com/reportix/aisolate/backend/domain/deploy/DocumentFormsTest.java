@@ -243,6 +243,17 @@ class DocumentFormsTest {
                     "  llms:\n    - {id: qwen,", "  llms:\n    - {id: qwen, secretRef: other,")),
             "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.llms[0].secretRef is AIsolate's"
                 + " to set; give the model's API key in the AIsolate UI"),
+        // A Bedrock model has access keys, not an API key
+        arguments(
+            named(
+                "a Bedrock model Secret name on the airlock",
+                PROJECT.replace(
+                    "spec:\n  dataSources:",
+                    "spec:\n  llms:\n    - {id: nova, provider: bedrock, url:"
+                        + " \"https://bedrock-runtime.eu-central-1.amazonaws.com\", model:"
+                        + " \"eu.amazon.nova-micro-v1:0\", secretRef: other}\n  dataSources:")),
+            "aisolate.yaml: Airlock hr-assistant: spec.llms[0].secretRef is AIsolate's to set; give"
+                + " the model's access keys in the AIsolate UI"),
         arguments(
             named(
                 "a jar",
@@ -338,6 +349,62 @@ class DocumentFormsTest {
     assertThat(form.dataSources().getFirst().password()).isEqualTo("s3cret");
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "hr-acme-hr-assistant-llm-claude-ab12cd|hr-acme-hr-assistant-llm-claude-ab12cd",
+        // The admin has not given the model its keys in the AIsolate UI: the loader's own rule
+        "''|aisolate.yaml: Airlock hr-assistant: spec.llms[0].secretRef is required: a Bedrock"
+            + " model's access keys are in its Secret, so it is defined on AIsolate, a space or an"
+            + " airlock"
+      })
+  void
+      givenAirlockDocumentListingABedrockModel_whenToAirlockForm_thenTheStoredSecretKeptElseRefused(
+          String storedRef, String expected) {
+    // Arrange: the stored airlock's model of that id, with its Secret, or no such model
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    String model = "eu.anthropic.claude-haiku-4-5-20251001-v1:0";
+    Airlock stored =
+        new Airlock(
+            "hr-assistant",
+            "hr-acme",
+            1,
+            0,
+            "seed",
+            null,
+            null,
+            null,
+            STORED_FORM.withLlms(
+                storedRef.isEmpty()
+                    ? List.of()
+                    : List.of(LlmFormDTO.of(new Llm("claude", "bedrock", url, model, storedRef)))));
+    DocumentForms.Project project =
+        DocumentForms.scan(
+            PROJECT.replace(
+                "spec:\n  dataSources:",
+                "spec:\n  llms:\n    - {id: claude, provider: bedrock, url: \""
+                    + url
+                    + "\", model: \""
+                    + model
+                    + "\"}\n  dataSources:"),
+            VARIABLES);
+
+    // Act: the model's Secret as the form keeps it, or the refusal
+    List<String> outcome;
+    try {
+      outcome =
+          DocumentForms.toAirlockForm(project, SPACE, stored).llms().stream()
+              .map(LlmFormDTO::secretRef)
+              .toList();
+    } catch (InvalidFormException refused) {
+      outcome = refused.getErrors();
+    }
+
+    // Assert: a kept Secret is the save's to check against the model's URL and provider
+    assertThat(outcome).containsExactly(expected);
+  }
+
   static Stream<Arguments> givenDocumentWithAnUnknownField_whenParsed_thenTheLoaderRefusesIt() {
     return Stream.of(
         arguments(
@@ -391,7 +458,14 @@ class DocumentFormsTest {
         "'  llm: qwen\n'|''|aisolate.yaml: AirlockVersion hr-assistant-v1: llm: name the model"
             + " that answers, for example granite",
         "model: \"qwen3.6:27b-q4_K_M\"|model: ' '|aisolate.yaml: AirlockVersion hr-assistant-v1:"
-            + " spec.llms[0].model is required"
+            + " spec.llms[0].model is required",
+        // A Bedrock model's keys are in its Secret, which a version never names
+        "provider: ollama, url: \"${LLM_URL:-http://ollama:11434}\", model:"
+            + " \"qwen3.6:27b-q4_K_M\"|provider: bedrock, url:"
+            + " \"https://bedrock-runtime.eu-central-1.amazonaws.com\", model:"
+            + " \"eu.anthropic.claude-haiku-4-5-20251001-v1:0\"|aisolate.yaml: AirlockVersion"
+            + " hr-assistant-v1: llms[0].provider: a version's model takes no credential, and a"
+            + " Bedrock model needs its access keys; define it on its airlock"
       })
   void givenMainLlm_whenParsed_thenItResolvesOrIsRefusedOnItsField(
       String from, String to, String expected) {

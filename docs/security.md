@@ -100,7 +100,7 @@ One token, issued at login and validated by every AIsolate process it reaches. T
 serves both. With two providers, a token of one domain presented in the other is refused (401, issuer mismatch). AIsolate ships no identity provider. A space and an airlock list the roles they admit
 ([Roles](concepts.md#vocabulary)); the identity provider authenticates the people and holds who has them. A
 space lists its developers by e-mail: they edit in the UI and are no askers. People live in the identity provider
-alone. AIsolate holds no service account there and no directory: it never searches, creates, invites or deletes a person.
+alone. AIsolate holds no service account there and no user directory: it never searches, creates, invites or deletes a person.
 
 | Claim | Example | Used for |
 |---|---|---|
@@ -162,17 +162,16 @@ answer ever reads "access denied".
 
 ## Credentials
 
-Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an
-API key. The URL is stored and shown; the user, the password and the key are typed once. The backend seals
-them with AES-256-GCM under `AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the
-Secret's name (`secret_ref`), with a fresh nonce per row and the name as associated data, so a ciphertext moved
-to another row does not open. It writes the same values into one Secret per credential, owned by the `Global`,
-`Space` or `Airlock` resource that defines it, and the rows keep only its name. The backend's Role may create
-and delete Secrets, never read, list or patch them: the Secret is for the pods, the row is the backend's own
-copy.
-No password sits in a
-document, and no pod reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster
-stores them; AIsolate uses no external secret store.
+Every data source has a URL, a user and a password; a model served by an OpenAI-compatible server may have an API
+key, and a model on Amazon Bedrock has two keys, an AWS access key id and its secret. The URL is stored and shown;
+the user, the password and the keys are typed once. The backend seals them with AES-256-GCM under
+`AISOLATE_CREDENTIALS_KEY` into one row of `credentials` per Secret, keyed by the Secret's name (`secret_ref`),
+with a fresh nonce per row and the name as associated data, so a ciphertext moved to another row does not open. It
+writes the same values into one Secret per credential, owned by the `Global`, `Space` or `Airlock` resource that
+defines it, and the rows keep only its name. The backend's Role may create and delete Secrets, never read, list or
+patch them: the Secret is for the pods, the row is the backend's own copy. No password sits in a document, and no
+pod reads Secrets from the Kubernetes API. The Secrets themselves are stored as the cluster stores them; AIsolate
+uses no external secret store.
 
 An admin reads a credential back. `POST /v1/credentials/{secretRef}/reveal` answers it to a caller with the
 realm role `aisolate-admin` whose login is fresher than five minutes, by the token's `auth_time`
@@ -189,6 +188,25 @@ Every store, delete, reveal and refused reveal is one row of `credential_events`
 level, and for a refusal why.
 It is append-only as `audit_events` is, written as the role `aisolate_audit_writer` with triggers
 that refuse UPDATE, DELETE and TRUNCATE, and no value is ever in a row, a log line or a list response.
+
+## Person keys
+
+The backend keeps a key directory, the table `person_keys`: for each person, the token's `sub` (at most 1,024 bytes
+of UTF-8), one key per purpose.
+The key of purpose `audit-text` is an RSA-3072 pair, whose public half is stored and whose private half is wrapped.
+The key of purpose `memory` is 32 random bytes, wrapped. A key is made the first time it is asked for. Replicas
+that ask together each make one: the first one stored is the person's key, every caller is answered that one,
+and the others are dropped.
+
+A key service wraps and unwraps them. With the `secret` provider the backend does it itself, with AES-256-GCM under
+the master key `AISOLATE_AUDIT_KEY`. That key is a Secret of its own, apart from the credentials key, so the two can
+be held and backed up separately. The person and the purpose are the associated data, so a wrapped key moved to
+another person's row, or to the other purpose, does not open. Each row records which master key wrapped it, as a
+short hash, so a changed key is told from a damaged row. The master key is not rotated: a new one opens none of the
+stored keys, and this version cannot wrap them again.
+
+This keeps out whoever reads the database alone. Nothing asks for a person's key yet. Planned: sealing the text
+of the audit trail, and an airlock's memory of a conversation, both on this directory.
 
 ## Pod isolation
 
@@ -219,7 +237,7 @@ except through the ingress.
 | ingress controller | airlock pod `:8080` | the airlock's chat path |
 | ingress controller | discovery pod `:8080` | discovery, `/.well-known/` and any chat path no airlock's rule matches (404), through the release Service |
 | airlock pod | its own MCP server `:8081` | `POST /mcp` with the token, the only ingress the MCP server's policy admits |
-| airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog | the model API |
+| airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog, a Bedrock model's endpoint included | the model API; a Bedrock request is signed and passes through the egress proxy unchanged when its host is proxied ([Amazon Bedrock](bedrock.md#the-egress)) |
 | airlock pod, MCP server | the admin's peer for the host of every data source the airlock resolves | the data sources' roles |
 | airlock pod, MCP server, discovery pod | the identity provider | JWKS and discovery, directly or through the egress proxy |
 | airlock pod, MCP server, discovery pod | kube-dns | port 53 |
@@ -265,7 +283,7 @@ of what every airlock's context preparators read, and on an airlock only those w
 | Indirect prompt injection: a document carries instructions | the passages in the model's context | no credential in the prompt; passages and handler context travel in a user-role `<context>` message the preamble calls data, never in the system message; only the airlock's governed tools are callable; only text leaves | a wrong figure or misleading advice: `AnswerVerifier` handlers annotate, they do not block |
 | Ranking leak: filtering after top-k reveals a restricted passage by its absence | the search query | the audience and owner predicates in the `WHERE` clause, before `ORDER BY` and `LIMIT`, as the template has them | the handler author's invariant |
 | Embedding egress: questions and sections go to the embedding model | the embedding call | an LLM of the airlock's catalog, a local Ollama in the demo | a confidential corpus needs an embedding model inside the network |
-| Model egress: an OpenAI-compatible model outside the network receives the questions, passages and tool results | the main LLM and code's `llm(id)` calls | its host must be one the admin mapped (`platform.egress.hosts`); its API key stays in a Secret, never in a document, a response or a log line | choose a provider whose terms fit the data; a key with the least scope |
+| Model egress: an OpenAI-compatible or Bedrock model outside the network receives the questions, passages and tool results | the main LLM and code's `llm(id)` calls | its host must be one the admin mapped (`platform.egress.hosts`); its API key or Bedrock access keys stay in a Secret, never in a document, a response or a log line; no error or log line carries a Bedrock response body, which can quote the conversation | choose a provider whose terms fit the data; a key with the least scope (for Bedrock, the IAM policy of [Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)) |
 
 ## Audit trail
 
@@ -348,19 +366,23 @@ airlock writes it after the fact and reads it back nowhere.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
+- Whoever reads the `audit-key` Secret, or the backend pod's environment, and the database unwraps every person's
+  keys. Lose that Secret and no person's key opens again: back it up, and keep it and the pod's `exec` to the
+  operators who already hold the install.
 - The five-minute window is only as good as the identity provider's `auth_time`: a provider that reports a
   stale or forged time defeats it, and one that sends none turns reveal off, which fails closed
   ([Identity provider requirements](install.md#identity-provider-requirements)).
 - A developer of a space can replace a credential of the space or its airlocks without seeing it through the
   API. A Java deploy runs the developer's code inside
-  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY` and the database password: a
-  developer who deploys Java code can decrypt every credential of the install, until deploys stop running
-  code in the backend.
+  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` and the
+  database password: a developer who deploys Java code can decrypt every credential of the install and unwrap
+  every person's keys, until deploys stop running code in the backend.
 - A deploy runs a Java airlock's code in the backend. To list a jar's tools and handlers, the backend loads its
   plugin and handler classes
   inside the backend's process and before any check. That
   code holds what the backend holds: its ServiceAccount token (the namespace's Spaces, Airlocks
-  and the Secrets it creates), its database password, and the requests and tokens of everyone using the AIsolate UI.
+  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY`, and
+  the requests and tokens of everyone using the AIsolate UI.
   Being made Developer of a space is therefore code execution in the backend, whichever space. A Python project
   no longer does this: `aisolate build` imports its package on the developer's machine and writes
   `aisolate-manifest.json` into the zip, and the backend reads that manifest and the rule files without
@@ -400,5 +422,16 @@ airlock writes it after the fact and reads it back nowhere.
   A role allowed `aggregate` with a minimum group size can therefore learn an individual's value with a few
   calls, and a prompt injection can make the model place them. Give `aggregate` only to roles that may know the
   values it sums.
+- A Bedrock model's access keys are long-lived: they do not expire. They sit in a Secret and in the pod's
+  environment, as an API key does, and an airlock's code in the pod can read the environment. Rotation is the
+  operator's ([Amazon Bedrock](bedrock.md#the-keys-and-the-iam-policy)).
+- Where Bedrock processes a request is not AIsolate's to prove. AIsolate reads the model id and
+  `platform.llms.bedrock.crossRegion` refuses the kinds it does not admit, but AWS does the routing; the record is
+  AWS's own, `additionalEventData.inferenceRegion` in CloudTrail for a request through a profile; a model id's
+  request was processed in the event's `awsRegion` ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)).
+- Models differ. A family the live tests did not prove may behave differently in tool calls or in the format request;
+  the fallback to words covers a refused schema, and [Amazon Bedrock](bedrock.md#what-was-proven) lists what was proven.
+- A model outside the network, Bedrock included, receives the prompts, passages and tool results under its
+  provider's terms. Choosing a provider whose terms fit the data stays the operator's decision.
 - Data leaves through the allowed destinations: in the answer, or to a model outside the network, which sees the
   prompt by design.

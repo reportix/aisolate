@@ -145,6 +145,8 @@ final class DeployCommand implements Callable<Integer> {
                 + namesOf(code.path("tools"))
                 + "; handlers: "
                 + namesOf(code.path("handlers")));
+        // Where the requests of each Bedrock model the version sees are processed.
+        body.path("notices").forEach(notice -> console.info(notice.asString("")));
         // Present only when AIsolate runs in a cluster: whether the pods follow this deploy.
         JsonNode cluster = body.path("cluster");
         if (!cluster.isMissingNode() && !cluster.isNull()) {

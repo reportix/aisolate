@@ -139,13 +139,24 @@ class VersionFormDTOTest {
         "memory_handlers|[\"\"]|memory_handlers: must not contain a blank name",
         "verifiers|[\" \"]|verifiers: must not contain a blank name",
         "llm| |llm: name the model that answers, for example granite",
-        "llms|[{\"id\":\"granite\",\"provider\":\"bedrock\",\"url\":\"http://ollama:11434\","
-            + "\"model\":\"m\"}]|llms[0].provider: bedrock is not one of [ollama, openai]",
+        "llms|[{\"id\":\"granite\",\"provider\":\"vllm\",\"url\":\"http://ollama:11434\","
+            + "\"model\":\"m\"}]|llms[0].provider: vllm is not one of [ollama, openai, bedrock]",
         "llms|[{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://ollama:11434\","
             + "\"model\":\" \"}]|llms[0].model: required",
         "llms|[{\"id\":\"gpt\",\"provider\":\"openai\",\"url\":\"https://api.openai.example/v1\","
             + "\"model\":\"m\",\"api_key\":\"sk\"}]|llms[0].api_key: a version's model takes no API"
             + " key; define the model on its airlock",
+        // A Bedrock model needs its keys, which a version never holds: with or without them
+        "llms|[{\"id\":\"claude\",\"provider\":\"bedrock\","
+            + "\"url\":\"https://bedrock-runtime.eu-central-1.amazonaws.com\","
+            + "\"model\":\"eu.anthropic.claude-haiku-4-5-20251001-v1:0\"}]|llms[0].provider: a"
+            + " version's model takes no credential, and a Bedrock model needs its access keys;"
+            + " define it on its airlock",
+        "llms|[{\"id\":\"claude\",\"provider\":\"bedrock\","
+            + "\"url\":\"https://bedrock-runtime.eu-central-1.amazonaws.com\","
+            + "\"model\":\"eu.anthropic.claude-haiku-4-5-20251001-v1:0\",\"access_key_id\":\"AKID\",\"secret_access_key\":\"s3cret\"}]|llms[0].provider:"
+            + " a version's model takes no credential, and a Bedrock model needs its access keys;"
+            + " define it on its airlock",
         "llms|[{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://o:11434\","
             + "\"model\":\"m\"},{\"id\":\"granite\",\"provider\":\"ollama\","
             + "\"url\":\"http://o:11434\",\"model\":\"m\"}]|llms[1].id: granite is listed twice",

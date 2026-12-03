@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument.Jar;
 import com.reportix.aisolate.config.AirlockVersionDocument.Spec;
+import com.reportix.aisolate.config.BedrockModels.CrossRegion;
 import com.reportix.aisolate.config.DataSource;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
@@ -41,11 +42,18 @@ class ReleaseTest {
 
   private static final ControllerProperties.Egress EGRESS = TestSettings.SETTINGS.egress();
   private static final String OTLP = TestSettings.SETTINGS.otlpEndpoint();
+  private static final CrossRegion CROSS_REGION =
+      TestSettings.SETTINGS.llms().bedrock().crossRegion();
   private static final String HR = "hr-assistant";
   private static final String HR_V1 = "hr-assistant-v1";
   private static final String FF = "founders-finance";
   private static final String FF_V1 = "founders-finance-v1";
   private static final GlobalDocument GLOBAL = FIXTURES.global();
+  private static final String BEDROCK_URL = "https://" + TestSettings.BEDROCK_HOST;
+  private static final String UNMAPPED_BEDROCK_URL =
+      "https://bedrock-runtime.us-east-1.amazonaws.com";
+  private static final String ARN =
+      "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0";
 
   static Stream<Arguments> incompleteDataSources() {
     AirlockDocument.Spec hr = FIXTURES.airlocks().get(HR).spec();
@@ -67,7 +75,8 @@ class ReleaseTest {
     List<Airlock> all = replaceAirlock(HR, s -> spec);
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), all, versions(), EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), all, versions(), EGRESS, CROSS_REGION, OTLP);
 
     // Assert: said on the version (the loader's problem on the airlock, with its version), not
     // discovered from a crash-looping pod; its sibling serves
@@ -91,7 +100,8 @@ class ReleaseTest {
         });
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces, airlocks(), versions(), EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces, airlocks(), versions(), EGRESS, CROSS_REGION, OTLP);
 
     // Assert: each version is told about the data sources it resolves, wherever they are defined;
     // one that resolves none of the broken ones still serves
@@ -123,7 +133,8 @@ class ReleaseTest {
                     null));
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks(), all, EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks(), all, EGRESS, CROSS_REGION, OTLP);
 
     // Assert
     assertThat(release.valid()).isTrue();
@@ -157,7 +168,8 @@ class ReleaseTest {
                 });
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions, EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions, EGRESS, CROSS_REGION, OTLP);
 
     // Assert: the field and the host, never the URL
     assertThat(release.problemsOf("AirlockVersion", HR_V1))
@@ -193,8 +205,9 @@ class ReleaseTest {
             : airlocks();
 
     // Act
-    Release release = Release.of("hr-acme", global, spaces(), airlocks, versions(), EGRESS, OTLP);
-    Release.ServedGlobal served = Release.ServedGlobal.of(global, EGRESS);
+    Release release =
+        Release.of("hr-acme", global, spaces(), airlocks, versions(), EGRESS, CROSS_REGION, OTLP);
+    Release.ServedGlobal served = Release.ServedGlobal.of(global, EGRESS, CROSS_REGION);
 
     // Assert: the Global is told; no catalog holds the entry; the other version serves
     assertThat(served.problems())
@@ -231,10 +244,11 @@ class ReleaseTest {
                 GLOBAL.spec().llms(), List.of(new DataSource("audit_log", url, secretRef))));
 
     // Act
-    Release release = Release.of("hr-acme", global, spaces(), airlocks(), versions(), EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", global, spaces(), airlocks(), versions(), EGRESS, CROSS_REGION, OTLP);
 
     // Assert
-    assertThat(Release.ServedGlobal.of(global, EGRESS).problems())
+    assertThat(Release.ServedGlobal.of(global, EGRESS, CROSS_REGION).problems())
         .singleElement()
         .satisfies(p -> assertThat(p).startsWith(problem));
     assertThat(release.serves("AirlockVersion", HR_V1)).isTrue();
@@ -244,6 +258,145 @@ class ReleaseTest {
         .doesNotContain("audit_log");
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "none, amazon.nova-micro-v1:0, ''",
+    "none, eu.amazon.nova-micro-v1:0, 'eu.amazon.nova-micro-v1:0 is a geography profile, which"
+        + " platform.llms.bedrock.crossRegion none does not admit'",
+    "geography, eu.amazon.nova-micro-v1:0, ''",
+    "geography, global.amazon.nova-micro-v1:0, 'global.amazon.nova-micro-v1:0 is a global"
+        + " profile, which platform.llms.bedrock.crossRegion geography does not admit'",
+    "any, " + ARN + ", ''",
+    "geography, "
+        + ARN
+        + ", '"
+        + ARN
+        + " is no model id or profile AIsolate can place, which"
+        + " platform.llms.bedrock.crossRegion geography does not admit'",
+    "any, sa.amazon.nova-micro-v1:0, ''",
+    "geography, sa.amazon.nova-micro-v1:0, 'sa.amazon.nova-micro-v1:0 is no model id or profile"
+        + " AIsolate can place, which platform.llms.bedrock.crossRegion geography does not admit'",
+    "none, newco.chat-v1, 'newco.chat-v1 is no model id or profile AIsolate can place, which"
+        + " platform.llms.bedrock.crossRegion none does not admit'"
+  })
+  void givenACrossRegionSetting_whenAVersionSeesABedrockModel_thenServedOrInvalidNamingIt(
+      String setting, String model, String problem) {
+    // Arrange: hr-assistant's airlock gains nova, a Bedrock model behind the egress proxy
+    Llm nova =
+        new Llm("nova", "bedrock", BEDROCK_URL, model, "hr-acme-hr-assistant-llm-nova-m1n2o3");
+    List<Airlock> airlocks =
+        replaceAirlock(
+            HR, a -> withLlms(a, Stream.concat(a.llms().stream(), Stream.of(nova)).toList()));
+
+    // Act
+    Release release =
+        Release.of(
+            "hr-acme",
+            GLOBAL,
+            spaces(),
+            airlocks,
+            versions(),
+            EGRESS,
+            CrossRegion.of(setting),
+            OTLP);
+
+    // Assert: a model the setting does not admit holds back the version that sees it, named; its
+    // sibling, which does not see it, serves
+    assertThat(release.serves("AirlockVersion", HR_V1)).isEqualTo(problem.isEmpty());
+    assertThat(release.problemsOf("AirlockVersion", HR_V1))
+        .isEqualTo(
+            problem.isEmpty()
+                ? List.of()
+                : List.of("AirlockVersion hr-assistant-v1: llms[nova].model: " + problem));
+    assertThat(release.serves("AirlockVersion", FF_V1)).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {HR_V1, FF_V1})
+  void givenASpaceBedrockModelOnAnUnmappedHostTheSettingRefuses_whenLoaded_thenTheHostComesFirst(
+      String version) {
+    // Arrange: the space gains nova, a global profile on a host the admin did not map
+    Llm nova =
+        new Llm(
+            "nova",
+            "bedrock",
+            UNMAPPED_BEDROCK_URL,
+            "global.amazon.nova-micro-v1:0",
+            "hr-acme-llm-nova-d4e5f6");
+    List<Space> spaces =
+        replaceSpace(
+            s -> withSpaceLlms(s, Stream.concat(s.llms().stream(), Stream.of(nova)).toList()));
+
+    // Act
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces, airlocks(), versions(), EGRESS, CROSS_REGION, OTLP);
+
+    // Assert: every version sees it, and is told both: the host in its own words, then the model
+    String at = "AirlockVersion " + version + ": llms[nova]";
+    assertThat(release.valid()).isTrue();
+    assertThat(release.serves("AirlockVersion", version)).isFalse();
+    assertThat(release.problemsOf("AirlockVersion", version))
+        .containsExactly(
+            at
+                + ".url: the host bedrock-runtime.us-east-1.amazonaws.com is not allowed: the admin"
+                + " maps it in platform.egress.hosts or proxies it in"
+                + " platform.egress.proxy.domains",
+            at
+                + ".model: global.amazon.nova-micro-v1:0 is a global profile, which"
+                + " platform.llms.bedrock.crossRegion geography does not admit");
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        BEDROCK_URL + "|''|''",
+        UNMAPPED_BEDROCK_URL
+            + "|llms[nova].url: the host bedrock-runtime.us-east-1.amazonaws.com is not allowed:"
+            + " the admin maps it in platform.egress.hosts or proxies it in"
+            + " platform.egress.proxy.domains"
+            + "|AirlockVersion hr-assistant-v1: llm nova: host"
+            + " bedrock-runtime.us-east-1.amazonaws.com is not in platform.egress.hosts"
+      })
+  void
+      givenAGlobalBedrockModelTheSettingRefuses_whenLoaded_thenLeftOutAndOnlyAVersionAnsweringWithItInvalid(
+          String url, String globalHostProblem, String versionHostProblem) {
+    // Arrange: hr-assistant-v1 answers with the global nova, a global profile, behind the egress
+    // proxy or on a host the admin did not map
+    GlobalDocument global =
+        withGlobalLlms(
+            Stream.concat(
+                    GLOBAL.spec().llms().stream(),
+                    Stream.of(
+                        new Llm(
+                            "nova",
+                            "bedrock",
+                            url,
+                            "global.amazon.nova-micro-v1:0",
+                            "aisolate-llm-nova-p1q2r3")))
+                .toList());
+    List<AirlockVersion> versions = replace(HR_V1, s -> answeringWith(s, "nova"));
+    String refused =
+        "global.amazon.nova-micro-v1:0 is a global profile, which platform.llms.bedrock.crossRegion"
+            + " geography does not admit";
+
+    // Act
+    Release release =
+        Release.of("hr-acme", global, spaces(), airlocks(), versions, EGRESS, CROSS_REGION, OTLP);
+    Release.ServedGlobal served = Release.ServedGlobal.of(global, EGRESS, CROSS_REGION);
+
+    // Assert: the Global is told, a host problem first; no catalog holds the entry; only the
+    // version answering with it is held back
+    assertThat(served.problems())
+        .isEqualTo(lines(globalHostProblem, "llms[nova].model: " + refused));
+    assertThat(release.configuration().llmsOf(FF_V1)).extracting(Llm::id).doesNotContain("nova");
+    assertThat(release.serves("AirlockVersion", HR_V1)).isFalse();
+    assertThat(release.problemsOf("AirlockVersion", HR_V1))
+        .isEqualTo(
+            lines(versionHostProblem, "AirlockVersion hr-assistant-v1: llm nova: " + refused));
+    assertThat(release.serves("AirlockVersion", FF_V1)).isTrue();
+  }
+
   @Test
   void givenOtlpEndpointOnAnUnmappedHost_whenLoaded_thenInvalidForEveryVersion() {
     // Arrange
@@ -251,7 +404,8 @@ class ReleaseTest {
 
     // Act
     Release release =
-        Release.of("hr-acme", GLOBAL, spaces(), airlocks(), versions(), EGRESS, endpoint);
+        Release.of(
+            "hr-acme", GLOBAL, spaces(), airlocks(), versions(), EGRESS, CROSS_REGION, endpoint);
 
     // Assert: every version's pods would send there, so every one is told
     assertThat(release.valid()).isFalse();
@@ -269,7 +423,8 @@ class ReleaseTest {
         TestSettings.withProxy(TestSettings.SETTINGS, enabled).egress();
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks(), versions(), egress, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks(), versions(), egress, CROSS_REGION, OTLP);
 
     // Assert
     assertThat(release.serves("AirlockVersion", FF_V1)).isEqualTo(valid);
@@ -283,7 +438,8 @@ class ReleaseTest {
         replace(HR_V1, s -> withJar(s, new Jar(digest, s.jar().tools(), null)));
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks(), all, EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks(), all, EGRESS, CROSS_REGION, OTLP);
 
     // Assert: every pod that mounts the jar checks it against the digest
     assertThat(release.problemsOf("AirlockVersion", HR_V1))
@@ -316,7 +472,8 @@ class ReleaseTest {
                     v1.draft())));
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions, EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions, EGRESS, CROSS_REGION, OTLP);
 
     // Assert
     assertThat(release.problemsOf("AirlockVersion", name + "-v100"))
@@ -338,13 +495,15 @@ class ReleaseTest {
                         new Llm("gemma", "gpt", "http://host.minikube.internal:11434", "gemma3"))));
 
     // Act
-    Release release = Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions(), EGRESS, OTLP);
+    Release release =
+        Release.of("hr-acme", GLOBAL, spaces(), airlocks, versions(), EGRESS, CROSS_REGION, OTLP);
 
     // Assert: its version is told why; the other airlock and its version serve
     assertThat(release.problemsOf("Airlock", FF))
         .singleElement()
         .satisfies(p ->
-            assertThat(p).contains("spec.llms[0].provider gpt is not one of [ollama, openai]"));
+            assertThat(p)
+                .contains("spec.llms[0].provider gpt is not one of [ollama, openai, bedrock]"));
     assertThat(release.problemsOf("AirlockVersion", FF_V1))
         .containsExactly("its Airlock founders-finance is invalid");
     assertThat(release.serves("Airlock", HR)).isTrue();
@@ -385,8 +544,10 @@ class ReleaseTest {
                 v1.draft())));
 
     // Act
-    Release mine = Release.of("hr-acme", GLOBAL, spaces, airlocks, versions, EGRESS, OTLP);
-    Release broken = Release.of("broken", GLOBAL, spaces, airlocks, versions, EGRESS, OTLP);
+    Release mine =
+        Release.of("hr-acme", GLOBAL, spaces, airlocks, versions, EGRESS, CROSS_REGION, OTLP);
+    Release broken =
+        Release.of("broken", GLOBAL, spaces, airlocks, versions, EGRESS, CROSS_REGION, OTLP);
 
     // Assert: each space is its own release; a version of no airlock is not an error
     assertThat(mine.valid()).isTrue();
@@ -396,6 +557,26 @@ class ReleaseTest {
         .singleElement()
         .satisfies(p -> assertThat(p).contains("spec.access.roles"));
     assertThat(broken.valid()).isFalse();
+  }
+
+  /** The problem lines expected, without the blank ones a row leaves out. */
+  private static List<String> lines(String... lines) {
+    return Stream.of(lines).filter(line -> !line.isEmpty()).toList();
+  }
+
+  private static Spec answeringWith(Spec s, String llm) {
+    return new Spec(
+        s.airlock(),
+        s.version(),
+        s.description(),
+        s.preLLM(),
+        llm,
+        s.prompt(),
+        s.tools(),
+        s.postLLM(),
+        s.llms(),
+        s.jar(),
+        s.draft());
   }
 
   private static GlobalDocument withGlobalLlms(List<Llm> llms) {
@@ -427,5 +608,10 @@ class ReleaseTest {
       SpaceDocument.Spec s, List<DataSource> dataSources) {
     return new SpaceDocument.Spec(
         s.displayName(), s.description(), s.access(), s.llms(), dataSources);
+  }
+
+  private static SpaceDocument.Spec withSpaceLlms(SpaceDocument.Spec s, List<Llm> llms) {
+    return new SpaceDocument.Spec(
+        s.displayName(), s.description(), s.access(), llms, s.dataSources());
   }
 }

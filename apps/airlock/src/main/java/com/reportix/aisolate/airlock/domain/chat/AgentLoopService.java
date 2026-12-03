@@ -208,8 +208,7 @@ public class AgentLoopService {
       // assistant does. Anything else is ours, and the stream is already open, so it can only be
       // a generic error event with the cause in the log.
       if (modelServerFailed(failed)) {
-        log.warn(
-            "model endpoint {} failed with {}", airlock.model(), failed.getClass().getSimpleName());
+        log.warn("model endpoint {} failed with {}", airlock.model(), failureName(failed));
         eventSink.accept(ChatEvent.Error.MODEL_UNAVAILABLE);
         return;
       }
@@ -271,12 +270,26 @@ public class AgentLoopService {
           || cause instanceof TransientAiException
           || cause instanceof NonTransientAiException
           || cause instanceof RetryException
-          // A main LLM whose model cannot chat: Ollama refused it.
+          // A main LLM whose model cannot chat, or whose key, credentials or access were refused
           || cause instanceof LlmException) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * What the pod's log says of the model server's failure: an {@link LlmException}'s plain
+   * sentence, which holds no data and tells the operator what to fix (the credentials refused, the
+   * access denied); otherwise the type alone, for the reason {@link #modelServerFailed} gives.
+   */
+  private static String failureName(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof LlmException plain) {
+        return plain.getMessage();
+      }
+    }
+    return failure.getClass().getSimpleName();
   }
 
   private static ChatResponse ask(

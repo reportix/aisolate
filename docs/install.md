@@ -59,6 +59,25 @@ space. The templates set no provider, URL or model: set them on the space or the
 comments name `granite4.1:8b` and `nomic-embed-text`; a model nobody sets is the airlock pod's default. Ollama
 has no authentication: run it where it has no egress of its own.
 
+### Amazon Bedrock
+
+A model can be on Amazon Bedrock instead (`provider: bedrock`; [Amazon Bedrock](bedrock.md)). It needs:
+
+- **An IAM user** whose policy allows `bedrock:InvokeModel` on the named inference profiles
+  (`arn:aws:bedrock:<region>:<account>:inference-profile/<id>`) and on their models in every Region a profile routes
+  to (`arn:aws:bedrock:*::foundation-model/<model>`), and nothing else. Its access key id and secret are typed on the
+  model's form in the AIsolate UI. They are long-lived: rotate them ([the
+  policy](bedrock.md#the-keys-and-the-iam-policy)).
+- **Egress to the endpoint's host**, `bedrock-runtime.<region>.amazonaws.com` or a private endpoint's, mapped in
+  `platform.egress.hosts` or listed in `platform.egress.proxy.domains`. The Java pods reach it through the proxy by
+  the JDK's proxy options and the Python pods by `HTTPS_PROXY` ([The egress](bedrock.md#the-egress)).
+- **The account's access** to each model, in the Region of the URL: a Region not enabled for the account looks like
+  refused credentials ([Errors](bedrock.md#errors)).
+- **Optionally `platform.llms.bedrock.crossRegion`**: `any` (the default), `geography` (model ids and geography
+  profiles) or `none` (model ids alone), to hold back the profiles that route a request to other Regions. A
+  version that sees a Bedrock model the setting does not admit is `Invalid` ([Where Bedrock processes a
+  request](bedrock.md#where-bedrock-processes-a-request)).
+
 ## Install the chart
 
 ```bash
@@ -77,9 +96,13 @@ the UI, its backend and the backend's database), the identity provider under `pl
 an airlock names. The steps and every parameter are in the
 [chart README](https://github.com/reportix/aisolate-chart/blob/main/chart/README.md).
 
-The backend's database keeps the spaces, the airlocks and the audit trail on the PersistentVolumeClaim `db`
+The backend's database keeps the spaces, the airlocks, the audit trail and the key directory on the
+PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
+The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
+`platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
+keep its backup apart from the database's, since whoever holds both opens every key.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's

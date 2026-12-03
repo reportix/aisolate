@@ -4,7 +4,7 @@ import type { Llm } from "@/lib/types";
 import { providerLabel } from "./LlmForm";
 import { RowActions, type Actions } from "./RowActions";
 
-/** What View shows of a model: its fields, and its Secret's one key. */
+/** What View shows of a model: its fields, and its Secret's keys: the API key, or a Bedrock model's two. */
 export const llmView = (row: Llm) => ({
   title: "View model",
   fields: [
@@ -14,7 +14,13 @@ export const llmView = (row: Llm) => ({
     { label: "Model", value: row.model },
   ],
   secretRef: row.secret_ref || null,
-  keys: [{ name: "apiKey", label: "API key" }],
+  keys:
+    row.provider === "bedrock"
+      ? [
+          { name: "accessKeyId", label: "Access key ID" },
+          { name: "secretAccessKey", label: "Secret access key" },
+        ]
+      : [{ name: "apiKey", label: "API key" }],
 });
 
 type Props<R> = {

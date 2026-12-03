@@ -44,6 +44,7 @@ import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * A deploy ends in the cluster: the Space, Airlock and AirlockVersion resources, a Secret per data
@@ -663,6 +664,79 @@ class ClusterSyncIntegrationTest {
 
   @Test
   @Order(17)
+  void
+      givenSpaceBedrockModelWithItsKeys_whenSaved_thenItsSecretHoldsBothAndTheUrlChangeAsksForThemAgain() {
+    // Arrange: the space as the AIsolate UI read it, a Bedrock model with its two keys first
+    JsonNode space = JSON.readTree(admin("GET", SPACE_PATH, "", null).body());
+    ((ArrayNode) space.path("llms"))
+        .insertObject(0)
+        .put("id", "claude")
+        .put("provider", "bedrock")
+        .put("url", "https://bedrock-runtime.eu-central-1.amazonaws.com")
+        .put("model", "eu.anthropic.claude-haiku-4-5-20251001-v1:0")
+        .put("access_key_id", "AKIDCLUSTER81")
+        .put("secret_access_key", "aws-s3cret-82");
+
+    // Act
+    HttpResponse<String> saved = put(SPACE_PATH, JSON.writeValueAsString(space));
+    JsonNode claude = JSON.readTree(saved.body()).path("llms").get(0);
+    String secretRef = claude.path("secret_ref").asString();
+    Secret secret = client.secrets().inNamespace("aisolate").withName(secretRef).get();
+    // The form as it came back, the model moved to another Region without its keys
+    JsonNode again = JSON.readTree(saved.body());
+    ((ObjectNode) again.path("llms").get(0))
+        .put("url", "https://bedrock-runtime.us-east-1.amazonaws.com");
+    HttpResponse<String> moved = put(SPACE_PATH, JSON.writeValueAsString(again));
+
+    // Assert: both keys in a Secret of the Space's, named in its document, never in a response
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(saved.body()).doesNotContain("AKIDCLUSTER81", "aws-s3cret-82");
+    assertThat(claude.path("id").asString()).isEqualTo("claude");
+    assertThat(secretRef).matches("cluster-lab-llm-claude-[a-z0-9]{6}");
+    assertThat(decode(secret, "accessKeyId")).isEqualTo("AKIDCLUSTER81");
+    assertThat(decode(secret, "secretAccessKey")).isEqualTo("aws-s3cret-82");
+    assertThat(secret.getData()).containsOnlyKeys("accessKeyId", "secretAccessKey");
+    assertThat(secret.getMetadata().getOwnerReferences())
+        .singleElement()
+        .satisfies(owner -> assertThat(owner.getKind()).isEqualTo("Space"));
+    List<Map<String, Object>> llms = resource(SPACES, "cluster-lab").get("spec", "llms");
+    assertThat(llms.getFirst().get("secretRef")).isEqualTo(secretRef);
+    assertThat(rows.find(secretRef)).isPresent();
+    assertThat(moved.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(moved.body()).path("errors").get(0).asString())
+        .isEqualTo("llms[0].access_key_id: required again with a new url");
+    assertThat(moved.body()).doesNotContain("AKIDCLUSTER81", "aws-s3cret-82");
+  }
+
+  @Test
+  @Order(18)
+  void givenSpaceOpenAiModelWithAKey_whenMadeBedrockAtTheSameUrl_thenItsKeysAreAskedForAgain() {
+    // Arrange: an OpenAI-compatible model on Bedrock's own endpoint, its API key in a Secret
+    JsonNode space = JSON.readTree(admin("GET", SPACE_PATH, "", null).body());
+    ((ArrayNode) space.path("llms"))
+        .insertObject(0)
+        .put("id", "mantle")
+        .put("provider", "openai")
+        .put("url", "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1")
+        .put("model", "openai.gpt-oss-20b-1:0")
+        .put("api_key", "bedrock-api-k3y");
+    HttpResponse<String> saved = put(SPACE_PATH, JSON.writeValueAsString(space));
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    JsonNode switched = JSON.readTree(saved.body());
+    ((ObjectNode) switched.path("llms").get(0)).put("provider", "bedrock");
+
+    // Act: the same URL and no keys, so the row would keep a Secret holding an API key alone
+    HttpResponse<String> refused = put(SPACE_PATH, JSON.writeValueAsString(switched));
+
+    // Assert
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(refused.body()).path("errors").valueStream().map(JsonNode::asString))
+        .containsExactly("llms[0].access_key_id: required again with a new provider");
+    assertThat(refused.body()).doesNotContain("bedrock-api-k3y");
+  }
+
+  @Test
+  @Order(19)
   void givenTwoSpaces_whenResyncAllRuns_thenTheGlobalIsWrittenOnce() throws InterruptedException {
     // Arrange: a second space beside cluster-lab, and the mock's request log emptied
     String secondSpace =
@@ -690,7 +764,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(18)
+  @Order(20)
   void givenClusterRefusesTheSecret_whenAirlockCreatedWithALogin_thenNoRowNoResourceNoSecret()
       throws InterruptedException {
     // Arrange: the Airlock resource is created, its Secret refused as a full quota refuses it; a
@@ -730,7 +804,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(19)
+  @Order(21)
   void givenClusterRefusesTheKeysSecret_whenCreatedWithALoginAndAKey_thenTheLoginsSecretGoesToo()
       throws InterruptedException {
     // Arrange: the login's Secret taken, the key's refused. The mock matches by method and path
@@ -772,7 +846,7 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
-  @Order(20)
+  @Order(22)
   void givenApiServerGone_whenDeployed_thenCredentialsRefusedElseStoredAndReportedNotApplied() {
     // Arrange: the database is the source of truth; the cluster is reported, never required, but
     // credentials have nowhere to go without it

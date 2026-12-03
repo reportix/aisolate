@@ -35,6 +35,11 @@ spec:
     roles: [ceo]                              # who may ask every airlock of the space; may be empty; the identity provider's role names, exact
   llms:                                          # its airlocks', beside the global ones
     - {id: qwen, provider: ollama, url: http://ollama.example.com:11434, model: "qwen3.6:27b-q4_K_M"}
+    - id: nova                                   # Amazon Bedrock: its two keys are typed in the AIsolate UI, which sets secretRef
+      provider: bedrock
+      url: https://bedrock-runtime.eu-central-1.amazonaws.com
+      model: eu.amazon.nova-micro-v1:0
+      secretRef: aisolate-llm-nova-x7k2qa        # keys accessKeyId and secretAccessKey
   dataSources: []                                # shared by every airlock of the space
 ---
 apiVersion: aisolate.dev/v1
@@ -171,7 +176,7 @@ spec:
 | `spec.version`, `metadata.name` | The version's name ([Version name](#names-ids-and-revision)) and `<airlock>-<version>`. A name the airlock has no version of creates one; an existing name updates that version in place. The templates write `v1`; a project that names another version runs beside it. |
 | `spec.description` | Optional; shown with the version in the AIsolate UI and in discovery. |
 | `spec.llm` | Required: the id of the LLM that answers, defined by the file's `llms`, the airlock, the space or AIsolate (global), nearest first. One that resolves to nothing is refused, 400 `llm: no model named gpt in this airlock's space or globally`. Ids that code names (`aisolate.llm("gpt-embedding")`) are not checked at deploy. |
-| `spec.llms` | Optional, on the version and on the file's `Airlock`: `{id, provider, url, model}`, no type; the same id as an inherited LLM replaces it. `provider` is `ollama` (`url` the server, `http://ollama.aisolate.svc:11434`) or `openai`, any OpenAI-compatible server with its API version in the `url` (`https://api.openai.com/v1`, Ollama's own `http://…:11434/v1`); `model` is the name the server knows. A project's entry takes no key and names no Secret: an `openai` model's API key is typed once in the AIsolate UI, on the airlock, the space or the install ([Credentials](security.md#credentials)); a version's model takes none. |
+| `spec.llms` | Optional, on the version and on the file's `Airlock`: `{id, provider, url, model}`, no type; the same id as an inherited LLM replaces it. `provider` is `ollama` (`url` the server, `http://ollama.aisolate.svc:11434`), `openai`, any OpenAI-compatible server with its API version in the `url` (`https://api.openai.com/v1`, Ollama's own `http://…:11434/v1`), or `bedrock`, Amazon Bedrock (`url` the runtime endpoint of one Region, `https://bedrock-runtime.eu-central-1.amazonaws.com`, whose host names the Region; `model` a model id or an inference profile id, `eu.amazon.nova-micro-v1:0`; [Amazon Bedrock](bedrock.md)); `model` is the name the server knows. A project's entry takes no key and names no Secret: an `openai` model's API key and a Bedrock model's two keys are typed once in the AIsolate UI, on the airlock, the space or the install ([Credentials](security.md#credentials)); a version's model takes none, so a version defines no Bedrock model. A Bedrock model on the file's `Airlock` keeps the Secret the airlock already holds for the model of that id, its keys set in the AIsolate UI, and is refused without one (`spec.llms[0].secretRef is required`). |
 | `spec.access` | Not part of a version: who may ask is the space's `access.roles`, the airlock's own `access.roles`, its `access.callers` and its machine clients `access.clients`, set on the file's `Airlock` or in the AIsolate UI. One on the version is refused as an unknown field. |
 | `spec.dataSources` | Not part of a version: a data source needs a login, which belongs to the airlock, the space or the install, set in the AIsolate UI or on the file's `Airlock`. One on the version is refused as an unknown field. |
 | A version created in the AIsolate UI | It has a name, a description and the default prompt, and no code, so it runs nothing. The deploy fills its code, stages, prompt, `llm` and `llms` from the project. |
@@ -266,8 +271,10 @@ The loader refuses a set of documents and names the file, the document and the f
   or a `dataSources` of its own, unknown fields there;
 - a second `Global`, or one not named `aisolate`;
 - an LLM without an id, with a bad id or one its list holds twice, without a `url` or a `model`, or with a
-  provider the airlock pod has no client for (`ollama` and `openai` are the providers), or with an `apiKey`: an
-  `openai` model names its key's Secret (`secretRef`), which only AIsolate sets;
+  provider the airlock pod has no client for (`ollama`, `openai` and `bedrock` are the providers), or with an
+  `apiKey`: an `openai` model names its key's Secret (`secretRef`), which only AIsolate sets; a `bedrock` one
+  without its `secretRef` (which refuses a version's own, whose models take none), or whose URL names no AWS
+  Region;
 - a data source without an id, with an id other than lowercase letters, digits, `_` or `-`, or with an id its
   document lists twice;
 - a version that lists tools or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool in

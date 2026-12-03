@@ -6,8 +6,9 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * What one deploy did: the airlock it deployed into, the version as saved with its endpoint, the
- * code as stored, and the warnings the deploy went ahead with. Nested records do not inherit the
- * naming, so each carries its own.
+ * code as stored, the warnings the deploy went ahead with, and the notices: where the requests of
+ * each Bedrock model the version sees are processed, one line per model, by id. Nested records do
+ * not inherit the naming, so each carries its own.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record DeployResultDTO(
@@ -15,10 +16,12 @@ public record DeployResultDTO(
     VersionOutcome version,
     Jar jar,
     List<String> warnings,
+    List<String> notices,
     Cluster cluster) {
 
   public DeployResultDTO {
     warnings = warnings == null ? List.of() : List.copyOf(warnings);
+    notices = notices == null ? List.of() : List.copyOf(notices);
   }
 
   /**
@@ -37,7 +40,7 @@ public record DeployResultDTO(
   }
 
   public DeployResultDTO withCluster(Cluster cluster) {
-    return new DeployResultDTO(airlock, version, jar, warnings, cluster);
+    return new DeployResultDTO(airlock, version, jar, warnings, notices, cluster);
   }
 
   /**

@@ -1,4 +1,5 @@
-import type { DataSourceInput, Llm } from "./types";
+import { REGION_RULE, bedrockRegion } from "./bedrock";
+import type { DataSourceInput, LlmInput } from "./types";
 
 /** Same rule as the backend's for data sources and LLMs: a data source's id becomes part of its Secret's name. */
 const ENTRY_ID = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -43,17 +44,41 @@ export function validateName(name: string): string[] {
   return name.trim() ? [] : ["name: required"];
 }
 
+/** A model's credentials, in the backend's words: a Bedrock model's URL and two keys, any other's none. */
+function credentialErrors(row: LlmInput, at: string): string[] {
+  const accessKeyId = (row.access_key_id ?? "").trim() !== "";
+  const secretAccessKey = (row.secret_access_key ?? "").trim() !== "";
+  if (row.provider !== "bedrock") {
+    return accessKeyId || secretAccessKey
+      ? [`${at}.access_key_id: only a Bedrock model takes an access key`]
+      : [];
+  }
+  const errors: string[] = [];
+  const url = row.url.trim();
+  if (url && bedrockRegion(url) === null) errors.push(`${at}.url: ${REGION_RULE}`);
+  if ((row.api_key ?? "").trim() !== "")
+    errors.push(`${at}.api_key: a Bedrock model takes an access key, not an API key`);
+  if (!accessKeyId && !secretAccessKey) {
+    if (!row.secret_ref) {
+      errors.push(`${at}.access_key_id: required`, `${at}.secret_access_key: required`);
+    }
+  } else if (!secretAccessKey) errors.push(`${at}.secret_access_key: required with access_key_id`);
+  else if (!accessKeyId) errors.push(`${at}.access_key_id: required with secret_access_key`);
+  return errors;
+}
+
 /**
  * The LLMs one level defines, row by row in the backend's words: an id once, a provider, a URL and a
  * model. An id another level also has is no problem: this one replaces it there.
  */
-export function validateLlms(rows: Llm[]): string[] {
+export function validateLlms(rows: LlmInput[]): string[] {
   return rows.flatMap((row, i) => {
     const at = `llms[${i}]`;
     const errors = idErrors(rows, i, at);
     for (const field of ["provider", "url", "model"] as const) {
       if (!row[field].trim()) errors.push(`${at}.${field}: required`);
     }
+    errors.push(...credentialErrors(row, at));
     return errors;
   });
 }

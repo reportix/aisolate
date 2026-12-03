@@ -114,9 +114,10 @@ public class DataSourceSecrets {
 
   /**
    * A typed credential needs a cluster. With a cluster, a row keeps only the Secret the stored row
-   * of its id names, and only while its URL stays: a sent name could otherwise point the pods at
-   * another owner's Secret, and a new host would be sent the old credential. Without one, a kept
-   * name need only be one AIsolate would give the owner.
+   * of its id names, and only while its provider and its URL stay: a sent name could otherwise
+   * point the pods at another owner's Secret, another provider's pod would find other keys in it
+   * than its own, and a new host would be sent the old credential. Without one, a kept name need
+   * only be one AIsolate would give the owner.
    *
    * @param stored the owner's rows as saved, none for a create
    */
@@ -139,6 +140,8 @@ public class DataSourceSecrets {
         continue;
       } else if (cluster.enabled() ? !storedRef : !owner.keeps(row)) {
         errors.add(at + "secret_ref: not a Secret of this " + owner.word());
+      } else if (cluster.enabled() && !kept.provider().equals(row.provider())) {
+        errors.add(at + row.credentialField() + ": required again with a new provider");
       } else if (cluster.enabled() && !kept.url().equals(row.url())) {
         errors.add(at + row.credentialField() + ": required again with a new url");
       }

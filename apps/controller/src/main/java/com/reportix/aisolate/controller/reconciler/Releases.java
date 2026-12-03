@@ -134,6 +134,7 @@ public class Releases {
         snapshot.airlocks(),
         snapshot.versions(),
         settings.egress(),
+        settings.llms().bedrock().crossRegion(),
         settings.otlpEndpoint());
   }
 

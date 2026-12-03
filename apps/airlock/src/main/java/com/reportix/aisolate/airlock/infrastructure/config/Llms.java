@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.core.retry.RetryTemplate;
 import org.springframework.web.client.RestClient;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 
 /**
  * The pod's LLM catalog, one client per LLM, built once at start.
@@ -34,9 +36,19 @@ public record Llms(CatalogLlm main, Map<String, CatalogLlm> byId) {
                 Collectors.toUnmodifiableMap(
                     LlmCatalog.Entry::id,
                     entry ->
-                        AirlockVersionDocument.OPENAI.equals(entry.provider())
-                            ? new OpenAiLlm(entry, http, observations, readTimeout)
-                            : new OllamaLlm(entry, http, observations, retry)));
+                        switch (entry.provider()) {
+                          case AirlockVersionDocument.OPENAI ->
+                              new OpenAiLlm(entry, http, observations, readTimeout);
+                          case AirlockVersionDocument.BEDROCK ->
+                              new BedrockLlm(
+                                  entry,
+                                  StaticCredentialsProvider.create(
+                                      AwsBasicCredentials.create(
+                                          entry.accessKeyId(), entry.secretAccessKey())),
+                                  observations,
+                                  readTimeout);
+                          default -> new OllamaLlm(entry, http, observations, retry);
+                        }));
     return new Llms(byId.get(catalog.main()), byId);
   }
 
