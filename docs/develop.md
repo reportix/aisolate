@@ -265,9 +265,10 @@ People who are no developers can build versions of your airlock in the AIsolate 
 code ([Build a version](build.md)). The admin names them, by e-mail, in the **Builders** field of the space's form.
 What follows is your side.
 
-**Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers.
-Open a version and the space's builders can build from its prompt, its model and the tools it lists; a tool your code
-publishes and the version does not list is not offered. A version without code, and a built version, cannot be
+**Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers. Open
+a version and the space's builders can build from its prompt and the tools it lists, with any model the airlock sees:
+those defined for all of AIsolate, on the space and on the airlock, never one the version defines for itself. A tool
+your code publishes and the version does not list is not offered. A version without code, and a built version, cannot be
 opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
 version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
 
@@ -286,8 +287,10 @@ instead, until the model is defined at another level or that built version is wi
 not checked this way. A stopped version is checked when its builder restarts it.
 
 **Review a request.** When a builder asks for publication, the space's **Publication requests** page lists it. It shows
-the two prompts side by side, the model, the tools kept and left out, the builder, the testers and how many test
-exchanges ran. Approve it, and the version is published for everyone its airlock admits; the approval names the save you
+the two prompts side by side, the two models, the tools kept and left out, the builder, the testers and how many test
+exchanges ran. Beside a model on Amazon Bedrock it says where Bedrock processes its requests, as the model's own form
+does ([Amazon Bedrock](bedrock.md#where-bedrock-processes-a-request)): approved, the version sends what its airlock
+reads there. Approve it, and the version is published for everyone its airlock admits; the approval names the save you
 read, and is refused when the builder saved since. Or refuse it with a note, which is required, and it returns to its
 builder as a draft. A version that is Invalid cannot be approved: refuse it, which returns it to its builder, or repair
 it with a deploy as above. You can approve a version you built yourself, as you may deploy any version.

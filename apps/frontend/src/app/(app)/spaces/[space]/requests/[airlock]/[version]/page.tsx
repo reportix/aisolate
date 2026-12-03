@@ -37,7 +37,7 @@ export default function PublicationReviewPage() {
 
   if (!data) return <EntityLoading banner={banner} width="w-40" rows={6} cols={2} />;
 
-  const { space, request, exchanges } = data;
+  const { space, request, exchanges, residency } = data;
   const problem = banner ?? split.banner;
   const take = (step: (t: string) => Promise<BuiltVersion>) =>
     void save(
@@ -67,6 +67,7 @@ export default function PublicationReviewPage() {
       <PublicationReview
         request={request}
         exchanges={exchanges}
+        residency={residency}
         actions={reviewActions(request, me, space.caller_role ?? "builder")}
         busy={busy}
         noteErrors={split.fields}

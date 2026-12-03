@@ -1,6 +1,12 @@
 import { ApiError } from "@aisolate/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { REQUEST_CHANGED, afterReviewError, approveAsRead, reviewStep } from "../review";
+import {
+  REQUEST_CHANGED,
+  afterReviewError,
+  approveAsRead,
+  readReview,
+  reviewStep,
+} from "../review";
 import { builtOf } from "./airlock.fixture";
 
 // The sign-in needs a browser; nothing here signs in.
@@ -122,5 +128,88 @@ describe("reviewStep", () => {
     // Assert
     expect(answer).toBe(published);
     expect(reread).not.toHaveBeenCalled();
+  });
+});
+
+describe("readReview", () => {
+  const BEDROCK = {
+    id: "kimi",
+    provider: "bedrock",
+    url: "https://bedrock-runtime.eu-central-1.amazonaws.com",
+    model: "global.moonshotai.kimi-k3",
+    from: "global",
+  };
+  const OLLAMA = {
+    id: "granite",
+    provider: "ollama",
+    url: "http://ollama:11434",
+    model: "granite4.1:8b",
+    from: "space",
+  };
+
+  /** The backend as a reviewer reads it: v1 and trial each answering with `models` says. */
+  const backend = (models: Record<string, object | null>, versionsRead = true) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = url.replace("http://backend.test/v1", "");
+        if (path === "/spaces/acme") return Response.json({ id: "acme", name: "Acme" });
+        if (path.endsWith("/counts")) return Response.json({ exchanges: 4 });
+        if (path === "/spaces/acme/build/versions/acme-hr/trial") return Response.json(SHOWN);
+        const version = /\/airlocks\/acme-hr\/versions\/(\w+)$/.exec(path)?.[1];
+        if (version && versionsRead) return Response.json({ main_llm: models[version] ?? null });
+        return Response.json({ title: "Forbidden" }, { status: 403 });
+      }),
+    );
+
+  it.each<[string, Record<string, object | null>, { opened: string | null; built: string | null }]>(
+    [
+      [
+        "the_built_version_on_bedrock",
+        { v1: OLLAMA, trial: BEDROCK },
+        {
+          opened: null,
+          built:
+            "global.moonshotai.kimi-k3 is a global profile: requests are processed in any commercial AWS Region.",
+        },
+      ],
+      [
+        "both_on_bedrock",
+        { v1: BEDROCK, trial: BEDROCK },
+        {
+          opened:
+            "global.moonshotai.kimi-k3 is a global profile: requests are processed in any commercial AWS Region.",
+          built:
+            "global.moonshotai.kimi-k3 is a global profile: requests are processed in any commercial AWS Region.",
+        },
+      ],
+      ["both_on_another_provider", { v1: OLLAMA, trial: OLLAMA }, { opened: null, built: null }],
+      ["a_model_that_resolves_to_none", { v1: OLLAMA, trial: null }, { opened: null, built: null }],
+    ],
+  )(
+    "given_%s_when_a_request_is_read_for_its_review_then_where_bedrock_processes_each",
+    async (_, models, expected) => {
+      // Arrange
+      backend(models);
+
+      // Act
+      const read = await readReview("token", "acme", "acme-hr", "trial");
+
+      // Assert: main's own sentence, from the model each version resolves to now
+      expect(read.residency).toEqual(expected);
+      expect(read.exchanges).toBe(4);
+    },
+  );
+
+  it("given_versions_the_reviewer_cannot_read_when_a_request_is_read_then_no_sentence_and_the_review_stands", async () => {
+    // Arrange
+    backend({}, false);
+
+    // Act
+    const read = await readReview("token", "acme", "acme-hr", "trial");
+
+    // Assert: the models by id and name, as before
+    expect(read.residency).toEqual({ opened: null, built: null });
+    expect(read.request.version).toBe("trial");
   });
 });

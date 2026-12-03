@@ -24,6 +24,7 @@ const review = (over: Partial<Props> = {}) => {
     createElement(PublicationReview, {
       request: shown,
       exchanges: 12,
+      residency: { opened: null, built: null },
       actions: reviewActions(shown, "jasmine@example.com", "developer"),
       busy: false,
       noteErrors: [],
@@ -155,5 +156,28 @@ describe("PublicationReview", () => {
 
     // Assert
     expect(html).toMatch(/Description[\s\S]*Answers the help desk in two sentences\./);
+  });
+
+  // A model on Amazon Bedrock sends what the airlock reads to where Bedrock processes requests: the
+  // reviewer who lets it go live sees main's sentence beside it, as whoever defined it did.
+  it("given_a_model_on_bedrock_when_review_rendered_then_where_bedrock_processes_it_beside_it", () => {
+    // Arrange
+    const global =
+      "global.moonshotai.kimi-k3 is a global profile: requests are processed in any commercial AWS Region.";
+
+    // Act
+    const html = review({ residency: { opened: null, built: global } });
+
+    // Assert: beside the built version's model, and nothing beside v1's
+    expect(html).toMatch(/gpt — granite4\.1:8b[\s\S]*is a global profile: requests are processed/);
+    expect(html.match(/requests are processed/g)).toHaveLength(1);
+  });
+
+  it("given_models_on_another_provider_when_review_rendered_then_no_such_sentence", () => {
+    // Arrange / Act: what a reviewer is shown when neither model is on Bedrock, or none was read
+    const html = review({ residency: { opened: null, built: null } });
+
+    // Assert
+    expect(html).not.toContain("processed");
   });
 });

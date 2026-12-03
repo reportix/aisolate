@@ -49,8 +49,9 @@ export function OpenForBuilding({ space, version, busy, onChange }: Props) {
         </span>
       </span>
       <p id="open-for-building-hint" className="text-xs text-ink-tertiary">
-        Builders of this space can build versions from this one: its prompt, its model and the tools
-        it lists.
+        Builders of this space can build versions from this one: from its prompt and the tools it
+        lists, with any model this airlock sees (those defined for all of AIsolate, on the space and
+        on the airlock), never one this version defines for itself.
         {opened && " Closing it stops new builds from it; what was built from it keeps running."}
       </p>
     </div>

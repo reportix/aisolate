@@ -5,6 +5,7 @@ import { useState } from "react";
 import { type Action, noteProblems, stateLabel } from "@/lib/build";
 import { differences, type Compared } from "@/lib/differences";
 import { number } from "@/lib/text";
+import type { Residency } from "@/lib/review";
 import type { BuiltVersion } from "@/lib/types";
 import { Confirm } from "./Confirm";
 import { DefinitionRow, MonoChips } from "./Definition";
@@ -15,6 +16,8 @@ type Props = {
   request: BuiltVersion;
   /** Its test exchanges so far, every tester's (counts.exchanges); null when they could not be counted. */
   exchanges: number | null;
+  /** Where Bedrock processes each model, said beside it; none for another provider. */
+  residency: Residency;
   /** What the reviewer may do, as reviewActions gives it: each step shows only when given. */
   actions: Action[];
   busy: boolean;
@@ -26,7 +29,8 @@ type Props = {
 
 /**
  * A request for publication as its reviewer reads it: what it changes from the version it follows
- * (the two prompts side by side, the two models, the tools kept and left out), its builder, its
+ * (the two prompts side by side, the two models, each on Amazon Bedrock with where Bedrock
+ * processes it, the tools kept and left out), its builder, its
  * testers, the builder's note and how many test exchanges ran; then Approve and Refuse, a refusal
  * with a note saying why. An Invalid request shows why and cannot be approved: refusing it returns
  * it to its builder, who repairs it.
@@ -34,6 +38,7 @@ type Props = {
 export function PublicationReview({
   request,
   exchanges,
+  residency,
   actions,
   busy,
   noteErrors,
@@ -107,8 +112,12 @@ export function PublicationReview({
 
       <Section title="Model" action={<ChangedChip compared={model} />}>
         <dl className="divide-y divide-hairline">
-          <DefinitionRow label={openedSide}>{modelOf(model.opened)}</DefinitionRow>
-          <DefinitionRow label={builtSide}>{modelOf(model.built)}</DefinitionRow>
+          <DefinitionRow label={openedSide}>
+            <ModelOf name={modelOf(model.opened)} residency={residency.opened} />
+          </DefinitionRow>
+          <DefinitionRow label={builtSide}>
+            <ModelOf name={modelOf(model.built)} residency={residency.built} />
+          </DefinitionRow>
         </dl>
       </Section>
 
@@ -176,6 +185,16 @@ export function PublicationReview({
         )
       )}
     </div>
+  );
+}
+
+/** A model by its id and name, and, on Amazon Bedrock, where Bedrock processes its requests. */
+function ModelOf({ name, residency }: { name: string; residency: string | null }) {
+  return (
+    <span className="grid gap-0.5">
+      <span>{name}</span>
+      {residency && <span className="text-xs text-ink-secondary">{residency}</span>}
+    </span>
   );
 }
 

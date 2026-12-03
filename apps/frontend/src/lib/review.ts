@@ -1,15 +1,32 @@
 import { ApiError } from "@aisolate/ui";
 import { api, isStale } from "./api";
+import { residencyNotice } from "./bedrock";
 import { settled } from "./build";
-import type { BuiltVersion, Space } from "./types";
+import type { AirlockVersion, BuiltVersion, Space } from "./types";
 
 /**
- * What the review page shows, read at once: the space, for who reads it; the request; and its test
- * exchanges, null when they could not be counted.
+ * Where Bedrock processes the requests of the two models a review compares, in main's sentence
+ * (residencyNotice): each null when its model is on another provider, or could not be read.
  */
-export type Review = { space: Space; request: BuiltVersion; exchanges: number | null };
+export type Residency = { opened: string | null; built: string | null };
 
-/** Reads a request for its review; one without its count still stands. */
+/**
+ * What the review page shows, read at once: the space, for who reads it; the request; its test
+ * exchanges, null when they could not be counted; and where Bedrock processes either model.
+ */
+export type Review = {
+  space: Space;
+  request: BuiltVersion;
+  exchanges: number | null;
+  residency: Residency;
+};
+
+/**
+ * Reads a request for its review; one without its count, or without the two versions' models,
+ * still stands. The models are read as a developer's and the admin's pages read them, each version
+ * with the model it resolves to now, so a model on Amazon Bedrock is said where Bedrock processes
+ * it: what the airlock reads goes there once the request is approved.
+ */
 export async function readReview(
   t: string,
   spaceId: string,
@@ -21,7 +38,23 @@ export async function readReview(
     api.build.get(t, spaceId, airlockId, name),
     settled(api.build.counts(t, spaceId, airlockId, name), "Could not count its exchanges"),
   ]);
-  return { space, request, exchanges: "data" in counted ? counted.data.exchanges : null };
+  const [opened, built] = await Promise.all(
+    [request.built_from, name].map((version) =>
+      settled(api.versions.get(t, spaceId, airlockId, version), "Could not read its model"),
+    ),
+  );
+  return {
+    space,
+    request,
+    exchanges: "data" in counted ? counted.data.exchanges : null,
+    residency: { opened: residencyOf(opened), built: residencyOf(built) },
+  };
+}
+
+/** Main's sentence for the model a version resolves to, when it is on Amazon Bedrock. */
+function residencyOf(read: { data: AirlockVersion } | { failed: string }): string | null {
+  const llm = "data" in read ? read.data.main_llm : null;
+  return llm?.provider === "bedrock" ? residencyNotice(llm.model, llm.url) : null;
 }
 
 /**

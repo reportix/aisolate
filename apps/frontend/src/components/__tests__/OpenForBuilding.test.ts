@@ -55,9 +55,12 @@ describe("OpenForBuilding", () => {
 
       // Assert
       expect(html).toContain(`aria-checked="${checked}"`);
+      // What opening offers, truly: builders choose among every model the airlock sees, never
+      // this version's own
       expect(html).toContain(
-        "Builders of this space can build versions from this one: its prompt, its model and the tools it lists.",
+        "Builders of this space can build versions from this one: from its prompt and the tools it lists, with any model this airlock sees (those defined for all of AIsolate, on the space and on the airlock), never one this version defines for itself.",
       );
+      expect(html).not.toContain("its model");
     },
   );
 
