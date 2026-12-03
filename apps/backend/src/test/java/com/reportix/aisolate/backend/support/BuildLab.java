@@ -1,0 +1,384 @@
+package com.reportix.aisolate.backend.support;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.reportix.aisolate.backend.domain.builder.BuildFormDTO;
+import com.reportix.aisolate.identity.testing.Http;
+import com.reportix.aisolate.identity.testing.Tokens;
+import com.reportix.aisolate.plugins.testing.PluginJars;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * What the builders' tests share, over the backend of the class that makes one: the space build-lab
+ * with its people (jasmine develops it; guest and the auditor build in it; andrew is the admin), an
+ * airlock of its own for each test with a version deployed and opened for building, the calls those
+ * people make on the building routes, and a built version written in a state no route reaches.
+ */
+public final class BuildLab {
+
+  public static final String SPACE_ID = "build-lab";
+
+  public static final String SPACE = "/v1/spaces/" + SPACE_ID;
+
+  public static final String GUEST = "guest@example.com";
+  public static final String AUDITOR = "auditor@example.com";
+
+  /** A space with its developer, its builders, a granite of its own and the tools' data source. */
+  public static final String A_SPACE =
+      """
+      {"id":"%1$s","name":"%1$s",
+       "developers":["jasmine@example.com"],"builders":[%2$s],
+       "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"}],
+      """;
+
+  /** Three tools: the HR plugin's two and the payroll plugin's one, all reading acme_hr. */
+  public static final byte[] CODE =
+      PluginJars.buildJar(PluginJars.compile(PluginJars.HR_TOOLS, PluginJars.PAYROLL_TOOLS));
+
+  /**
+   * A version of an airlock: it lists two of the three tools its code publishes, answers with the
+   * model the third argument names and defines a model for itself alone under the id the fourth
+   * names.
+   */
+  public static final String PROJECT =
+      """
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: %1$s-%2$s}
+      spec:
+        airlock: %1$s
+        version: %2$s
+        description: Answers HR questions.
+        llm: %3$s
+        prompt: You are the HR assistant.
+        tools: [read_records, export_payslips]
+        llms:
+          - {id: %4$s, provider: ollama, url: "http://ollama:11434", model: "mistral-small3.2"}
+      """;
+
+  /** The airlock's own models: qwen, and a granite of its own before the space's. */
+  public static final String AIRLOCK =
+      """
+      {"id":"%s","name":"HR assistant",
+       "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
+               {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}]}
+      """;
+
+  /** What a built row holds as its definition: a model, a prompt, a tool, nothing of its own. */
+  public static final String DEFINITION =
+      """
+      {"llm":"qwen","prompt":"You answer about contracts.","tools":["read_records"],
+       "context_preparators":[],"memory_handlers":[],"verifiers":[],"llms":[]}
+      """;
+
+  /** The tools' data source, as the last field of a space's form. */
+  public static final String DATA_SOURCE =
+      """
+      "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
+                       "secret_ref":"%s-ds-acme-hr-abc123"}]
+      """;
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  public final String jasmine = Tokens.forOperator("jasmine", "password");
+  public final String guest = Tokens.forOperator("guest", "password");
+  public final String auditor = Tokens.forOperator("auditor", "password");
+  public final String andrew = Tokens.forOperator("andrew", "password");
+
+  private final IntSupplier port;
+  private final Supplier<JdbcClient> db;
+
+  /**
+   * A test class makes its lab with its own fields, before Spring fills them in: the port and the
+   * database are asked for when a call needs them, never earlier.
+   */
+  public BuildLab(IntSupplier port, Supplier<JdbcClient> db) {
+    this.port = port;
+    this.db = db;
+  }
+
+  /**
+   * The admin's part, once per class: a model for all of AIsolate, and build-lab with its
+   * developer, its two builders, a granite of its own, a model no airlock of it defines and the
+   * data source the tools read.
+   */
+  public void createTheSpace() {
+    created(
+        andrew,
+        "/v1/llms",
+        """
+        {"id":"oss","provider":"ollama","url":"http://ollama:11434","model":"gpt-oss:20b"}
+        """);
+    created(
+        andrew,
+        "/v1/spaces",
+        """
+        {"id":"build-lab","name":"Build lab",
+         "developers":["jasmine@example.com"],
+         "builders":["guest@example.com","auditor@example.com"],
+         "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"},
+                 {"id":"gemma","provider":"ollama","url":"http://ollama:11434","model":"gemma3:4b"}],
+        """
+            + DATA_SOURCE.formatted(SPACE_ID)
+            + "}");
+  }
+
+  /**
+   * After each test. The limit counts what a builder runs in a space, and build-lab is every
+   * test's: what one test left running would stand in the next one's way. A stopped version counts
+   * for nothing.
+   */
+  public void stopWhatRunsInTheSharedSpace() {
+    db.get()
+        .sql(
+            "UPDATE airlock_versions v SET state = 'stopped' FROM airlocks a WHERE a.id ="
+                + " v.airlock_id AND a.space_id = ? AND v.state IN ('draft', 'awaiting_approval')")
+        .param(SPACE_ID)
+        .update();
+  }
+
+  /** An airlock of its own in the space, its v1 deployed with the three tools' code. */
+  public String deployedAirlock(String space, String bearer) {
+    String airlock = unique();
+    created(bearer, "/v1/spaces/" + space + "/airlocks", AIRLOCK.formatted(airlock));
+    deployed(space, airlock, "v1", bearer);
+    return airlock;
+  }
+
+  /** An airlock of its own in build-lab, its v1 deployed and opened for building. */
+  public String openedAirlock() {
+    String airlock = deployedAirlock(SPACE_ID, jasmine);
+    assertThat(setOpened(SPACE_ID, airlock, true).statusCode()).isEqualTo(200);
+    return airlock;
+  }
+
+  /** The version deployed onto the airlock: it answers with granite and defines mistral. */
+  public void deployed(String space, String airlock, String version, String bearer) {
+    HttpResponse<String> deployed =
+        deploy(space, PROJECT.formatted(airlock, version, "granite", "mistral"), bearer);
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  public HttpResponse<String> deploy(String space, String project, String bearer) {
+    Map<String, Object> parts = new LinkedHashMap<>();
+    parts.put("jar", new Http.FilePart("project.jar", CODE));
+    parts.put("documents", project);
+    return send(
+        Http.multipart(
+            HttpRequest.newBuilder(uri("/v1/spaces/" + space + "/deploy")), "POST", parts),
+        bearer);
+  }
+
+  /** jasmine's switch, on v1 of the airlock addressed through the space. */
+  public HttpResponse<String> setOpened(String space, String airlock, boolean opened) {
+    return setOpened(jasmine, space, airlock, "v1", opened);
+  }
+
+  public HttpResponse<String> setOpened(
+      String bearer, String space, String airlock, String version, boolean opened) {
+    return putOpened(bearer, space, airlock, version, "{\"opened\":" + opened + "}");
+  }
+
+  public HttpResponse<String> putOpened(
+      String bearer, String space, String airlock, String version, String body) {
+    return send(
+        HttpRequest.newBuilder(
+                uri(
+                    "/v1/spaces/"
+                        + space
+                        + "/airlocks/"
+                        + airlock
+                        + "/versions/"
+                        + version
+                        + "/opened"))
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(body)),
+        bearer);
+  }
+
+  /** v1 of the airlock in build-lab, as its developer reads it. */
+  public JsonNode version(String airlock) {
+    return version(airlock, "v1");
+  }
+
+  /** A version of the airlock in build-lab, as its developer reads it on the versions' route. */
+  public JsonNode version(String airlock, String version) {
+    HttpResponse<String> response =
+        get(jasmine, SPACE + "/airlocks/" + airlock + "/versions/" + version);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return JSON.readTree(response.body());
+  }
+
+  /**
+   * What a builder sends to build {@code name} from v1 of the airlock: a model the airlock defines,
+   * a prompt of their own, one of the two tools v1 lists and one tester.
+   */
+  public static BuildFormDTO form(String airlock, String name) {
+    return new BuildFormDTO(
+        airlock,
+        "v1",
+        name,
+        "Summer contracts.",
+        "qwen",
+        "You answer about summer contracts.",
+        List.of("read_records"),
+        List.of("eric@example.com"));
+  }
+
+  public static String versionsOf(String space) {
+    return "/v1/spaces/" + space + "/build/versions";
+  }
+
+  public HttpResponse<String> build(String bearer, String space, BuildFormDTO form) {
+    return send(
+        HttpRequest.newBuilder(uri(versionsOf(space)))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(form))),
+        bearer);
+  }
+
+  /** The draft the form builds in build-lab, as the build answers it. */
+  public JsonNode built(String bearer, BuildFormDTO form) {
+    HttpResponse<String> response = build(bearer, SPACE_ID, form);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    return JSON.readTree(response.body());
+  }
+
+  /** A save of the built version of build-lab the form names, sent with the page it was read at. */
+  public HttpResponse<String> save(String bearer, BuildFormDTO form, JsonNode readAt) {
+    return save(bearer, SPACE_ID, form.airlockId(), form.version(), form, readAt);
+  }
+
+  /**
+   * @param readAt the version as read before the save, for its {@code If-Match}; null sends none
+   */
+  public HttpResponse<String> save(
+      String bearer,
+      String space,
+      String airlock,
+      String version,
+      BuildFormDTO form,
+      JsonNode readAt) {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(uri(versionsOf(space) + "/" + airlock + "/" + version))
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(form)));
+    if (readAt != null) {
+      request.header("If-Match", "\"" + readAt.path("updated_at").asString() + "\"");
+    }
+    return send(request, bearer);
+  }
+
+  /** A built version of build-lab on the building route, as the caller is answered. */
+  public HttpResponse<String> read(String bearer, String airlock, String version) {
+    return get(bearer, versionsOf(SPACE_ID) + "/" + airlock + "/" + version);
+  }
+
+  /** The names of the built versions the caller lists for the airlock in build-lab. */
+  public List<String> listed(String bearer, String airlock) {
+    HttpResponse<String> response = get(bearer, versionsOf(SPACE_ID) + "?airlock=" + airlock);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return JSON.readTree(response.body())
+        .valueStream()
+        .map(entry -> entry.path("version").asString())
+        .toList();
+  }
+
+  /**
+   * A built version in a state no route reaches yet, written as the building steps would leave it:
+   * running since now, its builder its only tester while it is a draft.
+   */
+  public void builtRow(String airlock, String version, String from, String by, String state) {
+    db.get()
+        .sql(
+            "INSERT INTO airlock_versions (airlock_id, version, definition, built_from, built_by,"
+                + " state, testers, running_since) VALUES (?, ?, ?::jsonb, ?, ?, ?, ?::jsonb,"
+                + " now())")
+        .params(
+            airlock,
+            version,
+            DEFINITION,
+            from,
+            by,
+            state,
+            List.of("draft", "awaiting_approval").contains(state) ? "[\"" + by + "\"]" : null)
+        .update();
+  }
+
+  /** The state a later step would have left the version in: nothing takes those steps yet. */
+  public void setState(String airlock, String version, String state) {
+    assertThat(
+            db.get()
+                .sql("UPDATE airlock_versions SET state = ? WHERE airlock_id = ? AND version = ?")
+                .params(state, airlock, version)
+                .update())
+        .isEqualTo(1);
+  }
+
+  /** What a deploy of the opened version leaves on a version that no longer fits it. */
+  public void setInvalid(String airlock, String version, String reason) {
+    assertThat(
+            db.get()
+                .sql(
+                    "UPDATE airlock_versions SET invalid_reason = ? WHERE airlock_id = ? AND"
+                        + " version = ?")
+                .params(reason, airlock, version)
+                .update())
+        .isEqualTo(1);
+  }
+
+  /** An airlock id no other test uses. */
+  public static String unique() {
+    return "hr-" + UUID.randomUUID().toString().substring(0, 8);
+  }
+
+  public void created(String bearer, String path, String body) {
+    HttpResponse<String> response =
+        send(
+            HttpRequest.newBuilder(uri(path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)),
+            bearer);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+  }
+
+  public HttpResponse<String> put(String bearer, String path, String body) {
+    return send(
+        HttpRequest.newBuilder(uri(path))
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(body)),
+        bearer);
+  }
+
+  public static Stream<String> errors(HttpResponse<String> response) {
+    return JSON.readTree(response.body()).path("errors").valueStream().map(JsonNode::asString);
+  }
+
+  public static String detail(HttpResponse<String> response) {
+    return JSON.readTree(response.body()).path("detail").asString();
+  }
+
+  public HttpResponse<String> get(String bearer, String path) {
+    return send(HttpRequest.newBuilder(uri(path)).GET(), bearer);
+  }
+
+  public URI uri(String path) {
+    return URI.create("http://localhost:" + port.getAsInt() + path);
+  }
+
+  public static HttpResponse<String> send(HttpRequest.Builder request, String bearer) {
+    return Http.send(Http.bearer(request, bearer).build());
+  }
+}
