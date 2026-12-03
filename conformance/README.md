@@ -200,8 +200,12 @@ of the DER `SubjectPublicKeyInfo`) and `private_key` (base64 of the DER PKCS#8),
 that seal every case's line; `wrapped_keys`, one wrap of `line_key` under `key` made by each runtime, by the runtime's
 name. A case: `line`, the line before sealing, in wire order and without `text`; `nonces`, 12 bytes each, one per
 part the line has; `expect.line`, the sealed line in wire order with `sealed.wrapped_key` left out. Every binary value
-is standard base64 with padding. The key pairs are test keys, committed because proving that one runtime opens what
-the other sealed needs a private key both read: they seal nothing outside this file, and no pod holds a private key.
+is standard base64 with padding.
+
+The two key pairs and the line key are test vectors, made for this file: they protect nothing, and nothing outside the
+conformance cases uses them (`keys.json` answers the public half of `key`). The private keys are committed because
+proving that one runtime opens what the other sealed needs a private key both read; no pod holds a private key, and no
+install has either pair.
 
 The scheme:
 
