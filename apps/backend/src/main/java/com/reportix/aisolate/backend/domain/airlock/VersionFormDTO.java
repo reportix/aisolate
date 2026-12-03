@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Names;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,10 +15,11 @@ import tools.jackson.databind.node.ObjectNode;
  * One airlock version as the developer fills it in, in the order an exchange runs: its name and
  * description; before the model, the context preparators and the memory handlers; the LLM that
  * answers, by id, with the prompt and the tools the model may call; after the model, the verifiers;
- * and its own LLMs, keyless. Who may ask, and the data sources, are its airlock's. A new version
- * needs its name and its LLM. Tools and handlers are its code's, listed by tool name and class
- * simple name, and checked against the code by {@link AirlockService}. Stored flat as the version's
- * definition JSON, the name and description in their own columns.
+ * and its own LLMs, keyless, so no Bedrock model among them. Who may ask, and the data sources, are
+ * its airlock's. A new version needs its name and its LLM. Tools and handlers are its code's,
+ * listed by tool name and class simple name, and checked against the code by {@link
+ * AirlockService}. Stored flat as the version's definition JSON, the name and description in their
+ * own columns.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -37,6 +39,15 @@ public record VersionFormDTO(
   public static final String DEFAULT_PROMPT =
       "You are a governed assistant. Answer only from tool evidence and the documents provided to"
           + " you, and cite them as [ev-n]. When nothing answers, reply exactly: I don't know.";
+
+  /**
+   * Why a version's own Bedrock model is refused, after {@code llms[<i>].provider: }: its keys are
+   * in a Secret, and a version names none. The deploy says it in the same words ({@code
+   * DocumentForms}).
+   */
+  public static final String BEDROCK_REFUSED =
+      "a version's model takes no credential, and a Bedrock model needs its access keys; define it"
+          + " on its airlock";
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -92,9 +103,13 @@ public record VersionFormDTO(
     }
     checkNames("tools", tools, errors);
     checkNames("verifiers", verifiers, errors);
-    errors.addAll(LlmFormDTO.validate(llms));
+    errors.addAll(LlmFormDTO.validateKeyless(llms));
     for (int i = 0; i < llms.size(); i++) {
-      if (llms.get(i).bringsCredentials()) {
+      LlmFormDTO row = llms.get(i);
+      if (AirlockVersionDocument.BEDROCK.equals(row.provider())) {
+        // With its keys or without: either way it cannot run from a version.
+        errors.add("llms[" + i + "].provider: " + BEDROCK_REFUSED);
+      } else if (row.bringsCredentials()) {
         errors.add(
             "llms["
                 + i

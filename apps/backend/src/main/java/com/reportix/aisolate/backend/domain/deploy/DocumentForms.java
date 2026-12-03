@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -54,6 +56,13 @@ public final class DocumentForms {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static final TypeReference<Map<String, String>> VARIABLES = new TypeReference<>() {};
+
+  /** The loader's refusal of a Bedrock model of the project's version without its Secret. */
+  private static final String VERSION_BEDROCK =
+      "^("
+          + Pattern.quote(FILE)
+          + ": AirlockVersion [^:]+): spec\\.llms\\[(\\d+)]\\.secretRef is"
+          + " required: .*$";
 
   /**
    * The project's AirlockVersion before the strict parse.
@@ -253,8 +262,8 @@ public final class DocumentForms {
    * The project's AirlockVersion with the code the deploy brings, parsed strictly together with the
    * stored Global, Space and Airlock it sees.
    *
-   * @throws InvalidFormException every loader problem, verbatim but for the main LLM's, which reads
-   *     as the AIsolate UI's form reads it
+   * @throws InvalidFormException every loader problem, verbatim but for the main LLM's and a
+   *     Bedrock model of the version's own, which read as the AIsolate UI's form reads them
    */
   public static AirlockVersionDocument parse(
       Project project,
@@ -291,7 +300,13 @@ public final class DocumentForms {
                           ": llm: no model named $1 in this airlock's space or globally")
                       .replaceFirst(
                           ": spec\\.llm is required$",
-                          ": llm: name the model that answers, for example granite"))
+                          ": llm: name the model that answers, for example granite")
+                      // The loader's words for a Bedrock model without its Secret, which a
+                      // version's own one never has: the form's, naming where to define it.
+                      .replaceFirst(
+                          VERSION_BEDROCK,
+                          "$1: llms[$2].provider: "
+                              + Matcher.quoteReplacement(VersionFormDTO.BEDROCK_REFUSED)))
               .toList());
     }
   }

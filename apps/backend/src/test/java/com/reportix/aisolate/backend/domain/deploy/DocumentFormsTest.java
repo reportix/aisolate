@@ -390,7 +390,14 @@ class DocumentFormsTest {
         "'  llm: qwen\n'|''|aisolate.yaml: AirlockVersion hr-assistant-v1: llm: name the model"
             + " that answers, for example granite",
         "model: \"qwen3.6:27b-q4_K_M\"|model: ' '|aisolate.yaml: AirlockVersion hr-assistant-v1:"
-            + " spec.llms[0].model is required"
+            + " spec.llms[0].model is required",
+        // A Bedrock model's keys are in its Secret, which a version never names
+        "provider: ollama, url: \"${LLM_URL:-http://ollama:11434}\", model:"
+            + " \"qwen3.6:27b-q4_K_M\"|provider: bedrock, url:"
+            + " \"https://bedrock-runtime.eu-central-1.amazonaws.com\", model:"
+            + " \"eu.anthropic.claude-haiku-4-5-20251001-v1:0\"|aisolate.yaml: AirlockVersion"
+            + " hr-assistant-v1: llms[0].provider: a version's model takes no credential, and a"
+            + " Bedrock model needs its access keys; define it on its airlock"
       })
   void givenMainLlm_whenParsed_thenItResolvesOrIsRefusedOnItsField(
       String from, String to, String expected) {

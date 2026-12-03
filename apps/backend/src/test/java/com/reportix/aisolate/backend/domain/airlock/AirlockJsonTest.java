@@ -29,7 +29,14 @@ class AirlockJsonTest {
           List.of("acme-batch"),
           List.of(
               new LlmFormDTO(
-                  "granite", "ollama", "http://ollama:11434", "granite4.1:8b", null, null)),
+                  "granite",
+                  "ollama",
+                  "http://ollama:11434",
+                  "granite4.1:8b",
+                  null,
+                  null,
+                  null,
+                  null)),
           List.of(
               new DataSourceFormDTO(
                   "acme_hr", "jdbc:postgresql://db:5432/hr", "hr-ds-acme-hr-a1b2c3", null, null)));

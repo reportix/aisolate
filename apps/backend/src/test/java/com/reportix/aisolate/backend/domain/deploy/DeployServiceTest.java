@@ -5,6 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
+import com.reportix.aisolate.backend.domain.space.Space;
+import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.GlobalDocument;
+import com.reportix.aisolate.config.Llm;
+import com.reportix.aisolate.config.Metadata;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -81,6 +87,99 @@ class DeployServiceTest {
             "tool aggregate_records of this project is not in tools, so the model cannot call it",
             "context preparator HrDocumentsContextPreparator of this project is listed nowhere and"
                 + " runs nowhere");
+  }
+
+  @Test
+  void givenAVersionSeeingABedrockModel_whenDeployed_thenANoticeSaysWhereItsRequestsGo() {
+    // Arrange: Bedrock models on every level but the version's; the airlock's nova replaces the
+    // install's whole, so that one is no Bedrock model any more
+    String url = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+    String profile =
+        "arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-micro-v1:0";
+    GlobalDocument global =
+        new GlobalDocument(
+            new Metadata("aisolate"),
+            new GlobalDocument.Spec(
+                List.of(
+                    new Llm(
+                        "claude",
+                        "bedrock",
+                        url,
+                        "anthropic.claude-haiku-4-5-20251001-v1:0",
+                        "aisolate-llm-claude-ab12cd"),
+                    new Llm(
+                        "nova", "bedrock", url, "global.amazon.nova-2-lite-v1:0", "aisolate-llm-x"),
+                    new Llm("granite", "ollama", "http://ollama:11434", "granite4.1:8b")),
+                List.of()));
+    Space space =
+        new Space(
+            "acme",
+            "Acme",
+            "",
+            List.of(),
+            List.of(),
+            List.of(
+                LlmFormDTO.of(
+                    new Llm(
+                        "haiku",
+                        "bedrock",
+                        url,
+                        "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+                        "acme-llm-haiku-ab12cd"))),
+            List.of(),
+            "seed",
+            null,
+            null,
+            null,
+            null);
+    Airlock airlock =
+        new Airlock(
+            "hr",
+            "acme",
+            1,
+            1,
+            "seed",
+            null,
+            null,
+            null,
+            STORED
+                .form()
+                .withLlms(
+                    List.of(
+                        LlmFormDTO.of(
+                            new Llm(
+                                "custom", "bedrock", url, profile, "acme-hr-llm-custom-ab12cd")),
+                        LlmFormDTO.of(
+                            new Llm("nova", "ollama", "http://ollama:11434", "nova:latest")))));
+    AirlockVersionDocument version =
+        new AirlockVersionDocument(
+            new Metadata("hr-v1"),
+            new AirlockVersionDocument.Spec(
+                "hr",
+                "v1",
+                null,
+                null,
+                "qwen",
+                "You are the HR assistant.",
+                List.of(),
+                null,
+                List.of(new Llm("qwen", "ollama", "http://ollama:11434", "qwen3.6:27b")),
+                null));
+
+    // Act
+    List<String> notices = DeployService.notices(version, global, space, airlock);
+
+    // Assert: one line per Bedrock model the version sees, by id
+    assertThat(notices)
+        .containsExactly(
+            "model claude: anthropic.claude-haiku-4-5-20251001-v1:0 is a model id: requests are"
+                + " processed in the Region of its URL, eu-central-1.",
+            "model custom: "
+                + profile
+                + " is no model id or profile AIsolate can place: AWS decides where requests are"
+                + " processed.",
+            "model haiku: eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile:"
+                + " requests are processed in one of the Regions of its geography, eu.");
   }
 
   /** The airlock as stored: one role, any caller, one data source with its Secret. */

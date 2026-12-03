@@ -109,6 +109,52 @@ class CredentialRevealIntegrationTest {
   }
 
   @Test
+  void givenABedrockModelsRow_whenRevealed_thenBothKeys() throws Exception {
+    // Arrange: an install's Bedrock model, its two keys sealed in one row as a save seals them
+    String ref = "aisolate-llm-claude-abc123";
+    db.sql(
+            "INSERT INTO llms (id, provider, url, model, secret_ref, created_by, created_by_name)"
+                + " VALUES ('claude', 'bedrock',"
+                + " 'https://bedrock-runtime.eu-central-1.amazonaws.com',"
+                + " 'eu.anthropic.claude-haiku-4-5-20251001-v1:0', ?, 'andrew', 'Andrew') ON"
+                + " CONFLICT (id) DO NOTHING")
+        .param(ref)
+        .update();
+    if (rows.find(ref).isEmpty()) {
+      CredentialCipher.Sealed sealed =
+          cipher.seal(
+              ref,
+              JSON.writeValueAsBytes(
+                  new TreeMap<>(
+                      Map.of("accessKeyId", "AKIDREVEAL83", "secretAccessKey", "aws-s3cret-84"))));
+      rows.insert(
+          new CredentialRepository.Row(
+              ref,
+              "install",
+              "",
+              "llm",
+              "claude",
+              cipher.keyId(),
+              sealed.nonce(),
+              sealed.ciphertext(),
+              "andrew"));
+    }
+    RequestPostProcessor admin = caller(Instant.now().getEpochSecond(), "ROLE_AISOLATE_ADMIN");
+
+    // Act
+    var result = mvc.perform(post("/v1/credentials/{ref}/reveal", ref).with(admin));
+
+    // Assert
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.values.accessKeyId").value("AKIDREVEAL83"))
+        .andExpect(jsonPath("$.values.secretAccessKey").value("aws-s3cret-84"))
+        .andExpect(jsonPath("$.values.length()").value(2))
+        .andExpect(header().string("Cache-Control", "no-store"));
+    assertThat(rows.events(ref).getLast().action()).isEqualTo("revealed");
+  }
+
+  @Test
   void givenAnAdminWhoseLoginIsStale_whenRevealed_then403StaleLoginWithTheReason()
       throws Exception {
     // Arrange

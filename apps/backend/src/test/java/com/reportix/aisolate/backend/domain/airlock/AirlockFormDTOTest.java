@@ -94,7 +94,14 @@ class AirlockFormDTOTest {
             null,
             List.of(
                 new LlmFormDTO(
-                    "granite", "mistral", "http://ollama:11434", "granite4.1:8b", null, null)),
+                    "granite",
+                    "mistral",
+                    "http://ollama:11434",
+                    "granite4.1:8b",
+                    null,
+                    null,
+                    null,
+                    null)),
             List.of(
                 new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)));
 

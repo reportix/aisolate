@@ -73,10 +73,25 @@ class DataSourceSecretsTest {
   void givenAClusterAndAModelsKeptKeyWithANewUrl_whenSaved_thenTheKeyIsAskedAgain() {
     // Arrange: the stored key would reach a new host
     LlmFormDTO stored =
-        new LlmFormDTO("gpt", "openai", "https://api.openai.com/v1", "m", "p-llm-gpt-abc123", null);
+        new LlmFormDTO(
+            "gpt",
+            "openai",
+            "https://api.openai.com/v1",
+            "m",
+            "p-llm-gpt-abc123",
+            null,
+            null,
+            null);
     LlmFormDTO moved =
         new LlmFormDTO(
-            "gpt", "openai", "https://elsewhere.example/v1", "m", "p-llm-gpt-abc123", null);
+            "gpt",
+            "openai",
+            "https://elsewhere.example/v1",
+            "m",
+            "p-llm-gpt-abc123",
+            null,
+            null,
+            null);
 
     // Act
     List<String> errors =
@@ -92,9 +107,18 @@ class DataSourceSecretsTest {
     DataSourceSecrets headless =
         new DataSourceSecrets(null, new ClusterProperties(null), event -> {}, null, null, null);
     LlmFormDTO row =
-        new LlmFormDTO("gpt", "openai", "https://api.openai.com/v1", "m", "p-llm-gpt-abc123", null);
+        new LlmFormDTO(
+            "gpt",
+            "openai",
+            "https://api.openai.com/v1",
+            "m",
+            "p-llm-gpt-abc123",
+            null,
+            null,
+            null);
     LlmFormDTO dataSourcesName =
-        new LlmFormDTO("gpt", "openai", "https://api.openai.com/v1", "m", "p-ds-gpt-abc123", null);
+        new LlmFormDTO(
+            "gpt", "openai", "https://api.openai.com/v1", "m", "p-ds-gpt-abc123", null, null, null);
 
     // Act
     List<String> kept =

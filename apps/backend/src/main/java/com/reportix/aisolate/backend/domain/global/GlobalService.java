@@ -54,7 +54,8 @@ public class GlobalService {
   }
 
   /**
-   * Its API key becomes a Secret; a {@code secret_ref} sent along is not the row's to set.
+   * Its API key, or a Bedrock model's access key, becomes a Secret; a {@code secret_ref} sent along
+   * is not the row's to set.
    *
    * @throws ConflictException the id is taken
    */
@@ -90,7 +91,9 @@ public class GlobalService {
               submitted.url(),
               submitted.model(),
               stored.secretRef(),
-              submitted.apiKey());
+              submitted.apiKey(),
+              submitted.accessKeyId(),
+              submitted.secretAccessKey());
       List<LlmFormDTO> rows = List.of(llm);
       List<LlmFormDTO> before = List.of(stored.toRow());
       one(() -> secrets.requireValid(owner(), LlmFormDTO.validate(rows), rows, before));

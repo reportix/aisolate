@@ -39,11 +39,11 @@ from your workflow](integrate.md).
 | `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools}]}`, `tools` none without code. An airlock without a version lists none |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
-| `GET /llms`, `GET /llms/{id}` | backend | admin, developer of any space | The global LLMs, every space's unless a nearer level defines the same id: `[{id, provider, url, model, secret_ref, updated_at}]`, sorted by id, `secret_ref` naming the Secret of an OpenAI-compatible one's API key, null without; one, or 404 `no model named granite` |
-| `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key}` (409 `id: a model granite already exists`), `provider` `ollama` or `openai` and `api_key` optional and write-only (an admin may reveal it), an `openai` one's, which becomes the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and `api_key`, the id fixed, the stored key kept while the `url` stays; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
+| `GET /llms`, `GET /llms/{id}` | backend | admin, developer of any space | The global LLMs, every space's unless a nearer level defines the same id: `[{id, provider, url, model, secret_ref, updated_at}]`, sorted by id, `secret_ref` naming the Secret of an OpenAI-compatible one's API key or of a Bedrock one's access key, null without; one, or 404 `no model named granite` |
+| `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key, access_key_id, secret_access_key}` (409 `id: a model granite already exists`), `provider` `ollama`, `openai` or `bedrock`; an `openai` one's `api_key`, optional, or a `bedrock` one's `access_key_id` and `secret_access_key`, both required, write-only (an admin may reveal them), become the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and keys, the id fixed, the stored keys kept while the `url` stays; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
 | `GET /data-sources`, `GET /data-sources/{id}` | backend | admin, developer of any space | The global data sources: `[{id, url, secret_ref, updated_at}]`, sorted by id; one, or 404 |
 | `POST /data-sources`, `PUT /data-sources/{id}`, `DELETE /data-sources/{id}` | backend | admin | Rows `{id, url, username, password}` as a space's data sources, the Secret `aisolate-ds-<id>-<6 chars>`; 409 `id: a data source hr already exists`; a delete is 400 when a version's code reads it and nothing nearer defines it |
-| `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key or data source login in clear, `{values: {apiKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
+| `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key or data source login in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
 | `GET /spaces/{space}` | backend | admin, developer of the space | The space with its `developers` (e-mails) and `roles` (the roles that may ask every airlock of it), its own `llms` and `data_sources`, and `caller_role`, what the caller may do there: `admin` or `developer` |
 | `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer yet if need be; edit its name, description, developers, roles, LLMs and data sources |
 | `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). No confirmation and no undo: the install's clean slate. |
@@ -79,13 +79,28 @@ are there it runs nothing. A version names the LLM that answers by id (`llm`), r
 save and deploy.
 
 An LLM (a model, in the UI) is `{id, provider, url, model}` and has no type: the same entry chats or embeds as far
-as its model can. `provider` is `ollama` or `openai` (an OpenAI-compatible server, its `url` the API's base with
-its version, `https://api.openai.com/v1`). An `openai` row of a space, an airlock or the install may carry an API key:
-`api_key` is write-only, as a data source row's `password`: no response carries it, and it becomes a Secret the row
-names in `secret_ref`, sealed beside it in the backend's database for an admin to reveal;
-a row keeps it while its `url` stays (`llms[0].api_key: required again with a new url` otherwise), an `ollama`
-row names none (`llms[0].api_key: an Ollama model takes no API key`), and a version's rows take none (`llms[0].api_key:
-a version's model takes no API key`). The admin's global ones, a space's, an airlock's and a version's own (`llms`)
+as its model can. `provider` is `ollama`, `openai` (an OpenAI-compatible server, its `url` the API's base with
+its version, `https://api.openai.com/v1`) or `bedrock` (Amazon Bedrock: its `url` the runtime endpoint of one Region,
+`https://bedrock-runtime.eu-central-1.amazonaws.com`, whose host names the Region that signs every request, and its
+`model` a model id or an inference profile id as Bedrock names it; a URL whose host names no Region is `llms[0].url:
+names no AWS Region: a Bedrock URL's host holds bedrock-runtime.<region>, as in
+https://bedrock-runtime.eu-central-1.amazonaws.com`).
+
+An `openai` row of a space, an airlock or the install may carry an API key, and a `bedrock` row needs an access key:
+`api_key`, `access_key_id` and `secret_access_key` are write-only, as a data source row's `password`: no response
+carries them, and they become a Secret the row names in `secret_ref`, holding `apiKey`, or `accessKeyId` and
+`secretAccessKey`, sealed beside it in the backend's database. Whoever may save the row may replace them; only an
+admin reads them back. A `bedrock` row needs both keys, or neither and the Secret it keeps
+(`llms[0].access_key_id: required` and `llms[0].secret_access_key: required`; `llms[0].secret_access_key: required
+with access_key_id` or `llms[0].access_key_id: required with secret_access_key` for one without the other), and takes
+no API key (`llms[0].api_key: a Bedrock model takes an access key, not an API key`); no other row takes an access key
+(`llms[0].access_key_id: only a Bedrock model takes an access key`). A row keeps its keys while its `url` stays
+(`llms[0].api_key: required again with a new url` otherwise; `llms[0].access_key_id: …` for a Bedrock one), an
+`ollama` row names none (`llms[0].api_key: an Ollama model takes no API key`), and a version's rows take none
+(`llms[0].api_key: a version's model takes no API key`), so a version defines no Bedrock model: `llms[0].provider: a
+version's model takes no credential, and a Bedrock model needs its access keys; define it on its airlock`.
+
+The admin's global LLMs, a space's, an airlock's and a version's own (`llms`)
 are one catalog by id, the nearest replacing the farther whole; data sources likewise, down to the airlock: a
 version defines none. A space's, an airlock's or a version's GET returns its own rows only: the inherited ones
 are `GET /llms`, `GET /data-sources`, the space's and the airlock's.
@@ -120,14 +135,16 @@ it only through the deploy call.
 
 ### `POST /v1/credentials/{secretRef}/reveal`
 
-An admin reads back a stored API key or data source login, named by the `secret_ref` a row carries. No body.
+An admin reads back a stored API key, Bedrock access key or data source login, named by the `secret_ref` a row
+carries. No body.
 
 ```
 POST /v1/credentials/aisolate-ds-hr-k3x9qa/reveal
 Authorization: Bearer <an admin's token>
 ```
 
-200 `{"values": {"username": "…", "password": "…"}}` (`{"values": {"apiKey": "…"}}` for a model), with
+200 `{"values": {"username": "…", "password": "…"}}` (`{"values": {"apiKey": "…"}}` for an OpenAI-compatible
+model, `{"values": {"accessKeyId": "…", "secretAccessKey": "…"}}` for a Bedrock one), with
 `Cache-Control: no-store`. The token needs the realm role `aisolate-admin` and an `auth_time` no older than five
 minutes (`AISOLATE_CREDENTIALS_REVEAL_MAX_AGE`, `PT5M`), and a token from a script's or the CLI's direct grant has
 none: the AIsolate UI is the way. Refusals, checked in this order, each recorded in `credential_events` with a
@@ -563,8 +580,11 @@ Then the file. It refuses (400):
   `spec.version` that breaks the [version name](documents.md#names-ids-and-revision) rule and
   `aisolate.yaml: AirlockVersion <name>: metadata.name must be hr-contracts-v1`;
 - an `access` or a `dataSources` on the version: who may ask and what the code reads are the airlock's, set on
-  its `Airlock` or in the AIsolate UI; an `api_key` on a version's model;
-- a variable without a value, a URL that carries a credential, an LLM provider other than `ollama` or `openai`;
+  its `Airlock` or in the AIsolate UI; an `api_key` on a version's model, and a Bedrock model of the version's own,
+  whose keys only a Secret holds: `aisolate.yaml: AirlockVersion <name>: llms[0].provider: a version's model takes no
+  credential, and a Bedrock model needs its access keys; define it on its airlock`;
+- a variable without a value, a URL that carries a credential, an LLM provider other than `ollama`, `openai` or
+  `bedrock`, a Bedrock URL whose host names no AWS Region;
 - a tool the file lists and the code lacks: `aisolate.yaml: AirlockVersion <name>: spec.tools
   export_payslips is not a tool of this version's code`;
 - a version without `spec.llm` or `spec.prompt`, in the loader's words; an `llm` that the file, the airlock, the
@@ -584,5 +604,8 @@ has none, whatever the AIsolate UI saved; each data source's credentials become 
 Nothing is deleted: a project that names another version adds one beside the first.
 
 The response carries `airlock: {id, name, created}`, `version: {version, created, revision, endpoint}`,
-`jar: {digest, tools, handlers}`, `warnings` and `cluster: {applied, problem}`. A warning names what the code
-and the file leave unused.
+`jar: {digest, tools, handlers}`, `warnings`, `notices` and `cluster: {applied, problem}`. A warning names what the code
+and the file leave unused. A notice says, for each Bedrock model the version sees (its airlock's, its space's and the
+install's, by id), where Bedrock processes its requests, as far as its model id tells: `model claude:
+eu.anthropic.claude-haiku-4-5-20251001-v1:0 is a geography profile: requests are processed in one of the Regions of
+its geography, eu.`; the list is empty without one.

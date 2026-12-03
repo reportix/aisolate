@@ -11,6 +11,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
+import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
@@ -19,12 +20,16 @@ import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BedrockModels;
+import com.reportix.aisolate.config.Configuration;
+import com.reportix.aisolate.config.GlobalDocument;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,7 +44,8 @@ import tools.jackson.databind.JsonNode;
  * it writes over the stored one on every deploy, as the UI's form would, with a Secret for each
  * data source whose credentials the file carries. The file and the jar must agree: what the file
  * lists, the code carries; the loader and the version's own checks refuse otherwise, each once.
- * Everything or nothing: one transaction, the airlock's save included.
+ * Everything or nothing: one transaction, the airlock's save included. The result says where each
+ * Bedrock model the version sees processes its requests.
  */
 @Service
 @RequiredArgsConstructor
@@ -142,8 +148,9 @@ public class DeployService {
         throw prefixed("Airlock " + project.airlock(), refused);
       }
     }
+    GlobalDocument global = globals.document();
     AirlockVersionDocument document =
-        DocumentForms.parse(project, contents, globals.document(), space, airlock);
+        DocumentForms.parse(project, contents, global, space, airlock);
     VersionFormDTO form = DocumentForms.toForm(document);
     AirlockVersionRepository.Code code = new AirlockVersionRepository.Code(file, contents);
     boolean created = versions.find(airlock.id(), project.version()).isEmpty();
@@ -167,6 +174,7 @@ public class DeployService {
             contents.toolNames(),
             contents.handlers().stream().map(JarInspector.Handler::name).toList()),
         warnings(project.document(), contents),
+        notices(document, global, space, airlock),
         null);
   }
 
@@ -216,6 +224,31 @@ public class DeployService {
                       + " of this project is listed nowhere and runs nowhere"));
     }
     return warnings;
+  }
+
+  /**
+   * Where each Bedrock model the version sees processes its requests, as far as its id tells
+   * ({@link BedrockModels.Residency}): one line per model, by id, over the catalogue its pods
+   * resolve. The AIsolate UI's model form says the same of one model.
+   */
+  static List<String> notices(
+      AirlockVersionDocument version, GlobalDocument global, Space space, Airlock airlock) {
+    Configuration resolved =
+        new Configuration(
+            null,
+            global,
+            Map.of(space.id(), Documents.toSpace(space)),
+            Map.of(airlock.id(), Documents.toAirlock(airlock)),
+            Map.of(version.name(), version));
+    return resolved.llmsOf(version.name()).stream()
+        .filter(llm -> AirlockVersionDocument.BEDROCK.equals(llm.provider()))
+        .map(llm ->
+            "model "
+                + llm.id()
+                + ": "
+                + BedrockModels.Residency.of(llm.model())
+                    .notice(llm.model(), BedrockModels.region(llm.url())))
+        .toList();
   }
 
   /** The names a list of the file holds; blank ones are the loader's to refuse. */
