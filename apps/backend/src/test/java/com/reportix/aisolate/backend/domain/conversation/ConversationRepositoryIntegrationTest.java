@@ -434,6 +434,37 @@ class ConversationRepositoryIntegrationTest {
   }
 
   @ParameterizedTest
+  @MethodSource("traceIdsThatAreNone")
+  void givenATraceIdThatIsNoTraceId_whenStored_thenRefused(String traceId) {
+    // Arrange
+    String subject = subject();
+    String id = conversationId();
+
+    // Act
+    var stored =
+        assertThatThrownBy(() ->
+            transactions.executeWithoutResult(s -> {
+              Slot slot = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
+              repository.insert(slot, AT, "v1", traceId, ticket(), sealed(1));
+            }));
+
+    // Assert: by the table's own check, whatever the caller checked before; the column is kept in
+    // clear, and free text there would be the one thing of an exchange stored readable
+    stored
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasStackTraceContaining("conversation_exchanges_trace_id_check");
+    assertThat(conversationsOf(subject)).isEmpty();
+  }
+
+  /** The audit line's trace id is 32 lowercase hexadecimal characters; what is stored is too. */
+  static Stream<Arguments> traceIdsThatAreNone() {
+    return Stream.of(
+        arguments(named("31 characters", "0af7651916cd43dd8448eb211c80319")),
+        arguments(named("upper case", "0AF7651916CD43DD8448EB211C80319C")),
+        arguments(named("a sentence", "What is my notice period?")));
+  }
+
+  @ParameterizedTest
   @MethodSource("conversationIds")
   void givenAConversationId_whenStored_thenKept(String id) {
     // Arrange

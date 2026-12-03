@@ -21,7 +21,8 @@ CREATE TABLE conversation_exchanges (
     position     bigint NOT NULL CHECK (position >= 1),
     at           timestamptz NOT NULL,
     version      text NOT NULL,
-    trace_id     text,
+    -- the audit line's trace id or none: kept in clear, free text here would be an exchange's one readable part
+    trace_id     text CHECK (trace_id ~ '^[0-9a-f]{32}$'),
     ticket       text NOT NULL UNIQUE,                 -- the id of the ticket that wrote it
     question     bytea NOT NULL CHECK (octet_length(question) > 28),   -- nonce, ciphertext, tag
     answer       bytea,                                -- sealed alike; NULL until history is built, and when not kept
