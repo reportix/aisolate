@@ -6,20 +6,27 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Base64;
-import java.util.Map;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +34,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** The pod's client of the backend's key endpoint, and its cache. */
 class AuditKeysTest {
@@ -66,25 +75,110 @@ class AuditKeysTest {
     assertThat(keys).isEqualTo(URI.create("http://backend.ns.svc:8085/v1/audit/keys"));
   }
 
-  @Test
-  void givenAPerson_whenTheirKeyIsAsked_thenTheBackendIsAskedWithTheTokenAndTheFourNames() {
+  /**
+   * {@code conformance/cases/audit/keys.json}: the request each runtime sends, and what it makes of
+   * each answer. The runner's own server stands in for the backend's ingest port.
+   */
+  static Stream<Arguments> sharedCases() {
+    return StreamSupport.stream(KEYS.path("cases").spliterator(), false)
+        .map(c -> arguments(named(c.path("id").asString(), c)));
+  }
+
+  /** One request as the runner's server received it. */
+  private record Received(String method, String path, Headers headers, String body) {}
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sharedCases")
+  void givenTheBackendsAnswer_whenAKeyIsAsked_thenTheRequestAndTheOutcomeAreTheSharedCases(
+      JsonNode testCase) throws Exception {
     // Arrange
-    AuditKeys keys = keys();
+    Files.writeString(token, KEYS.path("token_file").asString());
+    ObjectNode asker = (ObjectNode) KEYS.path("asker").deepCopy();
+    if (testCase.has("asker")) asker.setAll((ObjectNode) testCase.path("asker"));
+    List<Received> received = new CopyOnWriteArrayList<>();
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          String body =
+              new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+          received.add(
+              new Received(
+                  exchange.getRequestMethod(),
+                  exchange.getRequestURI().getRawPath(),
+                  exchange.getRequestHeaders(),
+                  body));
+          if (testCase.path("status").isNull()) {
+            // Closed without a status line: no answer at all
+            exchange.close();
+            return;
+          }
+          byte[] answer = testCase.path("body").asString().getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(
+              testCase.path("status").asInt(), answer.length == 0 ? -1 : answer.length);
+          if (answer.length > 0) exchange.getResponseBody().write(answer);
+          exchange.close();
+        });
+    server.start();
+    URI ingest =
+        URI.create(
+            "http://127.0.0.1:"
+                + server.getAddress().getPort()
+                + KEYS.path("ingest_path").asString());
+    AuditKeys keys = new AuditKeys(AuditKeys.keysUrlOf(ingest), token, clock);
 
     // Act
-    SealingKey key = keys.keyOf("acme", "hr", "v1", "8f2c-eric");
+    SealingKey[] key = new SealingKey[1];
+    Throwable thrown;
+    try {
+      thrown =
+          catchThrowable(() ->
+              key[0] =
+                  keys.keyOf(
+                      asker.path("space").asString(),
+                      asker.path("airlock").asString(),
+                      asker.path("version").asString(),
+                      asker.path("subject").asString()));
+    } finally {
+      server.stop(0);
+    }
 
-    // Assert: the version's ingest token, stripped as the sink sends it
-    assertThat(backend.keyRequests()).hasSize(1);
-    AuditBackendStub.KeyRequest request = backend.keyRequests().getFirst();
-    assertThat(request.authorization()).isEqualTo("Bearer the-ingest-token");
-    assertThat(request.contentType()).isEqualTo("application/json");
-    assertThat(request.body())
-        .isEqualTo(
-            JSON.valueToTree(
-                Map.of("space", "acme", "airlock", "hr", "version", "v1", "subject", "8f2c-eric")));
-    assertThat(key.keyId()).isEqualTo(AuditBackendStub.KEY_ID);
-    assertThat(key.publicKey().getEncoded()).isEqualTo(AuditBackendStub.publicKey());
+    // Assert
+    JsonNode expect = testCase.path("expect");
+    if (expect.path("asked").asBoolean(true)) {
+      JsonNode request = KEYS.path("request");
+      assertThat(received).hasSize(1);
+      Received sent = received.getFirst();
+      assertThat(sent.method()).isEqualTo(request.path("method").asString());
+      assertThat(sent.path()).isEqualTo(request.path("path").asString());
+      request
+          .path("headers")
+          .properties()
+          .forEach(header ->
+              assertThat(sent.headers().get(header.getKey()))
+                  .as(header.getKey())
+                  .containsExactly(header.getValue().asString()));
+      assertThat(sent.body()).isEqualTo(request.path("body").asString());
+    } else {
+      assertThat(received).isEmpty();
+    }
+    if (expect.has("key")) {
+      assertThat(thrown).isNull();
+      assertThat(key[0].keyId()).isEqualTo(expect.path("key").path("key_id").asString());
+      assertThat(key[0].publicKey().getEncoded())
+          .isEqualTo(Base64.getDecoder().decode(expect.path("key").path("public_key").asString()));
+    } else if (expect.has("unavailable")) {
+      assertThat(thrown)
+          .isInstanceOf(AuditKeyUnavailableException.class)
+          .hasMessage(expect.path("unavailable").asString())
+          .hasNoCause();
+    } else {
+      assertThat(thrown)
+          .isInstanceOf(AuditKeyUnavailableException.class)
+          .hasMessageStartingWith(expect.path("unavailable_prefix").asString())
+          .hasNoCause();
+    }
   }
 
   @Test
@@ -123,53 +217,58 @@ class AuditKeysTest {
         .isEqualTo("person-0");
   }
 
-  static Stream<Arguments> answersThatAreNoUsableKey() throws Exception {
-    KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
-    rsa.initialize(2048);
-    byte[] rsa2048 = rsa.generateKeyPair().getPublic().getEncoded();
-    String rsaOaep = AuditBackendStub.keyAnswer(AuditBackendStub.KEY_ID, publicKey(), "RSA-OAEP");
-    String smallKey = AuditBackendStub.keyAnswer(AuditBackendStub.KEY_ID, rsa2048, "RSA-OAEP-256");
-    String shortId = AuditBackendStub.keyAnswer("pk_1", publicKey(), "RSA-OAEP-256");
-    String withoutPublicKey =
-        JSON.writeValueAsString(
-            Map.of("key_id", AuditBackendStub.KEY_ID, "algorithm", "RSA-OAEP-256"));
-    String withoutKeyId =
-        JSON.writeValueAsString(
-            Map.of(
-                "public_key",
-                Base64.getEncoder().encodeToString(publicKey()),
-                "algorithm",
-                "RSA-OAEP-256"));
+  /**
+   * Whether a failure is kept, which the shared cases do not tell: a status, a 200 that is no key,
+   * and no answer at all, from a port nothing listens on, which keys.json cannot serve.
+   */
+  static Stream<Arguments> answersThatAreNoUsableKey() {
     return Stream.of(
-        failure("403", stub -> stub.answerKeys(403, "")),
-        failure("429", stub -> stub.answerKeys(429, "")),
-        failure("503", stub -> stub.answerKeys(503, "")),
-        failure("500", stub -> stub.answerKeys(500, "")),
-        failure("a 200 that is no JSON", stub -> stub.answerKeys(200, "<html>ok</html>")),
-        failure("a 200 naming RSA-OAEP", stub -> stub.answerKeys(200, rsaOaep)),
-        failure("a 200 holding an RSA-2048 key", stub -> stub.answerKeys(200, smallKey)),
-        failure("a 200 with the key id pk_1", stub -> stub.answerKeys(200, shortId)),
-        failure("a 200 without public_key", stub -> stub.answerKeys(200, withoutPublicKey)),
-        failure("a 200 without key_id", stub -> stub.answerKeys(200, withoutKeyId)),
-        failure("a closed port", AuditBackendStub::pause));
+        arguments(
+            named("503", (Consumer<AuditKeysTest>) test -> test.backend.answerKeys(503, "")),
+            "the backend answered 503"),
+        arguments(
+            named(
+                "a 200 that is no JSON",
+                (Consumer<AuditKeysTest>) test -> test.backend.answerKeys(200, "<html>ok</html>")),
+            "the backend answered 200 with no usable key"),
+        arguments(
+            named("a closed port", (Consumer<AuditKeysTest>) test -> test.backend.pause()),
+            "the backend could not be asked: ConnectException"),
+        arguments(
+            named(
+                "no token file",
+                (Consumer<AuditKeysTest>)
+                    test -> {
+                      try {
+                        Files.delete(test.token);
+                      } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                      }
+                    }),
+            "the backend could not be asked: NoSuchFileException"));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("answersThatAreNoUsableKey")
   void givenAnAnswerThatIsNoUsableKey_whenAsked_thenUnavailableAndNotCached(
-      Consumer<AuditBackendStub> failing) {
+      Consumer<AuditKeysTest> failing, String refusal) throws IOException {
     // Arrange
     AuditKeys keys = keys();
-    failing.accept(backend);
+    failing.accept(this);
 
     // Act
     Throwable thrown = catchThrowable(() -> keys.keyOf("acme", "hr", "v1", "8f2c-eric"));
     int asked = backend.keyRequests().size();
     recover();
+    Files.writeString(token, "the-ingest-token\n");
     SealingKey key = keys.keyOf("acme", "hr", "v1", "8f2c-eric");
 
-    // Assert: the failure was not kept, the next request asked the backend again
-    assertThat(thrown).isInstanceOf(AuditKeyUnavailableException.class);
+    // Assert: the status or the failure's type alone, nothing chained to it; the failure was not
+    // kept, the next request asked the backend again
+    assertThat(thrown)
+        .isInstanceOf(AuditKeyUnavailableException.class)
+        .hasMessage(refusal)
+        .hasNoCause();
     assertThat(key.keyId()).isEqualTo(AuditBackendStub.KEY_ID);
     assertThat(backend.keyRequests()).hasSize(asked + 1);
     assertThat(backend.keyRequests().getLast().body().path("subject").asString())
@@ -240,5 +339,15 @@ class AuditKeysTest {
 
   private static Arguments failure(String name, Consumer<AuditBackendStub> failing) {
     return arguments(named(name, failing));
+  }
+
+  private static final JsonNode KEYS = shared();
+
+  private static JsonNode shared() {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    return JSON.readTree(Path.of(cases, "audit", "keys.json").toFile());
   }
 }

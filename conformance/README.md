@@ -21,6 +21,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
+| `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -180,7 +181,8 @@ tried.
   `rows_hash`. Note the escaping: Jackson writes control characters other than `\t \n \r \b \f` as `\u00XX` with
   upper-case hex, which Python's `json.dumps` does not; the Python runtime must produce Java's text.
 - `grounding-strip.json`: the chat answer's grounding in, the audit line's `grounding` out.
-- `sealing.json`: the line's text sealed with the asker's key, in the next section.
+- `sealing.json`: the line's text sealed with the asker's key, in its own section below.
+- `keys.json`: the asker's key as a pod asks the backend for it, in its own section below.
 
 The runner for the airlock builds each event through its own audit code (for the examples: the event's fields, on a
 pod without an ingest; for outcomes: an exchange that ends with that answer or failure) and compares the line it
@@ -270,6 +272,32 @@ base64. Changed: the field's first character replaced by the next one, `acme` to
 | `key-id-changed` | `sealed.key_id` set to `other_key`'s |
 | `wrapped-key-flipped` | The first byte of `sealed.wrapped_key` |
 | `another-persons-key` | Nothing: the line is opened with `other_key.private_key` |
+
+## audit/keys.json
+
+The asker's audit key, which a pod with an ingest asks of the backend's `POST /v1/audit/keys` (`AuditKeys.keyOf`), and
+what the pod makes of each answer.
+
+Shared inputs: `ingest_path`, the path of the ingest's URL; `token_file`, the token file's content, trailing whitespace
+included; `asker`, the space, airlock, version and subject asked for; `request`, what reaches the backend: `method`,
+`path`, the `Authorization` and `Content-Type` headers and `body`, byte for byte. A case: `status` and `body`, what the
+backend answers (`status` `null`: it closes the connection without an answer), optionally `asker`, merged over the
+shared one, and `expect`: `key` (`key_id`, and `public_key` the DER as base64: what the pod seals with), or
+`unavailable`, the refusal's exact message, or `unavailable_prefix`, its start where the rest is the failure's type,
+each runtime's own; with `asked: false` the backend must not be asked at all.
+
+The runner writes `token_file`, serves the backend on a local port of its own and gives the pod
+`http://<host>:<port><ingest_path>`, from which the pod derives the key endpoint, the last path segment replaced by
+`keys`. It asks for the asker's key, then checks that the server received exactly one request equal to `request`
+(headers by name, case-insensitively), or none when `asked` is false, and the outcome. Pinned: the token file's content
+sent stripped; the four names as compact JSON in the order space, airlock, version, subject; a key taken only from a
+200 whose body is a JSON object with `algorithm` `RSA-OAEP-256`, a `key_id` and a `public_key` that `SealingKey.of`
+takes, written in standard base64 with its padding: the backend always pads, so a key in the URL-safe alphabet, with a
+line break or without its padding is outside the contract and refused, as another algorithm is; any other status, or a
+200 that is no such key, is unavailable, its message the status or `200 with no usable key`; a name UTF-8 cannot encode,
+an unpaired surrogate, is unavailable without asking, since the JDK writes it as `?` and the subject could then name
+another person. The refusal quotes neither the answer nor the subject, and nothing is chained to it. The key cache, its
+clock and a port nothing listens on are each runtime's own tests, in the same two runners.
 
 ## delivery/fetch.json
 

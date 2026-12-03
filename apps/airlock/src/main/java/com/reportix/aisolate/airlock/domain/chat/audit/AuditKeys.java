@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -13,6 +14,8 @@ import java.time.InstantSource;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -36,6 +39,14 @@ public class AuditKeys {
   static final Duration KEPT = Duration.ofHours(1);
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /**
+   * Standard base64 with its padding, as the backend writes {@code public_key}: neither the
+   * URL-safe alphabet, nor a line break, nor a key without its padding is an answer of the
+   * contract.
+   */
+  private static final Pattern PADDED_BASE64 =
+      Pattern.compile("(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?");
 
   private final URI keysUrl;
   private final Path tokenFile;
@@ -86,9 +97,10 @@ public class AuditKeys {
    * 200.
    *
    * @throws AuditKeyUnavailableException any status but 200, a 200 that is no key of the scheme
-   *     (not JSON, another algorithm than {@value AuditSeal#ALGORITHM}, a key id or a key {@link
-   *     SealingKey#of} refuses, either missing), or no answer at all; its message is the status or
-   *     the failure's type, never the subject
+   *     (not JSON, another algorithm than {@value AuditSeal#ALGORITHM}, a key that is not standard
+   *     base64 with its padding, a key id or a key {@link SealingKey#of} refuses, either missing),
+   *     or no answer at all; and, without asking, a name UTF-8 cannot encode; its message is the
+   *     status or the failure's type, never the subject
    * @throws IllegalStateException on {@link #OFF}: a pod without an ingest has no backend to ask
    */
   public SealingKey keyOf(String space, String airlock, String version, String subject) {
@@ -115,6 +127,11 @@ public class AuditKeys {
   }
 
   private SealingKey ask(String space, String airlock, String version, String subject) {
+    // The body is sent as UTF-8, where a character it cannot encode, an unpaired surrogate, is
+    // written as ?: the subject could then name another person, whose key the backend would answer
+    if (!Stream.of(space, airlock, version, subject).allMatch(AuditKeys::encodable)) {
+      throw unavailable("the backend was not asked: a name is not UTF-8 text");
+    }
     ObjectNode body = JSON.createObjectNode();
     body.put("space", space);
     body.put("airlock", airlock);
@@ -154,11 +171,17 @@ public class AuditKeys {
       JsonNode key = JSON.readTree(answer);
       if (!AuditSeal.ALGORITHM.equals(string(key, "algorithm"))) return null;
       String publicKey = string(key, "public_key");
-      return SealingKey.of(
-          string(key, "key_id"), publicKey == null ? null : Base64.getDecoder().decode(publicKey));
+      // The JDK's decoder also takes a key without its padding, which the contract is not
+      if (publicKey == null || !PADDED_BASE64.matcher(publicKey).matches()) return null;
+      return SealingKey.of(string(key, "key_id"), Base64.getDecoder().decode(publicKey));
     } catch (RuntimeException notAKey) {
       return null;
     }
+  }
+
+  /** A name the request can carry as it is: null too, which the backend refuses itself. */
+  private static boolean encodable(String name) {
+    return name == null || StandardCharsets.UTF_8.newEncoder().canEncode(name);
   }
 
   private static String string(JsonNode object, String field) {
