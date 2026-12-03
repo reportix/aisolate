@@ -1,11 +1,14 @@
 import type { AirlockListing } from "@/lib/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  followLink,
   fromQuery,
+  keepLink,
   loadSettings,
   pickAirlock,
   pickAirlockVersion,
   saveSettings,
+  takeLink,
 } from "../settings";
 
 function memoryStorage(): Storage {
@@ -72,37 +75,141 @@ describe("settings", () => {
     // Act / Assert
     expect(loadSettings(storage).aisolateUrl).toBe("http://localhost:8080");
   });
+});
+
+describe("followLink", () => {
+  const STORED = { aisolateUrl: "http://localhost:8080", airlockId: "clients", version: "v2" };
+  const listing: AirlockListing[] = [
+    {
+      id: "clients",
+      name: "Clients",
+      description: "",
+      versions: [{ version: "v2", description: "", endpoint: "", tools: [] }],
+    },
+    {
+      id: "acme-hr",
+      name: "HR",
+      description: "",
+      versions: [
+        { version: "v1", description: "", endpoint: "", tools: [] },
+        { version: "trial", description: "", endpoint: "", tools: [] },
+      ],
+    },
+  ];
 
   it("given_airlock_and_version_in_the_query_when_settings_read_then_they_win_over_the_stored_ones", () => {
-    // Arrange: the AIsolate UI's Try it on a draft links here with both
-    const storage = memoryStorage();
-    saveSettings({ aisolateUrl: "", airlockId: "clients", version: "v2" }, storage);
+    // Arrange: the AIsolate UI's Try it on a draft links here with both, and the chat lists them
+    const link = fromQuery("?airlock=acme-hr&version=trial");
 
     // Act
-    const s = loadSettings(storage, "?airlock=acme-hr&version=trial");
+    const read = followLink(STORED, link, listing);
 
     // Assert
-    expect(s).toEqual({
-      aisolateUrl: "http://localhost:8080",
-      airlockId: "acme-hr",
-      version: "trial",
+    expect(read).toEqual({
+      settings: { ...STORED, airlockId: "acme-hr", version: "trial" },
+      followed: true,
+      notice: null,
     });
   });
 
   it("given_no_query_when_settings_read_then_the_stored_ones", () => {
     // Arrange
-    const storage = memoryStorage();
-    saveSettings({ aisolateUrl: "", airlockId: "clients", version: "v2" }, storage);
+    const link = fromQuery("");
 
     // Act
-    const s = loadSettings(storage, "");
+    const read = followLink(STORED, link, listing);
 
     // Assert
-    expect(s).toEqual({
-      aisolateUrl: "http://localhost:8080",
-      airlockId: "clients",
-      version: "v2",
+    expect(read).toEqual({ settings: STORED, followed: false, notice: null });
+  });
+
+  it("given_the_links_version_not_listed_when_settings_read_then_the_stored_ones_and_why_not", () => {
+    // Arrange: a draft that runs nothing, or whose testers do not hold the person signed in
+    const link = fromQuery("?airlock=acme-hr&version=short");
+
+    // Act
+    const read = followLink(STORED, link, listing);
+
+    // Assert: never another version of acme-hr in silence
+    expect(read).toEqual({
+      settings: STORED,
+      followed: false,
+      notice:
+        "This link names version short of acme-hr, which you cannot ask: it is not running, or you are not one of its testers.",
     });
+  });
+
+  it("given_the_links_airlock_not_listed_when_settings_read_then_the_stored_ones_and_why_not", () => {
+    // Arrange: an airlock that does not admit the person, or a name that is wrong
+    const link = fromQuery("?airlock=payroll&version=trial");
+
+    // Act
+    const read = followLink(STORED, link, listing);
+
+    // Assert
+    expect(read).toEqual({
+      settings: STORED,
+      followed: false,
+      notice:
+        "This link names version trial of payroll, which you cannot ask: it is not running, or you are not one of its testers.",
+    });
+  });
+
+  it.each([
+    [
+      "acme-hr",
+      { settings: { ...STORED, airlockId: "acme-hr", version: "" }, followed: true, notice: null },
+    ],
+    [
+      "payroll",
+      {
+        settings: STORED,
+        followed: false,
+        notice:
+          "This link names payroll, which you cannot ask: it is not running, or it does not admit you.",
+      },
+    ],
+  ])(
+    "given_the_links_airlock_%s_alone_when_settings_read_then_its_newest_or_why_not",
+    (airlock, expected) => {
+      // Arrange
+      const link = fromQuery(`?airlock=${airlock}`);
+
+      // Act
+      const read = followLink(STORED, link, listing);
+
+      // Assert: "" is its newest, which the chat picks once it knows the versions
+      expect(read).toEqual(expected);
+    },
+  );
+});
+
+describe("keepLink and takeLink", () => {
+  it("given_a_link_kept_before_the_sign_in_when_taken_after_it_then_the_link_once", () => {
+    // Arrange: the sign-in's redirect comes back to / without the query
+    const session = memoryStorage();
+    keepLink("?airlock=acme-hr&version=trial", session);
+
+    // Act
+    const first = takeLink("", session);
+    const second = takeLink("", session);
+
+    // Assert
+    expect(first).toEqual({ airlockId: "acme-hr", version: "trial" });
+    expect(second).toEqual({});
+  });
+
+  it("given_a_link_in_the_address_when_taken_then_it_wins_over_one_kept", () => {
+    // Arrange
+    const session = memoryStorage();
+    keepLink("?airlock=clients", session);
+
+    // Act
+    const taken = takeLink("?airlock=acme-hr&version=trial", session);
+
+    // Assert
+    expect(taken).toEqual({ airlockId: "acme-hr", version: "trial" });
+    expect(session.length).toBe(0);
   });
 });
 
@@ -111,7 +218,8 @@ describe("fromQuery", () => {
     ["?airlock=acme-hr&version=trial", { airlockId: "acme-hr", version: "trial" }],
     // Another airlock alone answers with its newest, not with a version named for the stored one.
     ["?airlock=acme-hr", { airlockId: "acme-hr", version: "" }],
-    ["?version=trial", { version: "trial" }],
+    // A version names nothing without its airlock: a link is the AIsolate UI's, which names both.
+    ["?version=trial", {}],
     ["?airlock=&version=", {}],
     ["?other=1", {}],
     ["", {}],

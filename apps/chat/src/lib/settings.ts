@@ -21,27 +21,7 @@ export function defaultSettings(): Settings {
   };
 }
 
-/**
- * The airlock and the version a link names, `?airlock=acme-hr&version=trial`: the AIsolate UI's Try
- * it opens a draft so. An airlock named alone starts at its newest version, not at one of the same
- * name the stored airlock has; a blank value names nothing.
- */
-export function fromQuery(search: string): Partial<Settings> {
-  const query = new URLSearchParams(search);
-  const airlockId = query.get("airlock");
-  const version = query.get("version");
-  return {
-    ...(airlockId && { airlockId, version: "" }),
-    ...(version && { version }),
-  };
-}
-
-/** The stored settings, or the defaults, with what `search` names over them ({@link fromQuery}). */
-export function loadSettings(storage: Storage | undefined = safeStorage(), search = ""): Settings {
-  return { ...storedSettings(storage), ...fromQuery(search) };
-}
-
-function storedSettings(storage: Storage | undefined): Settings {
+export function loadSettings(storage: Storage | undefined = safeStorage()): Settings {
   const defaults = defaultSettings();
   try {
     const raw = storage?.getItem(KEY);
@@ -59,6 +39,79 @@ function storedSettings(storage: Storage | undefined): Settings {
   }
 }
 
+/**
+ * The airlock and the version a link names, `?airlock=acme-hr&version=trial`: the AIsolate UI's Try
+ * it opens a version so. An airlock named alone is its newest version, not one of the same name the
+ * stored airlock has; a version without its airlock, or a blank value, names nothing.
+ */
+export function fromQuery(search: string): Partial<Settings> {
+  const query = new URLSearchParams(search);
+  const airlockId = query.get("airlock");
+  return airlockId ? { airlockId, version: query.get("version") ?? "" } : {};
+}
+
+/**
+ * What a link makes of the settings once the chat knows what it lists for the person signed in: the
+ * airlock and the version it names when listed, else the stored ones and, in plain words, why the
+ * link cannot be followed. Never another version in silence: a version that does not run, or one
+ * whose testers do not hold the person, is not listed, and the chat's newest would answer for it.
+ *
+ * @param link as fromQuery reads it; {} for none
+ */
+export function followLink(
+  stored: Settings,
+  link: Partial<Settings>,
+  listing: AirlockListing[],
+): { settings: Settings; followed: boolean; notice: string | null } {
+  const { airlockId, version = "" } = link;
+  if (!airlockId) return { settings: stored, followed: false, notice: null };
+  const airlock = listing.find((a) => a.id === airlockId);
+  // Named alone, an airlock is its newest version: any the chat lists for the person.
+  const listed = airlock && (!version || airlock.versions.some((v) => v.version === version));
+  if (listed) return { settings: { ...stored, airlockId, version }, followed: true, notice: null };
+  const notice = version
+    ? `This link names version ${version} of ${airlockId}, which you cannot ask: it is not running, or you are not one of its testers.`
+    : `This link names ${airlockId}, which you cannot ask: it is not running, or it does not admit you.`;
+  return { settings: stored, followed: false, notice };
+}
+
+const LINK_KEY = "aisolate.link";
+
+/**
+ * Keeps what the address names for this tab, so a sign-in, whose redirect comes back to the chat
+ * without the query, does not lose it.
+ */
+export function keepLink(search: string, session: Storage | undefined = safeSession()): void {
+  const { airlockId, version = "" } = fromQuery(search);
+  if (!airlockId) return;
+  try {
+    // As a query, read back by fromQuery like the address.
+    session?.setItem(LINK_KEY, `${new URLSearchParams({ airlock: airlockId, version })}`);
+  } catch {
+    // No storage: a link that needs a sign-in first is lost, as it was before.
+  }
+}
+
+/**
+ * The link to follow, once: the address's, else the one kept before a sign-in, which is forgotten
+ * either way; {} for none.
+ */
+export function takeLink(
+  search: string,
+  session: Storage | undefined = safeSession(),
+): Partial<Settings> {
+  let kept: Partial<Settings> = {};
+  try {
+    const raw = session?.getItem(LINK_KEY);
+    session?.removeItem(LINK_KEY);
+    if (raw) kept = fromQuery(raw);
+  } catch {
+    // A kept link that cannot be read is none.
+  }
+  const asked = fromQuery(search);
+  return asked.airlockId ? asked : kept;
+}
+
 export function saveSettings(
   settings: Settings,
   storage: Storage | undefined = safeStorage(),
@@ -73,6 +126,14 @@ export function saveSettings(
 function safeStorage(): Storage | undefined {
   try {
     return typeof window === "undefined" ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeSession(): Storage | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.sessionStorage;
   } catch {
     return undefined;
   }

@@ -2,7 +2,7 @@
 
 import type { User } from "oidc-client-ts";
 import { ApiError, Banner, UserMenu, Unauthorized, displayName } from "@/ui";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { Composer } from "@/components/Composer";
 import { MessageList } from "@/components/MessageList";
@@ -24,20 +24,17 @@ import {
 import { reduce } from "@/lib/events";
 import { NotConnected, accessToken, signOut, useAIsolateUser } from "@/lib/aisolateAuth";
 import {
-  fromQuery,
-  loadSettings,
+  followLink,
+  keepLink,
   pickAirlockVersion,
   settingsStore,
+  takeLink,
   type Settings,
 } from "@/lib/settings";
 import type { Message } from "@/lib/types";
 
 const LISTING_FAILED = "Could not load your airlocks";
 const UNAVAILABLE = "This airlock is no longer available to you, so its chats stay closed.";
-
-/** Whether the address names an airlock or a version to talk to: the AIsolate UI's Try it does. */
-const linked = () => Object.keys(fromQuery(window.location.search)).length > 0;
-
 export default function Page() {
   const settings = useSyncExternalStore(
     settingsStore.subscribe,
@@ -50,11 +47,9 @@ export default function Page() {
     settingsDialog.getServerSnapshot,
   );
   const user = useAIsolateUser(settings.aisolateUrl);
-  // A link's airlock and version win over the stored ones, once, at load: stored before a sign-in,
-  // whose redirect comes back without the query.
-  useEffect(() => {
-    if (linked()) settingsStore.set(loadSettings(undefined, window.location.search));
-  }, []);
+  // A link (the AIsolate UI's Try it) is kept for this tab before a sign-in, whose redirect comes
+  // back without the query; the shell follows it once it knows what the person may ask.
+  useEffect(() => keepLink(window.location.search), []);
 
   return (
     <>
@@ -72,9 +67,7 @@ export default function Page() {
 }
 
 function ChatShell({ user, settings }: { user: User; settings: Settings }) {
-  // Opened on a link, the chat starts new where it names: the chat left open would answer from its
-  // own airlock, not from the version the link names.
-  chatsOwner(user.profile.sub, linked());
+  chatsOwner(user.profile.sub);
   const activeChatId = useSyncExternalStore(
     activeChatStore.subscribe,
     activeChatStore.getSnapshot,
@@ -113,6 +106,22 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
     upsertChat({ ...existing, messages, updatedAt: Date.now() });
   }, [activeChatId, messages]);
 
+  // A link is followed once, with the first list of what the person may ask: to the airlock and
+  // version it names, in a new chat (the chat left open answers from its own airlock), when the list
+  // has them; else the chat keeps what it had and says why, never answering from another version.
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
+  const linkTaken = useRef(false);
+  const followOnce = useEffectEvent((found: AirlockListing[]) => {
+    if (linkTaken.current) return;
+    linkTaken.current = true;
+    const read = followLink(settingsStore.getSnapshot(), takeLink(window.location.search), found);
+    setLinkNotice(read.notice);
+    if (!read.followed) return;
+    settingsStore.set(read.settings);
+    activeChatStore.set(null);
+    setMessages([]);
+  });
+
   // The airlocks AIsolate admits for this user: the sidebar's projects. The airlock pods serve
   // this list, so it fails while they are down; a load that succeeds again takes its banner away.
   useEffect(() => {
@@ -122,6 +131,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
         if (cancelled) return;
         setListing(found);
         setBanner((shown) => (shown?.message === LISTING_FAILED ? null : shown));
+        followOnce(found);
       })
       .catch(
         () =>
@@ -175,10 +185,12 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
 
   // A new chat goes where the pill points; an open chat keeps its airlock.
   const onPickAirlock = (id: string) => {
+    setLinkNotice(null);
     if (!activeChat) settingsStore.set({ ...settings, airlockId: id, version: "" });
   };
   // A new chat's version is a setting; an open chat switches its own, the airlock staying.
   const onPickVersion = (picked: string) => {
+    setLinkNotice(null);
     if (activeChat) upsertChat({ ...activeChat, version: picked });
     else settingsStore.set({ ...settings, version: picked });
   };
@@ -301,6 +313,13 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
               />
             )}
             {unavailable && !banner && <Banner message={UNAVAILABLE} />}
+            {linkNotice && (
+              <Banner
+                message={linkNotice}
+                actionLabel="Dismiss"
+                onAction={() => setLinkNotice(null)}
+              />
+            )}
             {messages.length === 0 && listing && !banner && (
               <Home
                 airlockName={current?.name}
