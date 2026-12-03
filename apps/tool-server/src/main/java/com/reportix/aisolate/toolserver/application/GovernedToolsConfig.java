@@ -97,22 +97,30 @@ public class GovernedToolsConfig {
           .isError(true)
           .addTextContent("Invalid arguments: " + invalidArguments.getMessage())
           .build();
-    } catch (RuntimeException failure) {
+    } catch (Exception | Error failure) {
+      // A plugin's code can throw a checked exception it does not declare, or fail an assertion:
+      // the call's failure, as any Exception is in Python. A JVM out of memory or broken is not.
+      if (failure instanceof VirtualMachineError fatal
+          && !(failure instanceof StackOverflowError)) {
+        throw fatal;
+      }
       // Never let a driver message (which embeds the statement) reach the model: a fixed sentence,
       // and for the airlock what kind of failure it was and on which data source. Nor the log: the
       // types, the frames and the SQLSTATE say what failed where; the database's log has its text.
       ToolError error = ToolError.of(failure);
+      String dataSource = dataSourceOf(tool);
       List<String> states = ToolError.sqlStates(failure);
       log.error(
-          "tool {} failed: {}{}{}{}",
+          "tool {}{} failed: {}{}{}{}",
           tool,
+          dataSource == null ? "" : " on " + dataSource,
           error.code(),
           states.isEmpty() ? "" : " (SQLSTATE " + String.join(", ", states) + ")",
           System.lineSeparator(),
           FailureTrace.withoutMessages(failure));
       Map<String, Object> meta = new HashMap<>();
       meta.put("error", error.code());
-      meta.put("data_source", dataSourceOf(tool));
+      meta.put("data_source", dataSource);
       return CallToolResult.builder().isError(true).addTextContent(error.text()).meta(meta).build();
     }
   }

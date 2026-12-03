@@ -13,7 +13,9 @@ import java.util.Set;
  *
  * <p>A copy of the airlock's: of the libraries both pods use, the one this would belong to, {@code
  * libs/identity}, is one the airlock's chat package must not depend on (its {@code
- * ArchitectureTest}), and the SDK is the plugins' API, vendored by every project.
+ * ArchitectureTest}), the SDK is the plugins' API, vendored by every project, and {@code
+ * libs/config} (the documents' schema and loader) and {@code libs/plugins} (reading a project's
+ * jar, the backend's too) are about neither pod's log.
  */
 final class FailureTrace {
 

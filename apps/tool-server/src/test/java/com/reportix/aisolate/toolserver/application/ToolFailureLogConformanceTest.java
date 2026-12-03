@@ -8,6 +8,7 @@ import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.rules.RuleSet;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
+import com.reportix.aisolate.identity.TracingConfig;
 import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Tool;
 import com.reportix.aisolate.sdk.ToolPlugin;
@@ -22,11 +23,21 @@ import com.reportix.aisolate.toolserver.support.Containers;
 import com.reportix.aisolate.toolserver.support.ToolServerTestConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.otel.bridge.OtelCurrentTraceContext;
+import io.micrometer.tracing.otel.bridge.OtelTracer;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -34,6 +45,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +58,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -55,7 +68,8 @@ import tools.jackson.databind.JsonNode;
 /**
  * {@code conformance/cases/errors/failure-log.json}: a tool call that fails on the real database,
  * or in the plugin's own code, through {@code GovernedToolsConfig}'s tool, and the pod's log it
- * leaves. Served as the test documents' {@code hr-assistant/v1}, which admits the case's caller.
+ * leaves, and the spans, traced by {@code TracingConfig}'s handler as the pod traces them. Served
+ * as the test documents' {@code hr-assistant/v1}, which admits the case's caller.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class ToolFailureLogConformanceTest {
@@ -64,6 +78,10 @@ class ToolFailureLogConformanceTest {
   private static final JsonNode FIXTURE = FILE.path("fixture");
 
   private static HikariDataSource pool;
+  private static final InMemorySpanExporter SPANS = InMemorySpanExporter.create();
+  private static SdkTracerProvider tracerProvider;
+  private static AnnotationConfigApplicationContext tracing;
+  private static ObservationRegistry observations;
 
   private final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
   private Level rootLevel;
@@ -84,9 +102,29 @@ class ToolFailureLogConformanceTest {
     pool.setReadOnly(true);
   }
 
+  /** The pod's span handler, {@code TracingConfig}'s, over an in-memory exporter. */
+  @BeforeAll
+  static void trace() {
+    tracerProvider =
+        SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(SPANS)).build();
+    Tracer tracer =
+        new OtelTracer(
+            tracerProvider.get("aisolate.toolserver"), new OtelCurrentTraceContext(), event -> {});
+    tracing = new AnnotationConfigApplicationContext();
+    tracing.registerBean(Tracer.class, () -> tracer);
+    tracing.register(TracingConfig.class);
+    tracing.refresh();
+    observations = ObservationRegistry.create();
+    observations
+        .observationConfig()
+        .observationHandler(tracing.getBean("errorTypeTracingHandler", ObservationHandler.class));
+  }
+
   @AfterAll
-  static void closePool() {
+  static void close() {
     pool.close();
+    tracing.close();
+    tracerProvider.close();
   }
 
   /**
@@ -97,6 +135,7 @@ class ToolFailureLogConformanceTest {
   void logAsThePod() {
     rootLevel = root.getLevel();
     root.setLevel(Level.INFO);
+    SPANS.reset();
   }
 
   @AfterEach
@@ -124,7 +163,7 @@ class ToolFailureLogConformanceTest {
             new RulesEvaluator(),
             new SqlCompiler(),
             catalog,
-            ObservationRegistry.NOOP,
+            observations,
             new SimpleMeterRegistry(),
             new IdentityProperties(null, Principal.DEFAULT_ROLES_CLAIM, null));
     SyncToolSpecification served =
@@ -175,11 +214,37 @@ class ToolFailureLogConformanceTest {
     for (JsonNode absent : expect.path("absent")) {
       assertThat(output.getAll()).doesNotContain(absent.asString());
     }
+    // The spans: the failure by its type, never its message, no exception event
+    tracerProvider.forceFlush();
+    List<SpanData> spans = SPANS.getFinishedSpanItems();
+    SpanData query =
+        spans.stream()
+            .filter(span -> span.getName().equals("governed query " + tool))
+            .findFirst()
+            .orElseThrow();
+    assertThat(query.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+    assertThat(query.getAttributes().get(AttributeKey.stringKey("error.type")))
+        .isEqualTo(expect.path("span").path("java").asString());
+    for (SpanData span : spans) {
+      assertThat(span.getEvents()).noneMatch(event -> event.getName().equals("exception"));
+      for (JsonNode absent : expect.path("absent")) {
+        assertThat(exposed(span)).doesNotContain(absent.asString());
+      }
+    }
+  }
+
+  /** Everything a span carries to the collector besides its name and timings. */
+  private static String exposed(SpanData span) {
+    String events =
+        span.getEvents().stream()
+            .map(event -> event.getName() + " " + event.getAttributes())
+            .collect(Collectors.joining(" "));
+    return span.getAttributes() + " " + events + " " + span.getStatus().getDescription();
   }
 
   /** The record from its first line on, up to the next record's first line. */
   private static List<String> failureRecord(String log, String tool) {
-    String head = "tool " + tool + " failed: ";
+    String head = "tool " + tool + " ";
     assertThat(log).containsOnlyOnce(head);
     String[] rest = log.substring(log.indexOf(head)).split("\\R", -1);
     List<String> lines = new ArrayList<>(List.of(rest[0]));
@@ -195,7 +260,7 @@ class ToolFailureLogConformanceTest {
 
   /**
    * A plugin of the case: its entity on the fixture's data source, its identity join, and a tool
-   * that reads the entity or fails in the plugin's own code.
+   * that reads the entity, returns something else, or fails in the plugin's own code.
    */
   private static ToolPlugin plugin(JsonNode testCase) {
     Entity entity =
@@ -203,18 +268,39 @@ class ToolFailureLogConformanceTest {
             testCase.has("entity") ? testCase.path("entity") : FIXTURE.path("entity"));
     String identityJoin = testCase.path("identity_join").asString(null);
     JsonNode raises = testCase.path("raises");
+    JsonNode returns = testCase.path("returns");
     Tool.Handler handler =
-        raises.isMissingNode()
-            ? (query, args) -> query.read(entity.name(), List.of(), 100)
-            : (query, args) -> {
-              throw new IllegalStateException(raises.path("message").asString(), cause(raises));
-            };
+        !returns.isMissingNode()
+            ? (query, args) -> ConformanceCases.value(returns)
+            : raises.isMissingNode()
+                ? (query, args) -> query.read(entity.name(), List.of(), 100)
+                : (query, args) -> sneakyThrow(failure(raises));
     return new CasePlugin(
         FIXTURE.path("data_source").asString(),
         entity,
         identityJoin,
         FIXTURE.path("identity_attribute").asString(),
         new Tool(FIXTURE.path("tool").asString(), "The case's tool", Map.of(), handler));
+  }
+
+  /** What the plugin's code throws, by the case's kind. */
+  private static Throwable failure(JsonNode raises) {
+    String message = raises.path("message").asString();
+    return switch (raises.path("kind").asString("runtime")) {
+      case "runtime" -> new IllegalStateException(message, cause(raises));
+      case "checked" -> new Exception(message, cause(raises));
+      case "assertion" -> new AssertionError(message, cause(raises));
+      default -> throw new IllegalArgumentException(raises.toString());
+    };
+  }
+
+  /**
+   * Throws a checked exception the handler does not declare, as Lombok's {@code @SneakyThrows} or a
+   * plugin in another JVM language does.
+   */
+  @SuppressWarnings("unchecked")
+  private static <T extends Throwable> Object sneakyThrow(Throwable failure) throws T {
+    throw (T) failure;
   }
 
   /** A database error as the plugin's code may wrap one, its SQLSTATE whatever it was given. */
