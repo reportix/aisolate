@@ -31,7 +31,7 @@ A space and an airlock list the roles they admit, and the provider must put the 
 |---|---|---|
 | OIDC discovery and JWKS | both | AIsolate validates tokens with the published keys and calls the provider for nothing else. |
 | The audience `aisolate` | both | Every token AIsolate accepts carries `aud: aisolate`. In Keycloak: an audience mapper that every client gets as a realm default, registered ones too. |
-| `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers. AIsolate does not check `email_verified`. |
+| `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers and its builders, and the e-mail of a person who asks an airlock is how a draft names its testers. AIsolate does not check `email_verified`. |
 | A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail alone, and neither asks an airlock. |
 | `auth_time` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default), so a reveal of a stored credential can tell a login from five minutes ago from one from last week. Without it a reveal is refused, `the identity provider sends no auth_time claim`, and nothing else changes. A direct grant carries none even then: only a browser login does. |
 | Public PKCE clients | operators' | `aisolate-ui` for the AIsolate UI; `aisolate-cli` with the redirect `http://127.0.0.1/*`; the CLI asks for `openid profile email` and its session lasts as long as the provider's sign-in session. |
@@ -108,6 +108,41 @@ The same database keeps every airlock's code, the artifact a deploy brings (a ja
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
 Ingress takes a body of any size, and `platform.backend.maxArtifactSize` (for example `500MB`) makes the backend
 refuse a larger artifact before storing it. Size the PersistentVolumeClaim for the artifacts too.
+
+## Builders
+
+With the AIsolate UI (`headless: false`) an admin can name a space's builders, who build versions in the AIsolate UI
+from those a developer opened ([Build a version](build.md)). Four values bound what builders may start, each a
+whole number of at least 1: the chart refuses to render anything else.
+
+| Value | Default | Bounds |
+|---|---|---|
+| `platform.builder.maxDrafts` | 3 | The running drafts one builder may have in one space, those awaiting approval included |
+| `platform.builder.maxPublished` | 20 | The published built versions one airlock may have |
+| `platform.builder.idleDays` | 7 | The days a draft may run without an exchange before it is stopped |
+| `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
+
+Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods
+builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's image was built with
+`NEXT_PUBLIC_CHAT_URL` ([Configuration](configuration.md#clients)); without it a row offers the endpoint to copy.
+
+## Upgrade
+
+`helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
+(`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and
+`running_since`) and the table `version_events`, the record of building ([Security](security.md#the-record-of-building));
+every version that exists keeps what it was.
+
+**Apply this release's CRDs before you name the first builder.** Helm installs a chart's `crds/` on the first install
+only and never changes them afterwards, so an upgraded cluster still holds the older `AirlockVersion` definition,
+which does not know `spec.draft`. Apply the release's CRDs, the files of `crds/` in the release's tag, with
+`kubectl apply -f`. Until you do, the API server drops `spec.draft` in silence, and a draft stored without it would
+answer everyone its airlock admits. The backend does not let that happen: it tries each draft on the cluster as a
+dry run first, keeps it out when the answer would lose its testers, and removes what the cluster held under its
+name. The building routes then answer `AIsolate-Cluster: not applied` with `AIsolate-Cluster-Reason:
+definition-drops-draft`, and the Build page says why; the draft is stored, and it runs once the CRDs are applied and the
+space is applied again, by the next save or the backend's five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
+without its testers ([Residual risks](security.md#residual-risks)).
 
 ## Verify
 

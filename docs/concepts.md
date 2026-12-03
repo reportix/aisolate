@@ -27,6 +27,7 @@ user's roles admit them to an airlock and select the rules; the airlock lists th
 | Code | One version's tools, handlers and rule sets, built from one project and brought only by `aisolate deploy`, pinned by its digest. Every class of the project belongs to that version. The AIsolate UI shows the code's tools and handlers read-only. |
 | Roles | The role names a space lists in `access.roles` and those an airlock lists in its own `access.roles`, either list maybe empty. A space's roles may ask every airlock of the space; an airlock's own roles may ask that airlock only. The token's roles claim must hold one of the two lists' roles, exactly; the identity provider decides who holds them. |
 | Developers | The e-mails a space lists as its members: they edit the space and its airlocks in the AIsolate UI. A developer is no asker: to ask an airlock, they need one of its roles like anyone. |
+| Builders | The e-mails a space lists as its builders: they build versions from those a developer opened, and see the Build page of the AIsolate UI and nothing else. A builder is no asker and no developer. |
 | Callers | The OAuth clients an airlock admits in `access.callers`, by the token's `azp`; `*` admits any client registered at the identity provider. A space lists no callers. |
 | Machine clients | The OAuth clients an airlock admits in `access.clients` without a user: a token with no `email` whose `azp` is exactly one of them is admitted, the callers not consulted; `*` is no wildcard. A workflow tool asks this way, as itself ([In production](integrate.md#in-production)). Its exchanges are audited with no user and its client id. A space lists none. |
 | Exchange | One request and its answer. |
@@ -83,8 +84,9 @@ The folders are a convention of the template; AIsolate reads a class's stage fro
 
 | Role | Granted by | Does |
 |---|---|---|
-| Admin | realm role `aisolate-admin` | Everything, in every space. Defines the global LLMs and data sources. Creates a space, edits its name and description, its developers and roles, its LLMs and its data sources. Installs AIsolate and chooses `headless`. Keeps the egress map. Releases documents to a headless install, with the Secrets they name. Resets the install (`DELETE /spaces` removes every space with its airlocks). |
+| Admin | realm role `aisolate-admin` | Everything, in every space. Defines the global LLMs and data sources. Creates a space, edits its name and description, its developers and roles, its LLMs and its data sources. Installs AIsolate and chooses `headless`. Keeps the egress map. Releases documents to a headless install, with the Secrets they name. Resets the install (`DELETE /spaces` removes every space with its airlocks). Names a space's builders, by e-mail, on its form, as it names its developers. |
 | Developer | the space: a member of it, named by e-mail | In that space only: writes the project (tools, handlers, rule sets, the airlock's document), deploys it (`aisolate deploy`), creates and edits its airlocks (their roles, callers, LLMs and data sources), tries them in a chat. Sees the space's own LLMs and data sources and the global ones read-only, and the audit of their spaces. The admin types the e-mail; in another space a developer is refused with a 403 that names the space and says to ask its admin. |
+| Builder | the space: a member of its builders list, named by e-mail | In that space only: sees the versions a developer opened for building, builds versions from them, names testers, asks for publication, and stops, restarts and withdraws their own. Sees the Build page and nothing else of the AIsolate UI: no credentials, no data sources, no deploys, no audit, no traces. Never approves a version they built. A builder is no asker either ([Build a version](build.md)). |
 | Asker | a role the organisation's identity provider gives them, which a space or an airlock lists | Asks, through the organisation's chat, the airlocks whose space or which itself lists one of their roles, as far as the rules their roles select allow. Sees no space in the AIsolate UI. |
 | Auditor | realm role `aisolate-auditor` | Reads the audit trail in the AIsolate UI's **Audit** page and through the API, and exports its report; nothing else ([Audit](audit.md)). |
 
@@ -92,6 +94,21 @@ Roles add up: an airlock admits the roles of its space and its own, and the rule
 sees. The operators' realm holds two AIsolate roles, the admin's and the auditor's; they open the UI and admit nobody to an
 airlock. The organisation's own roles (`employee`, `ceo`, `founder`) are what a space or an airlock lists and what the
 rules select on. The identity provider authenticates the people and holds their roles.
+
+## Built versions
+
+A developer opens a deployed version for building. A builder then makes a version of the same airlock from it, in
+the AIsolate UI, without code: a **built version**, which is an ordinary version with a name its builder chooses
+under the existing rules for version names. It records the version it was built from, who built it and its state:
+a draft only its testers can ask, then, once a developer or the admin approves it, a version everyone its airlock
+admits can ask.
+
+What a builder decides is the prompt, the model and the choice of tools. A built version has no code of its own: its
+handlers and its code are the opened version's, read from that version every time, so it runs the opened version's
+current code and rules. When a developer deploys a tighter rule, what was built from that version gives the tighter
+result at once. Its audience is its airlock's: nothing in a built version names a role, a caller or a client.
+[Build a version](build.md) is the builder's page; [Develop](develop.md#let-builders-build-from-a-version) is the
+developer's side.
 
 ## Components
 

@@ -58,7 +58,8 @@ A workflow that signs in as itself, with the client-credentials grant, has no us
 admitted when its `azp` is exactly one of the airlock's `access.clients`; the callers are not consulted
 ([In production](#in-production)).
 
-Otherwise the airlock answers 401 (no valid token) or 403 (user or client not admitted), and the reason is in the
+Otherwise the airlock answers 401 (no valid token) or 403 (user or client not admitted, or, for a draft, a person who is
+not one of its testers), and the reason is in the
 pod's log. Sign in once per run: an access token lives for minutes.
 
 ## The two templates

@@ -63,6 +63,7 @@ sequenceDiagram
 |---|---|
 | No token, forged signature, expired token, token for another audience | 401 before any model or data access |
 | Valid token, no role the space or the airlock lists, an `azp` the airlock does not admit, or no e-mail and an `azp` that is none of the airlock's `access.clients` | 403 "forbidden"; the reason goes to the pod's log and one `refusal` line to the [audit trail](#audit-trail) |
+| Valid token the airlock admits, a draft, and an e-mail that is none of its testers, or no e-mail at all (a machine client included) | 403 "forbidden"; one `refusal` line with the reason `tester` |
 | Rules yield no row (another person's record, an aggregate no rule grants, a group below `min_group_size`) | 0 rows, answer "I don't know" when no other evidence holds anything; never a 403 |
 | A user the airlock admits whose roles match no rule | 0 rows from every tool, never a 403. The airlock's context preparators still run and pass on what their code chooses: who may ask the airlock is the gate for everything it serves ([Context preparators](#context-preparators)) |
 | A user whose role only another airlock of the space lists | 403 on this airlock, and 0 rows from its MCP server: an airlock's own roles may ask that airlock alone |
@@ -76,10 +77,10 @@ sequenceDiagram
 | Gate | Where | Checks | On failure |
 |---|---|---|---|
 | 1 | airlock pod, `SecurityConfig` of `libs/identity` | Issuer, JWKS signature, expiry, `aud = aisolate` | 401 with `WWW-Authenticate: Bearer resource_metadata=…` |
-| 2 | airlock pod, `AirlockAdmissionService` | a token role in the space's `access.roles` or the airlock's own, exact; `azp` in the airlock's `access.callers` (`*` admits any client registered at the identity provider). A token without an `email` whose `azp` is exactly one of the airlock's `access.clients` is admitted instead, the callers not consulted (`*` is no wildcard there). No `email` is needed for a person | 403 "forbidden"; the audit trail one `refusal` line with `reason` `role` or `client` |
+| 2 | airlock pod, `AirlockAdmissionService` | a token role in the space's `access.roles` or the airlock's own, exact; `azp` in the airlock's `access.callers` (`*` admits any client registered at the identity provider). A token without an `email` whose `azp` is exactly one of the airlock's `access.clients` is admitted instead, the callers not consulted (`*` is no wildcard there). No `email` is needed for a person. Of a draft, the testers are checked after these ([Drafts](#drafts)) | 403 "forbidden"; the audit trail one `refusal` line with `reason` `role` or `client`, and `tester` for a draft |
 | 3 | airlock pod, `ChatExchange` and `AgentLoopService` | Only the tools the airlock lists become callbacks; any other name resolves to a stub that answers instead of running; arguments must be a JSON object; at most three tool calls per exchange | Call dropped and the model told, or `error` event |
 | 4 | MCP server, `SecurityConfig` | The same token checks as gate 1, independently | 401 |
-| 5 | MCP server, `GovernedQueryService` with `RulesEvaluator` and `SqlCompiler` | The airlock named in `_meta` at the revision the server loaded; the same admission as gate 2 (the space's and the airlock's roles, the airlock's callers and machine clients; the roles also select the rules) and the tool list re-checked; the tool's plugin and its data source; rules evaluated for the action; arguments validated against the catalog; obligations compiled into the SQL | Silent: evidence with `row_count 0`, never an error the model could read |
+| 5 | MCP server, `GovernedQueryService` with `RulesEvaluator` and `SqlCompiler` | The airlock named in `_meta` at the revision the server loaded; the same admission as gate 2 (the space's and the airlock's roles, the airlock's callers and machine clients; the roles also select the rules) and a draft's testers after that admission; the tool list re-checked; the tool's plugin and its data source; rules evaluated for the action; arguments validated against the catalog; obligations compiled into the SQL | Silent: evidence with `row_count 0`, never an error the model could read |
 | 6 | airlock pod, `ChatExchange.ground` | Every evidence empty, or tools failed without evidence | Answer replaced by "I don't know" |
 | 7 | airlock pod, the `AnswerVerifier` handlers the airlock lists | Each verifier judges the finished answer against the evidence | A `verification` event with the verdicts; the answer is never blocked |
 
@@ -92,6 +93,42 @@ names who may call it,
 with one exception the rules pin by name: the audit ingest,
 which no user calls ([Audit trail](#audit-trail)).
 
+## Drafts
+
+A version a builder makes ([Build a version](build.md)) is a **draft** until a developer or the admin approves it,
+and a version awaiting approval behaves as a draft. A draft answers its testers alone. That adds one check after
+gate 2's and gate 5's admission and relaxes none of them: the tools, the rules and the grounding are the airlock's
+whatever a prompt says.
+
+1. **The airlock's admission decides first**, as for any version, machine client short cut included, and refuses
+   with `role` or `client`.
+2. **Then the testers.** The token's `email` must be a non-empty string that equals one of the draft's testers once
+   the letters A to Z of both are lower-cased. Otherwise the refusal is `tester`: at the airlock pod 403 and one
+   `refusal` line, at the MCP server the same silent empty result as any refusal, counted `denied`.
+
+Nothing else is folded and nothing is trimmed, and neither language uses its own lower-casing or its case-blind
+comparison: their tables differ, and they fold letters that only look like a plain one into it (a dotless `ı` is
+never an `i`, the Kelvin sign never a `k`), so Java and Python admit the same people ([the conformance
+cases](../conformance/README.md)). An empty e-mail is no tester. A machine client, and a token without an e-mail,
+that the airlock admits are refused `tester` by a draft. A tester the airlock does not admit is refused `role` or
+`client`, as anyone else is. A draft with no testers admits nobody. `GET /v1/airlocks` lists a draft to its testers
+alone ([API](api.md#endpoints)).
+
+**A draft is tried on the cluster before it is stored.** An API server whose `AirlockVersion` definition is older
+than the backend drops `spec.draft` in silence, and a draft stored without it would answer everyone its airlock
+admits. So the backend first sends the draft as a server-side dry run, and stores it only when the answer names the
+testers it was sent with. When it does not, nothing is stored and what the cluster held under that name is removed;
+the building routes say so with `AIsolate-Cluster-Reason: definition-drops-draft` ([Install](install.md#upgrade)).
+
+**What does not run leaves first.** A version that is stopped, withdrawn or Invalid has no document, and the backend
+removes it from the cluster first in every sync, whatever else fails and even when the install's `Global` cannot be
+applied, so it keeps no pod while the API server refuses another document.
+
+**A built version's code is its opened version's.** Its document holds the handlers and the code of the version it
+follows, as that version is now, so a rule a developer tightens holds for it at once, and the models that version
+defines for itself, for those handlers. A builder is offered none of those models and cannot choose one: the model
+that answers is always one the admin or a developer keeps in the catalogue of the airlock, its space or the install.
+
 ## Identity
 
 One token, issued at login and validated by every AIsolate process it reaches. Two trust domains: the **operators**
@@ -99,14 +136,14 @@ One token, issued at login and validated by every AIsolate process it reaches. T
 **application users** (who ask airlocks) by the airlock and MCP pods; by default one provider
 serves both. With two providers, a token of one domain presented in the other is refused (401, issuer mismatch). AIsolate ships no identity provider. A space and an airlock list the roles they admit
 ([Roles](concepts.md#vocabulary)); the identity provider authenticates the people and holds who has them. A
-space lists its developers by e-mail: they edit in the UI and are no askers. People live in the identity provider
+space lists its developers by e-mail: they edit in the UI and are no askers. It lists its builders by e-mail too: they build versions from the ones a developer opened, in the UI, and are no askers either. People live in the identity provider
 alone. AIsolate holds no service account there and no user directory: it never searches, creates, invites or deletes a person.
 
 | Claim | Example | Used for |
 |---|---|---|
 | `iss` | `http://localhost:8180/realms/acme` (application users, the pods); `…/realms/aisolate` (operators, the backend) | The trusted issuer of that process; the JWKS come from here |
 | `sub` | the identity provider's user id | Stable subject |
-| `email` | `eric@example.com` | The user, fed to row filters and the audit line, not to admission; the business key the identity join matches to the organisation's records. A machine client's token has none |
+| `email` | `eric@example.com` | The user, fed to row filters and the audit line, not to admission, but for a draft, which admits its testers by it ([Drafts](#drafts)); the business key the identity join matches to the organisation's records. A machine client's token has none |
 | `realm_access.roles` | `["employee"]` | Admission (a role the space or the airlock lists, exact) and rule selection; the claim path is `AISOLATE_ROLES_CLAIM` |
 | `aud` | `aisolate` | Every AIsolate process refuses tokens meant for other services |
 | `azp` | the calling client's id | The calling client, checked against the airlock's `access.callers`; on a token without an `email`, the machine client, checked against the airlock's `access.clients` |
@@ -319,7 +356,7 @@ a line that starts with `{"ts"` is an audit line, and no other line does.
 | `question` | The message as it was sent |
 | `answer` | What the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403) or `error` |
-| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients) or `client` (the `azp` is not admitted). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
+| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
 | `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. All three `null` when the call failed. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
@@ -360,6 +397,19 @@ airlock writes it after the fact and reads it back nowhere.
   ([Residual risks](#residual-risks)).
 - **Fail closed.** A pod that cannot keep a line refuses new questions (503 `audit unavailable`) rather than
   answer one the trail would miss ([Audit](audit.md#how-a-line-reaches-the-backend)).
+
+## The record of building
+
+Every step of a version opened for building or built in the AIsolate UI is one row of `version_events`: who, when,
+the space, the airlock and the version, its builder, and what the step carries (the version it was built from, a
+note, why a version is Invalid, how long a draft was idle). The steps are `opened`, `closed`, `built`,
+`publication_asked`, `approved`, `refused`, `withdrawn`, `stopped`, `restarted`, `invalid` and `repaired`. The table is
+append-only, as `credential_events` and `audit_events` are: written as the role `aisolate_audit_writer`, which may
+INSERT and SELECT, with triggers that refuse UPDATE, DELETE and TRUNCATE. A row joins the transaction of its step, so
+the record never names a step that did not happen and no step happens unrecorded. The admin, the auditor and the
+space's developers read the space's record, and a builder reads the rows of their own versions
+(`GET /v1/spaces/{space}/build/events`). The audit trail needs no change: every line already names the version that
+answered.
 
 ## Residual risks
 
@@ -433,5 +483,23 @@ airlock writes it after the fact and reads it back nowhere.
   the fallback to words covers a refused schema, and [Amazon Bedrock](bedrock.md#what-was-proven) lists what was proven.
 - A model outside the network, Bedrock included, receives the prompts, passages and tool results under its
   provider's terms. Choosing a provider whose terms fit the data stays the operator's decision.
+- A builder can write a prompt that makes a version look official, or answer badly. The approval is the control; the
+  tools, the rules and the grounding hold whatever a prompt says.
+- A deploy can break built versions. They become Invalid, visible to their builders, and run nothing, never silently
+  wrong.
+- A draft's document names people. Until builders, AIsolate's documents named roles and never people; a draft's
+  tester list is e-mails in a cluster document, and whoever reads the `AirlockVersion` resources reads them.
+- A builder may pick any model the airlock sees, one outside the network included when the admin defined one. The
+  catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike).
+- A space with many builders runs many pod pairs. The limits bound them ([Build a version](build.md#limits)).
+- A controller older than the backend, a rolled-back image for one, renders a draft without its testers: the draft
+  then answers everyone its airlock admits, never more.
+- A discovery pod older than this release lists a draft to everyone its airlock admits. Only the listing: the draft's
+  own pods still refuse.
+- `email_verified` is not consulted, so the identity provider is trusted to release only e-mails it stands behind: a
+  tester is the person the token's e-mail names.
+- An admission webhook that does not support dry runs keeps every draft out of the cluster.
+- Whoever applies `AirlockVersion` documents by hand, outside the backend, owns what they write: a document without
+  `spec.draft` is no draft.
 - Data leaves through the allowed destinations: in the answer, or to a model outside the network, which sees the
   prompt by design.

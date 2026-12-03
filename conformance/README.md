@@ -75,8 +75,8 @@ list (its non-string entries ignored) or one string, read at that path only; a r
 case-sensitively and untrimmed, `*` among the roles is no wildcard; the `azp` is matched exactly, `*` among the
 callers admits any present `azp`; no listed role refuses as `role`, a missing or non-string `azp` as `client`; the
 role is checked first. A draft's testers are checked last, only for a token the airlock admits, so a tester the
-airlock does not admit is refused `role` or `client` as anyone else is: the token's `email` must be a string that
-equals an entry once the letters `A` to `Z` of both are lower-cased (Java `Emails.lower`, Python
+airlock does not admit is refused `role` or `client` as anyone else is: the token's `email` must be a non-empty string (an empty
+e-mail is no tester, whatever the list holds) that equals an entry once the letters `A` to `Z` of both are lower-cased (Java `Emails.lower`, Python
 `admission.lower_ascii`), else the refusal is `tester`. Nothing else is folded and nothing is trimmed, and neither
 runtime may use its language's own lower-casing or case-blind comparison (`toLowerCase`, `str.lower()`,
 `equalsIgnoreCase`): their tables differ (Java 25 lower-cases 27 capitals of Unicode 16.0 that Python 3.13 leaves
@@ -306,7 +306,8 @@ block to the version's text, writes every file and loads the directory. `expect`
 the loader reads for `AirlockVersion hr-v1` (`null` for a version that is no draft, `[]` for a draft nobody can
 ask, else the list as written, in its order, never folded); `problems`, the loader's exact lines, compared as a
 set; or `refused: true`, where the loader refuses the document and each language says so in its own parser's words
-(a `draft` or a `testers` of another shape, an unknown or repeated key, a null entry in the list).
+(a `draft` or a `testers` of another shape, `draft: ~` (`draft-tilde`), an entry of another shape, a number, a list
+or a null among the testers, an unknown or repeated key).
 
 Pinned: the key makes the draft, whatever stands under it, because a draft read as a version that is no draft
 would answer everyone its airlock admits. So `draft` with nothing under it, `null`, `{}`, or `testers` with nothing

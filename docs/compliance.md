@@ -21,6 +21,28 @@ that runs AIsolate, not the component. What a control leaves open is also in
 | C9 | Traces and logs hold names and counts, never a question, answer, passage, row, SQL statement, token, e-mail or role | the pods | [What never goes into a span](observability.md#what-never-goes-into-a-span) |
 | C10 | Credentials sealed in the backend's database and written to Secrets the backend may create and delete but never read; only an admin signed in within five minutes reveals one, each reveal recorded; no password sits in a document, a list response or a log line | the backend and its Role, the controller | [Credentials](security.md#credentials) |
 | C11 | Context is the developer's code, pinned by digest: passages and memory come from handlers the project ships, running as the user with the data source's role | the airlock pod | [Context preparators](security.md#context-preparators) |
+| C12 | Building is on record: who built a version, asked for its publication, approved it, refused it, stopped, restarted or withdrew it, and when it became Invalid or was repaired, in a table nobody can change; a draft answers its testers alone, and what a built version runs is its opened version's code | `version_events`, gates 2 and 5, the backend | [The record of building](#the-record-of-building), [Drafts](security.md#drafts) |
+
+## The record of building
+
+People who are no developers can build versions of an airlock ([Build a version](build.md)), and a second person lets
+each go live. The record says who did what. Each step of a version opened for building or built in the AIsolate UI is
+one row of `version_events`: who took it (`aisolate` for a draft the backend stopped for being idle), when, the space,
+the airlock, the version and its builder, and what the step carries: the version it was built from, a note, why a
+version is Invalid. The steps are `opened`, `closed`, `built`, `publication_asked`, `approved`, `refused`,
+`withdrawn`, `stopped`, `restarted`, `invalid` and `repaired`.
+
+- **Append-only, as the audit trail is.** The table is written as the role `aisolate_audit_writer`, which may INSERT and
+  SELECT, and triggers refuse UPDATE, DELETE and TRUNCATE. A row commits with the step it records, so the record never
+  names a step that did not happen and no step happens unrecorded.
+- **Who reads it.** The admin, the auditor and the space's developers read every row of the space, the admin and the
+  auditor also for a space that no longer exists; a builder reads the rows of their own versions
+  (`GET /v1/spaces/{space}/build/events`, [API](api.md#the-building-routes)).
+- **The audit trail is unchanged.** Every line already names the version that answered, a built version included, so
+  its exchanges are as auditable as any version's. Whom a space names as builders is not a row of the record, as the
+  space's developers are not.
+- **Counts are numbers alone.** A builder sees how many exchanges a version answered and how its verifiers judged
+  them, never what was asked, and the counts cover what the audit still retains.
 
 ## OWASP Top 10 for LLM applications (2025)
 

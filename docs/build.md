@@ -1,0 +1,153 @@
+# Build a version
+
+A builder makes a version of an airlock without writing code. A developer has opened a version for building; you
+start from its prompt, its model and its tools, change what you want, try the result with the testers you name,
+and ask a developer to let it go live. This page is for you, in the AIsolate UI: what you can do, and what happens
+next.
+
+## Who is a builder
+
+A builder is a person an admin has named on a space's form, in its **Builders** field, by e-mail, as the space's
+developers are named. The e-mail is the one your sign-in carries; capital letters from A to Z make no difference.
+The list belongs to the space, not to your token: an admin who takes your e-mail off it ends your building there
+at once. The versions you built keep their states, and a developer of the space still sees them and can withdraw
+them.
+
+A builder sees the **Build** page and what it opens, and nothing else of the AIsolate UI: no credentials, no data
+sources, no deploys, no audit and no traces. You see a space's name and description, never its developers, its
+roles, a model's address or a data source. A developer or the admin can build too, and uses the same page.
+
+## The Build page
+
+For each space you build in, the page has two lists.
+
+- **Opened versions** are the versions a developer opened for building, each with its airlock, its description and
+  the tools it lists. A tool its code publishes and the developer did not list is not offered.
+- **Your versions** are the versions you built there, with their states, the reviewer's note when a request was
+  refused, and, when a version runs nothing for a reason, **Why Invalid**.
+
+A developer or the admin also finds the space's **Publication requests** there.
+
+## Build from an opened version
+
+Choose an opened version and start a new build. The editor begins with a copy of its prompt, its model and its
+tools, and has these fields:
+
+| Field | What it is |
+|---|---|
+| Name | The name of your version, as any version is named: lowercase letters, digits and dashes, 1 to 31 characters, not ending in a dash. It is fixed once you build, and a name that is taken is refused. |
+| Description | Optional. |
+| Model | One of the models offered, shown by id and name, never with an address or a credential. The offer is the models defined for all of AIsolate, on the space and on the airlock, each id once, without the models the opened version defines for itself. When the opened version answers with a model of its own, the editor starts with no model picked. |
+| Prompt | At most `platform.builder.maxPromptChars` characters, 8,000 by default; a longer prompt is refused, with the limit named. |
+| Tools | Ticked among the tools the opened version lists, each shown with its description and the data source it reads. |
+| Testers | The people who may ask your draft, besides you, by e-mail. You are always the first. |
+
+A name, a model or a prompt that breaks a rule is refused, with the field named. A prompt, a description or a tester
+that holds U+0085, U+2028 or U+2029, line breaks AIsolate does not take, is refused too.
+
+### What you cannot change
+
+You choose the prompt, the model and the tools, and nothing else. The handlers (the context preparators, the
+conversation memory and the verifiers), the rules, the data sources and who may ask the airlock stay the opened
+version's and the airlock's: nothing in a built version names a role, a caller or a data source.
+
+A built version has no code of its own. It runs the opened version's current code and rules, every time. When a
+developer tightens a rule, the version you built gives the tighter result at once, and your pods restart on the new
+code. So whatever you build reaches no data and no person that the airlock does not already serve.
+
+## Testers and Try it
+
+A new version is a **draft**. A draft answers its testers alone, and only those the airlock admits anyway: a tester
+needs a role the space or the airlock lists and a client the airlock admits, like anyone who asks it. Everyone else is
+refused as for an airlock they may not ask. A tester is found by e-mail, with the letters A to Z compared without
+case; a token without an e-mail is no tester, and neither is a machine client.
+
+**Try it** opens the sample chat on your draft, where you sign in as the person you are. The rules give you what any
+version would give you. To see how the draft answers another role, name a tester who holds that role. When the
+AIsolate UI was built without the chat's address, the row offers **Copy endpoint** instead, and you ask the endpoint
+from any chat that signs in.
+
+**Counts** on a row show what the version's exchanges came to: how many exchanges it answered, how many ended in "I
+don't know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an
+answer, and they cover what the audit still retains. A request the version refused is no exchange.
+
+## Ask for publication
+
+When the draft is ready, **Ask for publication**, with a note for the reviewer if you wish (at most 2,000
+characters). The version is now **awaiting approval**: it still answers its testers as a draft, and it cannot be
+edited.
+
+A developer of the space or the admin reads the request with what differs from the opened version: the two prompts
+side by side, the model, the tools you kept and those you left out. They also see you, your testers and how many
+test exchanges ran. They then do one of two things.
+
+- **Approve.** The version is **published**: your testers go, the pods restart, and everyone the airlock admits can
+  ask it. An approval names the save it approves; if you saved since the reviewer read the request, the approval is
+  refused and they read it again.
+- **Refuse**, with a note that says why. The version is your draft again, with the reviewer's note beside it, and
+  you can change it and ask again.
+
+Nobody approves a version they built, unless they are a developer: a builder who is no developer never reaches the
+approval. A request is not approved while its version is Invalid.
+
+To change a published version, build a new draft from it: its prompt, model and tools are copied, and it follows the
+same opened version. It needs an approval of its own. It can be built only by the person who built the published
+version, and only while the opened version it follows is still open.
+
+## States
+
+| State | Meaning | Reached when |
+|---|---|---|
+| Draft | It runs. Only its testers can ask it. You edit it in place; each save restarts its pods. | You build it; a reviewer refuses it; you restart it |
+| Awaiting approval | You asked for publication. It still behaves as a draft, and cannot be edited. | You ask |
+| Published | Everyone the airlock admits can ask it. It cannot be edited. | A developer or the admin approves |
+| Stopped | It runs nothing; its definition is kept. It cannot be edited. | You stop it, or it was idle |
+| Withdrawn | It runs nothing, for good, and is kept for the record. | You, a developer or the admin withdraw it |
+
+- You stop a draft or a version awaiting approval. A published version is withdrawn, not stopped.
+- **Restart** brings a stopped version back as a draft.
+- Any version but a withdrawn one can be withdrawn: by you, by a developer of the space or by the admin.
+- A step from a state that does not allow it is refused, in words such as `a stopped version cannot be saved`.
+- A stopped or withdrawn version leaves the cluster. AIsolate keeps its row and its record.
+
+### Idle drafts
+
+A draft is stopped when it has run for `platform.builder.idleDays` days (7 by default) without an exchange. The days
+count from the later of when it last started running (built, refused or restarted) and its newest exchange; a
+refused request is no exchange. Only a draft is stopped this way: a version awaiting approval waits for its
+reviewer. The record names `aisolate` as who stopped it. Start it again with **Restart**.
+
+## Invalid
+
+A built version runs the opened version's current code, so a change to that version can leave it without something
+it needs. A version is **Invalid** when a tool it chose is no longer offered, or the model it chose is no longer one
+a built version may choose, for instance because it became the opened version's own. An Invalid version runs
+nothing: it answers nobody, and it cannot be asked for publication, approved or tried. The row shows why, in **Why
+Invalid**, and it keeps the state it was in.
+
+Invalid is a reason beside the state, not a state of its own. To repair one, open it in the editor and save it
+again with a choice that fits; the version runs again as soon as it does. A version awaiting approval cannot be
+edited: a reviewer refuses it, which returns it to you, or you stop it and restart it as a draft. A published one is
+repaired by building a new draft from it, or withdrawn. A developer's deploy that would take away a model a running
+built version uses is refused instead of making it Invalid, until the model is defined again or that version is
+withdrawn.
+
+A stopped version is not checked while it is stopped. When you restart one that no longer fits, it comes back as an
+Invalid draft, for you to repair.
+
+## Limits
+
+An admin sets the limits with `platform.builder.*` ([Install](install.md#builders)).
+
+| Limit | Default | What it bounds |
+|---|---|---|
+| `maxDrafts` | 3 | The drafts one builder runs in one space; a version awaiting approval counts. A build or a restart that would pass it is refused. |
+| `maxPublished` | 20 | The published built versions of one airlock. An approval that would pass it is refused. |
+| `idleDays` | 7 | The days a draft may run without an exchange. |
+| `maxPromptChars` | 8000 | The longest prompt a builder may write. |
+
+## The record
+
+Every step is recorded: building, asking, approving, refusing, stopping, restarting, withdrawing, and a version
+becoming Invalid or repaired, with who took it and when. The admin, the auditor and the space's developers read the
+whole record of the space; you read the rows of your own versions. The record cannot be changed ([Compliance](compliance.md#the-record-of-building)).

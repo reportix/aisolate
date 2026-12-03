@@ -259,6 +259,41 @@ airlock, its Overview, Details, Tools, LLMs and Data sources. In the order a pro
 - **`aisolate deploy`** into the airlock brings the airlock's code, its stages, its prompt and its data
   sources, and its description from `spec.description` in place of the one typed here ([Deploy](#deploy)).
 
+## Let builders build from a version
+
+People who are no developers can build versions of your airlock in the AIsolate UI, from a version you opened, without
+code ([Build a version](build.md)). The admin names them, by e-mail, in the **Builders** field of the space's form.
+What follows is your side.
+
+**Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers.
+Open a version and the space's builders can build from its prompt, its model and the tools it lists; a tool your code
+publishes and the version does not list is not offered. A version without code, and a built version, cannot be
+opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
+version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
+
+**A built version runs your code.** It has no code of its own: its pods fetch the opened version's current artifact,
+and it runs that version's handlers. So a deploy that tightens a rule holds at once for everything built from it,
+and its pods restart on the new code. A deploy, or a save of the opened version, checks every version built from it
+again, in the same transaction. A built version that no longer fits becomes Invalid and runs nothing until its builder
+repairs it: a tool it chose is no longer listed, or the model it chose is now one the opened version defines for
+itself. A deploy or a save that would take away a model that a running built version uses is refused instead, until
+the model is defined again or that built version is withdrawn. A built version that is stopped or withdrawn is not
+checked.
+
+**Review a request.** When a builder asks for publication, the space's **Publication requests** page lists it. It
+shows the two prompts side by side, the model, the tools kept and left out, the builder, the testers and how many test
+exchanges ran. Approve it, and the version is published for everyone its airlock admits; the approval names the save
+you read, and is refused when the builder saved since. Or refuse it with a note, which is required, and it returns to
+its builder as a draft. A version that is Invalid cannot be approved: refuse it, and its builder repairs it. You
+can approve a version you built yourself, as you may deploy any version.
+
+**Withdraw.** You and the admin can withdraw any built version of the space, from its airlock's page or the
+Publication requests. A withdrawn version runs nothing, for good, and stays in the record.
+
+**Deploy onto a built version.** A built version is changed on the Build page alone. `aisolate deploy` that names a
+built version's name, and a save of it from the airlock's pages, are refused, `version: a built version is changed on
+the Build page`: deploy under another name.
+
 ## Try the airlocks
 
 Sign in to a chat as an application user whose token carries a role the space or an airlock lists. Realm `acme` has an employee, the CEO (also a founder), a co-founder (an employee and a founder), an intern and a
