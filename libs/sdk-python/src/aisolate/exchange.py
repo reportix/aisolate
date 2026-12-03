@@ -7,6 +7,7 @@ import logging
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol, overload
 
 
@@ -34,6 +35,27 @@ class AirlockRef:
     airlock: str
     version: str
     revision: str
+
+
+@dataclass(frozen=True, slots=True)
+class PastQuestion:
+    """One of the person's earlier questions in a conversation: the text as typed, and when it was asked
+    (timezone-aware, UTC). Java: ``PastQuestion``."""
+
+    text: str
+    at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Conversation:
+    """The conversation an exchange belongs to, as a handler may read it: its id, ``default`` when the request
+    named none, and the person's earlier questions, oldest first, the last 20 at most. AIsolate keeps it, on an
+    airlock that keeps conversations, and records each exchange in it. A handler sees this conversation alone:
+    nothing here lists the person's other conversations or another person's, and nothing answers an earlier
+    answer. Java: ``Conversation``."""
+
+    id: str = "default"
+    questions: tuple[PastQuestion, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +142,11 @@ class Exchange(Protocol):
     @property
     def question(self) -> str:
         """The user's message as typed."""
+        ...
+
+    @property
+    def conversation(self) -> Conversation:
+        """The conversation this exchange belongs to; empty when the airlock keeps none. Never None."""
         ...
 
     def add_evidence(self, source: str, passages: Sequence[Passage]) -> str | None:

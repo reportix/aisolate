@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import anyio
-from aisolate import AirlockRef, Answer, Evidence, LlmError, Passage, Principal, Status, Verdict
+from aisolate import AirlockRef, Answer, Conversation, Evidence, LlmError, Passage, Principal, Status, Verdict
 from aisolate.build import Handler
 from opentelemetry import trace
 
@@ -201,7 +201,7 @@ class ChatExchange:
         self.audit = audit_
         self.offered: list = []
         self.declared: dict[str, set[str]] = {}
-        self.conversation: list[dict] = []
+        self.messages: list[dict] = []
         self.browser_evidence: list[dict] = []
         self._question = ""
         self.contexts: list[str] = []
@@ -225,6 +225,11 @@ class ChatExchange:
     @property
     def question(self) -> str:
         return self._question
+
+    @property
+    def conversation(self) -> Conversation:
+        # None is kept yet: every exchange is in the empty one, as on an airlock that keeps none.
+        return Conversation()
 
     def add_evidence(self, source: str, passages) -> str | None:
         self._require_context_stage()
@@ -277,8 +282,8 @@ class ChatExchange:
             await self._run_handler(handler, "memory_recall", tracing.PRE_LLM,
                                     lambda h=handler: h.instance.recall(self, manager))
         self.sealed = True
-        self.conversation.append({"role": "system", "content": prompts.PLATFORM_PREAMBLE + "\n\n"
-                                  + self.airlock.system_prompt + "\n\n" + prompts.ANSWER_FORMAT_INSTRUCTION})
+        self.messages.append({"role": "system", "content": prompts.PLATFORM_PREAMBLE + "\n\n"
+                              + self.airlock.system_prompt + "\n\n" + prompts.ANSWER_FORMAT_INSTRUCTION})
         context = ""
         if self.contexts:
             context += "\n\nContext for this question:" + "".join("\n\n" + t for t in self.contexts)
@@ -286,9 +291,9 @@ class ChatExchange:
             context += "\n\nDocuments for this question, each under its evidence id:" + "".join(self.passage_blocks)
         if context:
             # A document holding the delimiter would close the block, its rest read as the user's words.
-            self.conversation.append({"role": "user",
-                                      "content": "<context>" + _CONTEXT_TAG.sub("[context]", context) + "\n</context>"})
-        self.conversation.append({"role": "user", "content": message})
+            self.messages.append({"role": "user",
+                                  "content": "<context>" + _CONTEXT_TAG.sub("[context]", context) + "\n</context>"})
+        self.messages.append({"role": "user", "content": message})
         return self._within_budget()
 
     async def _run_handler(self, handler: Handler, stage: str, phase: str, call) -> None:
@@ -308,13 +313,13 @@ class ChatExchange:
         return bool(self.offered) and self.tool_calls_attempted == 0 and not self.browser_evidence
 
     def nudge_towards_tools(self, reply: str) -> list[dict]:
-        self.conversation.append({"role": "assistant", "content": reply or ""})
-        self.conversation.append({"role": "user", "content": prompts.USE_TOOLS_NUDGE})
+        self.messages.append({"role": "assistant", "content": reply or ""})
+        self.messages.append({"role": "user", "content": prompts.USE_TOOLS_NUDGE})
         return self._within_budget()
 
     def answer_from_evidence(self) -> list[dict]:
         text = prompts.ANSWER_NOW + "".join(f"\n\n[{i}] {r}" for i, r in self.tool_results_for_model.items())
-        self.conversation.append({"role": "user", "content": text})
+        self.messages.append({"role": "user", "content": text})
         return self._within_budget()
 
     # ── the model and its tools ──
@@ -433,15 +438,15 @@ class ChatExchange:
         from_rows = any(rows.by_handle for rows in self.citable_rows.values())
         if not as_written.figures and not from_rows:
             return as_written
-        self.conversation.append({"role": "assistant", "content": said})
-        self.conversation.append({"role": "user", "content": prompts.ANSWER_IN_FORMAT + "".join(
+        self.messages.append({"role": "assistant", "content": said})
+        self.messages.append({"role": "user", "content": prompts.ANSWER_IN_FORMAT + "".join(
             f"\n\n[{i}] {r}" for i, r in self.tool_results_for_model.items())})
         formatted = await self._in_format()
         grounded = _ground_in_format(grounding, formatted)
         if grounded is not None:
             return grounded
-        self.conversation.append({"role": "assistant", "content": formatted or ""})
-        self.conversation.append({"role": "user", "content": prompts.RETRY % _format_problem(formatted)})
+        self.messages.append({"role": "assistant", "content": formatted or ""})
+        self.messages.append({"role": "user", "content": prompts.RETRY % _format_problem(formatted)})
         grounded = _ground_in_format(grounding, await self._in_format())
         if grounded is not None:
             return grounded
@@ -505,7 +510,7 @@ class ChatExchange:
     def _within_budget(self) -> list[dict]:
         if self._out_of_time():
             raise DeadlineExceeded()
-        return list(self.conversation)
+        return list(self.messages)
 
     def _out_of_time(self) -> bool:
         return time.monotonic() >= self.deadline

@@ -6,6 +6,7 @@ import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
 import com.reportix.aisolate.sdk.ContextPreparator;
+import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.ConversationMemory;
 import com.reportix.aisolate.sdk.Evidence;
 import com.reportix.aisolate.sdk.Exchange;
@@ -114,7 +115,7 @@ final class ChatExchange implements Exchange {
   /** Each tool's argument names as its input schema declares them: all a caption may show. */
   private final Map<String, Set<String>> declaredArguments = new HashMap<>();
 
-  private final List<Message> conversation = new ArrayList<>();
+  private final List<Message> messages = new ArrayList<>();
 
   /** Every evidence as the browser was told of it, in order: what gate 6 and done count. */
   private final List<ChatEvent.Evidence> browserEvidence = new ArrayList<>();
@@ -205,7 +206,7 @@ final class ChatExchange implements Exchange {
     // The model is about to be told the context: whatever comes later would never reach it.
     sealed = true;
     // The answer format is the platform's: every airlock's model answers in it.
-    conversation.add(
+    messages.add(
         new SystemMessage(
             PLATFORM_PREAMBLE
                 + "\n\n"
@@ -225,9 +226,9 @@ final class ChatExchange implements Exchange {
     if (!context.isEmpty()) {
       // A document holding the delimiter would close the block, its rest read as the user's words.
       String data = CONTEXT_TAG.matcher(context).replaceAll("[context]");
-      conversation.add(new UserMessage("<context>" + data + "\n</context>"));
+      messages.add(new UserMessage("<context>" + data + "\n</context>"));
     }
-    conversation.add(new UserMessage(userMessage));
+    messages.add(new UserMessage(userMessage));
     return requireConversationWithinBudget();
   }
 
@@ -300,6 +301,12 @@ final class ChatExchange implements Exchange {
   @Override
   public String question() {
     return question;
+  }
+
+  @Override
+  public Conversation conversation() {
+    // None is kept yet: every exchange is in the empty one, as on an airlock that keeps none.
+    return Conversation.of(Conversation.DEFAULT_ID, List.of());
   }
 
   @Override
@@ -400,8 +407,8 @@ final class ChatExchange implements Exchange {
    * @throws ExchangeDeadlineExceededException the budget is already spent
    */
   List<Message> nudgeTowardsTools(String reply) {
-    conversation.add(new AssistantMessage(reply == null ? "" : reply));
-    conversation.add(new UserMessage(USE_TOOLS_NUDGE));
+    messages.add(new AssistantMessage(reply == null ? "" : reply));
+    messages.add(new UserMessage(USE_TOOLS_NUDGE));
     return requireConversationWithinBudget();
   }
 
@@ -416,7 +423,7 @@ final class ChatExchange implements Exchange {
     StringBuilder text = new StringBuilder(ANSWER_NOW);
     toolResultsForModel.forEach(
         (id, result) -> text.append("\n\n[").append(id).append("] ").append(result));
-    conversation.add(new UserMessage(text.toString()));
+    messages.add(new UserMessage(text.toString()));
     return requireConversationWithinBudget();
   }
 
@@ -446,18 +453,18 @@ final class ChatExchange implements Exchange {
     if (asWritten.figures().isEmpty() && !fromRows) {
       return asWritten;
     }
-    conversation.add(new AssistantMessage(said));
+    messages.add(new AssistantMessage(said));
     StringBuilder ask = new StringBuilder(AnswerFormat.ANSWER_IN_FORMAT);
     toolResultsForModel.forEach(
         (id, result) -> ask.append("\n\n[").append(id).append("] ").append(result));
-    conversation.add(new UserMessage(ask.toString()));
+    messages.add(new UserMessage(ask.toString()));
     String formatted = askInFormat.apply(requireConversationWithinBudget());
     grounded = groundInFormat(grounding, formatted);
     if (grounded != null) {
       return grounded;
     }
-    conversation.add(new AssistantMessage(formatted == null ? "" : formatted));
-    conversation.add(new UserMessage(AnswerFormat.RETRY.formatted(formatProblem(formatted))));
+    messages.add(new AssistantMessage(formatted == null ? "" : formatted));
+    messages.add(new UserMessage(AnswerFormat.RETRY.formatted(formatProblem(formatted))));
     grounded = groundInFormat(grounding, askInFormat.apply(requireConversationWithinBudget()));
     if (grounded != null) {
       return grounded;
@@ -764,7 +771,7 @@ final class ChatExchange implements Exchange {
     if (outOfTime()) {
       throw new ExchangeDeadlineExceededException();
     }
-    return List.copyOf(conversation);
+    return List.copyOf(messages);
   }
 
   private boolean outOfTime() {
