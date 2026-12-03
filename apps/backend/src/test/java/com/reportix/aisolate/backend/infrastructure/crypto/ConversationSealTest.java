@@ -254,10 +254,10 @@ class ConversationSealTest {
         .doesNotContain(ADDRESS.conversationId(), ADDRESS.subject());
   }
 
-  @Test
-  void givenAKeyNoAesTakes_whenSealedOrOpened_thenRefusedWithoutTheKeyOrTheText() {
-    // Arrange: 20 bytes
-    byte[] bytes = HexFormat.of().parseHex("c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3");
+  @ParameterizedTest
+  @MethodSource("keysNotOf256Bits")
+  void givenAKeyNotOf256Bits_whenSealedOrOpened_thenRefusedWithoutTheKeyOrTheText(byte[] bytes) {
+    // Arrange
     SecretKey unusable = new SecretKeySpec(bytes, "AES");
     byte[] sealed = ConversationSeal.seal(KEY, ADDRESS, Part.QUESTION, PLAIN);
 
@@ -277,6 +277,25 @@ class ConversationSealTest {
               .doesNotContainIgnoringCase(writings(PLAIN))
               .doesNotContainIgnoringCase(writings(bytes));
         });
+  }
+
+  /**
+   * The JDK takes the first and the last, and would seal under AES-128 and AES-192: the memory key
+   * is 32 bytes, for AES-256. The bytes count up from c0.
+   */
+  static Stream<Arguments> keysNotOf256Bits() {
+    return Stream.of(
+        arguments(named("16 bytes, AES-128's", fromC0(16))),
+        arguments(named("20 bytes, which no AES takes", fromC0(20))),
+        arguments(named("24 bytes, AES-192's", fromC0(24))));
+  }
+
+  private static byte[] fromC0(int length) {
+    byte[] bytes = new byte[length];
+    for (int i = 0; i < length; i++) {
+      bytes[i] = (byte) (0xc0 + i);
+    }
+    return bytes;
   }
 
   /** What a line that logs the refusal would hold: its own words and its cause's. */

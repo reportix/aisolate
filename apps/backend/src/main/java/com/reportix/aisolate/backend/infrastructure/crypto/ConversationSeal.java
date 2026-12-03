@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
@@ -18,6 +19,7 @@ import javax.crypto.spec.GCMParameterSpec;
  */
 public final class ConversationSeal {
 
+  private static final int KEY_BYTES = 32;
   private static final int NONCE_BYTES = 12;
   private static final int TAG_BITS = 128;
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -54,6 +56,7 @@ public final class ConversationSeal {
   /** 12 random bytes of nonce, then the ciphertext with its 128-bit tag. */
   public static byte[] seal(SecretKey key, Address address, Part part, byte[] plain) {
     byte[] aad = aad(address, part);
+    require256Bits(key);
     byte[] nonce = new byte[NONCE_BYTES];
     RANDOM.nextBytes(nonce);
     try {
@@ -72,6 +75,9 @@ public final class ConversationSeal {
    */
   public static byte[] open(SecretKey key, Address address, Part part, byte[] sealed) {
     byte[] aad = aad(address, part);
+    // before the text is judged: a key that is the wrong one for every text is not a text that
+    // does not open
+    require256Bits(key);
     if (sealed == null || sealed.length < NONCE_BYTES + TAG_BITS / Byte.SIZE) {
       throw new ConversationUnreadableException(null);
     }
@@ -85,6 +91,25 @@ public final class ConversationSeal {
     } catch (GeneralSecurityException e) {
       // anything else is the JDK's fault or the key's, not this stored text's
       throw new IllegalStateException("the text cannot be opened", e);
+    }
+  }
+
+  /**
+   * AES-256 alone. The JDK takes a key of 16 or 24 bytes as well and would seal under AES-128 or
+   * AES-192, so the key's length is held here and not left to the cipher.
+   *
+   * @throws IllegalStateException as for a key no AES takes: the key's fault, not a text's
+   */
+  private static void require256Bits(SecretKey key) {
+    byte[] encoded = key.getEncoded();
+    int length = encoded == null ? 0 : encoded.length;
+    if (encoded != null) {
+      // a copy of the key's bytes, which nothing else here needs
+      Arrays.fill(encoded, (byte) 0);
+    }
+    if (length != KEY_BYTES) {
+      throw new IllegalStateException(
+          "the key is not 256 bits: a conversation is sealed with AES-256 alone");
     }
   }
 
