@@ -817,3 +817,57 @@ export const isSealed = (e: { text?: TextMode }) => e.text === "sealed";
   ticks each task. End with `cm handoff done --outcome "…"`, naming both merge requests' full URLs, the vectors'
   path, and what plans C and G find: `SealOpener` is test code, the backend refuses clear lines, the UI has no
   "Request opening" yet.
+
+---
+
+## As built
+
+What execution settled or changed against the tasks above. The merge request's description holds every ruling with
+its cost, and every item left for later.
+
+**Beyond the tasks, each found by a review of this work**
+
+- **A name with a slash is no version's** (Task 3). `AuditIngestToken.matches` and `matchesCode` refuse a space,
+  airlock or version that holds a slash. Before, a version's code token passed as the ingest token of the names
+  `("code", "<space>/<airlock>", "<version>")`, and the ingest stored a line handed in that way.
+- **The pod's log holds no text.** An exchange's unexpected failure is logged with the types and frames of its cause
+  chain and no message, in both runtimes.
+- **A replaced master key is visible.** The backend logs an ERROR at start with the number of persons whose audit key
+  the present master key did not wrap, and a WARN naming the key id when such a key is served. The key stays served.
+- **A line the backend refuses for good counts as dropped**, in both sinks.
+- **The key client has shared cases**, `conformance/cases/audit/keys.json`, run by both runners.
+
+**Decisions as they ended**
+
+- Decision 12 holds this much: the backend refuses a line whose question, answer, grounding or tool arguments are not
+  sealed. A pod's readable fields are stored as it wrote them, and unknown fields are accepted.
+- Decision 14: the limit counts attempts to make a key, not keys made. A creation the key service refuses counts, and
+  pods asking at once for one new person take one each.
+- Decision 4: `public_key` must be standard base64 with padding, in both runtimes. A pod does not ask for a name
+  UTF-8 cannot encode.
+- Decision 10: the timeouts are the sink's, 5 seconds to connect and 10 a phase, not one deadline over the call.
+- "Nobody reads sealed text" became: AIsolate opens a sealed line for nobody yet. Whoever can unwrap a person's keys
+  still can, and `docs/security.md` says so.
+
+**Per task**
+
+- Task 1 and 2: the canonical text sorts keys by UTF-16 code unit. An unpaired surrogate in a sealed part is `?` in
+  both runtimes. Python's `sealing_key` takes a key only as the SubjectPublicKeyInfo it was given.
+- Task 5 and 6: `seal` and `clear` refuse a line they cannot place and randomness of the wrong size. `record` catches
+  every failure, counts the drop and logs its type. `AuditLog` refuses to be built with an ingest and no keys.
+- Task 6: the Python pod answers a kept key on the event loop and asks for a missing one on 16 threads of the key
+  client's own.
+- Task 8: the chart's schema is generated, so the bound is a template refusal: a whole number from 1 to 2147483647.
+- Task 9: beyond its list, `docs/architecture.md`, `docs/integrate.md` and `docs/install.md` changed too.
+
+**What the next plans find**
+
+- `SealOpener` (Java) and `support.open_sealed` (Python) are test code: nothing in the product opens a line.
+- The backend refuses a line that is not sealed, so a development install with clear lines needs the install setting
+  first.
+- The AIsolate UI shows the sealed sentence and the key id, and keeps the Question, Answer and Tools sections for
+  opened text. It has no "Request opening".
+- `PersonKeyDirectory.unwrap` has no caller yet.
+
+**Models.** The plan and Tasks 1 to 3 ran on Fable 5.2. From Task 4 on, implementers and reviewers ran on Opus 5.5,
+with Sonnet 5.5 for Task 8 and the first pass of Task 9, by the owner's instruction during the run.
