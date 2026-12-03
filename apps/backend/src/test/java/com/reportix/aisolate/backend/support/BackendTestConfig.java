@@ -25,6 +25,7 @@ public final class BackendTestConfig
   public void initialize(ConfigurableApplicationContext context) {
     TestPropertyValues.of(
             "spring.security.oauth2.resourceserver.jwt.issuer-uri=" + Keycloak.operatorsIssuerUri(),
+            "aisolate.users.issuer-uri=" + Keycloak.usersIssuerUri(),
             "spring.datasource.url=" + Containers.aisolate().getJdbcUrl(),
             "spring.datasource.username=aisolate",
             "spring.datasource.password=aisolate",

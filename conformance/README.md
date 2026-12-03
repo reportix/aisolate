@@ -13,7 +13,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
 | `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
-| `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
+| `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
@@ -85,7 +85,10 @@ the claim; `iat`, `exp`, `nbf` are seconds relative to now), or `raw` (the beare
 discovery and points the app's decoder at it. What is pinned: RS256 from the issuer's JWKS only, `iss` exactly the
 configured issuer, `aud` (string or list) containing `aisolate`, `exp` and `nbf` with 60 seconds of clock skew. A
 401 carries `WWW-Authenticate: Bearer resource_metadata="<public url>/.well-known/oauth-protected-resource"` and the
-body `{"status":401,"title":"Unauthorized"}`.
+body `{"status":401,"title":"Unauthorized"}`. The backend checks a person's token on the conversation's open with the
+same rules (`UserTokens`); its runner points that check at the JWKS and calls it with the bearer value (`null` for
+no token): `"valid"` is the claims' `sub`, `401` the refusal `user token refused`. The 401's header and body are the
+pods' answer, which that check does not give.
 
 ## admission/tool-server.json
 

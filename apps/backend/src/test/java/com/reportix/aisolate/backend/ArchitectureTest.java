@@ -1,13 +1,16 @@
 package com.reportix.aisolate.backend;
 
+import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import com.reportix.aisolate.backend.application.AuditIngestController;
 import com.reportix.aisolate.backend.application.CodeController;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
+import com.reportix.aisolate.backend.infrastructure.security.UserTokens;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -16,8 +19,10 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.conditions.ArchConditions;
 import java.util.List;
+import org.springframework.context.annotation.Bean;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 /** Rules of the backend (docs/security.md) that must hold in code, not only in prose. */
@@ -54,6 +59,20 @@ class ArchitectureTest {
           .should()
           .accessClassesThat()
           .belongToAnyOf(SecurityContextHolder.class);
+
+  /**
+   * Spring Boot builds the API's decoder, for the operators' tokens, only while no {@link
+   * JwtDecoder} bean exists: a second one, the users' identity provider's say, would take its place
+   * and let a person's token into the API. {@link UserTokens} keeps the users' decoder as a field.
+   * The libraries the backend imports are held to it too: their beans are the backend's.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenNoJwtDecoderBeanIsDeclared =
+      noMethods()
+          .that()
+          .areAnnotatedWith(Bean.class)
+          .should()
+          .haveRawReturnType(assignableTo(JwtDecoder.class));
 
   /**
    * The SDK is what a developer's jar compiles against: nothing but the JDK may leak into it, its
