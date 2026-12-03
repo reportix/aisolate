@@ -112,4 +112,31 @@ describe("PublicationReview", () => {
     expect(html).not.toMatch(/>Refuse</);
     expect(html).toContain("It awaits no approval any more: it is Published.");
   });
+
+  it("given_an_invalid_version_no_longer_awaiting_approval_when_review_rendered_then_why_it_runs_nothing_and_no_refusal_promised", () => {
+    // Arrange: approved, then a deploy of v1 took a tool it chose away
+    const published = request({
+      state: "published",
+      testers: null,
+      invalid_reason: "tools: holidays is not a tool v1 offers",
+    });
+
+    // Act
+    const html = review({ request: published });
+
+    // Assert
+    expect(html).toContain("Invalid, so it runs nothing: tools: holidays is not a tool v1 offers.");
+    expect(html).not.toContain("Refusing it");
+  });
+
+  it("given_request_with_a_description_when_review_rendered_then_its_description", () => {
+    // Arrange
+    const described = request({ description: "Answers the help desk in two sentences." });
+
+    // Act
+    const html = review({ request: described });
+
+    // Assert
+    expect(html).toMatch(/Description[\s\S]*Answers the help desk in two sentences\./);
+  });
 });

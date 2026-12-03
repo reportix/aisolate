@@ -427,6 +427,24 @@ describe("splitErrors", () => {
     expect(split).toEqual({ fields: [], banner });
   });
 
+  it("given_a_refused_review_when_split_by_its_note_then_the_note_under_it_and_the_rest_to_the_banner", () => {
+    // Arrange: a refusal's one field is its note; a state or a limit names none
+    const errors = [
+      "note: required",
+      "state: this airlock has 20 published built versions, the most it may (platform.builder.maxPublished)",
+    ];
+
+    // Act
+    const split = splitErrors(errors, { note: "Note" });
+
+    // Assert
+    expect(split).toEqual({
+      fields: ["note: required"],
+      banner:
+        "this airlock has 20 published built versions, the most it may (platform.builder.maxPublished)",
+    });
+  });
+
   it("given_errors_of_fields_alone_when_split_then_no_banner", () => {
     // Arrange / Act
     const split = splitErrors(["llm: pick the model that answers"]);

@@ -284,16 +284,20 @@ export const EDITOR_FIELDS: Record<string, string> = {
 };
 
 /**
- * A refused save's errors: those of the editor's fields go under them, the rest (`state`, a limit;
- * `from`, a version closed since) name no field of the form and go to the banner, as one sentence.
+ * A refused save's errors: those of the form's `fields` (the editor's unless told) go under them,
+ * the rest (`state`, a limit; `from`, a version closed since) name no field of the form and go to
+ * the banner, as one sentence.
  */
-export function splitErrors(errors: string[]): { fields: string[]; banner: string | null } {
+export function splitErrors(
+  errors: string[],
+  fields: Record<string, string> = EDITOR_FIELDS,
+): { fields: string[]; banner: string | null } {
   const named = errors.map((e) => e.replace(/^version:/, "name:"));
   // An error without a colon names no field.
   const fieldOf = (e: string) => (e.includes(":") ? e.slice(0, e.indexOf(":")) : "");
-  const fields = named.filter((e) => Object.hasOwn(EDITOR_FIELDS, fieldOf(e)));
-  const rest = named.filter((e) => !fields.includes(e));
-  return { fields, banner: rest.length > 0 ? plainErrors(rest) : null };
+  const own = named.filter((e) => Object.hasOwn(fields, fieldOf(e)));
+  const rest = named.filter((e) => !own.includes(e));
+  return { fields: own, banner: rest.length > 0 ? plainErrors(rest) : null };
 }
 
 /**

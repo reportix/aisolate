@@ -43,11 +43,18 @@ export default function SpacePage() {
         description={space.description || undefined}
         dates={space}
         actions={
-          mayChange(space, false) &&
           !editing && (
-            <Button variant="secondary" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
+            <>
+              {/* Every reader of this page develops the space or is the admin: both review. */}
+              <Link href={`/spaces/${space.id}/requests`} className={buttonClass("secondary")}>
+                Publication requests
+              </Link>
+              {mayChange(space, false) && (
+                <Button variant="secondary" onClick={() => setEditing(true)}>
+                  Edit
+                </Button>
+              )}
+            </>
           )
         }
       />

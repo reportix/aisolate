@@ -57,12 +57,20 @@ export function PublicationReview({
     <div className="grid gap-6">
       {request.invalid_reason && (
         <Banner
-          message={`Invalid, so it cannot be approved: ${request.invalid_reason}. Refusing it returns it to its builder, who repairs it.`}
+          message={
+            // A refusal returns a request alone: past its review, an Invalid version just runs nothing.
+            steps.includes("refuse")
+              ? `Invalid, so it cannot be approved: ${request.invalid_reason}. Refusing it returns it to its builder, who repairs it.`
+              : `Invalid, so it runs nothing: ${request.invalid_reason}.`
+          }
         />
       )}
 
       <Section title="Request">
         <dl className="divide-y divide-hairline">
+          <DefinitionRow label="Description">
+            {request.description || <span className="text-ink-tertiary">none</span>}
+          </DefinitionRow>
           <DefinitionRow label="Builder">{request.built_by}</DefinitionRow>
           <DefinitionRow label="Testers">
             <MonoChips names={request.testers ?? []} />
@@ -137,7 +145,7 @@ export function PublicationReview({
         </dl>
       </Section>
 
-      {steps.length === 0 ? (
+      {request.state !== "awaiting_approval" ? (
         <p className="text-sm text-ink-secondary">
           {`It awaits no approval any more: it is ${stateLabel(request)}.`}
         </p>
@@ -150,18 +158,20 @@ export function PublicationReview({
           onCancel={() => setRefusing(false)}
         />
       ) : (
-        <div className="flex flex-wrap gap-2">
-          {steps.includes("approve") && (
-            <Button disabled={busy} onClick={onApprove}>
-              Approve
-            </Button>
-          )}
-          {steps.includes("refuse") && (
-            <Button variant="secondary" disabled={busy} onClick={() => setRefusing(true)}>
-              Refuse
-            </Button>
-          )}
-        </div>
+        steps.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {steps.includes("approve") && (
+              <Button disabled={busy} onClick={onApprove}>
+                Approve
+              </Button>
+            )}
+            {steps.includes("refuse") && (
+              <Button variant="secondary" disabled={busy} onClick={() => setRefusing(true)}>
+                Refuse
+              </Button>
+            )}
+          </div>
+        )
       )}
     </div>
   );
