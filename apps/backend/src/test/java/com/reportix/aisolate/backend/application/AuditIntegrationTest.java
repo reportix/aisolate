@@ -179,32 +179,43 @@ class AuditIntegrationTest {
     assertThat(response.statusCode()).isEqualTo(400);
   }
 
-  /** Each gives the bearer sent for a line of the space under test. */
+  /**
+   * Each a pod's call, by its method and path ({@code SPACE} the space under test), and the bearer
+   * sent for a line of that space.
+   */
   static Stream<Arguments> ingestPathsOnTheApiPort() {
     UnaryOperator<String> admin = s -> admin();
     return Stream.of(
-        arguments("/v1/audit/events", named("the version's ingest token", tokenFor("hr", "v1"))),
-        arguments("/v1/audit/events", named("an admin's token", admin)),
-        // what the handlers' mapping decodes to the ingest path
-        arguments("/v1/audit/%65vents", named("an admin's token", admin)));
+        arguments(
+            "POST", "/v1/audit/events", named("the version's ingest token", tokenFor("hr", "v1"))),
+        arguments("POST", "/v1/audit/events", named("an admin's token", admin)),
+        // what the handlers' mapping decodes to the ingest path, and to the code fetch's
+        arguments("POST", "/v1/audit/%65vents", named("an admin's token", admin)),
+        arguments("GET", "/v1/%63ode/SPACE/hr/v1/sha256:00", named("an admin's token", admin)));
   }
 
   @ParameterizedTest
   @MethodSource("ingestPathsOnTheApiPort")
-  void givenTheIngestPath_whenPostedToTheApiPort_then404(String path, UnaryOperator<String> token) {
+  void givenAnIngestPath_whenAskedOnTheApiPort_then404(
+      String method, String path, UnaryOperator<String> token) {
     // Arrange
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+        HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + path.replace("SPACE", space)))
             .header("Authorization", "Bearer " + token.apply(space))
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(line(space, airlock, "q")))
+            .method(
+                method,
+                "GET".equals(method)
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(line(space, airlock, "q")))
             .build();
 
     // Act
     HttpResponse<String> response = Http.send(request);
 
     // Assert
-    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(404);
   }
 
   @ParameterizedTest

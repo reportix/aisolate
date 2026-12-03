@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.application;
 
 import static com.reportix.aisolate.backend.application.ConversationPod.JSON;
+import static com.reportix.aisolate.backend.application.ConversationPod.TRACE_ID;
 import static com.reportix.aisolate.backend.application.ConversationPod.appendBody;
 import static com.reportix.aisolate.backend.application.ConversationPod.appendJson;
 import static com.reportix.aisolate.backend.application.ConversationPod.openBody;
@@ -34,6 +35,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -577,7 +579,15 @@ class ConversationIngestIntegrationTest {
     assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
     assertThat(JSON.readTree(first.body())).isEqualTo(JSON.readTree("{\"position\":1}"));
     assertThat(JSON.readTree(again.body())).isEqualTo(JSON.readTree("{\"position\":1}"));
-    assertThat(exchanges()).isEqualTo(1);
+    // one row, with the pod's trace id as it was sent
+    assertThat(
+            db.sql(
+                    "SELECT e.trace_id FROM conversation_exchanges e JOIN conversations c"
+                        + " ON c.id = e.conversation WHERE c.space = ?")
+                .param(space)
+                .query(String.class)
+                .list())
+        .containsExactly(TRACE_ID);
   }
 
   /** One call of the pod's with the ticket of an open of the test's own. */
@@ -756,15 +766,28 @@ class ConversationIngestIntegrationTest {
                 t.pod.append(
                     t.token(KEEPS, "v1"),
                     appendJson(ticket, AT, QUESTION).put("trace_id", 42).toString())),
-        failing(
-            // PostgreSQL's text holds no U+0000: stored, it would be a 500
-            "a trace_id holding U+0000",
-            400,
-            "trace_id",
-            (t, ticket) ->
-                t.pod.append(
-                    t.token(KEEPS, "v1"),
-                    appendJson(ticket, AT, QUESTION).put("trace_id", "a\u0000b").toString())));
+        // The column is kept in clear: the audit line's shape, the whole value, or nothing
+        failingTraceId("a trace_id of 31 characters", TRACE_ID.substring(1)),
+        failingTraceId("a trace_id of 33 characters", TRACE_ID + "0"),
+        failingTraceId("a trace_id in upper case", TRACE_ID.toUpperCase(Locale.ROOT)),
+        failingTraceId(
+            "a trace_id of 32 characters, one not hexadecimal", TRACE_ID.substring(0, 31) + "g"),
+        failingTraceId("an empty trace_id", ""),
+        failingTraceId("the trace id with a space before it", " " + TRACE_ID),
+        failingTraceId("the trace id and a line break", TRACE_ID + "\n"),
+        failingTraceId("the question itself as the trace_id", QUESTION));
+  }
+
+  /** An append right but for its trace_id. */
+  private static Arguments failingTraceId(String name, String traceId) {
+    return failing(
+        name,
+        400,
+        "trace_id",
+        (t, ticket) ->
+            t.pod.append(
+                t.token(KEEPS, "v1"),
+                appendJson(ticket, AT, QUESTION).put("trace_id", traceId).toString()));
   }
 
   @ParameterizedTest

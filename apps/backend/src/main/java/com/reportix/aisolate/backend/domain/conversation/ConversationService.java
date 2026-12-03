@@ -28,9 +28,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.crypto.SecretKey;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +71,9 @@ public class ConversationService {
 
   /** The whole id; {@link #DEFAULT} is one character short of it. */
   private static final Pattern CONVERSATION_ID = Pattern.compile("[A-Za-z0-9_-]{8,64}");
+
+  /** The whole value: 32 lowercase hexadecimal characters, as the audit line's schema has it. */
+  private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
 
   /**
    * The instants an exchange may have begun at: those of four-digit years, which is every instant
@@ -163,45 +164,16 @@ public class ConversationService {
             .register(meters);
   }
 
-  /** C2; ingestToken and userToken null without one. */
-  public Opened open(String ingestToken, String userToken, OpenRequest request) {
-    Objects.requireNonNull(request, "request");
-    return open(ingestToken, userToken, () -> checked(request));
-  }
-
   /**
-   * C2 as a pod sends it: the body as it came, of which more than {@link #MAX_BODY_BYTES} is
-   * refused; null without one.
+   * C2, the body as the pod sent it, of which more than {@link #MAX_BODY_BYTES} is refused;
+   * ingestToken, userToken and body null without one. The checks in their order: the first that
+   * fails answers.
    */
   public Opened open(String ingestToken, String userToken, byte[] body) {
-    return open(ingestToken, userToken, () -> openRequest(body));
-  }
-
-  /** C4. */
-  public Appended append(String ingestToken, AppendRequest request) {
-    Objects.requireNonNull(request, "request");
-    return append(ingestToken, request.ticket(), () -> checked(request));
-  }
-
-  /**
-   * C4 as a pod sends it: the body as it came, of which more than {@link #MAX_BODY_BYTES} is
-   * refused; null without one.
-   */
-  public Appended append(String ingestToken, byte[] body) {
-    // check 1 before the body is read, as in the open: the ticket is in the body, so a body that
-    // is not a JSON object is refused before check 2, which has no ticket to judge (decision 12)
-    requireIngestToken(ingestToken);
-    JsonNode json = object(body);
-    String ticket = text(json.get("ticket"));
-    return append(ingestToken, ticket, () -> appendRequest(ticket, json));
-  }
-
-  /** C2's checks in their order; {@code body} is check 2. */
-  private Opened open(String ingestToken, String userToken, Supplier<OpenRequest> body) {
     // 1
     requireIngestToken(ingestToken);
     // 2
-    OpenRequest request = body.get();
+    OpenRequest request = openRequest(body);
     // 3
     requireVersionsToken(ingestToken, request.space(), request.airlock(), request.version());
     // 4
@@ -220,16 +192,23 @@ public class ConversationService {
             request.space(), request.airlock(), request.version(), subject, conversation));
   }
 
-  /** C4's checks in their order; {@code fields} is check 4. */
-  private Appended append(String ingestToken, String ticket, Supplier<AppendRequest> fields) {
+  /**
+   * C4, the body as the pod sent it, of which more than {@link #MAX_BODY_BYTES} is refused;
+   * ingestToken and body null without one. The checks in their order: the first that fails answers.
+   */
+  public Appended append(String ingestToken, byte[] body) {
     // 1
     requireIngestToken(ingestToken);
+    // the ticket is in the body: a body that is no JSON object has none for check 2 to judge, and
+    // is refused before it (decision 12)
+    JsonNode json = object(body);
+    String ticket = text(json.get("ticket"));
     // 2
     Claims claims = tickets.verify(ticket);
     // 3
     requireVersionsToken(ingestToken, claims.space(), claims.airlock(), claims.version());
-    // 4
-    AppendRequest request = fields.get();
+    // 4: the fields' JSON types too, judged here and not when the body was parsed
+    AppendRequest request = appendRequest(ticket, json);
     // 5
     Airlock airlock = keeping(claims.space(), claims.airlock());
     // 6
@@ -393,15 +372,6 @@ public class ConversationService {
     return new OpenRequest(space, airlock, version, requireConversationId(text(conversation)));
   }
 
-  /** Check 2 on a request already read. */
-  private static OpenRequest checked(OpenRequest request) {
-    requireName("space", request.space());
-    requireName("airlock", request.airlock());
-    requireName("version", request.version());
-    requireConversationId(request.conversation());
-    return request;
-  }
-
   /** Check 4 on the body as sent: each field in its order. */
   private static AppendRequest appendRequest(String ticket, JsonNode json) {
     Instant at = requireAt(instant(json.get("at")));
@@ -411,14 +381,6 @@ public class ConversationService {
       throw invalid("trace_id");
     }
     return new AppendRequest(ticket, at, requireTraceId(text(traceId)), question);
-  }
-
-  /** Check 4 on a request already read. */
-  private static AppendRequest checked(AppendRequest request) {
-    requireAt(request.at());
-    requireQuestion(request.question());
-    requireTraceId(request.traceId());
-    return request;
   }
 
   private static String requireName(String field, String name) {
@@ -459,11 +421,11 @@ public class ConversationService {
   }
 
   /**
-   * Null or a string; one the column can hold as it was sent. PostgreSQL's text holds no U+0000,
-   * and the driver writes a lone surrogate as {@code ?}.
+   * Null, or the audit line's shape: the exchange's trace id and nothing else. The column is kept
+   * in clear, so free text there would be the one thing of an exchange stored readable.
    */
   private static String requireTraceId(String traceId) {
-    if (traceId != null && (traceId.indexOf('\u0000') >= 0 || !wellFormed(traceId))) {
+    if (traceId != null && !TRACE_ID.matcher(traceId).matches()) {
       throw invalid("trace_id");
     }
     return traceId;
