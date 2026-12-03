@@ -34,7 +34,8 @@ public class BuildRecordService {
   /**
    * The counts of a built version's exchanges, from the audit lines it wrote: any built version of
    * the space for a developer of it and the admin, their own for a builder who is neither. Lines
-   * older than the audit's retention are gone, and what they counted with them.
+   * older than the audit's retention are gone, and what they counted with them; lines received
+   * before the version was created are an earlier version's of the same name, and not counted.
    *
    * @throws AirlockNotFoundException no such built version in the space, or not the caller's to
    *     read; a developer's version is none
@@ -49,7 +50,7 @@ public class BuildRecordService {
     return CountsDTO.of(
         transactions.execute(status -> {
           audit.becomeWriter();
-          return audit.countsOf(spaceId, airlockId, version);
+          return audit.countsOf(spaceId, airlockId, version, row.createdAt().toInstant());
         }));
   }
 

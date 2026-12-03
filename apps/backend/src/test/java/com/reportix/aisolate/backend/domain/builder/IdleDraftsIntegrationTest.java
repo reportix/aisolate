@@ -15,6 +15,8 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Bui
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built.State;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
+import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
+import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.BuildLab;
 import com.reportix.aisolate.backend.support.OwnDatabase;
@@ -23,10 +25,13 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -106,6 +111,8 @@ class IdleDraftsIntegrationTest {
   @Autowired AirlockVersionRepository versions;
   @Autowired JdbcClient db;
   @Autowired TransactionOperations transactions;
+  @Autowired ClusterSyncService clusterSync;
+  @Autowired Clock clock;
 
   private final BuildLab lab = new BuildLab(() -> port, () -> db, true);
 
@@ -182,6 +189,87 @@ class IdleDraftsIntegrationTest {
 
     // Act
     List<Row> stopped = idleDrafts.stopIdle();
+
+    // Assert
+    assertThat(stopped).isEmpty();
+    assertThat(stateOf(airlock, "summer")).isEqualTo(State.DRAFT);
+    assertThat(events(airlock, "summer")).isEmpty();
+  }
+
+  // What keeps a draft is an exchange that happened inside the window (its ts), not one the trail
+  // received inside it: the search is bounded by when lines were received, and judged by when
+  // they happened.
+  @Test
+  void givenAnExchangeReceivedNowThatHappenedInsideTheWindow_whenIdleDraftsAreStopped_thenItRuns() {
+    // Arrange: running eight days, asked six days ago, the line handed over only now
+    String airlock = lab.openedAirlock();
+    lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
+    runningSince(airlock, "summer", daysAgo(8));
+    ingested(exchange(airlock, "summer", daysAgo(6), "answered", "PASS"));
+
+    // Act
+    List<Row> stopped = idleDrafts.stopIdle();
+
+    // Assert
+    assertThat(stopped).isEmpty();
+    assertThat(stateOf(airlock, "summer")).isEqualTo(State.DRAFT);
+  }
+
+  @Test
+  void
+      givenAnExchangeReceivedNowThatHappenedBeforeTheWindow_whenIdleDraftsAreStopped_thenStopped() {
+    // Arrange: running eight days, asked eight days ago, the line handed over only now
+    String airlock = lab.openedAirlock();
+    lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
+    runningSince(airlock, "summer", daysAgo(8));
+    ingested(exchange(airlock, "summer", daysAgo(8), "answered", "PASS"));
+
+    // Act
+    List<Row> stopped = idleDrafts.stopIdle();
+
+    // Assert
+    assertThat(stopped).extracting(Row::label).containsExactly(airlock + "/summer");
+    assertThat(stateOf(airlock, "summer")).isEqualTo(State.STOPPED);
+  }
+
+  // The trail is partitioned by when it received a line: the months before the window are never
+  // read, so a line received more than a day before it is not, whatever its pod's clock wrote.
+  @Test
+  void
+      givenAnExchangeReceivedBeforeTheWindowThoughDatedInsideIt_whenIdleDraftsAreStopped_thenStopped() {
+    // Arrange: a line received ten days ago, its pod's clock nine days ahead
+    String airlock = lab.openedAirlock();
+    lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
+    runningSince(airlock, "summer", daysAgo(8));
+    receivedAt(daysAgo(10), daysAgo(1), airlock, "summer");
+
+    // Act
+    List<Row> stopped = idleDrafts.stopIdle();
+
+    // Assert
+    assertThat(stopped).extracting(Row::label).containsExactly(airlock + "/summer");
+    assertThat(stateOf(airlock, "summer")).isEqualTo(State.STOPPED);
+  }
+
+  // An admin who wants no draft ever stopped writes the largest value the chart takes: its window
+  // reaches back before any line or draft could exist.
+  @Test
+  void givenIdleDaysOfTheLargestValue_whenIdleDraftsAreStopped_thenNothingStoppedAndNothingFails() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+    lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
+    runningSince(airlock, "summer", daysAgo(8));
+    IdleDrafts never =
+        new IdleDrafts(
+            versions,
+            events,
+            clusterSync,
+            new BuilderProperties(3, 20, Integer.MAX_VALUE, 8000),
+            transactions,
+            clock);
+
+    // Act
+    List<Row> stopped = never.stopIdle();
 
     // Assert
     assertThat(stopped).isEmpty();
@@ -351,6 +439,30 @@ class IdleDraftsIntegrationTest {
                 .params(Timestamp.from(since), airlock, version)
                 .update())
         .isEqualTo(1);
+  }
+
+  /**
+   * An exchange line of the version as the trail would hold one received at {@code received}, in
+   * that month's partition, which the trail makes the first time it receives a line in that month.
+   * Written here because the ingest takes every line now.
+   */
+  private void receivedAt(Instant received, Instant ts, String airlock, String version) {
+    db.sql("SELECT audit_events_partition(CAST(? AS date))")
+        .param(received.atZone(ZoneOffset.UTC).toLocalDate())
+        .query()
+        .listOfRows();
+    db.sql(
+            "INSERT INTO audit_events (received_at, ts, space, airlock, version, event, outcome,"
+                + " body, digest, prev_hash, hash) VALUES (?, ?, ?, ?, ?, 'exchange', 'answered',"
+                + " '{}', ?, '', '')")
+        .params(
+            Timestamp.from(received),
+            Timestamp.from(ts),
+            SPACE_ID,
+            airlock,
+            version,
+            UUID.randomUUID().toString())
+        .update();
   }
 
   private static Instant daysAgo(int days) {

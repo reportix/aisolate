@@ -204,8 +204,12 @@ public class AuditRepository {
    * are counted: the months retention dropped are gone, and what they counted with them. {@code
    * body} is text, which the chain hashes as sent, so it is read as JSON here, and verifiers that
    * are no list read as none.
+   *
+   * @param since when the version was created: the trail is kept by names, so a line received
+   *     before is one of an earlier version of the same name, and the months before it, the trail's
+   *     partitions, are not read
    */
-  public Counts countsOf(String space, String airlock, String version) {
+  public Counts countsOf(String space, String airlock, String version, Instant since) {
     return db.sql(
             "SELECT count(*) AS exchanges, count(*) FILTER (WHERE e.outcome = 'dont_know') AS"
                 + " dont_know, coalesce(sum(v.pass), 0) AS pass, coalesce(sum(v.warn), 0) AS"
@@ -216,8 +220,8 @@ public class AuditRepository {
                 + " ->> 'verdict' = 'FAIL') AS fail FROM jsonb_array_elements(CASE WHEN"
                 + " jsonb_typeof(b.verifiers) = 'array' THEN b.verifiers ELSE '[]'::jsonb END)"
                 + " x) v WHERE e.space = ? AND e.airlock = ? AND e.version = ? AND e.event ="
-                + " 'exchange'")
-        .params(space, airlock, version)
+                + " 'exchange' AND e.received_at >= ?")
+        .params(space, airlock, version, Timestamp.from(since))
         .query((rs, n) ->
             new Counts(
                 rs.getLong("exchanges"),

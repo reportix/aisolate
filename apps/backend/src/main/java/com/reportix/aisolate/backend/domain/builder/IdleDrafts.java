@@ -5,6 +5,9 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +39,7 @@ public class IdleDrafts {
   private final ClusterSyncService clusterSync;
   private final BuilderProperties properties;
   private final TransactionOperations transactions;
+  private final Clock clock;
 
   /** The schedule's run: one that fails is logged, and the next one tries again. */
   @Scheduled(initialDelay = 0, fixedDelayString = "${aisolate.builder.idle-interval:PT1H}")
@@ -56,9 +60,12 @@ public class IdleDrafts {
    */
   public List<Row> stopIdle() {
     String note = "idle for " + properties.idleDays() + " days";
+    // In Java, where every idleDays the properties take is a time: in the database the largest
+    // reach back past the earliest timestamp it holds, and the stop would fail every hour.
+    Instant cutoff = clock.instant().minus(Duration.ofDays(properties.idleDays()));
     List<Row> stopped =
         transactions.execute(status -> {
-          List<Row> idle = versions.stopIdle(properties.idleDays());
+          List<Row> idle = versions.stopIdle(cutoff);
           for (Row row : idle) {
             events.record(
                 ACTOR,

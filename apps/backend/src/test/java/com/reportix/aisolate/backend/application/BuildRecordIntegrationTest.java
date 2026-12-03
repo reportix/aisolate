@@ -136,6 +136,30 @@ class BuildRecordIntegrationTest {
                 """));
   }
 
+  // The trail is kept by names: a version of the same name before this one (one the spaces' reset
+  // ended, say) left lines under them. The counts read from this version's creation on, which also
+  // spares them every month of the trail older than it.
+  @Test
+  void givenALineReceivedBeforeTheVersionWasBuilt_whenCounted_thenNotCounted() {
+    // Arrange: a line under build-lab, the airlock and summer before guest built summer, one after
+    String airlock = lab.openedAirlock();
+    ingested(exchange(airlock, "summer", Instant.now(), "dont_know", "FAIL"));
+    lab.built(guest, form(airlock, "summer"));
+    ingested(exchange(airlock, "summer", Instant.now(), "answered", "PASS"));
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, countsOf(airlock, "summer"));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                {"exchanges":1,"dont_know":0,"verifications":{"pass":1,"warn":0,"fail":0}}
+                """));
+  }
+
   // Counts are what leaves the audit in clear for a builder: what was asked, what was answered and
   // who asked are the askers' and the audit's, never the builder's.
   @Test

@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -463,11 +465,20 @@ public class AirlockVersionRepository {
   }
 
   /**
-   * Stops every draft idle for more than {@code idleDays} days and returns them, stopped: those in
-   * the state {@code draft}, Invalid or not, that started running, and last answered an exchange,
-   * longer ago than that. A request awaiting approval is not judged (R8). The newest exchange is
-   * the newest {@code exchange} line of the version in its space by when it happened ({@code ts});
-   * a {@code refusal} is no exchange.
+   * Stops every draft idle since before {@code cutoff} and returns them, stopped: those in the
+   * state {@code draft}, Invalid or not, that started running, and last answered an exchange,
+   * before it. A request awaiting approval is not judged (R8). An exchange is an {@code exchange}
+   * line of the version in its space, dated by when it happened ({@code ts}); a {@code refusal} is
+   * no exchange.
+   *
+   * <p>Only a draft running since before the cutoff is a candidate, and a candidate is idle when no
+   * exchange of it happened since. The trail is searched from a day before the cutoff on, by when
+   * it received a line ({@code received_at}, its partition key), so its months older than that are
+   * never read: a line happens before it is received, and the day covers a pod whose clock runs
+   * ahead. The search stops at the first line it finds.
+   *
+   * <p>A cutoff before the epoch stops nothing, and no statement runs: no draft ran and no line was
+   * written that long ago, and a cutoff far enough back is no time PostgreSQL holds.
    *
    * <p>One statement, which locks every row it stops, in the order of their airlock and name, the
    * order a save of the version they follow locks them in. So a step under way on a draft is waited
@@ -475,18 +486,27 @@ public class AirlockVersionRepository {
    * second finds stopped what the first stopped, and returns it no more. Only built rows are
    * locked, the last rows every step locks.
    */
-  public List<Row> stopIdle(int idleDays) {
+  public List<Row> stopIdle(Instant cutoff) {
+    if (cutoff.isBefore(Instant.EPOCH)) {
+      return List.of();
+    }
+    Instant searchedFrom = cutoff.minus(Duration.ofDays(1));
     return db.sql(
             "WITH idle AS MATERIALIZED (SELECT v.airlock_id, v.version FROM airlock_versions v"
-                + " JOIN airlocks a ON a.id = v.airlock_id WHERE v.state = ? AND"
-                + " greatest(v.running_since, (SELECT max(e.ts) FROM audit_events e WHERE e.space"
-                + " = a.space_id AND e.airlock = v.airlock_id AND e.version = v.version AND"
-                + " e.event = 'exchange')) < now() - make_interval(days => ?) ORDER BY"
-                + " v.airlock_id, v.version FOR NO KEY UPDATE OF v) UPDATE airlock_versions v SET"
-                + " state = ? FROM idle, airlocks a WHERE v.airlock_id = idle.airlock_id AND"
-                + " v.version = idle.version AND a.id = v.airlock_id RETURNING "
+                + " JOIN airlocks a ON a.id = v.airlock_id WHERE v.state = ? AND v.running_since"
+                + " < ? AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.space = a.space_id"
+                + " AND e.airlock = v.airlock_id AND e.version = v.version AND e.event ="
+                + " 'exchange' AND e.received_at >= ? AND e.ts >= ?) ORDER BY v.airlock_id,"
+                + " v.version FOR NO KEY UPDATE OF v) UPDATE airlock_versions v SET state = ?"
+                + " FROM idle, airlocks a WHERE v.airlock_id = idle.airlock_id AND v.version ="
+                + " idle.version AND a.id = v.airlock_id RETURNING "
                 + COLUMNS)
-        .params(Built.State.DRAFT.stored(), idleDays, Built.State.STOPPED.stored())
+        .params(
+            Built.State.DRAFT.stored(),
+            Timestamp.from(cutoff),
+            Timestamp.from(searchedFrom),
+            Timestamp.from(cutoff),
+            Built.State.STOPPED.stored())
         .query(this::readRow)
         .list();
   }
