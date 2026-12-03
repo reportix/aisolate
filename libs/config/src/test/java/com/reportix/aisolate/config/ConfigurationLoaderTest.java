@@ -458,6 +458,50 @@ class ConfigurationLoaderTest {
   }
 
   @Test
+  void givenOneAirlockThatKeepsConversations_whenToYaml_thenTheOtherIsWrittenAsBeforeTheSetting()
+      throws IOException {
+    // Arrange: hr-assistant keeps conversations; founders-finance says nothing of them
+    Map<String, String> files =
+        edited(
+            "displayName: Acme HR assistant",
+            "displayName: Acme HR assistant\n  conversations: {keep: true, retentionDays: 30}");
+
+    // Act
+    Configuration configuration = ConfigurationLoader.parse(files);
+    String keeping =
+        ConfigurationLoader.toYaml(List.of(configuration.airlocks().get("hr-assistant")));
+    String silent =
+        ConfigurationLoader.toYaml(List.of(configuration.airlocks().get("founders-finance")));
+
+    // Assert: byte for byte, since one more key would give every airlock already deployed another
+    // revision
+    assertThat(keeping).endsWith("  conversations:\n    keep: true\n    retentionDays: 30\n");
+    assertThat(silent)
+        .isEqualTo(
+            """
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata:
+              name: founders-finance
+            spec:
+              space: hr-acme
+              displayName: Founders finance
+              access:
+                roles:
+                - founder
+                callers:
+                - '*'
+              llms:
+              - id: granite
+                provider: ollama
+                url: http://ollama-founders.aisolate.svc:11434
+                model: granite4.1:8b
+              dataSources: []
+            """);
+  }
+
+  @Test
   void givenRelease_whenDiscovered_thenEachAirlockWithItsVersionsInOrderNoPromptOrModel()
       throws IOException {
     // Arrange: two more versions of hr-assistant, listed out of order

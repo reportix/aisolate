@@ -175,7 +175,8 @@ class AuditConformanceTest {
         List.of(),
         List.of(),
         "prompt",
-        new AirlockDefinition.HandlerSelection(null, null, null, null));
+        new AirlockDefinition.HandlerSelection(null, null, null, null),
+        false);
   }
 
   private static Stream<Arguments> cases(String file) {

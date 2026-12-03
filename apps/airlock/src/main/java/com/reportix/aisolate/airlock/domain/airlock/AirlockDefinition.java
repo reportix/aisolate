@@ -21,6 +21,8 @@ import java.util.Objects;
  * @param model the provider id its model runs on: its own, its airlock's, its space's or a global
  *     one
  * @param dataSources the ids of the data sources its code reads: its space's and its airlock's
+ * @param keepsConversations whether its airlock keeps each person's conversations: false unless its
+ *     document says so
  */
 public record AirlockDefinition(
     String id,
@@ -34,7 +36,8 @@ public record AirlockDefinition(
     List<String> tools,
     List<String> dataSources,
     String systemPrompt,
-    HandlerSelection handlers) {
+    HandlerSelection handlers,
+    boolean keepsConversations) {
 
   /**
    * The handlers the version lists per stage, by class simple name, and the digest of the jar they
@@ -75,6 +78,7 @@ public record AirlockDefinition(
             spec.jar() == null ? null : spec.jar().digest(),
             version.contextPreparatorHandlers(),
             version.memoryHandlers(),
-            version.verifierHandlers()));
+            version.verifierHandlers()),
+        airlock.keepsConversations());
   }
 }

@@ -24,7 +24,7 @@ def test_given_spring_data_size_when_read_then_bytes(text, expected):
     assert read == expected
 
 
-def _served() -> config.Version:
+def _served(keeps_conversations: bool = False) -> config.Version:
     return config.Version(
         name="hr-v1", space="acme", airlock="hr", label="v1", description=None, prompt="Answer HR questions.",
         tools=("read_my_records",), handlers={Stage.CONTEXT_PREPARATOR: ("Docs",), Stage.CONVERSATION_MEMORY: (),
@@ -33,7 +33,8 @@ def _served() -> config.Version:
                              config.Llm("nomic", "ollama", "http://ollama:11434", "nomic-embed-text")),
         data_sources=(config.DataSource("hr", "jdbc:postgresql://db/hr", "s"),),
         access=config.Access(("employee",), ("acme-chat",), ("knime",)),
-        code=config.Code("sha256:" + "0" * 64, ("read_my_records",), "python"))
+        code=config.Code("sha256:" + "0" * 64, ("read_my_records",), "python"),
+        keeps_conversations=keeps_conversations)
 
 
 def test_given_served_version_when_mapped_then_the_airlock_definition_of_java():
@@ -50,6 +51,18 @@ def test_given_served_version_when_mapped_then_the_airlock_definition_of_java():
     assert (airlock.data_sources, airlock.roles, airlock.callers, airlock.clients) == (
         ("hr",), ("employee",), ("acme-chat",), ("knime",))
     assert airlock.pin == {"airlock": "hr", "version": "v1", "revision": "7b2280eab4b5"}
+
+
+@pytest.mark.parametrize("keeps", [True, False], ids=["keeps", "keeps-none"])
+def test_given_an_airlock_that_keeps_conversations_or_none_when_mapped_then_the_airlock_says_so(keeps):
+    # Arrange
+    configuration = config.Configuration("7b2280eab4b5", {"hr-v1": _served(keeps_conversations=keeps)})
+
+    # Act
+    airlock = version_of(configuration, "hr", "v1")
+
+    # Assert
+    assert airlock.keeps_conversations is keeps
 
 
 @pytest.mark.parametrize(("airlock", "label"), [("sales", "v1"), ("hr", "v2")], ids=["airlock", "version"])

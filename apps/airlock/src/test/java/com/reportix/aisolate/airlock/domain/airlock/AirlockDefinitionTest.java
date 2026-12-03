@@ -134,4 +134,60 @@ class AirlockDefinitionTest {
                 List.of("SessionMemory"),
                 List.of("SalaryVerifier")));
   }
+
+  @Test
+  void givenAnAirlockThatKeepsConversations_whenMapped_thenTheDefinitionSaysSo() {
+    // Arrange
+    Configuration configuration = parse(oneVersion("conversations: {keep: true}"));
+
+    // Act
+    AirlockDefinition airlock =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("hr-v1"));
+
+    // Assert
+    assertThat(airlock.keepsConversations()).isTrue();
+  }
+
+  @Test
+  void givenAnAirlockThatNamesNoConversations_whenMapped_thenTheDefinitionKeepsNone() {
+    // Arrange: every airlock written before the setting
+    Configuration configuration = parse(oneVersion(""));
+
+    // Act
+    AirlockDefinition airlock =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("hr-v1"));
+
+    // Assert: off unless said
+    assertThat(airlock.keepsConversations()).isFalse();
+  }
+
+  /** One version of one airlock, whose spec ends with {@code airlockSetting}. */
+  private static String oneVersion(String airlockSetting) {
+    return """
+    apiVersion: aisolate.dev/v1
+    kind: Space
+    metadata: {name: acme}
+    spec:
+      access: {roles: [employee]}
+      llms: [{id: granite, provider: ollama, url: http://localhost:11434, model: m}]
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: Airlock
+    metadata: {name: hr}
+    spec:
+      space: acme
+      access: {roles: [employee], callers: ["*"]}
+      %s
+    ---
+    apiVersion: aisolate.dev/v1
+    kind: AirlockVersion
+    metadata: {name: hr-v1}
+    spec:
+      airlock: hr
+      version: v1
+      llm: granite
+      prompt: p
+    """
+        .formatted(airlockSetting);
+  }
 }

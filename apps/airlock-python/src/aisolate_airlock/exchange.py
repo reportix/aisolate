@@ -57,6 +57,8 @@ class Airlock:
     description: str = ""
     clients: tuple[str, ...] = ()
     """Machine clients admitted by azp alone, without an e-mail."""
+    keeps_conversations: bool = False
+    """Whether its airlock keeps each person's conversations: off unless its document says so."""
 
     @property
     def pin(self) -> dict:

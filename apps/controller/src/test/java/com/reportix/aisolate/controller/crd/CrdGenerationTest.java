@@ -49,6 +49,8 @@ class CrdGenerationTest {
                 "self.metadata.name.matches('^[a-z][a-z0-9-]{1,40}$')",
                 "size(self.spec.space) > 0",
                 "has(self.spec.access) && size(self.spec.access.callers) > 0",
+                "self.spec.conversations.retentionDays >= 1",
+                "message: \"spec.conversations.retentionDays must be at least 1\"",
                 "jsonPath: \".spec.space\""),
             // its roles may be none: the space's roles may ask it; what runs is its versions'; a
             // credential never sits in a resource
@@ -66,7 +68,10 @@ class CrdGenerationTest {
                     "access",
                     "access.roles",
                     "access.callers",
-                    "access.clients"),
+                    "access.clients",
+                    "conversations",
+                    "conversations.keep",
+                    "conversations.retentionDays"),
                 llms,
                 dataSources)),
         Arguments.of(
