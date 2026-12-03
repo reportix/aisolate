@@ -49,11 +49,12 @@ describe("stateLabel", () => {
 describe("actionsOf", () => {
   it.each<[string, string, Action[]]>([
     ["draft", "its_builder", ["edit", "try", "ask", "stop", "withdraw"]],
-    ["invalid_draft", "its_builder", ["edit", "try", "stop", "withdraw"]],
+    // An Invalid version runs nothing: there is nothing to try, as there is nothing to ask for.
+    ["invalid_draft", "its_builder", ["edit", "stop", "withdraw"]],
     ["awaiting_approval", "its_builder", ["try", "stop", "withdraw"]],
-    ["invalid_awaiting_approval", "its_builder", ["try", "stop", "withdraw"]],
+    ["invalid_awaiting_approval", "its_builder", ["stop", "withdraw"]],
     ["published", "its_builder", ["try", "rebuild", "withdraw"]],
-    ["invalid_published", "its_builder", ["try", "rebuild", "withdraw"]],
+    ["invalid_published", "its_builder", ["rebuild", "withdraw"]],
     ["stopped", "its_builder", ["restart", "withdraw"]],
     ["invalid_stopped", "its_builder", ["restart", "withdraw"]],
     ["withdrawn", "its_builder", []],
@@ -95,6 +96,10 @@ describe("actionsOf", () => {
       "its_builder_a_developer",
       ["try", "stop", "approve", "refuse", "withdraw"],
     ],
+    ["invalid_draft", "its_builder_a_developer", ["edit", "stop", "withdraw"]],
+    ["invalid_awaiting_approval", "its_builder_a_developer", ["stop", "refuse", "withdraw"]],
+    ["published", "its_builder_a_developer", ["try", "rebuild", "withdraw"]],
+    ["invalid_published", "its_builder_a_developer", ["rebuild", "withdraw"]],
   ])("given_%s_version_and_%s_when_actions_asked_then_%j", (state, who, expected) => {
     // Arrange
     const invalid = state.startsWith("invalid_");

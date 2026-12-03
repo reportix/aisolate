@@ -66,8 +66,9 @@ const REVIEW: Record<BuiltState, Action[]> = {
 
 /**
  * What `me`, in `role`, may do to a built version: its builder's steps, and a developer's or the
- * admin's, both for a developer's own (R11). An Invalid version is neither asked for nor approved.
- * Another builder's is nothing: the backend answers it as a version that does not exist.
+ * admin's, both for a developer's own (R11). An Invalid version is neither asked for nor approved,
+ * and not tried: it runs nothing, so a chat would answer from another version. Another builder's
+ * is nothing: the backend answers it as a version that does not exist.
  */
 export function actionsOf(v: BuiltVersion, me: string, role: BuildSpace["caller_role"]): Action[] {
   const allowed = new Set([
@@ -77,6 +78,7 @@ export function actionsOf(v: BuiltVersion, me: string, role: BuildSpace["caller_
   if (v.invalid_reason) {
     allowed.delete("ask");
     allowed.delete("approve");
+    allowed.delete("try");
   }
   return ORDER.filter((a) => allowed.has(a));
 }

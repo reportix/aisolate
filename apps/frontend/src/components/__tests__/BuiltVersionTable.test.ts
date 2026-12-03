@@ -70,6 +70,21 @@ describe("BuiltVersionTable", () => {
     expect(html).toContain("Copy endpoint");
   });
 
+  it.each([["https://chat.example.com"], [undefined]])(
+    "given_invalid_draft_and_chat_url_%s_when_table_rendered_then_nothing_to_try",
+    (chatUrl) => {
+      // Arrange: it runs nothing, so a chat would answer from another version
+      const versions = [builtOf({ invalid_reason: "tools: holidays is not a tool v1 offers" })];
+
+      // Act
+      const html = table({ versions, chatUrl });
+
+      // Assert
+      expect(html).not.toContain("Try it");
+      expect(html).not.toContain("Copy endpoint");
+    },
+  );
+
   it("given_published_version_when_table_rendered_then_a_new_draft_is_built_from_it", () => {
     // Arrange
     const versions = [builtOf({ state: "published", testers: null })];
