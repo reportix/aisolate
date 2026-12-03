@@ -105,12 +105,12 @@ public final class AuditSeal {
    * @throws IllegalStateException before any randomness is asked, a key whose id, size or exponent
    *     {@link SealingKey} would refuse now, a line {@link #clear} would refuse, one whose space,
    *     airlock, version or ts is missing or no text (the additional authenticated data would bind
-   *     an empty name); then randomness of another size than asked, or the JDK refusing to seal;
+   *     an empty name); then randomness of another size than asked, or the cipher refusing to seal;
    *     its message names what, never a value, a key or a byte
    */
   public static ObjectNode seal(ObjectNode line, SealingKey key, IntFunction<byte[]> random) {
-    // The wrap uses what the key answers now, not what the record checked when it was made: a
-    // degenerate key is refused here, never left to whatever this pod's JDK does with it
+    // What the key answers now, whichever provider of the JVM wraps with it; the cipher reads the
+    // key again later, so a key object whose answers change in between is not caught here
     SealingKey.requireUsable(key.keyId(), key.publicKey(), IllegalStateException::new);
     requirePlaceForText(line);
     BOUND.forEach(field -> requireName(line, field));

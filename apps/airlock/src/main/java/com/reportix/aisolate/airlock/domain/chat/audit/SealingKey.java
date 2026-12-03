@@ -21,9 +21,9 @@ public record SealingKey(String keyId, RSAPublicKey publicKey) {
 
   /**
    * 65537, the exponent of every key the backend's key service makes, so another is not the
-   * backend's. Checked here rather than left to the JDK: which degenerate exponents a JDK refuses
-   * to wrap with is its own choice (one wraps under 1, which encrypts nothing), and a pod must not
-   * depend on it.
+   * backend's. Checked here rather than left to the cipher: a security provider registered in the
+   * JVM may take a key the JDK's own provider refuses and wrap under 1, which encrypts nothing, and
+   * a pod must not depend on which providers it has.
    */
   private static final BigInteger EXPONENT = RSAKeyGenParameterSpec.F4;
 

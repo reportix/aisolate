@@ -33,8 +33,8 @@ _NONCE_BYTES = 12
 # The backend makes no smaller key, so a smaller one is not the backend's.
 _MIN_BITS = 3072
 # The exponent of every key the backend's key service makes, so another is not the backend's. Checked here rather than
-# left to the library: which degenerate exponents a library or a JDK refuses to wrap with is its own choice (a JDK
-# wraps under 1, which encrypts nothing), and a pod must not depend on it.
+# left to the library: this one refuses 1 but wraps under 3, and in the Java airlock a security provider registered in
+# the JVM may wrap under 1, which encrypts nothing; a pod must not depend on what its library or providers take.
 _EXPONENT = 65537
 # As the backend's key directory makes them. The id is written into every part's additional authenticated data
 # between "|": one of another shape could pass for other fields.
