@@ -1,18 +1,20 @@
 """The models: Ollama's ``/api/chat`` (non-streaming, tools, ``format``) and ``/api/embed``, with the options
-the Java airlock gives Spring AI's Ollama client, or an OpenAI-compatible server's ``/chat/completions`` and
-``/embeddings``; one client per catalog entry. No retries: a model that fails is an error event."""
+the Java airlock gives Spring AI's Ollama client, an OpenAI-compatible server's ``/chat/completions`` and
+``/embeddings``, or Amazon Bedrock's Converse, signed by hand; one client per catalog entry. No retries: a model that
+fails is an error event."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import httpx2
 from aisolate import LlmError
 from prometheus_client import Counter
 
-from aisolate_airlock import tracing
+from aisolate_airlock import converse, sigv4, tracing
 
 TOKENS = Counter("gen_ai_client_token_usage", "Measures number of input and output tokens used",
                  ["airlock", "version", "gen_ai_operation_name", "gen_ai_request_model", "gen_ai_system", "gen_ai_token_type"])
@@ -52,6 +54,11 @@ class _Model:
 
     provider: str
 
+    @property
+    def system(self) -> str:
+        """``gen_ai.system`` on its spans and token meter: its provider, unless Spring AI names it otherwise."""
+        return self.provider
+
     def __init__(self, id: str, url: str, model: str, read_timeout: float = 90.0, transport=None,
                  sync_transport=None):
         self.id = id
@@ -62,7 +69,7 @@ class _Model:
         self._sync_transport = sync_transport
 
     def _span(self) -> dict:
-        return {"gen_ai.operation.name": "chat", "gen_ai.system": self.provider, "gen_ai.request.model": self.model,
+        return {"gen_ai.operation.name": "chat", "gen_ai.system": self.system, "gen_ai.request.model": self.model,
                 "aisolate.llm": self.id}
 
     def _cannot_chat(self) -> LlmError:
@@ -87,7 +94,7 @@ class Ollama(_Model):
         tracing.tag(span, "gen_ai.usage.output_tokens", output_tokens)
         if input_tokens is not None or output_tokens is not None:
             i, o = input_tokens or 0, output_tokens or 0
-            _count(airlock, version, "chat", self.model, self.provider, (("input", i), ("output", o), ("total", i + o)))
+            _count(airlock, version, "chat", self.model, self.system, (("input", i), ("output", o), ("total", i + o)))
         return input_tokens, output_tokens
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None, schema: str | None = None,
@@ -137,7 +144,7 @@ class Ollama(_Model):
             tracing.tag(span, "gen_ai.usage.input_tokens", answer.get("prompt_eval_count"))
             # Spring AI's Ollama embedding reports DefaultUsage(prompt_eval_count or 0, 0).
             used = answer.get("prompt_eval_count") or 0
-            _count(airlock, version, "embedding", self.model, self.provider, (("input", used), ("output", 0), ("total", used)))
+            _count(airlock, version, "embedding", self.model, self.system, (("input", used), ("output", 0), ("total", used)))
             vectors = [[float(x) for x in vector] for vector in answer["embeddings"]]
             return vectors[0] if isinstance(input, str) else vectors
 
@@ -195,7 +202,7 @@ class OpenAi(_Model):
         if input_tokens is not None or output_tokens is not None:
             i, o = input_tokens or 0, output_tokens or 0
             total = usage.get("total_tokens")
-            _count(airlock, version, "chat", self.model, self.provider,
+            _count(airlock, version, "chat", self.model, self.system,
                    (("input", i), ("output", o), ("total", i + o if total is None else total)))
         return input_tokens, output_tokens
 
@@ -255,18 +262,137 @@ class OpenAi(_Model):
             answer = response.json()
             used = (answer.get("usage") or {}).get("prompt_tokens")
             tracing.tag(span, "gen_ai.usage.input_tokens", used)
-            _count(airlock, version, "embedding", self.model, self.provider,
+            _count(airlock, version, "embedding", self.model, self.system,
                    (("input", used or 0), ("output", 0), ("total", used or 0)))
             vectors = [[float(x) for x in d["embedding"]] for d in sorted(answer["data"], key=lambda d: d["index"])]
             return vectors[0] if isinstance(input, str) else vectors
 
 
+class Bedrock(_Model):
+    """A model on Amazon Bedrock, through its Converse API: ``url`` is the runtime endpoint, whose ``region`` signs each
+    request with the model's ``credentials``; ``model`` a model id, an inference profile's id or its ARN. The request
+    and the reading are Java's (``converse``); embed is refused."""
+
+    provider = "bedrock"
+    system = "bedrock_converse"
+
+    def __init__(self, id: str, url: str, model: str, read_timeout: float = 90.0, transport=None,
+                 sync_transport=None, *, region: str, credentials: sigv4.CredentialsSource):
+        super().__init__(id, url, model, read_timeout, transport, sync_transport)
+        self.region = region
+        self._credentials = credentials
+        # This model refused the output schema: some (Amazon Nova) refuse the option outright, and asking again with
+        # it would only double every format request. Until the pod restarts.
+        self._schema_refused = False
+
+    def _credentials_refused(self) -> LlmError:
+        # Never the keys, nor the service's answer, which may quote the conversation. A Region the account has not
+        # enabled answers the same way.
+        return LlmError(f"{self.model} (model {self.id}): the credentials were refused; "
+                        "set them again on the model in AIsolate")
+
+    def _access_denied(self) -> LlmError:
+        # Valid credentials that may not invoke the model, or an account without it.
+        return LlmError(f"{self.model} (model {self.id}): access was denied; "
+                        "the credentials may not invoke it, or the account lacks the model")
+
+    def _signed(self, body: dict) -> tuple[str, bytes, dict[str, str]]:
+        """The URL, the bytes and the headers of one Converse request, signed now over exactly those bytes."""
+        url = self.url + converse.path(self.model)
+        content = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+        headers = {"Content-Type": "application/json"}
+        return url, content, headers | sigv4.sign("POST", url, headers, content, self._credentials.credentials(),
+                                                  self.region, "bedrock", datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"))
+
+    def _refused(self, response: httpx2.Response, had_schema: bool) -> tuple[str, str]:
+        """The class of a refusal (``converse.refusal``) and its kind, ``HTTP <status>`` and its AWS code: never the
+        body."""
+        code = converse.error_type(response.headers, response.content)
+        refused = converse.refusal(response.status_code, code,
+                                   converse.error_message(response.headers, response.content), had_schema)
+        return refused, f"HTTP {response.status_code} {code}" if code else f"HTTP {response.status_code}"
+
+    def _sentence(self, refused: str) -> LlmError | None:
+        """The plain sentence of refused credentials or access, which holds no data; None for any other class."""
+        if refused == "credentials":
+            return self._credentials_refused()
+        if refused == "access":
+            return self._access_denied()
+        return None
+
+    async def _post(self, body: dict) -> httpx2.Response:
+        url, content, headers = self._signed(body)
+        try:
+            async with httpx2.AsyncClient(timeout=self.timeout, transport=self._transport) as http:
+                with tracing.span("http post"):
+                    return await http.post(url, content=content, headers=headers)
+        except httpx2.HTTPError as e:  # no answer at all: not connected, or the read timed out
+            raise ModelUnavailable(type(e).__name__) from None
+
+    def _used(self, span, airlock: str, version: str, answer: dict, input_tokens: int | None,
+              output_tokens: int | None) -> None:
+        tracing.tag(span, "gen_ai.usage.input_tokens", input_tokens)
+        tracing.tag(span, "gen_ai.usage.output_tokens", output_tokens)
+        if input_tokens is not None or output_tokens is not None:
+            i, o = input_tokens or 0, output_tokens or 0
+            total = (answer.get("usage") or {}).get("totalTokens")
+            _count(airlock, version, "chat", self.model, self.system,
+                   (("input", i), ("output", o), ("total", i + o if total is None else total)))
+
+    async def chat(self, messages: list[dict], tools: list[dict] | None = None, schema: str | None = None,
+                   airlock: str = "none", version: str = "none") -> Reply:
+        """The agent loop's model call; any failure is ModelUnavailable, its message the plain sentence when the
+        credentials or the access were refused, otherwise the failure's kind. A refused output schema is asked again
+        once without it, and never sent again."""
+        with tracing.span(f"chat {self.model}", self._span()) as span:
+            while True:
+                sent = None if self._schema_refused else schema
+                response = await self._post(converse.request(messages, tools, sent))
+                if response.is_success:
+                    break
+                refused, kind = self._refused(response, sent is not None)
+                if refused != "schema":
+                    sentence = self._sentence(refused)
+                    raise ModelUnavailable(kind if sentence is None else str(sentence))
+                # Now without the schema, which this model cannot refuse a second time: once
+                self._schema_refused = True
+            try:
+                answer = response.json()
+                text, calls, input_tokens, output_tokens = converse.answer(answer)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
+                raise ModelUnavailable(type(e).__name__) from None
+            reply = Reply(text, calls, input_tokens, output_tokens)
+            self._used(span, airlock, version, answer, input_tokens, output_tokens)
+            return reply
+
+    def ask(self, prompt: str, airlock: str = "none", version: str = "none") -> str:
+        """A handler's ``llm(id).chat``: synchronous, handlers run on worker threads. Refused credentials or access
+        are the plain LlmError; any other refusal httpx2's HTTPStatusError, which names no body."""
+        with tracing.span(f"chat {self.model}", self._span()) as span:
+            url, content, headers = self._signed(converse.request([{"role": "user", "content": prompt}], None, None))
+            with httpx2.Client(timeout=self.timeout, transport=self._sync_transport) as http, tracing.span("http post"):
+                response = http.post(url, content=content, headers=headers)
+            if not response.is_success:
+                sentence = self._sentence(self._refused(response, False)[0])
+                if sentence is not None:
+                    raise sentence
+            response.raise_for_status()
+            answer = response.json()
+            text, _, input_tokens, output_tokens = converse.answer(answer)
+            self._used(span, airlock, version, answer, input_tokens, output_tokens)
+            return text
+
+    def embed(self, input: str | list[str], airlock: str = "none", version: str = "none"):
+        """Bedrock embeds through InvokeModel, with a request body per model family; a mapper per family goes here."""
+        raise self._cannot_embed()
+
+
 def catalog(env: Mapping[str, str], read_timeout: float = 90.0, transport=None,
-            sync_transport=None) -> tuple[str, dict[str, Ollama | OpenAi]]:
+            sync_transport=None) -> tuple[str, dict[str, Ollama | OpenAi | Bedrock]]:
     """The main model's id and every model by id, from ``AISOLATE_LLM`` and ``AISOLATE_LLM_<i>_*`` (0 until the
     first missing ``_ID``; ``_API_KEY`` optional); ValueError, refusing the start, for what the pod cannot serve. No
     defaults."""
-    llms: dict[str, Ollama | OpenAi] = {}
+    llms: dict[str, Ollama | OpenAi | Bedrock] = {}
     i = 0
     while f"AISOLATE_LLM_{i}_ID" in env:
         prefix = f"AISOLATE_LLM_{i}_"
