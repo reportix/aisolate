@@ -21,7 +21,27 @@ export function defaultSettings(): Settings {
   };
 }
 
-export function loadSettings(storage: Storage | undefined = safeStorage()): Settings {
+/**
+ * The airlock and the version a link names, `?airlock=acme-hr&version=trial`: the AIsolate UI's Try
+ * it opens a draft so. An airlock named alone starts at its newest version, not at one of the same
+ * name the stored airlock has; a blank value names nothing.
+ */
+export function fromQuery(search: string): Partial<Settings> {
+  const query = new URLSearchParams(search);
+  const airlockId = query.get("airlock");
+  const version = query.get("version");
+  return {
+    ...(airlockId && { airlockId, version: "" }),
+    ...(version && { version }),
+  };
+}
+
+/** The stored settings, or the defaults, with what `search` names over them ({@link fromQuery}). */
+export function loadSettings(storage: Storage | undefined = safeStorage(), search = ""): Settings {
+  return { ...storedSettings(storage), ...fromQuery(search) };
+}
+
+function storedSettings(storage: Storage | undefined): Settings {
   const defaults = defaultSettings();
   try {
     const raw = storage?.getItem(KEY);

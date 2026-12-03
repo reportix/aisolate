@@ -185,6 +185,29 @@ describe("chatsOwner", () => {
     expect(activeChatStore.getSnapshot()).toBeNull();
   });
 
+  it.each([
+    [true, null],
+    [false, "salary"],
+  ])(
+    "given_a_chat_left_open_when_its_owner_arrives_on_a_link_%s_then_the_open_chat_is_%s",
+    async (link, open) => {
+      // Arrange: nora left a chat open on an earlier visit
+      const storage = memoryStorage();
+      const earlier = await freshModule(storage);
+      earlier.chatsOwner("nora");
+      earlier.upsertChat(chat("salary", 1));
+      earlier.activeChatStore.set("salary");
+      const { activeChatStore, chatsOwner, chatsStore } = await freshModule(storage);
+
+      // Act: a link (Try it on a draft) names where to talk; without one the chat resumes
+      chatsOwner("nora", link);
+
+      // Assert: closed, not lost
+      expect(activeChatStore.getSnapshot()).toBe(open);
+      expect(Object.keys(chatsStore.getSnapshot())).toEqual(["salary"]);
+    },
+  );
+
   it("givenElenasChats_whenCleared_thenTheyAreGoneFromTheBrowser", async () => {
     // Arrange
     const storage = memoryStorage();

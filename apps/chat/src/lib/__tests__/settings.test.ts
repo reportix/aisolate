@@ -1,6 +1,12 @@
 import type { AirlockListing } from "@/lib/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadSettings, pickAirlock, pickAirlockVersion, saveSettings } from "../settings";
+import {
+  fromQuery,
+  loadSettings,
+  pickAirlock,
+  pickAirlockVersion,
+  saveSettings,
+} from "../settings";
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -65,6 +71,56 @@ describe("settings", () => {
     storage.setItem("aisolate.settings", "{not json");
     // Act / Assert
     expect(loadSettings(storage).aisolateUrl).toBe("http://localhost:8080");
+  });
+
+  it("given_airlock_and_version_in_the_query_when_settings_read_then_they_win_over_the_stored_ones", () => {
+    // Arrange: the AIsolate UI's Try it on a draft links here with both
+    const storage = memoryStorage();
+    saveSettings({ aisolateUrl: "", airlockId: "clients", version: "v2" }, storage);
+
+    // Act
+    const s = loadSettings(storage, "?airlock=acme-hr&version=trial");
+
+    // Assert
+    expect(s).toEqual({
+      aisolateUrl: "http://localhost:8080",
+      airlockId: "acme-hr",
+      version: "trial",
+    });
+  });
+
+  it("given_no_query_when_settings_read_then_the_stored_ones", () => {
+    // Arrange
+    const storage = memoryStorage();
+    saveSettings({ aisolateUrl: "", airlockId: "clients", version: "v2" }, storage);
+
+    // Act
+    const s = loadSettings(storage, "");
+
+    // Assert
+    expect(s).toEqual({
+      aisolateUrl: "http://localhost:8080",
+      airlockId: "clients",
+      version: "v2",
+    });
+  });
+});
+
+describe("fromQuery", () => {
+  it.each([
+    ["?airlock=acme-hr&version=trial", { airlockId: "acme-hr", version: "trial" }],
+    // Another airlock alone answers with its newest, not with a version named for the stored one.
+    ["?airlock=acme-hr", { airlockId: "acme-hr", version: "" }],
+    ["?version=trial", { version: "trial" }],
+    ["?airlock=&version=", {}],
+    ["?other=1", {}],
+    ["", {}],
+  ])("given_query_%s_when_read_then_%j", (search, expected) => {
+    // Arrange / Act
+    const asked = fromQuery(search);
+
+    // Assert
+    expect(asked).toEqual(expected);
   });
 });
 

@@ -23,11 +23,21 @@ import {
 } from "@/lib/chats";
 import { reduce } from "@/lib/events";
 import { NotConnected, accessToken, signOut, useAIsolateUser } from "@/lib/aisolateAuth";
-import { pickAirlockVersion, settingsStore, type Settings } from "@/lib/settings";
+import {
+  fromQuery,
+  loadSettings,
+  pickAirlockVersion,
+  settingsStore,
+  type Settings,
+} from "@/lib/settings";
 import type { Message } from "@/lib/types";
 
 const LISTING_FAILED = "Could not load your airlocks";
 const UNAVAILABLE = "This airlock is no longer available to you, so its chats stay closed.";
+
+/** Whether the address names an airlock or a version to talk to: the AIsolate UI's Try it does. */
+const linked = () => Object.keys(fromQuery(window.location.search)).length > 0;
+
 export default function Page() {
   const settings = useSyncExternalStore(
     settingsStore.subscribe,
@@ -40,6 +50,11 @@ export default function Page() {
     settingsDialog.getServerSnapshot,
   );
   const user = useAIsolateUser(settings.aisolateUrl);
+  // A link's airlock and version win over the stored ones, once, at load: stored before a sign-in,
+  // whose redirect comes back without the query.
+  useEffect(() => {
+    if (linked()) settingsStore.set(loadSettings(undefined, window.location.search));
+  }, []);
 
   return (
     <>
@@ -57,7 +72,9 @@ export default function Page() {
 }
 
 function ChatShell({ user, settings }: { user: User; settings: Settings }) {
-  chatsOwner(user.profile.sub);
+  // Opened on a link, the chat starts new where it names: the chat left open would answer from its
+  // own airlock, not from the version the link names.
+  chatsOwner(user.profile.sub, linked());
   const activeChatId = useSyncExternalStore(
     activeChatStore.subscribe,
     activeChatStore.getSnapshot,

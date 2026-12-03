@@ -18,12 +18,16 @@ let owner = "";
 const chatsKey = () => `aisolate.chats.${owner}`;
 const activeKey = () => `aisolate.activeChatId.${owner}`;
 
-/** Points both stores at this user's chats; called on render, so no listener runs. */
-export function chatsOwner(sub: string) {
+/**
+ * Points both stores at this user's chats; called on render, so no listener runs. `linked` when
+ * the page was opened on a link that names where to talk (Try it on a draft): no chat is open, so
+ * a new one goes there; the chat left open stays listed, and the next visit without a link resumes it.
+ */
+export function chatsOwner(sub: string, linked = false) {
   if (sub === owner) return;
   owner = sub;
   snapshot = null;
-  activeId = undefined;
+  activeId = linked ? null : undefined;
 }
 
 /** Drops this user's chats from the browser, on sign-out. */
