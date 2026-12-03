@@ -445,7 +445,7 @@ class AuditSealTest {
   }
 
   /**
-   * A key seal refuses itself: {@code real}'s modulus under the exponent 3, which every security
+   * A key seal refuses itself: {@code real}'s modulus under the exponent 3, which the JDK's own
    * provider wraps with, so only seal's own check stands in its way, in every JVM.
    */
   static SealingKey refusedBySeal(RSAPublicKey real) {

@@ -387,8 +387,8 @@ class AuditLogTest {
   }
 
   /**
-   * Its exponent became 3 after the record took it. Every security provider wraps under 3, so this
-   * fails in every JVM if seal stops checking the key, where the JDK's own provider refuses 1.
+   * Its exponent became 3 after the record took it. The JDK's own provider wraps under 3 and
+   * refuses 1, so with 3 this fails in every JVM if seal stops checking the key.
    */
   private static SealingKey refusedKey() {
     return AuditSealTest.refusedBySeal((RSAPublicKey) KEY.publicKey());
