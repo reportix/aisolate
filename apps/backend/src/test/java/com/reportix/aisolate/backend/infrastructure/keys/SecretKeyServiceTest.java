@@ -230,6 +230,8 @@ class SecretKeyServiceTest extends KeyServiceContractTest {
   static Stream<Arguments> subjectsNoKeyIsFor() {
     return Stream.of(
         arguments(named("a blank subject", "  ")),
-        arguments(named("a subject that is not well-formed", "a\uD800")));
+        arguments(named("a subject that is not well-formed", "a\uD800")),
+        arguments(named("a subject that holds U+0000", "a\u0000b")),
+        arguments(named("a subject of 1,025 bytes", "s".repeat(1025))));
   }
 }

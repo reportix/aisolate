@@ -11,11 +11,13 @@ import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyServiceUnavailableException;
+import com.reportix.aisolate.backend.infrastructure.keys.KeySubject;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException.Reason;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.backend.support.RsaPairs;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -41,7 +43,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -499,20 +500,48 @@ class PersonKeyDirectoryIntegrationTest {
   }
 
   @ParameterizedTest
-  @NullAndEmptySource
-  @ValueSource(strings = "  ")
-  void givenABlankSubject_whenAKeyIsAsked_thenRefused(String blank) {
+  @MethodSource("subjectsNoKeyIsFor")
+  void givenASubjectNoKeyIsFor_whenAKeyIsAsked_thenRefused(UnaryOperator<String> noKeyIsFor) {
     // Arrange: a table that must not be asked and the key service down, so the refusal is the
-    // directory's own
+    // directory's own, before a key is made and before the database meets the subject
+    String subject = noKeyIsFor.apply(subject());
     PersonKeyDirectory alone = new PersonKeyDirectory(neverAsked(), DOWN);
 
     // Act
-    var found = assertThatThrownBy(() -> alone.find(blank, KeyPurpose.MEMORY));
-    var asked = assertThatThrownBy(() -> alone.getOrCreate(blank, KeyPurpose.MEMORY));
+    var found = assertThatThrownBy(() -> alone.find(subject, KeyPurpose.MEMORY));
+    var asked = assertThatThrownBy(() -> alone.getOrCreate(subject, KeyPurpose.MEMORY));
 
     // Assert
     found.isInstanceOf(IllegalArgumentException.class);
     asked.isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @ParameterizedTest
+  @MethodSource("longestSubjects")
+  void givenASubjectOfTheLongestAKeyIsMadeFor_whenTheirKeyIsAsked_thenItIsStoredAndOpens(
+      UnaryOperator<String> longest) {
+    // Arrange
+    String subject = longest.apply(subject());
+
+    // Act
+    PersonKey key = directory.getOrCreate(subject, KeyPurpose.MEMORY);
+    byte[] dataKey = directory.unwrap(directory.find(subject, KeyPurpose.MEMORY).orElseThrow());
+
+    // Assert: the key service and the table take the same longest subject
+    assertThat(subject.getBytes(StandardCharsets.UTF_8)).hasSize(KeySubject.MAX_BYTES);
+    assertThat(key.subject()).isEqualTo(subject);
+    assertThat(dataKey).hasSize(32);
+  }
+
+  /** From a prefix of its own, in ASCII and of an even length, to a subject of 1,024 bytes. */
+  static Stream<Arguments> longestSubjects() {
+    UnaryOperator<String> inAsManyCharacters =
+        unique -> unique + "s".repeat(KeySubject.MAX_BYTES - unique.length());
+    UnaryOperator<String> inFewerCharacters =
+        unique -> unique + "é".repeat((KeySubject.MAX_BYTES - unique.length()) / 2);
+    return Stream.of(
+        arguments(named("1,024 bytes in as many characters", inAsManyCharacters)),
+        arguments(named("1,024 bytes in fewer characters", inFewerCharacters)));
   }
 
   @Test
@@ -560,13 +589,22 @@ class PersonKeyDirectoryIntegrationTest {
     inserted.isInstanceOf(IllegalArgumentException.class);
   }
 
-  /** From a prefix of its own to the subject: the lone surrogate needs the other person's. */
+  /**
+   * From a prefix of its own to the subject: the lone surrogate needs the other person's. The last
+   * three are what the table cannot hold: U+0000, and a subject one byte over the longest a key is
+   * made for, the second time in fewer characters than that bound has bytes.
+   */
   static Stream<Arguments> subjectsNoKeyIsFor() {
     return Stream.of(
         noKeyIsFor("not well-formed Unicode", unique -> unique + "\uD800"),
         noKeyIsFor("none", unique -> null),
         noKeyIsFor("empty", unique -> ""),
-        noKeyIsFor("blank", unique -> "  "));
+        noKeyIsFor("blank", unique -> "  "),
+        noKeyIsFor("holding U+0000", unique -> unique + "\u0000"),
+        noKeyIsFor("of 1,025 bytes", unique -> "s".repeat(KeySubject.MAX_BYTES + 1)),
+        noKeyIsFor(
+            "of 1,025 bytes in 513 characters",
+            unique -> "é".repeat(KeySubject.MAX_BYTES / 2) + "s"));
   }
 
   private static Arguments noKeyIsFor(String name, UnaryOperator<String> subject) {
@@ -689,6 +727,13 @@ class PersonKeyDirectoryIntegrationTest {
         change("a provider the table does not know", (row, stored) -> row.with("provider", "hsm")),
         change("an empty wrapped key", (row, stored) -> row.with("wrapped_key", new byte[0])),
         change("an empty subject", (row, stored) -> row.with("subject", "")),
+        change(
+            "a subject of 1,025 bytes",
+            (row, stored) -> row.with("subject", "s".repeat(KeySubject.MAX_BYTES + 1))),
+        // counted in bytes, as the key service counts: this one has 513 characters
+        change(
+            "a subject of 1,025 bytes in fewer characters",
+            (row, stored) -> row.with("subject", "é".repeat(KeySubject.MAX_BYTES / 2) + "s")),
         change("an empty master key reference", (row, stored) -> row.with("master_key_ref", "")),
         change(
             "a second key for a person's purpose",

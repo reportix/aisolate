@@ -4,9 +4,10 @@ package com.reportix.aisolate.backend.infrastructure.keys;
  * Makes a person's keys and opens them again. A key is bound to its subject and its purpose: asked
  * for another of either, it does not open.
  *
- * <p>A subject that is blank, or that is not well-formed Unicode, is an {@link
- * IllegalArgumentException}, whichever of the three is asked. A key service that cannot serve now
- * answers {@link KeyServiceUnavailableException}.
+ * <p>A subject no key can be bound to ({@link KeySubject#require}: blank, not well-formed Unicode,
+ * holding U+0000 or longer than 1,024 bytes) is an {@link IllegalArgumentException}, whichever of
+ * the three that take a subject is asked. A key service that cannot serve now answers {@link
+ * KeyServiceUnavailableException}.
  */
 public interface KeyService {
 

@@ -288,10 +288,20 @@ abstract class KeyServiceContractTest {
 
   /**
    * The first two because the additional authenticated data is joined with {@code |}; the fourth is
-   * a surrogate pair, which is well-formed and must not be refused with the lone ones.
+   * a surrogate pair, which is well-formed and must not be refused with the lone ones. The last
+   * three are the longest a key is made for, 1,024 bytes of UTF-8, in characters of one, two and
+   * four bytes: named, since a test report would print each in full.
    */
-  static Stream<String> awkwardSubjects() {
-    return Stream.of("auth0|abc", "memory|x", "jürgen@例え.example", "x𝒳y", "s".repeat(255));
+  static Stream<Arguments> awkwardSubjects() {
+    return Stream.of(
+        arguments("auth0|abc"),
+        arguments("memory|x"),
+        arguments("jürgen@例え.example"),
+        arguments("x𝒳y"),
+        arguments("s".repeat(255)),
+        arguments(named("1,024 bytes in 1,024 characters", "s".repeat(1024))),
+        arguments(named("1,024 bytes in 512 characters", "é".repeat(512))),
+        arguments(named("1,024 bytes in 256 characters", "𝒳".repeat(256))));
   }
 
   @ParameterizedTest
@@ -315,8 +325,8 @@ abstract class KeyServiceContractTest {
   }
 
   @ParameterizedTest
-  @MethodSource("subjectsThatAreNotWellFormed")
-  void givenASubjectThatIsNotWellFormed_whenAKeyIsAsked_thenRefused(String subject) {
+  @MethodSource("subjectsNoKeyCanBeBoundTo")
+  void givenASubjectNoKeyCanBeBoundTo_whenAKeyIsAsked_thenRefused(String subject) {
     // Arrange
     KeyService service = service();
 
@@ -330,17 +340,28 @@ abstract class KeyServiceContractTest {
             service.unwrap(
                 subject, KeyPurpose.MEMORY, dataKey.wrappedKey(), dataKey.masterKeyRef()));
 
-    // Assert
-    pairCreated.isInstanceOf(IllegalArgumentException.class);
-    dataKeyCreated.isInstanceOf(IllegalArgumentException.class);
-    unwrapped.isInstanceOf(IllegalArgumentException.class);
+    // Assert: and the refusal does not repeat the subject it refuses
+    pairCreated.isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining(subject);
+    dataKeyCreated.isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining(subject);
+    unwrapped.isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining(subject);
   }
 
-  /** Named: a test report writes a lone surrogate as {@code ?}, which reads as another subject. */
-  static Stream<Arguments> subjectsThatAreNotWellFormed() {
+  /**
+   * Named: a test report writes a lone surrogate as {@code ?}, which reads as another subject, and
+   * would print a long subject in full. The long ones are one byte over the longest a key is made
+   * for; the last two have fewer characters than that bound has bytes, so the bytes are what is
+   * counted.
+   */
+  static Stream<Arguments> subjectsNoKeyCanBeBoundTo() {
     return Stream.of(
         arguments(named("a high surrogate with no low one after it", "a\uD800")),
-        arguments(named("a low surrogate with no high one before it", "\uDC00b")));
+        arguments(named("a low surrogate with no high one before it", "\uDC00b")),
+        arguments(named("U+0000 at the start", "\u0000ab")),
+        arguments(named("U+0000 in the middle", "a\u0000b")),
+        arguments(named("U+0000 at the end", "ab\u0000")),
+        arguments(named("1,025 bytes in 1,025 characters", "s".repeat(1025))),
+        arguments(named("1,025 bytes in 513 characters", "é".repeat(512) + "s")),
+        arguments(named("1,025 bytes in 257 characters", "𝒳".repeat(256) + "s")));
   }
 
   @Test

@@ -11,5 +11,7 @@ CREATE TABLE person_keys (
     master_key_ref text NOT NULL CHECK (master_key_ref <> ''),
     created_at     timestamptz NOT NULL DEFAULT now(),
     UNIQUE (subject, purpose),
+    -- the key service's bound: the unique index cannot hold a subject of about 2,700 bytes
+    CHECK (octet_length(subject) <= 1024),
     CHECK ((purpose = 'audit-text') = (octet_length(public_key) > 0))
 );
