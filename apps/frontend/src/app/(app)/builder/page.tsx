@@ -26,15 +26,27 @@ import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { VersionCounts } from "@/components/VersionCounts";
 import { api } from "@/lib/api";
-import { MOST_NOTE_CHARS, actionsOnBuildPage, builtBy, chars, newBuildHref } from "@/lib/build";
+import {
+  MOST_NOTE_CHARS,
+  actionsOnBuildPage,
+  builtBy,
+  chars,
+  newBuildHref,
+  settled,
+} from "@/lib/build";
 import { env } from "@/lib/env";
 import { useSave } from "@/lib/scope";
 import { plainErrors } from "@/lib/text";
 import type { BuildSpace, BuiltVersion, OpenedVersion } from "@/lib/types";
 import { useLoad } from "@/lib/useLoad";
 
-/** One space the viewer builds in: what is opened in it, and the versions built in it they read. */
-type Part = { space: BuildSpace; opened: OpenedVersion[]; versions: BuiltVersion[] };
+/**
+ * One space the viewer builds in: what is opened in it and the versions built in it they read, or
+ * why those could not be read.
+ */
+type Part = { space: BuildSpace } & (
+  { opened: OpenedVersion[]; versions: BuiltVersion[] } | { failed: string }
+);
 
 /** What opens above a space's versions, one at a time: a step that asks first, or a row's counts. */
 type Panel = { kind: "ask" | "withdraw" | "counts"; spaceId: string; version: BuiltVersion };
@@ -55,11 +67,14 @@ export default function BuildPage() {
     async (t) => {
       const spaces = await api.build.spaces(t);
       return Promise.all(
-        spaces.map(async (space) => {
-          const [opened, versions] = await Promise.all([
-            api.build.opened(t, space.id),
-            api.build.list(t, space.id),
-          ]);
+        spaces.map(async (space): Promise<Part> => {
+          // One space that cannot be read shows why in its section; the others load.
+          const loaded = await settled(
+            Promise.all([api.build.opened(t, space.id), api.build.list(t, space.id)]),
+            `Could not load what is built in ${space.name}`,
+          );
+          if ("failed" in loaded) return { space, failed: loaded.failed };
+          const [opened, versions] = loaded.data;
           return { space, opened, versions };
         }),
       );
@@ -82,7 +97,7 @@ export default function BuildPage() {
           (parts) =>
             parts &&
             parts.map((p) =>
-              p.space.id === spaceId
+              p.space.id === spaceId && "versions" in p
                 ? { ...p, versions: p.versions.map((x) => (same(x, saved) ? saved : x)) }
                 : p,
             ),
@@ -104,60 +119,69 @@ export default function BuildPage() {
           You build in no space yet: an admin names a space&apos;s builders on its page.
         </Muted>
       )}
-      {data?.map(({ space, opened, versions }) => (
-        <section key={space.id} aria-labelledby={`space-${space.id}`} className="grid gap-6">
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h2 id={`space-${space.id}`} className="text-lg font-semibold tracking-snug">
-                {space.name}
-              </h2>
-              {space.description && (
-                <p className="max-w-2xl text-sm text-ink-secondary">{space.description}</p>
+      {data?.map((part) => {
+        const { space } = part;
+        return (
+          <section key={space.id} aria-labelledby={`space-${space.id}`} className="grid gap-6">
+            <header className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2 id={`space-${space.id}`} className="text-lg font-semibold tracking-snug">
+                  {space.name}
+                </h2>
+                {space.description && (
+                  <p className="max-w-2xl text-sm text-ink-secondary">{space.description}</p>
+                )}
+              </div>
+              {space.caller_role !== "builder" && (
+                <Link href={`/spaces/${space.id}/requests`} className={buttonClass("secondary")}>
+                  Publication requests
+                </Link>
               )}
-            </div>
-            {space.caller_role !== "builder" && (
-              <Link href={`/spaces/${space.id}/requests`} className={buttonClass("secondary")}>
-                Publication requests
-              </Link>
+            </header>
+            {"failed" in part ? (
+              <Banner message={part.failed} />
+            ) : (
+              <>
+                <Section
+                  title="Opened versions"
+                  description="What you build from: a version starts with its prompt, its model and the tools it lists."
+                >
+                  <OpenedTable spaceId={space.id} opened={part.opened} />
+                </Section>
+                {panel?.spaceId === space.id && (
+                  <PanelOf
+                    panel={panel}
+                    busy={busy}
+                    onStep={(step, note) => take(space.id, panel.version, step, note)}
+                    onClose={() => setPanel(null)}
+                  />
+                )}
+                <Section
+                  title="Your versions"
+                  description="Only your testers can ask a draft. Once a developer approves it, everyone its airlock admits can."
+                >
+                  <BuiltVersionTable
+                    spaceId={space.id}
+                    // A developer and the admin read every builder's; this page lists the viewer's own.
+                    versions={part.versions.filter((v) => builtBy(v, me))}
+                    actionsOf={(v) => actionsOnBuildPage(v, me, space.caller_role, part.opened)}
+                    chatUrl={env.chatUrl}
+                    apiUrl={env.aisolateUrl}
+                    busy={busy}
+                    onAction={(v, step) =>
+                      step === "ask" || step === "withdraw"
+                        ? setPanel({ kind: step, spaceId: space.id, version: v })
+                        : take(space.id, v, step)
+                    }
+                    onCounts={(v) => setPanel({ kind: "counts", spaceId: space.id, version: v })}
+                    empty="You have built no version in this space yet."
+                  />
+                </Section>
+              </>
             )}
-          </header>
-          <Section
-            title="Opened versions"
-            description="What you build from: a version starts with its prompt, its model and the tools it lists."
-          >
-            <OpenedTable spaceId={space.id} opened={opened} />
-          </Section>
-          {panel?.spaceId === space.id && (
-            <PanelOf
-              panel={panel}
-              busy={busy}
-              onStep={(step, note) => take(space.id, panel.version, step, note)}
-              onClose={() => setPanel(null)}
-            />
-          )}
-          <Section
-            title="Your versions"
-            description="Only your testers can ask a draft. Once a developer approves it, everyone its airlock admits can."
-          >
-            <BuiltVersionTable
-              spaceId={space.id}
-              // A developer and the admin read every builder's; this page lists the viewer's own.
-              versions={versions.filter((v) => builtBy(v, me))}
-              actionsOf={(v) => actionsOnBuildPage(v, me, space.caller_role, opened)}
-              chatUrl={env.chatUrl}
-              apiUrl={env.aisolateUrl}
-              busy={busy}
-              onAction={(v, step) =>
-                step === "ask" || step === "withdraw"
-                  ? setPanel({ kind: step, spaceId: space.id, version: v })
-                  : take(space.id, v, step)
-              }
-              onCounts={(v) => setPanel({ kind: "counts", spaceId: space.id, version: v })}
-              empty="You have built no version in this space yet."
-            />
-          </Section>
-        </section>
-      ))}
+          </section>
+        );
+      })}
     </div>
   );
 }

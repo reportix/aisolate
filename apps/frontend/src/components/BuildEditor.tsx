@@ -2,18 +2,18 @@
 
 import { AlertIcon, Banner, Field, cx, fieldClass } from "@aisolate/ui";
 import { useState } from "react";
-import { EDITOR_FIELDS, buildProblems, chars, sameEmail } from "@/lib/build";
+import {
+  EDITOR_FIELDS,
+  buildProblems,
+  chars,
+  otherTesters,
+  sentForm,
+  type EditorDraft,
+} from "@/lib/build";
 import type { BuildForm, OpenedVersion } from "@/lib/types";
 import { FormColumn, useProblems } from "./FormProblems";
 
 const NOT_OFFERED = "not offered any more";
-
-/** The textarea's lines, trimmed, the blank ones dropped: one e-mail a line. */
-const linesOf = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
 
 type Props = {
   /** The version it follows, as it is now: the models and tools it may choose among. */
@@ -52,20 +52,11 @@ export function BuildEditor({
   onSubmit,
   onCancel,
 }: Props) {
-  const [draft, setDraft] = useState({
+  const [draft, setDraft] = useState<EditorDraft>({
     ...initial,
-    others: initial.testers.filter((t) => !sameEmail(t, builder)).join("\n"),
+    others: otherTesters(initial.testers, builder),
   });
-  const form: BuildForm = {
-    airlock_id: initial.airlock_id,
-    from: initial.from,
-    version: draft.version.trim(),
-    description: draft.description.trim(),
-    llm: draft.llm,
-    prompt: draft.prompt,
-    tools: draft.tools,
-    testers: [...(builder ? [builder] : []), ...linesOf(draft.others)],
-  };
+  const form = sentForm(draft, builder);
   const problems = useProblems(
     EDITOR_FIELDS,
     buildProblems(form, opened.max_prompt_chars, Boolean(existing)),

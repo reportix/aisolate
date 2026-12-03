@@ -1,3 +1,4 @@
+import { Unauthorized, Unreachable, errorMessage } from "@aisolate/ui";
 import { NOT_APPLIED } from "./notice";
 import { plainErrors } from "./text";
 import type { BuildForm, BuildSpace, BuiltState, BuiltVersion, OpenedVersion } from "./types";
@@ -19,6 +20,18 @@ const STATES: Record<BuiltState, string> = {
 export function stateLabel(v: Pick<BuiltVersion, "state" | "invalid_reason">): string {
   return v.invalid_reason ? `Invalid · ${STATES[v.state]}` : STATES[v.state];
 }
+
+const SENTENCES: Record<BuiltState, string> = {
+  draft: "It is a draft, and only its builder edits it.",
+  awaiting_approval:
+    "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again.",
+  published: "It is published, so it cannot be edited: a change is a new draft built from it.",
+  stopped: "It is stopped, so it cannot be edited: restarting it makes it a draft again.",
+  withdrawn: "It is withdrawn, for good, and kept for the record.",
+};
+
+/** Where a built version stands, in a sentence that says what can still change it. */
+export const stateSentence = (state: BuiltState) => SENTENCES[state];
 
 /**
  * The letters A to Z lower-cased and nothing else, as the backend compares e-mails (R5): full
@@ -210,7 +223,9 @@ export const EDITOR_FIELDS: Record<string, string> = {
  */
 export function splitErrors(errors: string[]): { fields: string[]; banner: string | null } {
   const named = errors.map((e) => e.replace(/^version:/, "name:"));
-  const fields = named.filter((e) => Object.hasOwn(EDITOR_FIELDS, e.slice(0, e.indexOf(":"))));
+  // An error without a colon names no field.
+  const fieldOf = (e: string) => (e.includes(":") ? e.slice(0, e.indexOf(":")) : "");
+  const fields = named.filter((e) => Object.hasOwn(EDITOR_FIELDS, fieldOf(e)));
   const rest = named.filter((e) => !fields.includes(e));
   return { fields, banner: rest.length > 0 ? plainErrors(rest) : null };
 }
@@ -230,6 +245,48 @@ export function buildProblems(form: BuildForm, maxPromptChars: number, nameFixed
     if (!/^[^\s@]+@[^\s@]+$/.test(tester)) problems.push(`testers: ${tester} is no e-mail`);
   }
   return problems;
+}
+
+/** The editor's typed values: the form, and the testers besides its builder as the textarea holds them. */
+export type EditorDraft = BuildForm & { others: string };
+
+/** The testers besides the builder, one a line, as the editor's textarea shows them. */
+export const otherTesters = (testers: string[], builder: string) =>
+  testers.filter((t) => !sameEmail(t, builder)).join("\n");
+
+/**
+ * The form the editor sends: the name and the description trimmed, the prompt as written, and the
+ * builder first and once, then each line of the textarea, trimmed, the blank ones dropped. A
+ * builder without an e-mail sends none, for the backend to refuse by name.
+ */
+export function sentForm({ others, ...typed }: EditorDraft, builder: string): BuildForm {
+  const lines = others
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return {
+    ...typed,
+    version: typed.version.trim(),
+    description: typed.description.trim(),
+    testers: [...(builder ? [builder] : []), ...lines.filter((t) => !sameEmail(t, builder))],
+  };
+}
+
+/**
+ * A part of a page that loads on its own, its data or why it could not be read: one part that
+ * fails leaves the others. A 401 and an unreachable backend still fail the page, as on every page:
+ * one restarts the sign-in, the other takes the UI over.
+ */
+export async function settled<T>(
+  load: Promise<T>,
+  fail: string,
+): Promise<{ data: T } | { failed: string }> {
+  try {
+    return { data: await load };
+  } catch (e) {
+    if (e instanceof Unauthorized || e instanceof Unreachable) throw e;
+    return { failed: errorMessage(e, fail) };
+  }
 }
 
 /** Said after a building write when the cluster would not keep the draft to its testers. */

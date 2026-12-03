@@ -1,6 +1,6 @@
 "use client";
 
-import { buttonClass } from "@aisolate/ui";
+import { Banner, buttonClass } from "@aisolate/ui";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { BuildEditor } from "@/components/BuildEditor";
@@ -8,7 +8,7 @@ import { EntityLoading, PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { useSession } from "@/components/Session";
 import { api } from "@/lib/api";
-import { actionsOf, formOf, splitErrors, stateLabel } from "@/lib/build";
+import { actionsOf, formOf, splitErrors, stateLabel, stateSentence } from "@/lib/build";
 import { useSave } from "@/lib/scope";
 import { useLoad } from "@/lib/useLoad";
 
@@ -72,9 +72,11 @@ export default function BuiltVersionPage() {
         />
       ) : (
         <div className="grid justify-items-start gap-3">
-          <p className="text-sm text-ink-secondary">
-            {`Only a draft is edited, by its builder; this version is ${stateLabel(data).toLowerCase()}.`}
-          </p>
+          {/* The editor shows the reason on a draft; here it stands alone. */}
+          {data.invalid_reason && (
+            <Banner message={`Invalid, so it runs nothing: ${data.invalid_reason}.`} />
+          )}
+          <p className="text-sm text-ink-secondary">{stateSentence(data.state)}</p>
           <Link href="/builder" className={buttonClass("secondary")}>
             Back to Build
           </Link>

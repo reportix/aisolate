@@ -1,10 +1,15 @@
+import { ApiError, Unauthorized } from "@aisolate/ui";
 import { describe, expect, it } from "vitest";
 import {
   DRAFT_NOT_RUNNING,
   actionsOf,
   actionsOnBuildPage,
   canBuildAgain,
+  otherTesters,
   rebuildRefusal,
+  sentForm,
+  settled,
+  stateSentence,
   buildProblems,
   formFrom,
   formOf,
@@ -327,12 +332,132 @@ describe("splitErrors", () => {
     });
   });
 
+  it.each([
+    // The backend's one refusal of a build that names no field.
+    ["your token carries no e-mail", "your token carries no e-mail"],
+    // Without a colon nothing is a field, even what ends one character after a field's name.
+    ["tools.", "tools."],
+  ])("given_an_error_without_a_colon_%s_when_split_then_to_the_banner", (error, banner) => {
+    // Arrange / Act
+    const split = splitErrors([error]);
+
+    // Assert
+    expect(split).toEqual({ fields: [], banner });
+  });
+
   it("given_errors_of_fields_alone_when_split_then_no_banner", () => {
     // Arrange / Act
     const split = splitErrors(["llm: pick the model that answers"]);
 
     // Assert
     expect(split).toEqual({ fields: ["llm: pick the model that answers"], banner: null });
+  });
+});
+
+describe("sentForm", () => {
+  const draft = (others: string) => ({
+    ...formFrom(openedOf(), "nora@example.com"),
+    version: "  trial ",
+    description: " Briefer\n",
+    prompt: "  Answer briefly.\n",
+    others,
+  });
+
+  it.each([
+    ["the_others_alone", "eric@example.com\nivy@example.com"],
+    // Typed again, in another case, between blank lines: still sent once, first.
+    ["the_builder_typed_again", "\n Nora@Example.com \neric@example.com\n\n  ivy@example.com  \n"],
+  ])("given_testers_with_%s_when_sent_then_the_builder_first_and_once", (_, others) => {
+    // Arrange
+    const typed = draft(others);
+
+    // Act
+    const form = sentForm(typed, "nora@example.com");
+
+    // Assert: the name and description trimmed, the prompt as written
+    expect(form).toEqual({
+      airlock_id: "acme-hr",
+      from: "v1",
+      version: "trial",
+      description: "Briefer",
+      llm: "granite",
+      prompt: "  Answer briefly.\n",
+      tools: ["contracts", "holidays"],
+      testers: ["nora@example.com", "eric@example.com", "ivy@example.com"],
+    });
+  });
+
+  it("given_no_builder_email_when_sent_then_the_lines_alone", () => {
+    // Arrange: a token without an e-mail, which the backend refuses by name
+    const typed = draft("eric@example.com");
+
+    // Act
+    const form = sentForm(typed, "");
+
+    // Assert
+    expect(form.testers).toEqual(["eric@example.com"]);
+  });
+
+  it("given_stored_testers_when_shown_then_the_others_one_a_line_without_the_builder", () => {
+    // Arrange / Act
+    const text = otherTesters(
+      ["nora@example.com", "eric@example.com", "ivy@example.com"],
+      "Nora@example.com",
+    );
+
+    // Assert
+    expect(text).toBe("eric@example.com\nivy@example.com");
+  });
+});
+
+describe("stateSentence", () => {
+  it.each<[BuiltState, string]>([
+    ["draft", "It is a draft, and only its builder edits it."],
+    [
+      "awaiting_approval",
+      "It awaits approval, so it cannot be edited: stopping it and restarting it makes it a draft again.",
+    ],
+    [
+      "published",
+      "It is published, so it cannot be edited: a change is a new draft built from it.",
+    ],
+    ["stopped", "It is stopped, so it cannot be edited: restarting it makes it a draft again."],
+    ["withdrawn", "It is withdrawn, for good, and kept for the record."],
+  ])("given_%s_version_when_said_then_a_sentence_that_reads", (state, expected) => {
+    // Arrange / Act
+    const sentence = stateSentence(state);
+
+    // Assert
+    expect(sentence).toBe(expected);
+  });
+});
+
+describe("settled", () => {
+  it("given_a_load_that_answers_when_settled_then_its_data", async () => {
+    // Arrange / Act
+    const part = await settled(Promise.resolve([1, 2]), "Could not load acme");
+
+    // Assert
+    expect(part).toEqual({ data: [1, 2] });
+  });
+
+  it("given_a_load_refused_when_settled_then_why_not_and_the_others_stand", async () => {
+    // Arrange
+    const refused = Promise.reject(new ApiError(404, "unknown space"));
+
+    // Act
+    const part = await settled(refused, "Could not load acme");
+
+    // Assert
+    expect(part).toEqual({ failed: "unknown space" });
+  });
+
+  it("given_a_load_whose_sign_in_ran_out_when_settled_then_the_page_fails_as_every_page_does", async () => {
+    // Arrange
+    const expired = Promise.reject(new Unauthorized());
+
+    // Act / Assert: onApiError restarts the sign-in from the page's load
+    await expect(settled(expired, "Could not load acme")).rejects.toBeInstanceOf(Unauthorized);
   });
 });
 
