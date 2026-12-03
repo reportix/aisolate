@@ -56,8 +56,8 @@ pass; a case that fails for one runtime is a divergence to fix, never a case to 
   the trace collector; the MCP server reaches its data sources, the identity provider, the ingest port and the
   collector; nothing else, in or out. A host on the proxy list is reached through the egress proxy, CONNECT only.
 - **The backend and the UI** exist only with `headless=false`. The backend keeps what the UI defines in its own
-  PostgreSQL and applies it to the cluster after every write; its ingest port serves two things to pods and nothing
-  else, the audit ingest and the code fetch. The UI runs in the browser against the backend's API.
+  PostgreSQL and applies it to the cluster after every write; its ingest port serves three things to pods and nothing
+  else, the audit ingest, the key endpoint an airlock pod asks a person's public key at and the code fetch. The UI runs in the browser against the backend's API.
 - **Headless**, the organisation's pipeline applies the documents and creates the Secrets; the same controller
   renders the same pods.
 
