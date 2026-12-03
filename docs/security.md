@@ -436,19 +436,22 @@ which tools ran, without the conversation.
   Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
   backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
   and in every export, and a headless pod's stdout lines are clear.
-- The airlock pod's log is the stdout a SIEM collects. What AIsolate writes in its own log lines is names and
-  counts, never the text: an exchange that fails unexpectedly is logged by the type and the frames of each
-  exception in its chain, without the messages, which could quote it, in both runtimes. One line can carry a
-  message the airlock's code wrote: a failed handler's or verifier's, which names the exception by its type, or
-  gives its message as written when the type is one AIsolate raises for a wrong model or data source id or a model
-  that refuses the call (`LlmException`, Python: `LlmError`). AIsolate's own messages name a model or an id; the
-  airlock's own code can raise those types too, holding any sentence, the question or the answer among it, as it
-  can log the text itself, in clear, to that same stdout. The sealed line is unaffected.
-- The tool server pod's log is collected the same way, and sealing does not reach it: on an install with the
-  backend as on a headless one, a tool call that fails other than on its arguments is logged with its exception as
-  thrown, each cause's message included, in both runtimes. The database driver's message can quote a value the
-  database refused; in Java, the JDBC layer's quotes the SQL statement, whose values are bound as parameters and
-  are not in it; a tool plugin's own exception holds whatever its code wrote.
+- The airlock pod's log is the stdout a SIEM collects. What AIsolate's own code writes in its log lines is names
+  and counts, never the text: an exchange that fails unexpectedly is logged by the type and the frames of each
+  exception in its chain, without the messages, which could quote it, in both runtimes. During an exchange, two
+  lines can carry a message the airlock's code wrote: `handler <name> failed at <stage>` and
+  `verifier <name> failed`. Each names the exception by its type, or gives the thrown exception's own message as
+  written, not its causes', when it is of a type AIsolate raises for a wrong model id or a model that refuses the
+  call (`LlmException`, Python: `LlmError`), or for a wrong data source id. AIsolate's own messages name a model or
+  an id; the airlock's own code can raise those types too, holding any sentence, the question or the answer among
+  it, as it can log the text itself, in clear, to that same stdout. The sealed line is unaffected.
+- The tool server pod's log goes to the container log too, on stdout in Java and on stderr in Python, and sealing
+  does not reach it: on an install with the backend as on a headless one, a tool call that fails other than on its
+  arguments is logged as `tool <name> failed` with its exception as thrown, each cause's message included, in both
+  runtimes. The database's own error text, which the driver passes on, can quote a value it refused: in Python,
+  which sends values untyped, a tool argument; in both, the asker's e-mail when a plugin's identity join makes the
+  database read it as another type. In Java, the JDBC layer's message can quote the SQL statement, whose values are
+  bound as parameters and are not in it. A tool plugin's own exception holds whatever its code wrote.
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
