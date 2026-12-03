@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.personkey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -35,6 +36,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BinaryOperator;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -51,6 +53,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest(classes = BackendApplication.class)
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
@@ -664,6 +668,31 @@ class PersonKeyDirectoryIntegrationTest {
     askedInside.isInstanceOf(IllegalStateException.class).hasMessageContaining("transaction");
     assertThat(storedInside).isEqualTo(stored);
     assertThat(askedOutside.subject()).isEqualTo(subject);
+  }
+
+  @Test
+  void givenAListenerAfterACommit_whenAKeyIsAsked_thenRefusedAndNothingIsStored() {
+    // Arrange: what runs after a commit still holds the transaction's connection, through the
+    // second or the network call that making a key takes
+    String subject = subject();
+    AtomicReference<Throwable> asked = new AtomicReference<>();
+    TransactionSynchronization afterCommit =
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            asked.set(catchThrowable(() -> directory.getOrCreate(subject, KeyPurpose.MEMORY)));
+          }
+        };
+
+    // Act
+    transactions.executeWithoutResult(
+        tx -> TransactionSynchronizationManager.registerSynchronization(afterCommit));
+
+    // Assert
+    assertThat(asked.get())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("transaction");
+    assertThat(rowsOf(subject)).isZero();
   }
 
   @Test

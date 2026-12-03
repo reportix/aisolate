@@ -44,11 +44,13 @@ public class PersonKeyDirectory {
    * The person's key, created if needed; every caller gets the same row.
    *
    * <p>In no transaction, its own or the caller's. Making a key pair takes about a second, and with
-   * a key service outside the backend it is a network call: a transaction would hold its database
-   * connection through either. And a key is handed out as soon as it is stored, so a rollback would
-   * remove one that another caller already has. Asked inside a transaction this is therefore an
-   * {@link IllegalStateException}, whether or not the person has a key: a caller meets the refusal
-   * at its first call, not at its first new person.
+   * a key service outside the backend it is a network call: the caller's transaction would hold its
+   * database connection through either. And a rollback would remove a key that was already handed
+   * out to that caller; to no other, since a row that is not committed is shown to no other
+   * connection. Asked inside a transaction this is therefore an {@link IllegalStateException},
+   * whether or not the person has a key: a caller meets the refusal at its first call, not at its
+   * first new person. A listener that runs after its transaction's commit is refused as well: the
+   * transaction still holds its connection then.
    */
   public PersonKey getOrCreate(String subject, KeyPurpose purpose) {
     // judged before anything else, as in find: a subject no key is for is the caller's fault
@@ -56,8 +58,9 @@ public class PersonKeyDirectory {
     KeySubject.require(subject);
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
       throw new IllegalStateException(
-          "a person's key is not asked for inside a transaction: a rollback would remove a key"
-              + " that was already handed out");
+          "a person's key is not asked for inside a transaction: the transaction would hold its"
+              + " connection while the key is made, and a rollback would remove a key that was"
+              + " already handed out to its caller");
     }
     // a person who has a key is served without the key service, also while it is down
     Optional<PersonKey> stored = rows.find(subject, purpose);
