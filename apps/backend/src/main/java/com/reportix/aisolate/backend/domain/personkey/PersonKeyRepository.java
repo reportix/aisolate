@@ -36,6 +36,19 @@ public class PersonKeyRepository {
         .optional();
   }
 
+  /**
+   * The keys of the purpose that this provider did not wrap under this master key, counted in the
+   * table: nothing is read but the two columns that say who wrapped each.
+   */
+  public long countNotWrappedBy(KeyPurpose purpose, String provider, String masterKeyRef) {
+    return db.sql(
+            "SELECT count(*) FROM person_keys WHERE purpose = ?"
+                + " AND (provider <> ? OR master_key_ref <> ?)")
+        .params(purpose.wire(), provider, masterKeyRef)
+        .query(Long.class)
+        .single();
+  }
+
   /** Stores nothing when the person already has a key for the purpose. */
   public void insertIfAbsent(
       String keyId, String subject, KeyPurpose purpose, CreatedKey created, String provider) {

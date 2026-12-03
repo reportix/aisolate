@@ -34,11 +34,13 @@ public record AirlockProperties(
     @DefaultValue Audit audit) {
 
   /**
-   * @param url the backend's ingest; blank: none (a headless install), the lines go to stdout alone
+   * @param url the backend's ingest, whose port also answers the askers' audit keys, so the pod
+   *     seals every line; blank: none (a headless install), the lines go to stdout alone, in clear
    * @param tokenFile the version's ingest token, mounted from its Secret
    * @param bufferDir unsent lines, on the pod's emptyDir
-   * @param bufferMax the buffer's bound; full, the pod refuses new questions when {@code
-   *     failClosed}, else drops lines
+   * @param bufferMax the buffer's bound
+   * @param failClosed when the buffer is full or the asker's key cannot be had, the pod refuses new
+   *     questions; off, it answers them and drops their lines
    * @param stdout each line printed to stdout too, for a SIEM
    */
   public record Audit(

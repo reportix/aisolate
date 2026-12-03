@@ -1,7 +1,7 @@
 package com.reportix.aisolate.airlock.application;
 
+import com.reportix.aisolate.airlock.domain.airlock.Admitted;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService;
-import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatAnswer;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
@@ -65,13 +65,14 @@ public class ChatController {
         version,
         () -> {
           // Admission first: while nothing is written, a failure can still become a status code.
-          AirlockDefinition airlock =
+          Admitted admitted =
               airlockAdmission.admit(spaceId, airlockId, version, jwt, request.message());
           agentLoop.answerUserMessage(
-              airlock,
+              admitted.airlock(),
               request.message(),
-              managers.createFor(airlock, jwt),
+              managers.createFor(admitted.airlock(), jwt),
               jwt.getClaimAsString("azp"),
+              admitted.sealingKey(),
               new SseStream(response, jsonMapper).open());
           return null;
         });
@@ -91,13 +92,14 @@ public class ChatController {
         airlockId,
         version,
         () -> {
-          AirlockDefinition airlock =
+          Admitted admitted =
               airlockAdmission.admit(spaceId, airlockId, version, jwt, request.message());
           return agentLoop.collectAnswer(
-              airlock,
+              admitted.airlock(),
               request.message(),
-              managers.createFor(airlock, jwt),
-              jwt.getClaimAsString("azp"));
+              managers.createFor(admitted.airlock(), jwt),
+              jwt.getClaimAsString("azp"),
+              admitted.sealingKey());
         });
   }
 }

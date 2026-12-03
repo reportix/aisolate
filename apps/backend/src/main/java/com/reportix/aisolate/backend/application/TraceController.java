@@ -41,7 +41,6 @@ public class TraceController {
       String user,
       String outcome,
       String reason,
-      String question,
       String model,
       Integer modelCalls,
       Integer toolCalls,
@@ -62,7 +61,6 @@ public class TraceController {
           c.user(),
           c.outcome(),
           c.reason(),
-          c.question(),
           s.model(),
           s.modelCalls(),
           s.toolCalls(),
@@ -76,8 +74,8 @@ public class TraceController {
   public record PageDTO(List<SummaryDTO> traces, String nextCursor) {}
 
   /**
-   * {@code event} is the audit line as stored: the question and the answer come from it, never from
-   * a span.
+   * {@code event} is the audit line as stored, its text sealed (in clear on a line stored before
+   * sealing): a trace's text comes from the line alone, never from a span.
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record TraceDTO(
@@ -93,7 +91,6 @@ public class TraceController {
       @RequestParam(required = false) String space,
       @RequestParam(required = false) String airlock,
       @RequestParam(required = false) String version,
-      @RequestParam(required = false) String q,
       @RequestParam(required = false) String from,
       @RequestParam(required = false) String to,
       @RequestParam(required = false) String cursor,
@@ -101,7 +98,7 @@ public class TraceController {
     // Another space's, asked by name: the 403 its pages give.
     if (space != null && !space.isBlank()) access.developer(space);
     TraceService.Page page =
-        traces.list(space, access.developedSpaces(), airlock, version, q, from, to, cursor, limit);
+        traces.list(space, access.developedSpaces(), airlock, version, from, to, cursor, limit);
     return new PageDTO(page.traces().stream().map(SummaryDTO::of).toList(), page.nextCursor());
   }
 

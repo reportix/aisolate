@@ -68,7 +68,7 @@ export default function AuditPage() {
               name="q"
               type="search"
               defaultValue={filters.q}
-              placeholder="User, trace, client, space, airlock or question"
+              placeholder="User, trace, client, space, airlock or version"
               className={fieldClass}
             />
           </Field>

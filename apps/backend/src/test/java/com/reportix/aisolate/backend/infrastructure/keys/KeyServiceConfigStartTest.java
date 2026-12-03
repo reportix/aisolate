@@ -81,6 +81,20 @@ class KeyServiceConfigStartTest {
   }
 
   @Test
+  void givenTheNewPerMinuteVariableBelowOne_whenStarted_thenRefused() {
+    // Arrange: no cluster and the default provider, so nothing but the limit can refuse
+    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_KEYS_NEW_PER_MINUTE=0");
+
+    // Act / Assert: at the start, and not when the first new person is refused
+    backend.run(started ->
+        assertThat(started)
+            .getFailure()
+            .rootCause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("AISOLATE_AUDIT_KEYS_NEW_PER_MINUTE"));
+  }
+
+  @Test
   void givenAClusterNamespaceAndTheMasterKey_whenStarted_thenTheSecretKeyServiceUnderIt() {
     // Arrange
     ApplicationContextRunner backend =

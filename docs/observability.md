@@ -77,19 +77,25 @@ provenance, never what they are. Spring Security makes no spans here: its spans 
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class, and no message: an exception's message may quote any of these.
 The question and the answer are in the audit line
-only.
+only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
+Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly is logged by
+the type and the frames of each exception, without the messages. An airlock's handler code sees them while the
+exchange runs and can log them itself, or put them in an `LlmException` (Python: `LlmError`) it fails with, whose
+message the pod logs as written ([Residual risks](security.md#residual-risks)).
 
 ### In the AIsolate UI
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
-time, each with its outcome, duration, tokens, model calls and tool calls; one opens its trace page, the
-question as its title, the steps as a tree (admission, each context preparator with its embedding, each model
+time, each with its outcome, duration, tokens, model calls and tool calls; the list has no search of the text,
+which is sealed. One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
 they develop; the auditor reads the **Audit** pages instead.
 
-The list is the audit trail's, so who sees which trace is the audit's rule, and the question, the answer and a
-tool call's arguments come from the audit line, never from a span. The steps come from the trace store, which the
+The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
+exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
+and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
+arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query
 API, Jaeger's (`http://jaeger.monitoring.svc:16686`) or any store that answers Jaeger's `GET /api/traces/{id}`
 alike, and `platform.tracing.egress` the NetworkPolicy peer the backend reaches it at, that host and port only.

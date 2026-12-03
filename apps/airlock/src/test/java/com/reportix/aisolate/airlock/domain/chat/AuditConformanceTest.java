@@ -6,21 +6,31 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.config.AirlockDocument;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,6 +39,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * {@code conformance/cases/audit/}: the audit line as the airlock writes it, shared with the Python
@@ -46,25 +57,80 @@ class AuditConformanceTest {
 
   @RegisterExtension final AuditCapture audit = new AuditCapture();
 
+  /** A pod without an ingest writes them, as each example shows. */
   @ParameterizedTest
   @ValueSource(strings = {"exchange.json", "refusal.json", "error.json", "tool-error.json"})
   void givenExampleLine_whenItsEventIsRecorded_thenTheSameLineInSchemaOrder(String example)
       throws Exception {
-    // Arrange
+    // Arrange: what the line says of its text is AuditLog's, not the event's
     String expected = Files.readString(path(example), StandardCharsets.UTF_8).strip();
-    AuditEvent event = JSON.readValue(expected, AuditEvent.class);
+    AuditEvent event = event(expected);
 
     // Act
-    new AuditLog(JSON, new SimpleMeterRegistry()).record(event);
+    new AuditLog(JSON, new SimpleMeterRegistry()).record(event, null);
 
-    // Assert
+    // Assert: a clear line's keys are the schema's properties without sealed
     assertThat(audit.lines()).containsExactly(expected);
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
-    List<String> required = new ArrayList<>();
-    schema.path("required").forEach(name -> required.add(name.asString()));
-    List<String> keys = new ArrayList<>(audit.events().getFirst().propertyNames());
-    assertThat(keys).isEqualTo(new ArrayList<>(schema.path("properties").propertyNames()));
-    assertThat(keys).isEqualTo(required);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(names(line)).isEqualTo(without(names(schema.path("properties")), "sealed"));
+    assertThat(new HashSet<>(names(line))).isEqualTo(required(schema, "clear"));
+    JsonNode tool = schema.path("properties").path("tools").path("items");
+    line.path("tools")
+        .forEach(entry -> assertThat(names(entry)).isEqualTo(names(tool.path("properties"))));
+  }
+
+  /** The same events on a pod with an ingest, sealed with the key of the vectors. */
+  @ParameterizedTest
+  @ValueSource(strings = {"exchange.json", "refusal.json", "error.json", "tool-error.json"})
+  void givenExampleLine_whenItsEventIsRecordedSealed_thenTheSchemasSealedKeysInOrder(
+      String example, @TempDir Path dir) throws Exception {
+    // Arrange: its sink never sends and its keys are never asked: the key is given
+    AuditEvent event = event(Files.readString(path(example), StandardCharsets.UTF_8).strip());
+    Path token = Files.writeString(dir.resolve("token"), "the-ingest-token");
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    AuditLog sealing =
+        new AuditLog(
+            JSON,
+            meters,
+            new AuditSink(
+                URI.create("http://127.0.0.1:9/v1/audit/events"),
+                token,
+                dir,
+                1024 * 1024,
+                true,
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(1),
+                meters),
+            true,
+            new AuditKeys(
+                URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system()),
+            true);
+    JsonNode vectors = EXACT.readTree(path("sealing.json").toFile()).path("key");
+    SealingKey key =
+        SealingKey.of(
+            vectors.path("key_id").asString(),
+            Base64.getDecoder().decode(vectors.path("public_key").asString()));
+
+    // Act
+    sealing.record(event, key);
+
+    // Assert: a sealed line's keys are the properties without question, answer and grounding
+    JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(names(line))
+        .isEqualTo(without(names(schema.path("properties")), "question", "answer", "grounding"));
+    assertThat(new HashSet<>(names(line))).isEqualTo(required(schema, "sealed"));
+    JsonNode tool = schema.path("properties").path("tools").path("items");
+    line.path("tools")
+        .forEach(entry ->
+            assertThat(names(entry)).isEqualTo(without(names(tool.path("properties")), "args")));
+    JsonNode sealed = schema.path("properties").path("sealed");
+    assertThat(names(line.path("sealed"))).isEqualTo(names(sealed.path("properties")));
+    assertThat(names(sealed.path("properties").path("parts").path("properties")))
+        .containsSubsequence(names(line.path("sealed").path("parts")));
   }
 
   static Stream<Arguments> outcomes() {
@@ -155,7 +221,7 @@ class AuditConformanceTest {
             0);
 
     // Act
-    new AuditLog(JSON, new SimpleMeterRegistry()).record(event);
+    new AuditLog(JSON, new SimpleMeterRegistry()).record(event, null);
 
     // Assert
     assertThat(EXACT.readTree(audit.lines().getFirst()).path("grounding"))
@@ -185,6 +251,35 @@ class AuditConformanceTest {
         .path("cases")
         .forEach(c -> cases.add(arguments(named(c.path("id").asString(), c))));
     return cases.stream();
+  }
+
+  /** The example's event: the line without {@code text}, which AuditLog adds. */
+  private static AuditEvent event(String example) {
+    ObjectNode line = (ObjectNode) JSON.readTree(example);
+    line.remove("text");
+    return JSON.treeToValue(line, AuditEvent.class);
+  }
+
+  private static List<String> names(JsonNode object) {
+    return new ArrayList<>(object.propertyNames());
+  }
+
+  private static List<String> without(List<String> names, String... left) {
+    List<String> kept = new ArrayList<>(names);
+    kept.removeAll(List.of(left));
+    return kept;
+  }
+
+  /** The keys the schema requires of a line whose {@code text} is this. */
+  private static Set<String> required(JsonNode schema, String text) {
+    Set<String> required = new HashSet<>();
+    schema.path("required").forEach(name -> required.add(name.asString()));
+    for (JsonNode rule : schema.path("allOf")) {
+      if (rule.path("if").path("properties").path("text").path("const").asString().equals(text)) {
+        rule.path("then").path("required").forEach(name -> required.add(name.asString()));
+      }
+    }
+    return required;
   }
 
   private static String text(JsonNode node) {

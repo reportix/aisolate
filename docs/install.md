@@ -102,7 +102,11 @@ PersistentVolumeClaim `db`
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
 The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
 `platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
-keep its backup apart from the database's, since whoever holds both opens every key.
+keep its backup apart from the database's, since whoever holds both opens every key. A render without cluster access
+(Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
+in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
+line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
+the backend logs an ERROR at start when it holds such keys.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's

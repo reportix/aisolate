@@ -113,14 +113,21 @@ public class AuditExport {
       pdf.field("Events", String.valueOf(rows.size()));
       for (AuditRepository.Row row : rows) {
         AuditLine.Columns c = row.columns();
+        JsonNode line = JSON.readTree(row.body());
         pdf.block(
             UTC.format(c.ts()) + "    " + c.space() + " / " + c.airlock() + " / " + c.version());
         // A machine client asks without an e-mail: its client id says who.
         pdf.field("User", c.user() != null ? c.user() : c.client());
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
-        pdf.field("Question", c.question());
-        pdf.field("Answer", c.answer());
-        pdf.field("Tools", tools(row.body()));
+        if (AuditLine.SEALED.equals(c.textMode())) {
+          // Only the person who asked can open the text: the report says it is sealed
+          pdf.field("Text", c.textMode());
+        } else {
+          // A line stored before sealing: no column holds its text, its body does
+          pdf.field("Question", text(line.path("question")));
+          pdf.field("Answer", text(line.path("answer")));
+        }
+        pdf.field("Tools", tools(line));
         pdf.field(
             "Tokens",
             c.inputTokens() == null && c.outputTokens() == null
@@ -157,10 +164,15 @@ public class AuditExport {
     return value.length() == 10 ? value : UTC.format(Instant.parse(value));
   }
 
+  /** The value when it is text; null for none. */
+  private static String text(JsonNode value) {
+    return value.isString() ? value.asString() : null;
+  }
+
   /** "read_records (2 rows), read_my_records (unreachable)"; null without a tool call. */
-  private static String tools(String body) {
+  private static String tools(JsonNode line) {
     List<String> calls = new ArrayList<>();
-    for (JsonNode tool : JSON.readTree(body).path("tools")) {
+    for (JsonNode tool : line.path("tools")) {
       JsonNode rows = tool.path("rows");
       calls.add(
           tool.path("name").asString("?")

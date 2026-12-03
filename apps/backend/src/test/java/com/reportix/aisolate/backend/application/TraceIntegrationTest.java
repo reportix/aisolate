@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -14,7 +15,6 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -78,7 +78,7 @@ class TraceIntegrationTest {
   void givenAUser_whenReadingTraces_thenAllowedByRoleAndSpace(
       String username, String space, int trace, int list, int listed) {
     // Arrange
-    String traceId = ingest(space, "How much do I earn?");
+    String traceId = ingest(space);
     String user = Tokens.forOperator(username, "password");
 
     // Act
@@ -111,16 +111,18 @@ class TraceIntegrationTest {
   @Test
   void givenAHeldTrace_whenRead_thenTheAuditLineAndTheStepTreeWithoutAnythingNoSpanMayCarry() {
     // Arrange
-    String traceId = ingest("hr-acme", "How much do I earn?");
+    String traceId = ingest("hr-acme");
 
     // Act
     HttpResponse<String> response = send("/v1/traces/" + traceId, admin());
 
-    // Assert
+    // Assert: the line as stored, which is sealed
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.body()).doesNotContain("a description no span may carry");
     JsonNode trace = JSON.readTree(response.body());
-    assertThat(trace.path("event").path("question").asString()).isEqualTo("How much do I earn?");
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("event").path("text").asString()).isEqualTo("sealed");
+    assertThat(trace.path("event").has("question")).isFalse();
     assertThat(trace.path("spans_status").asString()).isEqualTo("held");
     JsonNode exchange = trace.path("steps").path(0).path("children").path(0);
     assertThat(exchange.path("kind").asString()).isEqualTo("exchange");
@@ -146,7 +148,7 @@ class TraceIntegrationTest {
   void givenATraceTheStoreCannotShow_whenRead_thenTheAuditLineAndWhy(
       String space, int storeStatus, String spansStatus) {
     // Arrange
-    String traceId = ingest(space, "q");
+    String traceId = ingest(space);
     STORE_STATUS.put(traceId, storeStatus);
 
     // Act
@@ -157,13 +159,14 @@ class TraceIntegrationTest {
     JsonNode trace = JSON.readTree(response.body());
     assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
     assertThat(trace.path("steps").isNull()).isTrue();
-    assertThat(trace.path("event").path("question").asString()).isEqualTo("q");
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
   }
 
   @Test
   void givenThreeExchanges_whenListedTwoAtATime_thenNewestFirstWithTheirCalls() {
     // Arrange
-    for (String q : List.of("a", "b", "c")) ingest("hr-acme", q);
+    List<String> ingested = new ArrayList<>();
+    for (int i = 0; i < 3; i++) ingested.add(ingest("hr-acme"));
 
     // Act
     JsonNode first = get("/v1/traces?airlock=" + airlock + "&limit=2");
@@ -174,68 +177,45 @@ class TraceIntegrationTest {
                 + "&limit=2&cursor="
                 + first.path("next_cursor").asString());
 
-    // Assert
-    List<String> questions = new ArrayList<>();
-    first.path("traces").forEach(t -> questions.add(t.path("question").asString()));
-    second.path("traces").forEach(t -> questions.add(t.path("question").asString()));
-    assertThat(questions).containsExactly("c", "b", "a");
+    // Assert: no summary carries a question; the trace id tells the exchanges apart
+    List<JsonNode> listed = new ArrayList<>();
+    first.path("traces").forEach(listed::add);
+    second.path("traces").forEach(listed::add);
+    assertThat(listed.stream().map(t -> t.path("trace_id").asString()))
+        .containsExactlyElementsOf(ingested.reversed());
+    assertThat(listed).noneMatch(t -> t.has("question"));
     JsonNode newest = first.path("traces").path(0);
-    assertThat(newest.path("user").asString()).isEqualTo("elena@example.com");
-    assertThat(newest.path("model").asString()).isEqualTo("granite4.1:8b");
+    assertThat(newest.path("user").asString()).isEqualTo("eric@example.com");
+    assertThat(newest.path("model").asString()).isEqualTo("qwen3.6:27b-q4_K_M");
     assertThat(newest.path("model_calls").asInt()).isEqualTo(2);
     assertThat(newest.path("tool_calls").asInt()).isEqualTo(1);
     assertThat(newest.path("input_tokens").asInt()).isEqualTo(1840);
   }
 
-  @ParameterizedTest
-  @CsvSource({
-    "andrew, ELENA, 2",
-    // A typed % is a character, not a wildcard
-    "andrew, 50%, 1",
-    "andrew, vacation, 0",
-    "andrew, other-secret, 1",
-    // Another space's question is not found for a developer of hr-acme only
-    "jasmine, other-secret, 0"
-  })
-  void givenQuestions_whenSearched_thenThoseHoldingTheTextCaseIgnoredInTheCallersSpaces(
-      String username, String q, int found) {
-    // Arrange
-    ingest("hr-acme", "What is Elena's salary?");
-    ingest("hr-acme", "Is elena's 50% bonus paid?");
-    ingest("hr-acme", "How much do I earn?");
-    ingest("other", "An other-secret question");
-    String user = Tokens.forOperator(username, "password");
+  @Test
+  void givenTheRemovedQuestionSearch_whenTracesListed_thenItFiltersNothing() {
+    // Arrange: q searched the question, which no stored line holds in clear any more
+    ingest("hr-acme");
+    ingest("hr-acme");
 
     // Act
-    HttpResponse<String> response =
-        send(
-            "/v1/traces?airlock=" + airlock + "&q=" + URLEncoder.encode(q, StandardCharsets.UTF_8),
-            user);
+    JsonNode page = get("/v1/traces?airlock=" + airlock + "&q=salary");
 
     // Assert
-    assertThat(response.statusCode()).isEqualTo(200);
-    assertThat(JSON.readTree(response.body()).path("traces")).hasSize(found);
+    assertThat(page.path("traces")).hasSize(2);
   }
 
   // Helpers
 
-  /** Stores an exchange of this test's airlock in {@code space}; returns its trace id. */
-  private String ingest(String space, String question) {
+  /**
+   * Stores a sealed exchange of this test's airlock in {@code space}; returns its trace id, which
+   * tells it from the test's other lines.
+   */
+  private String ingest(String space) {
     String traceId = UUID.randomUUID().toString().replace("-", "");
     String line =
-        """
-        {"ts":"2026-10-19T09:11:57.006Z","event":"exchange","trace_id":"%s",\
-        "space":"%s","airlock":"%s","version":"v1","revision":"7b2280eab4b5",\
-        "user":"elena@example.com","client":"acme-chat","question":"%s",\
-        "answer":"Your gross salary is 78,000 EUR.","outcome":"answered","reason":null,\
-        "tools":[{"name":"read_records","args":{"entity":"hr.compensation"},\
-        "data_source":"hr","rows":1,"rule_version":"1.7b2280eab4b5","sql_hash":"3f9a",\
-        "rows_hash":"5c1e"}],"evidence":["ev-1"],"verifiers":[],\
-        "figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"grounding":null,\
-        "model":{"provider":"ollama","name":"granite4.1:8b","calls":2,"input_tokens":1840,\
-        "output_tokens":212},"duration_ms":6114}\
-        """
-            .formatted(traceId, space, airlock, question);
+        SealedLines.sealed(
+            "exchange", Map.of("trace_id", traceId, "space", space, "airlock", airlock));
     HttpResponse<String> response =
         Http.send(
             Http.bearer(

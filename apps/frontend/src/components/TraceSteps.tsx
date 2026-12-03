@@ -4,7 +4,7 @@ import { CpuIcon, DatabaseIcon, DotIcon, WrenchIcon, cx, tableFrame } from "@ais
 import { useState } from "react";
 import type { AuditLine } from "@/lib/audit";
 import { CopyButton } from "./CopyButton";
-import { type Look, type Row, detailsOf, duration, extentOf } from "@/lib/trace";
+import { type Io, type Look, type Row, detailsOf, duration, extentOf } from "@/lib/trace";
 
 const ICON = { model: CpuIcon, tool: WrenchIcon, data: DatabaseIcon, step: DotIcon };
 
@@ -188,15 +188,13 @@ function StepDetails({
   );
 }
 
-/** The exchange's question and answer as JSON, as MLflow shows a root span's inputs and outputs. */
-export function ExchangeIo({ io }: { io: { inputs: string; outputs: string } }) {
+/** The exchange's inputs and outputs as JSON, as MLflow shows a root span's, and where they come from. */
+export function ExchangeIo({ io }: { io: Io }) {
   return (
     <>
       <Json label="Inputs" json={io.inputs} />
       <Json label="Outputs" json={io.outputs} />
-      <p className="-mt-2 text-xs text-ink-tertiary">
-        From the audit record; the trace itself holds no question, answer or rows.
-      </p>
+      <p className="-mt-2 text-xs text-ink-tertiary">{io.note}</p>
     </>
   );
 }

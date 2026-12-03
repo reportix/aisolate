@@ -3,13 +3,17 @@ package com.reportix.aisolate.airlock.domain.chat;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.LlmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -92,12 +96,17 @@ public class AgentLoopService {
    *     package, so the runtime never touches identity itself
    * @param client the OAuth client the token was issued to ({@code azp}), for the audit line only;
    *     the handlers are never told
+   * @param sealingKey the asker's key admission took, which the exchange's audit line is sealed
+   *     with; never asked again here, so the line is sealed and kept whatever happens to the cache
+   *     or the backend while the exchange runs. Null on a pod that does not seal, and on one whose
+   *     key could not be had without failing closed: the line is then dropped and counted
    */
   public void answerUserMessage(
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
       String client,
+      SealingKey sealingKey,
       Consumer<ChatEvent> eventSink) {
     Instant started = Instant.now();
     ExchangeAudit audit =
@@ -121,7 +130,7 @@ public class AgentLoopService {
           audit.toEvent(
               started, Duration.between(started, Instant.now()).toMillis(), tracing.traceId());
       tracing.finished(line.outcome().json(), line.figures());
-      auditLog.record(line);
+      auditLog.record(line, sealingKey);
     }
   }
 
@@ -212,7 +221,11 @@ public class AgentLoopService {
         eventSink.accept(ChatEvent.Error.MODEL_UNAVAILABLE);
         return;
       }
-      log.error("exchange failed for {}/{}", airlock.spaceId(), airlock.id(), failed);
+      log.error(
+          "exchange failed for {}/{}: {}",
+          airlock.spaceId(),
+          airlock.id(),
+          withoutMessages(failed));
       exchange.giveUp();
     } catch (Error fatal) {
       // The stream is committed: its client gets an end before the JVM's own handling.
@@ -228,9 +241,13 @@ public class AgentLoopService {
    * @throws ExchangeFailedException the exchange ended in an {@code error} event
    */
   public ChatAnswer collectAnswer(
-      AirlockDefinition airlock, String userMessage, AIsolateManager manager, String client) {
+      AirlockDefinition airlock,
+      String userMessage,
+      AIsolateManager manager,
+      String client,
+      SealingKey sealingKey) {
     List<ChatEvent> events = new ArrayList<>();
-    answerUserMessage(airlock, userMessage, manager, client, events::add);
+    answerUserMessage(airlock, userMessage, manager, client, sealingKey, events::add);
     return ChatAnswer.from(events, airlock.revision(), tracing.traceId());
   }
 
@@ -290,6 +307,43 @@ public class AgentLoopService {
       }
     }
     return failure.getClass().getSimpleName();
+  }
+
+  /**
+   * An unexpected failure as the pod's log shows it: the type of the exception and of each cause,
+   * each with its frames, laid out as a stack trace is, and no message. A message can quote what
+   * the failing code was handling, the question or the answer among it, and the pod's stdout is the
+   * SIEM's too, whether or not the pod seals.
+   */
+  private static String withoutMessages(Throwable failure) {
+    String newLine = System.lineSeparator();
+    StringBuilder trace = new StringBuilder();
+    StackTraceElement[] enclosing = new StackTraceElement[0];
+    // A chain that loops back on itself is printed once round
+    Set<Throwable> printed = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Throwable cause = failure; cause != null && printed.add(cause); cause = cause.getCause()) {
+      if (cause != failure) trace.append(newLine).append("Caused by: ");
+      trace.append(cause.getClass().getName());
+      StackTraceElement[] frames = cause.getStackTrace();
+      int inCommon = framesInCommon(frames, enclosing);
+      for (int i = 0; i < frames.length - inCommon; i++) {
+        trace.append(newLine).append("\tat ").append(frames[i]);
+      }
+      if (inCommon > 0) trace.append(newLine).append("\t... ").append(inCommon).append(" more");
+      enclosing = frames;
+    }
+    return trace.toString();
+  }
+
+  /** The frames a cause shares with the exception it caused, counted from the bottom. */
+  private static int framesInCommon(StackTraceElement[] frames, StackTraceElement[] enclosing) {
+    int inCommon = 0;
+    for (int m = frames.length - 1, n = enclosing.length - 1;
+        m >= 0 && n >= 0 && frames[m].equals(enclosing[n]);
+        m--, n--) {
+      inCommon++;
+    }
+    return inCommon;
   }
 
   private static ChatResponse ask(
