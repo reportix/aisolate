@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.core.JacksonException;
@@ -51,6 +52,19 @@ public final class BackendConversations {
   static final String USER_TOKEN = "AIsolate-User-Token";
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /**
+   * A question's time as the backend writes it, the whole string: a date of the years 0001 to 9999,
+   * an upper-case {@code T}, the time with its seconds (00 to 59), a fraction of one to nine digits
+   * or none, and an upper-case {@code Z} or an offset {@code ±HH:MM} of 18 hours at most. {@link
+   * Instant#parse} alone also takes a lower-case {@code t} or {@code z}, a 60th second, the year 0
+   * and a signed year of five digits or more, which the other runtime's reader need not: the
+   * grammar is the contract, and {@code Instant.parse} then checks that the date exists.
+   */
+  private static final Pattern INSTANT =
+      Pattern.compile(
+          "(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+              + "(\\.[0-9]{1,9})?(Z|[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00))");
 
   /**
    * How long the pod waits for the backend, the person waiting with it: the open is one attempt,
@@ -97,8 +111,11 @@ public final class BackendConversations {
         HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(waits.connect())
-            // A redirect would carry the person's token to wherever it points.
+            // A redirect would carry the person's token to wherever it points; a proxy the process
+            // is configured with, for the model's egress say, would carry it through that proxy.
+            // The token goes to the configured URL and nowhere else.
             .followRedirects(HttpClient.Redirect.NEVER)
+            .proxy(HttpClient.Builder.NO_PROXY)
             .build();
   }
 
@@ -187,7 +204,11 @@ public final class BackendConversations {
     for (JsonNode question : questions) {
       JsonNode text = question.get("text");
       JsonNode at = question.get("at");
-      if (text == null || !text.isString() || at == null || !at.isString()) {
+      if (text == null
+          || !text.isString()
+          || at == null
+          || !at.isString()
+          || !INSTANT.matcher(at.asString()).matches()) {
         return null;
       }
       try {

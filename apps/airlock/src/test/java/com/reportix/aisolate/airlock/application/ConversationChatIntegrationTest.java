@@ -211,6 +211,30 @@ class ConversationChatIntegrationTest {
   }
 
   @Test
+  void givenAPersonTheAirlockDoesNotAdmit_whenTheyAsk_thenTheBackendHearsNothing() {
+    // Arrange: an intern, whom neither the space nor the airlock lists
+    String ivy = Tokens.forUser("ivy", "password");
+
+    // Act
+    HttpResponse<String> streamed =
+        chat(port, KEEPER, ivy, "What is my notice period?", "conversation-0009");
+    HttpResponse<String> collected =
+        chat(
+            port,
+            KEEPER,
+            ivy,
+            "application/json",
+            "What is my notice period?",
+            "conversation-0009");
+
+    // Assert: refused before any conversation is opened, so the person's token went nowhere
+    assertThat(streamed.statusCode()).isEqualTo(403);
+    assertThat(collected.statusCode()).isEqualTo(403);
+    assertThat(BACKEND.requests()).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+  }
+
+  @Test
   void givenAnAirlockThatKeepsNone_whenAsked_thenTheBackendIsNotCalled() {
     // Arrange
     model.answer("Three months.").answer("Six months.");

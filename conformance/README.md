@@ -332,23 +332,26 @@ reader that turns `1234567E8` into a float sees `123456700000000.0`, a different
 
 ## conversations/pod.json
 
-Shared inputs: `airlock` (`space`, `id`, `version`: the served version), `ingest_token` (the content of the token file
-the pod is given, `AISOLATE_AUDIT_TOKEN_FILE`), `user_token` (the raw value of the admitted person's token),
-`subject` (its `sub`), and `waits`, the runner's waits in milliseconds: `connect_ms`, `open_ms`, `append_ms` and
-`pauses_ms`, one fewer than the append's attempts. A pod's own waits are 2 s to connect, 3 s for the open's one
-attempt, 3 s for each of the append's three, with pauses of 200 ms and 1 s; an attempt's wait bounds it whole,
-connected, sent and answered, body and all.
+Shared inputs: `airlock` (`space`, `id`, `version`: the served version); `ingest_token`, the version's ingest token,
+and `ingest_token_file`, the exact text the runner writes into the token file the pod is given
+(`AISOLATE_AUDIT_TOKEN_FILE`): the token with a line ending, `\r\n`, as a file written by hand ends. The pod reads
+the file for every call and sends its content without leading and trailing whitespace (space, tab, `\r`, `\n`), so
+`Bearer <ingest_token>`. `user_token` is the raw value of the admitted person's token, `subject` its `sub`. `waits`
+are the runner's waits in milliseconds: `connect_ms`, `open_ms`, `append_ms` and `pauses_ms`, one fewer than the
+append's attempts. A pod's own waits are 2 s to connect, 3 s for the open's one attempt, 3 s for each of the
+append's three, with pauses of 200 ms and 1 s; an attempt's wait bounds it whole, connected, sent and answered, body
+and all.
 
 A case is `keep` (whether the airlock keeps conversations), `backend` (whether the pod is given the URL,
 `AISOLATE_CONVERSATIONS_URL`: the stub's `http://127.0.0.1:<port>/v1/conversations`), `requested` (the id the
 request named, `null` for none), `open`, `record` and `append`, which the runner plays in this order: it opens the
-conversation for an admitted exchange with `user_token` and `subject`, reads the view a handler would be handed, and
+conversation for an admitted exchange with `user_token` and `subject`, reads the view a handler would be handed,
 then, unless `record` is `null`, records `{at, trace_id, question}` in it as an answered exchange does (`at` an
-instant, `trace_id` a string or `null`).
+instant, `trace_id` a string or `null`), and reads the view of the same open again.
 
 The stub serves `POST /v1/conversations/open` and `POST /v1/conversations/exchanges` and keeps every request it
-receives, in order: method, path, headers (names lower-case) and body. It answers each one and closes the
-connection.
+receives, in order: method, path, body, and every header with every value it was sent (names lower-case). It
+answers each one and closes the connection.
 
 - `open`: `{"status", "body"}`, the open's answer, with `headers` beside `Content-Type: application/json` when the
   case has them: a JSON string `body` is sent as its text (`"<html>"` sends `<html>`), any other value as its JSON;
@@ -360,14 +363,17 @@ connection.
 
 `expect`:
 
-- `open_request`: what the stub received for the open, `null` when it received none: `path`, `headers` (each listed
-  header, by lower-case name, with exactly that value) and `body`, compared as JSON (a key absent is not a key with
-  `null`).
-- `view`: what a handler is handed: `id` (the requested id or `default`) and `questions`, in order, each `text` and
-  `at`, the times compared as instants.
+- `open_request`: what the stub received for the open, `null` when it received none: `path`, `headers` and `body`.
+  Each listed header, by lower-case name, was sent once, with exactly that value; whether listed or not, the open
+  carries exactly one `Authorization` and exactly one `AIsolate-User-Token`, so a runner checks every value of a
+  header, not its first. `body` is compared as JSON (a key absent is not a key with `null`).
+- `view`: what a handler is handed, read right after the open and again after the record, the same both times: `id`
+  (the requested id or `default`) and `questions`, in order, each `text` and `at`, the times compared as instants.
+  The view is what the open answered: the exchange's own record is not in it.
 - `append_requests`: each attempt the stub received for the append, in order: `path` and `body`, compared as JSON;
-  the runner also checks that each carries `Authorization: Bearer <ingest_token>` and `Content-Type:
-  application/json`, and no `AIsolate-User-Token`. The stub received nothing but `open_request` and these.
+  each carries exactly one `Authorization`, `Bearer <ingest_token>`, exactly one `Content-Type`,
+  `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. The stub received nothing but
+  `open_request` and these.
 - `metrics`: each series that rose, by one, with its labels: `aisolate.conversation.opens` and
   `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`); no
   other series of these two rose.
@@ -378,34 +384,61 @@ connection.
   sum of the first `append_attempts - 1` pauses.
 
 Whatever the case, the runner's captured output holds neither token, the ticket of the open's answer, the
-requested id, the recorded question nor any question of the open's answer.
+requested id, the recorded question nor any question of the open's answer; and every case runs with a proxy the
+process is configured with, which the pod never uses: the person's token goes to the configured URL and nowhere
+else. The Java runner installs a default `ProxySelector` that records what it is asked and checks it was asked
+nothing; a Python runner points the environment's proxy variables (`HTTP_PROXY`, `ALL_PROXY` and their lower case,
+`NO_PROXY` unset) at an address that records what reaches it.
+
+A question's `at` is usable when the whole string matches this grammar, ASCII digits only:
+
+```
+(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00))
+```
+
+and its date exists (month 01 to 12, the day within its month, 29 February in a leap year alone): a year of four
+digits from 0001 to 9999, an upper-case `T`, the time with its seconds, 00 to 59, a fraction of one to nine digits
+or none, and an upper-case `Z` or an offset `±HH:MM` of 18 hours at most, which the instant is converted from. So a
+lower-case `t` or `z`, a space for the `T`, no seconds, ten fraction digits, an offset without its colon or its
+minutes or beyond 18 hours, the basic format, a 60th second, the year 0000, a signed year and a day the month does
+not have are each unusable, as `open-question-time-…` pins; `+01:00` and six fraction digits are usable. Java's
+`Instant.parse` takes a lower-case `t` or `z`, the 60th second, the year 0000 and a signed year, and Python's
+`datetime.fromisoformat` takes a space, no seconds, the basic format and an offset without its colon: each runtime
+checks the grammar first. A runtime may keep the time to the microsecond: the backend writes milliseconds.
 
 Pinned: an airlock that keeps none calls nothing and records nothing, the URL set or not; the open is one attempt,
 `POST <url>/open` with `Authorization: Bearer <ingest token>`, `AIsolate-User-Token: <the person's token>` and
 `Content-Type: application/json`, its body `{"space", "airlock", "version", "conversation"}`, `conversation` left out
 when the request named none; the conversation is opened only by a 200 whose body is a JSON object holding a
 `ticket` that is a non-blank string and `questions` that is a list, each element an object whose `text` is a string
-and whose `at` is a string that is an instant (a date, a time and `Z` or an offset, as `Instant.parse` reads it);
-keys it does not know are ignored, and the answer's `conversation` is not read: the view's id is the one asked for;
-the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to which nothing
-is appended, counted `refused` for a 401 and `unavailable` otherwise, and logged by the status (a 200 that is not
-C2's: `200`) or the exception's class; a redirect is not followed, since it would carry the person's token to
-wherever it points. An append is `POST <url>/exchanges` with the ingest token and no person's
-token, its body `{"ticket", "at", "trace_id", "question"}`: the open's ticket, `at` written as the audit line's
-`ts` (`2026-12-03T10:18:00Z` when its millisecond is 0), `trace_id` as recorded, `null` included, and the question;
-a 200 or a 201 stores it; a 5xx, a network failure or a wait run out is tried again, up to three attempts with the
-one body; anything else is not; given up, it is counted `failed` once and logged by the last status or exception's
-class. `conversation_opened … questions=<n>` counts the questions of the view.
+and whose `at` is a string the grammar above takes; keys it does not know are ignored, and the answer's
+`conversation` is not read: the view's id is the one asked for; the view holds the answer's last 20 questions in
+its order. Anything else is an empty conversation to which nothing is appended, counted `refused` for a 401 and
+`unavailable` otherwise, and logged by the status (a 200 that is not C2's: `200`) or the exception's class; a
+redirect is not followed, since it would carry the person's token to wherever it points. An append is
+`POST <url>/exchanges` with the ingest token and no person's token, its body `{"ticket", "at", "trace_id",
+"question"}`: the open's ticket, `at` written as the audit line's `ts` (`2026-12-03T10:18:00Z` when its millisecond
+is 0), `trace_id` as recorded, `null` included, and the question; a 200 or a 201 stores it; a 5xx, a network
+failure or a wait run out is tried again, up to three attempts with the one body; anything else is not; given up,
+it is counted `failed` once and logged by the last status or exception's class. `conversation_opened …
+questions=<n>` counts the questions of the view.
 
 `in_process`, for an airlock that keeps conversations in a pod without the URL: `steps`, run in order on one pod,
-each `{"open": {"subject", "requested"}, "expect_view"}` (the conversation opened for a person's token with that
-`sub` and `user_token` as its value; `expect_view` as `view` above) or `{"record": {"at", "trace_id", "question"}}`,
-recorded in the conversation the last open step opened. `expect_requests`: what the stub, never given to the pod,
-received; `expect_metrics`: the series that rose. Pinned: each person's conversations are kept by their subject and
-the id, `default` for none named, apart from every named one; a view is the conversation as it stood at its open;
-the last 20 questions are kept; nothing is called, counted or logged. A full memory (1,000 conversations) drops the
-one whose last record is oldest; the Java runtime's `InProcessConversationsTest` pins that, and that eight records
-of one conversation at once are all kept.
+each one of three:
+
+- `{"open": {"subject", "requested"}, "as"?, "expect_view"}`: the conversation opened for a person's token with that
+  `sub` and `user_token` as its value, its view checked as `view` above; `as`, when present, names the open for a
+  later `view` step.
+- `{"view": "<name>", "expect_view"}`: the view of the open named so, read again now, after the steps since.
+- `{"record": {"at", "trace_id", "question"}}`: recorded in the conversation the last open step opened.
+
+`expect_requests`: what the stub, never given to the pod, received; `expect_metrics`: the series that rose. Pinned:
+each person's conversations are kept by their subject and the id, `default` for none named, apart from every named
+one; a view is the conversation as it stood at its open, and a later record, in that conversation or through that
+very open, does not change it (the `view` steps); the last 20 questions are kept; nothing is called, counted or
+logged. A full memory (1,000 conversations) drops the one whose last record is oldest; the Java runtime's
+`InProcessConversationsTest` pins that, that eight records of one conversation at once are all kept, and that a
+view stays as it was opened.
 
 ## Grounding
 

@@ -24,6 +24,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +36,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -79,6 +84,25 @@ class ConversationsPodConformanceTest {
               .map(pause -> Duration.ofMillis(pause.asLong()))
               .toList());
 
+  /** Every address the process's proxy selector was asked about. */
+  private static final List<URI> ASKED = new CopyOnWriteArrayList<>();
+
+  /**
+   * A process-wide proxy, as one set for the model's egress would be: the pod must not use it, so
+   * it records what it is asked and sends nothing anywhere.
+   */
+  private static final ProxySelector RECORDING =
+      new ProxySelector() {
+        @Override
+        public List<Proxy> select(URI uri) {
+          ASKED.add(uri);
+          return List.of(Proxy.NO_PROXY);
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress address, IOException failure) {}
+      };
+
   @TempDir Path dir;
 
   private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
@@ -88,10 +112,14 @@ class ConversationsPodConformanceTest {
       (Logger) LoggerFactory.getLogger(ConversationsFactory.class.getPackageName());
 
   private Path tokenFile;
+  private ProxySelector proxies;
 
   @BeforeEach
   void listen() throws IOException {
-    tokenFile = Files.writeString(dir.resolve("token"), POD.path("ingest_token").asString() + "\n");
+    tokenFile = Files.writeString(dir.resolve("token"), POD.path("ingest_token_file").asString());
+    ASKED.clear();
+    proxies = ProxySelector.getDefault();
+    ProxySelector.setDefault(RECORDING);
     logged.list.clear();
     logged.start();
     logger.addAppender(logged);
@@ -99,6 +127,7 @@ class ConversationsPodConformanceTest {
 
   @AfterEach
   void stopListening() {
+    ProxySelector.setDefault(proxies);
     logger.detachAppender(logged);
     logged.stop();
   }
@@ -142,6 +171,7 @@ class ConversationsPodConformanceTest {
         record(conversation, c.path("record"));
       }
       Duration recorded = Duration.ofNanos(System.nanoTime() - recording);
+      Conversation viewAfter = conversation.view();
 
       // Assert: what reached the backend, in order: the open, then each attempt of the append
       List<JsonNode> requests = new ArrayList<>();
@@ -154,6 +184,8 @@ class ConversationsPodConformanceTest {
         assertRequest(backend.received().get(i), requests.get(i));
       }
       assertView(view, expect.path("view"));
+      // The view is what the open answered: the exchange's own record is not in it.
+      assertView(viewAfter, expect.path("view"));
       assertThat(risen(meters))
           .containsExactlyInAnyOrderElementsOf(risenBy(expect.path("metrics")));
       assertLog(expect.path("log"));
@@ -168,6 +200,7 @@ class ConversationsPodConformanceTest {
         assertThat(recorded).isGreaterThanOrEqualTo(paused);
       }
       assertThat(output.getAll()).doesNotContain(secretsOf(c));
+      assertThat(ASKED).as("a proxy was consulted").isEmpty();
     }
   }
 
@@ -180,8 +213,10 @@ class ConversationsPodConformanceTest {
     try (ScriptedBackend backend = new ScriptedBackend(null, null)) {
       ConversationsFactory pod = new ConversationsFactory("", tokenFile.toString(), meters, WAITS);
       OpenConversation last = null;
+      Map<String, OpenConversation> named = new HashMap<>();
 
-      // Act / Assert: each open sees what the steps before it recorded in its conversation alone
+      // Act / Assert: each open sees what the steps before it recorded in its conversation alone,
+      // and a view stays what it was when its conversation was opened
       for (JsonNode step : inProcess.path("steps")) {
         if (step.has("open")) {
           last =
@@ -189,7 +224,12 @@ class ConversationsPodConformanceTest {
                   airlock(true),
                   jwt(step.path("open").path("subject").asString()),
                   text(step.path("open").path("requested")));
+          if (step.has("as")) {
+            named.put(step.path("as").asString(), last);
+          }
           assertView(last.view(), step.path("expect_view"));
+        } else if (step.has("view")) {
+          assertView(named.get(step.path("view").asString()).view(), step.path("expect_view"));
         } else {
           record(last, step.path("record"));
         }
@@ -199,6 +239,7 @@ class ConversationsPodConformanceTest {
           .containsExactlyInAnyOrderElementsOf(risenBy(inProcess.path("expect_metrics")));
       assertThat(logged.list).isEmpty();
       assertThat(output.getAll()).doesNotContain(POD.path("user_token").asString());
+      assertThat(ASKED).as("a proxy was consulted").isEmpty();
     }
   }
 
@@ -221,19 +262,23 @@ class ConversationsPodConformanceTest {
     assertThat(received.path()).isEqualTo(expected.path("path").asString());
     assertThat(JSON.readTree(received.body())).isEqualTo(expected.path("body"));
     if (received.path().equals(OPEN)) {
+      // Each listed header once, with that value: a second bearer or person's token is no C2.
+      assertThat(received.headers()).containsKeys("authorization", "aisolate-user-token");
       expected
           .path("headers")
           .properties()
           .forEach(header ->
               assertThat(received.headers().get(header.getKey()))
                   .as(header.getKey())
-                  .isEqualTo(header.getValue().asString()));
+                  .containsExactly(header.getValue().asString()));
+      assertThat(received.headers().get("authorization")).hasSize(1);
+      assertThat(received.headers().get("aisolate-user-token")).hasSize(1);
     } else {
       // The person's token goes to the open alone.
-      assertThat(received.headers())
-          .containsEntry("authorization", "Bearer " + POD.path("ingest_token").asString())
-          .containsEntry("content-type", "application/json")
-          .doesNotContainKey("aisolate-user-token");
+      assertThat(received.headers().get("authorization"))
+          .containsExactly("Bearer " + POD.path("ingest_token").asString());
+      assertThat(received.headers().get("content-type")).containsExactly("application/json");
+      assertThat(received.headers()).doesNotContainKey("aisolate-user-token");
     }
   }
 
@@ -386,8 +431,8 @@ class ConversationsPodConformanceTest {
    */
   private static final class ScriptedBackend implements AutoCloseable {
 
-    /** One request: header names lower-case, the first value of each. */
-    record Received(String method, String path, Map<String, String> headers, String body) {}
+    /** One request: header names lower-case, every value of each, in order. */
+    record Received(String method, String path, Map<String, List<String>> headers, String body) {}
 
     private final JsonNode open;
     private final JsonNode append;
@@ -433,10 +478,13 @@ class ConversationsPodConformanceTest {
 
     private void handle(HttpExchange exchange) throws IOException {
       try (exchange) {
-        Map<String, String> headers = new HashMap<>();
+        Map<String, List<String>> headers = new HashMap<>();
         exchange
             .getRequestHeaders()
-            .forEach((name, values) -> headers.put(name.toLowerCase(), values.getFirst()));
+            .forEach((name, values) ->
+                headers
+                    .computeIfAbsent(name.toLowerCase(Locale.ROOT), lower -> new ArrayList<>())
+                    .addAll(values));
         String path = exchange.getRequestURI().getRawPath();
         received.add(
             new Received(

@@ -1,7 +1,8 @@
 {
-  "description": "What a pod does with a person's conversation (C6). An airlock that keeps none: no call, an empty conversation under the id the request named or default, nothing recorded. One that keeps them in a pod given the backend's URL: after admission the open (C2), POST <url>/open with the version's ingest token as the bearer and the person's token in AIsolate-User-Token; any answer but a 200 whose body holds a non-blank string ticket and a list of questions, each an object with a string text and a string at that is an instant, gives an empty conversation and no append; then, for an exchange answered, the append (C4), POST <url>/exchanges with the ingest token and never the person's token, three attempts at most, tried again after a network failure, a wait run out or a 5xx, never after anything else. Memory never fails an exchange: nothing here throws. One that keeps them in a pod without the URL: the pod's own memory (in_process), with no call.",
+  "description": "What a pod does with a person's conversation (C6). An airlock that keeps none: no call, an empty conversation under the id the request named or default, nothing recorded. One that keeps them in a pod given the backend's URL: after admission the open (C2), POST <url>/open with the version's ingest token as the bearer and the person's token in AIsolate-User-Token, each sent once, through no proxy and following no redirect; any answer but a 200 whose body holds a non-blank string ticket and a list of questions, each an object with a string text and a string at in the grammar conformance/README.md states, gives an empty conversation and no append; then, for an exchange answered, the append (C4), POST <url>/exchanges with the ingest token and never the person's token, three attempts at most, tried again after a network failure, a wait run out or a 5xx, never after anything else. Memory never fails an exchange: nothing here throws. One that keeps them in a pod without the URL: the pod's own memory (in_process), with no call.",
   "airlock": {"space": "hr-space", "id": "hr-contracts", "version": "v1"},
   "ingest_token": "ingest-token-v1",
+  "ingest_token_file": "ingest-token-v1\r\n",
   "user_token": "person.token.value",
   "subject": "u-1",
   "waits": {"connect_ms": 200, "open_ms": 200, "append_ms": 200, "pauses_ms": [100, 200]},
@@ -392,6 +393,246 @@
       }
     },
     {
+      "id": "open-question-time-lowercase-t",
+      "description": "The separator is an upper-case T. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03t10:16:02Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-lowercase-z",
+      "description": "UTC is an upper-case Z. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-space-separator",
+      "description": "A space is no separator. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03 10:16:02Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-without-seconds",
+      "description": "The seconds are required. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-ten-fraction-digits",
+      "description": "A fraction has nine digits at most. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02.1234567890Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-offset-without-colon",
+      "description": "An offset is written with its colon. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02+0100"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-offset-hours-only",
+      "description": "An offset has its minutes. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02+01"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-offset-beyond-eighteen-hours",
+      "description": "An offset is 18 hours at most. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02+19:00"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-basic-format",
+      "description": "The basic format, without dashes and colons, is not taken. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "20261203T101602Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-leap-second",
+      "description": "A second is 00 to 59. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-31T23:59:60Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-year-zero",
+      "description": "The year is 0001 to 9999. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "0000-12-03T10:16:02Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-expanded-year",
+      "description": "The year has four digits, without a sign. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "+12026-12-03T10:16:02Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-no-such-day",
+      "description": "The date must exist. The whole answer is unusable.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-11-31T10:16:02Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-question-time-with-offset",
+      "description": "A time with an offset is that instant.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T11:16:02+01:00"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": null,
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02Z"}]},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=2"}]
+      }
+    },
+    {
+      "id": "open-question-time-microseconds",
+      "description": "A fraction of six digits is taken.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02.123456Z"}], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k"}},
+      "record": null,
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:16:02.123456Z"}]},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=2"}]
+      }
+    },
+    {
       "id": "open-question-text-not-a-string",
       "description": "A question whose text is not a string.",
       "keep": true,
@@ -563,12 +804,15 @@
     }
   ],
   "in_process": {
-    "description": "An airlock that keeps conversations in a pod without the backend's URL: each person's conversations by their subject and the id, the last 20 questions of each, no call, nothing counted, nothing logged. Each record step records on the conversation the last open step opened.",
+    "description": "An airlock that keeps conversations in a pod without the backend's URL: each person's conversations by their subject and the id, the last 20 questions of each, no call, nothing counted, nothing logged. Each record step records on the conversation the last open step opened; an open step's as names it, and a view step reads that open's view again: it stays what it was at its open.",
     "steps": [
-      {"open": {"subject": "u-1", "requested": "conversation-a1"}, "expect_view": {"id": "conversation-a1", "questions": []}},
+      {"open": {"subject": "u-1", "requested": "conversation-a1"}, "as": "first", "expect_view": {"id": "conversation-a1", "questions": []}},
       {"record": {"at": "2026-12-03T10:00:00Z", "trace_id": null, "question": "What is my notice period?"}},
-      {"open": {"subject": "u-1", "requested": "conversation-a1"}, "expect_view": {"id": "conversation-a1", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:00:00Z"}]}},
+      {"view": "first", "expect_view": {"id": "conversation-a1", "questions": []}},
+      {"open": {"subject": "u-1", "requested": "conversation-a1"}, "as": "second", "expect_view": {"id": "conversation-a1", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:00:00Z"}]}},
       {"record": {"at": "2026-12-03T10:01:00.250Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And for a manager?"}},
+      {"view": "first", "expect_view": {"id": "conversation-a1", "questions": []}},
+      {"view": "second", "expect_view": {"id": "conversation-a1", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:00:00Z"}]}},
       {"open": {"subject": "u-1", "requested": "conversation-a1"}, "expect_view": {"id": "conversation-a1", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:00:00Z"}, {"text": "And for a manager?", "at": "2026-12-03T10:01:00.250Z"}]}},
       {"open": {"subject": "u-1", "requested": "conversation-b2"}, "expect_view": {"id": "conversation-b2", "questions": []}},
       {"open": {"subject": "u-2", "requested": "conversation-a1"}, "expect_view": {"id": "conversation-a1", "questions": []}},

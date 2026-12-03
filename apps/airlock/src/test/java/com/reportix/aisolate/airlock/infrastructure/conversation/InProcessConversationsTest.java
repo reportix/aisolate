@@ -69,6 +69,25 @@ class InProcessConversationsTest {
             IntStream.range(0, 8).mapToObj(n -> "Question " + n).toList());
   }
 
+  @Test
+  void givenAnOpenConversation_whenAnotherExchangeIsRecordedInIt_thenItsViewStaysAsItWasOpened() {
+    // Arrange: a handler of the first exchange still reading its view
+    OpenConversation first = memory.open("u-1", "conversation-v");
+    first.record(AT, null, "What is my notice period?");
+    OpenConversation second = memory.open("u-1", "conversation-v");
+
+    // Act
+    second.record(AT, null, "And for a manager?");
+
+    // Assert
+    assertThat(first.view().questions()).isEmpty();
+    assertThat(second.view().questions())
+        .extracting(PastQuestion::text)
+        .containsExactly("What is my notice period?");
+    assertThat(questionsOf("conversation-v"))
+        .containsExactly("What is my notice period?", "And for a manager?");
+  }
+
   private void recordIn(String id, String question) {
     memory.open("u-1", id).record(AT, null, question);
   }
