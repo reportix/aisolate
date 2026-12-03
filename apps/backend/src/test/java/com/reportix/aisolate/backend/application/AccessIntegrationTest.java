@@ -3,23 +3,30 @@ package com.reportix.aisolate.backend.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Slot;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -39,6 +46,9 @@ class AccessIntegrationTest {
   private static final Map<String, String> TOKENS = new ConcurrentHashMap<>();
 
   @LocalServerPort int port;
+  @Autowired ConversationRepository conversations;
+  @Autowired TransactionOperations transactions;
+  @Autowired JdbcClient db;
 
   @BeforeAll
   void createSpaces() {
@@ -141,6 +151,49 @@ class AccessIntegrationTest {
     assertThat(statuses)
         .as("%s %s %s: %s", caller, method, paths, statuses)
         .allMatch(status -> (status != 401 && status != 403) == allowed);
+  }
+
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource({
+    // jasmine develops roles-lab, where the conversation is: the erasure is the admin's alone
+    "jasmine,   403",
+    "auditor,   403",
+    "guest,     403",
+    "anonymous, 401"
+  })
+  void givenNoAdmin_whenAPersonsConversationsAreErased_thenRefusedAndNothingGoes(
+      String caller, int status) {
+    // Arrange: a person's conversation of two exchanges in roles-lab
+    String subject = "s-" + UUID.randomUUID();
+    for (int i = 0; i < 2; i++) {
+      transactions.executeWithoutResult(s -> {
+        Slot slot =
+            conversations.take("roles-lab", "roles-assistant", subject, "default", "pk_test");
+        conversations.insert(
+            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29]);
+      });
+    }
+
+    // Act
+    HttpResponse<String> response =
+        send(caller, "DELETE", "/v1/conversations?subject=" + subject + "&space=roles-lab", "");
+
+    // Assert: nothing removed and nothing recorded
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+    assertThat(
+            db.sql(
+                    "SELECT count(*) FROM conversation_exchanges e JOIN conversations c"
+                        + " ON c.id = e.conversation WHERE c.subject = ?")
+                .param(subject)
+                .query(Long.class)
+                .single())
+        .isEqualTo(2);
+    assertThat(
+            db.sql("SELECT count(*) FROM conversation_events WHERE subject = ?")
+                .param(subject)
+                .query(Long.class)
+                .single())
+        .isZero();
   }
 
   @Test

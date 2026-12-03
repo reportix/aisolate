@@ -519,10 +519,12 @@ class ConversationRepositoryIntegrationTest {
     // a bound of one and a newest that is no row's: every conversation of the subject would go
     Asked evictIdlest =
         (repository, subject, id) -> repository.evictIdlest(SPACE, AIRLOCK, subject, 1, 0);
+    Asked erase = (repository, subject, id) -> repository.erase(subject, null, null);
     return Stream.of(
         arguments(named("take", take)),
         arguments(named("last", last)),
-        arguments(named("evictIdlest", evictIdlest)));
+        arguments(named("evictIdlest", evictIdlest)),
+        arguments(named("erase", erase)));
   }
 
   // An admin's erasures: append-only, at the database

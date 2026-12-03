@@ -4,24 +4,29 @@ import com.reportix.aisolate.backend.infrastructure.keys.KeySubject;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
- * The {@code conversations} and {@code conversation_exchanges} tables: whose conversations are
- * where, and each exchange's question as it was sealed. Nothing is sealed or opened here. A subject
- * no key is for is an {@link IllegalArgumentException} before any statement, as in the key
- * directory: the driver writes a lone surrogate as {@code ?}, another person's subject.
+ * The {@code conversations}, {@code conversation_exchanges} and {@code conversation_events} tables:
+ * whose conversations are where, each exchange's question as it was sealed, and an admin's
+ * erasures. Nothing is sealed or opened here. A subject no key is for is an {@link
+ * IllegalArgumentException} before any statement, as in the key directory: the driver writes a lone
+ * surrogate as {@code ?}, another person's subject.
  */
 @Repository
 public class ConversationRepository {
 
   private final JdbcClient db;
+  private final TransactionOperations transactions;
 
-  public ConversationRepository(JdbcClient db) {
+  public ConversationRepository(JdbcClient db, TransactionOperations transactions) {
     this.db = db;
+    this.transactions = transactions;
   }
 
   /** A conversation's row, and the position one exchange takes in it. */
@@ -29,6 +34,12 @@ public class ConversationRepository {
 
   /** One stored question, as it was sealed. */
   public record SealedQuestion(long position, Instant at, byte[] question) {}
+
+  /** What went: conversations, and the exchanges they held. */
+  public record Counts(int conversations, int exchanges) {}
+
+  /** Where conversations are kept: an airlock of a space. */
+  public record Place(String space, String airlock) {}
 
   /** The position the ticket stored at; empty when it stored nothing. */
   public Optional<Long> positionOf(String ticketId) {
@@ -108,6 +119,10 @@ public class ConversationRepository {
     KeySubject.require(subject);
     // newest is no candidate, whatever its time says: it takes one place of the bound, and the
     // others keep the rest, the last used first
+    // One snapshot, so two races are accepted: an append to the idlest at the very instant a new
+    // conversation evicts it loses that exchange, and two new conversations at once can leave the
+    // person one over the bound until their next new one. Each reaches the person's own rows alone,
+    // and memory is not fail-closed.
     return db.sql(
             "DELETE FROM conversations WHERE id IN ("
                 + "SELECT id FROM conversations"
@@ -138,5 +153,90 @@ public class ConversationRepository {
                 rs.getObject("at", OffsetDateTime.class).toInstant(),
                 rs.getBytes("question")))
         .list();
+  }
+
+  // Removal: retention, the admin's erasure, the reset. Each removes conversations with their
+  // exchanges and counts both.
+
+  /** Removes the airlock's conversations whose last exchange is before {@code before}. */
+  public Counts deleteIdle(String space, String airlock, Instant before) {
+    // an append that lands meanwhile makes its conversation's last exchange now: the row the
+    // delete waited for no longer qualifies, and stays
+    return delete(
+        "space = ? AND airlock = ? AND last_exchange_at < ?",
+        space,
+        airlock,
+        Timestamp.from(before));
+  }
+
+  /** Removes every conversation of any place but these: none kept, every one goes. */
+  public Counts deleteOutside(Collection<Place> keeping) {
+    return delete(
+        "NOT EXISTS (SELECT 1 FROM unnest(?::text[], ?::text[]) AS kept (space, airlock)"
+            + " WHERE kept.space = conversations.space AND kept.airlock = conversations.airlock)",
+        keeping.stream().map(Place::space).toArray(String[]::new),
+        keeping.stream().map(Place::airlock).toArray(String[]::new));
+  }
+
+  /**
+   * Removes the person's conversations: of that space and that airlock, each null for any. Counted
+   * exactly: they are locked first, so an append to one of them either is counted or waits and then
+   * lands, after the erasure, in a conversation of its own.
+   */
+  public Counts erase(String subject, String space, String airlock) {
+    // a lone surrogate reaches the database as ?, and another person's conversations would go
+    KeySubject.require(subject);
+    return transactions.execute(status -> {
+      Long[] locked =
+          db.sql(
+                  "SELECT id FROM conversations WHERE subject = ? AND space = coalesce(?, space)"
+                      + " AND airlock = coalesce(?, airlock) FOR UPDATE")
+              .params(subject, space, airlock)
+              .query(Long.class)
+              .list()
+              .toArray(Long[]::new);
+      // one parameter, the array: a Long[] passed alone would be read as the parameters
+      return delete("id = ANY (?)", (Object) locked);
+    });
+  }
+
+  /** Every conversation, with its exchanges: the install's clean slate. */
+  public Counts deleteAll() {
+    return delete("TRUE");
+  }
+
+  /**
+   * One row of {@code conversation_events}, written as {@code aisolate_audit_writer}, which may
+   * insert and read and nothing else. In the caller's transaction when there is one, as its last
+   * statement: the record then commits with what it records, or neither does.
+   */
+  public void recordErasure(
+      String actor, String subject, String space, String airlock, Counts counts) {
+    // a lone surrogate reaches the database as ?: the record would name another person
+    KeySubject.require(subject);
+    transactions.executeWithoutResult(status -> {
+      db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
+      db.sql(
+              "INSERT INTO conversation_events (actor, action, subject, space, airlock,"
+                  + " conversations, exchanges) VALUES (?, 'erased', ?, ?, ?, ?, ?)")
+          .params(actor, subject, space, airlock, counts.conversations(), counts.exchanges())
+          .update();
+    });
+  }
+
+  /**
+   * One statement: the conversations the condition selects go, their exchanges with them (ON DELETE
+   * CASCADE), counted as the statement found them.
+   */
+  private Counts delete(String condition, Object... params) {
+    return db.sql(
+            "WITH gone AS (DELETE FROM conversations WHERE "
+                + condition
+                + " RETURNING id) SELECT (SELECT count(*) FROM gone)::int,"
+                + " (SELECT count(*) FROM conversation_exchanges"
+                + " WHERE conversation IN (SELECT id FROM gone))::int")
+        .params(params)
+        .query((rs, n) -> new Counts(rs.getInt(1), rs.getInt(2)))
+        .single();
   }
 }
