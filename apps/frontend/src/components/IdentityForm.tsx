@@ -13,8 +13,12 @@ export type Identity = {
   description: string;
   /** A new version's LLM that answers, by id; only where the form asks for one. */
   llm?: string;
-  /** A space's developers (e-mails) and the roles that may ask; only where the form shows them. */
+  /**
+   * A space's developers and builders (e-mails) and the roles that may ask; only where the form
+   * shows them.
+   */
   developers?: string[];
+  builders?: string[];
   roles?: string[];
 };
 
@@ -27,6 +31,7 @@ const FIELDS: Labels = {
   llm: "Model",
   description: "Description",
   developers: "Developers",
+  builders: "Builders",
   roles: "Roles",
 };
 
@@ -45,8 +50,8 @@ type Props = {
   versionName?: boolean;
   /** A new version's LLM to pick, from those its airlock sees. */
   llms?: Llm[];
-  /** The chip lists to show after the description: a space has both, an airlock roles. */
-  lists?: ("developers" | "roles")[];
+  /** The chip lists to show after the description: a space has all three, an airlock roles. */
+  lists?: ("developers" | "builders" | "roles")[];
   /** The primary's words: "Save space" on a new one, "Save" in place. */
   label: string;
   errors: string[];
@@ -79,6 +84,7 @@ export function IdentityForm({
     id: initial.id ?? "",
     llm: initial.llm ?? llms?.[0]?.id ?? "",
     developers: initial.developers ?? [],
+    builders: initial.builders ?? [],
     roles: initial.roles ?? [],
   });
   // The host is the browser's; the server renders none, so hydration matches.
@@ -101,6 +107,7 @@ export function IdentityForm({
           description: draft.description.trim(),
           ...(llms && { llm: draft.llm }),
           ...(lists.includes("developers") && { developers: draft.developers }),
+          ...(lists.includes("builders") && { builders: draft.builders }),
           ...(lists.includes("roles") && { roles: draft.roles }),
         })
       }
@@ -186,6 +193,22 @@ export function IdentityForm({
             control={problems.control("developers")}
             value={draft.developers}
             onChange={(developers) => setDraft({ ...draft, developers })}
+            check={emailProblem}
+            placeholder="name@example.com, then Enter"
+          />
+        </Field>
+      )}
+      {lists.includes("builders") && (
+        <Field
+          {...problems.field("builders")}
+          label="Builders"
+          help="The e-mails of who builds versions from the versions a developer opened; they see the Build page and nothing else."
+          optional
+        >
+          <RoleList
+            control={problems.control("builders")}
+            value={draft.builders}
+            onChange={(builders) => setDraft({ ...draft, builders })}
             check={emailProblem}
             placeholder="name@example.com, then Enter"
           />

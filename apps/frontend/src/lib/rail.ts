@@ -3,7 +3,15 @@ import type { Overview } from "./useOverview";
 
 type RailContext = "top" | "space" | "airlock";
 export type RailIcon =
-  "home" | "spaces" | "audit" | "airlocks" | "versions" | "llm" | "data-sources" | "monitoring";
+  | "home"
+  | "spaces"
+  | "build"
+  | "audit"
+  | "airlocks"
+  | "versions"
+  | "llm"
+  | "data-sources"
+  | "monitoring";
 
 export type RailRow = {
   key: string;
@@ -35,18 +43,38 @@ const NOUNS: Partial<Record<Section, string>> = { llms: "model", "data-sources":
 
 /**
  * Who is signed in: `admin` and `auditor` from the realm's roles (the admin audits too), `developer`
- * when they see a space, `monitoring` when the install has a view of it for them.
+ * when they see a space, `builder` when they build in one (a space's builder, its developer or the
+ * admin), `monitoring` when the install has a view of it for them.
  */
-export type Viewer = { admin: boolean; auditor: boolean; developer: boolean; monitoring: boolean };
+export type Viewer = {
+  admin: boolean;
+  auditor: boolean;
+  developer: boolean;
+  builder: boolean;
+  monitoring: boolean;
+};
 
-const NOBODY: Viewer = { admin: false, auditor: false, developer: false, monitoring: false };
+const NOBODY: Viewer = {
+  admin: false,
+  auditor: false,
+  developer: false,
+  builder: false,
+  monitoring: false,
+};
 
 /** An auditor and nothing else: the audit is all they may read, so it is their whole rail. */
 export const auditsOnly = (v: Viewer) => v.auditor && !v.admin && !v.developer;
 
 /**
- * Dashboard, Spaces, then for who may read them AIsolate's Models and Data sources, Monitoring and
- * the Audit; an auditor alone sees the Audit only. Each is lit anywhere under its path.
+ * A builder who is no admin, developer or auditor: the building pages are all they may read, so
+ * Build is their whole rail and every other page sends them there.
+ */
+export const buildsOnly = (v: Viewer) => v.builder && !v.admin && !v.developer && !v.auditor;
+
+/**
+ * Dashboard, Spaces, then for who may use them Build, AIsolate's Models and Data sources,
+ * Monitoring and the Audit; a builder alone sees Build only, an auditor alone the Audit (and Build
+ * when a space lists them as a builder). Each is lit anywhere under its path.
  */
 function topRows(pathname: string, v: Viewer): RailRow[] {
   const root = pathname.split("/").filter(Boolean)[0];
@@ -57,13 +85,17 @@ function topRows(pathname: string, v: Viewer): RailRow[] {
     icon,
     lit: root === key,
   });
+  // Its pages live under /builder: a source directory named build is taken for build output.
+  const build = row("builder", "Build", "build");
   const audit = row("audit", "Audit", "audit");
-  if (auditsOnly(v)) return [audit];
+  if (buildsOnly(v)) return [build];
+  if (auditsOnly(v)) return v.builder ? [build, audit] : [audit];
   return [
     { key: "dashboard", href: "/", label: "Dashboard", icon: "home", lit: !root },
     row("spaces", "Spaces", "spaces"),
+    // The admin and a developer build in every space they see, whether or not one lists them.
     ...(v.admin || v.developer
-      ? [row("llms", "Models", "llm"), row("data-sources", "Data sources", "data-sources")]
+      ? [build, row("llms", "Models", "llm"), row("data-sources", "Data sources", "data-sources")]
       : []),
     ...(v.monitoring ? [row("monitoring", "Monitoring", "monitoring")] : []),
     ...(v.auditor || v.developer ? [audit] : []),
@@ -96,10 +128,10 @@ function contextRail(
 }
 
 /**
- * The rail a path shows: one context per level. Top (Dashboard, Spaces, Models, Data sources,
- * Audit), a space (its row, then Airlocks, Models, Data sources) or an airlock (its row, then
- * Versions, Models, Data sources; a version's pages light Versions). Entity rows carry the name
- * from the overview, the id until it arrives.
+ * The rail a path shows: one context per level. Top (Dashboard, Spaces, Build, Models, Data
+ * sources, Audit), a space (its row, then Airlocks, Models, Data sources) or an airlock (its row,
+ * then Versions, Models, Data sources; a version's pages light Versions). Entity rows carry the
+ * name from the overview, the id until it arrives.
  */
 export function railOf(pathname: string, overview: Overview | null, viewer: Viewer = NOBODY): Rail {
   const [root, spaceId, segment, airlockId, section] = pathname.split("/").filter(Boolean);

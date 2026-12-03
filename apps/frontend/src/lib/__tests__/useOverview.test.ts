@@ -21,9 +21,9 @@ describe("loadOverview", () => {
     reloadOverview();
     await loadOverview("token");
 
-    // Assert
-    expect(before).toBe(1);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    // Assert: one load is two calls, the spaces and the spaces the caller builds in
+    expect(before).toBe(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it("givenAnEmptyCache_whenTwoLoadsOverlap_thenTheApiIsCalledOnce", async () => {
@@ -35,8 +35,29 @@ describe("loadOverview", () => {
     // Act
     await Promise.all([loadOverview("token"), loadOverview("token")]);
 
+    // Assert: each of the load's two calls made once
+    const urls = fetch.mock.calls.map((c) => (c as unknown as [string])[0]);
+    expect(urls.sort()).toEqual([
+      "http://backend.test/v1/build/spaces",
+      "http://backend.test/v1/spaces",
+    ]);
+  });
+
+  it("givenABuilderWhoIsNoDeveloper_whenLoaded_thenNoSpaceButTheSpacesTheyBuildIn", async () => {
+    // Arrange: the spaces list shows a builder nothing; the building pages' list is theirs
+    const acme = { id: "acme", name: "Acme", description: "", caller_role: "builder" };
+    const fetch = vi.fn(async (url: string) =>
+      Response.json(url.endsWith("/v1/build/spaces") ? [acme] : []),
+    );
+    vi.stubGlobal("fetch", fetch);
+    reloadOverview();
+
+    // Act
+    const overview = await loadOverview("token");
+
     // Assert
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(overview.spaces).toEqual([]);
+    expect(overview.buildSpaces).toEqual([acme]);
   });
 });
 

@@ -31,8 +31,16 @@ const emptyParts = () => ({
   data_sources: [],
 });
 
-/** A new space: a name, description, developers and roles to type; LLMs and data sources come after. */
-export const emptySpaceForm = (): SpaceForm => ({ ...emptyParts(), developers: [], roles: [] });
+/**
+ * A new space: a name, description, developers, builders and roles to type; LLMs and data sources
+ * come after.
+ */
+export const emptySpaceForm = (): SpaceForm => ({
+  ...emptyParts(),
+  developers: [],
+  builders: [],
+  roles: [],
+});
 
 /**
  * A new airlock: no roles or machine clients of its own, and any client may call it. Every key here
@@ -45,14 +53,20 @@ export const emptyAirlockForm = (): AirlockForm => ({
   clients: [],
 });
 
-/** What a part's page changes: an airlock's roles, a space's developers and roles, either's LLMs or data sources. */
+/**
+ * What a part's page changes: an airlock's roles, a space's developers, builders and roles,
+ * either's LLMs or data sources.
+ */
 export type Part = Partial<AirlockForm & SpaceForm>;
 
 /** The fields of `entity` that `form` has: a save never sends the server's own (dates, counts). */
 const pick = <F extends object>(entity: F, form: F) =>
   Object.fromEntries(Object.keys(form).map((k) => [k, entity[k as keyof F]])) as F;
 
-/** What a save sends: every part of the entity, so changing one keeps the rest. */
+/**
+ * What a save sends: every part of the entity, so changing one keeps the rest. A space's builders
+ * too: a save that sent `[]` would take them all off it.
+ */
 export const spaceFormOf = (s: Space) => pick<SpaceForm>(s, emptySpaceForm());
 export const airlockFormOf = (a: Airlock) => pick<AirlockForm>(a, emptyAirlockForm());
 

@@ -25,13 +25,20 @@ import type {
   Airlock,
   AirlockForm,
   AirlockVersion,
+  BuildForm,
+  BuildSpace,
+  BuiltState,
+  BuiltVersion,
+  Counts,
   DataSource,
   DataSourceInput,
   Global,
   Llm,
   LlmInput,
+  OpenedVersion,
   Space,
   SpaceForm,
+  VersionEvent,
   VersionInput,
 } from "./types";
 
@@ -41,6 +48,14 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 let applied = true;
 /** Whether the last create or save is in effect: its answer's `AIsolate-Cluster` is not "not applied". */
 export const clusterTookLastWrite = () => applied;
+
+// A building page's write the cluster did not take says why when its page has words for it.
+let reason: string | null = null;
+/**
+ * Why the cluster did not take the last write, by the backend's word (`AIsolate-Cluster-Reason`):
+ * `definition-drops-draft` when it would not keep a draft to its testers. Null for any other.
+ */
+export const clusterReasonOfLastWrite = () => reason;
 
 /** A call to the AIsolate control API with the user's token; JSON unless `headers` say otherwise. */
 async function send(
@@ -62,8 +77,10 @@ async function send(
     }).catch(unreachable),
   );
   // A reveal is a POST that changes nothing the cluster must take; its answer must not reset the flag.
-  if (method !== "GET" && !path.startsWith("/credentials/"))
+  if (method !== "GET" && !path.startsWith("/credentials/")) {
     applied = res.headers.get("AIsolate-Cluster") !== "not applied";
+    reason = res.headers.get("AIsolate-Cluster-Reason");
+  }
   return res;
 }
 
@@ -95,6 +112,24 @@ const version = (spaceId: string, airlockId: string, name: string) =>
   `${airlock(spaceId, airlockId)}/versions/${encodeURIComponent(name)}`;
 const llm = (id: string) => `/llms/${encodeURIComponent(id)}`;
 const dataSource = (id: string) => `/data-sources/${encodeURIComponent(id)}`;
+const building = (spaceId: string) => `${space(spaceId)}/build`;
+const built = (spaceId: string, airlockId: string, name: string) =>
+  `${building(spaceId)}/versions/${encodeURIComponent(airlockId)}/${encodeURIComponent(name)}`;
+
+/** The filters that are set, as a query: `?airlock=hr&state=draft`, or "" when none is. */
+function filtersQuery(filters: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") q.set(key, String(value));
+  }
+  return q.size ? `?${q}` : "";
+}
+
+/** A step of a built version that sends no body. */
+const step =
+  (verb: "stop" | "restart" | "withdraw") =>
+  (t: string, spaceId: string, airlockId: string, name: string) =>
+    call<BuiltVersion>(t, "POST", `${built(spaceId, airlockId, name)}/${verb}`);
 
 /**
  * A data source row as a save sends it: trimmed, a credential only when typed. Typed credentials
@@ -231,6 +266,68 @@ export const api = {
         versionBody(form),
         ifMatch(readAt),
       ),
+    /**
+     * Opens a deployed version for building, or closes it: a switch, not a save. It names no
+     * `updated_at`, since setting it twice is setting it once, and counts no revision.
+     */
+    setOpened: (t: string, spaceId: string, airlockId: string, name: string, opened: boolean) =>
+      call<AirlockVersion>(t, "PUT", `${version(spaceId, airlockId, name)}/opened`, { opened }),
+  },
+  /**
+   * The building pages', all a builder who is no developer reaches. Which built versions a caller
+   * reads and moves is the backend's to decide, by who built each.
+   */
+  build: {
+    /** The spaces the caller builds in and their role in each: every space for the admin. */
+    spaces: (t: string) => call<BuildSpace[]>(t, "GET", "/build/spaces"),
+    opened: (t: string, spaceId: string) =>
+      call<OpenedVersion[]>(t, "GET", `${building(spaceId)}/opened`),
+    /** All to its developers, their own to a builder; of one airlock or one state when asked. */
+    list: (t: string, spaceId: string, filters: { airlock?: string; state?: BuiltState } = {}) =>
+      call<BuiltVersion[]>(t, "GET", `${building(spaceId)}/versions${filtersQuery(filters)}`),
+    get: (t: string, spaceId: string, airlockId: string, name: string) =>
+      call<BuiltVersion>(t, "GET", built(spaceId, airlockId, name)),
+    /** A draft; the caller is its builder and its first tester. */
+    create: (t: string, spaceId: string, form: BuildForm) =>
+      call<BuiltVersion>(t, "POST", `${building(spaceId)}/versions`, form),
+    /** By the name it was created with, as its form was read. */
+    save: (t: string, spaceId: string, form: BuildForm, readAt: string) =>
+      call<BuiltVersion>(
+        t,
+        "PUT",
+        built(spaceId, form.airlock_id, form.version),
+        form,
+        ifMatch(readAt),
+      ),
+    /** Asks for its publication; the note, for the reviewer, may be "". */
+    ask: (t: string, spaceId: string, airlockId: string, name: string, note: string) =>
+      call<BuiltVersion>(t, "POST", `${built(spaceId, airlockId, name)}/ask`, { note }),
+    stop: step("stop"),
+    restart: step("restart"),
+    withdraw: step("withdraw"),
+    /**
+     * Publishes it as the reviewer read it: an approval names the save it approves, so the backend
+     * refuses it once its builder saved since.
+     */
+    approve: (t: string, spaceId: string, airlockId: string, name: string, readAt: string) =>
+      call<BuiltVersion>(
+        t,
+        "POST",
+        `${built(spaceId, airlockId, name)}/approve`,
+        undefined,
+        ifMatch(readAt),
+      ),
+    /** Returns it to its builder as a draft; the note, saying why, is required. */
+    refuse: (t: string, spaceId: string, airlockId: string, name: string, note: string) =>
+      call<BuiltVersion>(t, "POST", `${built(spaceId, airlockId, name)}/refuse`, { note }),
+    counts: (t: string, spaceId: string, airlockId: string, name: string) =>
+      call<Counts>(t, "GET", `${built(spaceId, airlockId, name)}/counts`),
+    /** The record, newest first and 500 rows at most: `before`, the oldest row's id, pages on. */
+    events: (
+      t: string,
+      spaceId: string,
+      filters: { airlock?: string; version?: string; before?: number } = {},
+    ) => call<VersionEvent[]>(t, "GET", `${building(spaceId)}/events${filtersQuery(filters)}`),
   },
   credentials: {
     // The values stay in the component that asked, never in a cache.

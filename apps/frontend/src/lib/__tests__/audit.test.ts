@@ -139,6 +139,17 @@ describe("audit words", () => {
     // Assert
     expect(said).toBe(label);
   });
+
+  it("given_refusal_with_reason_tester_when_labelled_then_not_a_tester_of_the_draft", () => {
+    // Arrange: a draft's airlock admitted the asker, who is not on the draft's tester list
+    const refusal = { outcome: "refused" as const, reason: "tester" };
+
+    // Act
+    const said = outcomeLabel(refusal);
+
+    // Assert
+    expect(said).toBe("Refused · not a tester of the draft");
+  });
 });
 
 describe("dataErrorMessage", () => {

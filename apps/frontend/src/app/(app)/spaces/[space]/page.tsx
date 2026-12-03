@@ -61,9 +61,10 @@ export default function SpacePage() {
             name: space.name,
             description: space.description,
             developers: space.developers,
+            builders: space.builders,
             roles: space.roles,
           }}
-          lists={["developers", "roles"]}
+          lists={["developers", "builders", "roles"]}
           id="fixed"
           url={{ label: "Space URL", path: "/spaces/" }}
           label="Save"

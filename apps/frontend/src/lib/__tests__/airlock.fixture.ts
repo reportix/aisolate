@@ -7,6 +7,7 @@ export const spaceOf = (over: Partial<Space> = {}): Space => ({
   name: "Acme",
   description: "",
   developers: ["eric@example.com"],
+  builders: [],
   roles: ["staff"],
   llms: [],
   data_sources: [],
@@ -52,5 +53,10 @@ export const versionOf = (over: Partial<AirlockVersion> = {}): AirlockVersion =>
   form: { ...emptyVersionForm(), version: "v1", llm: "granite" },
   main_llm: null,
   jar: null,
+  opened: false,
+  built_from: null,
+  built_by: null,
+  state: null,
+  invalid_reason: null,
   ...over,
 });

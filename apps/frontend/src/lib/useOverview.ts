@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import type { Airlock, Space } from "./types";
+import type { Airlock, BuildSpace, Space } from "./types";
 import { useLoad } from "./useLoad";
 
-/** Every space and every airlock: the rail names each, the dashboard counts them. */
-export type Overview = { spaces: Space[]; airlocks: Airlock[] };
+/**
+ * Every space and every airlock: the rail names each, the dashboard counts them. `buildSpaces` are
+ * the spaces the signed-in person builds in: a builder who is no developer is shown no others.
+ */
+export type Overview = { spaces: Space[]; airlocks: Airlock[]; buildSpaces: BuildSpace[] };
 
 // One cache in this module and one in-flight load, shared by the rail and the list pages; the load
 // fans out per space: one aggregate endpoint when they multiply.
@@ -16,9 +19,12 @@ const TTL_MS = 30_000;
 const listeners = new Set<() => void>();
 
 async function fetchOverview(token: string): Promise<Overview & { at: number }> {
-  const spaces = await api.spaces.list(token);
+  const [spaces, buildSpaces] = await Promise.all([
+    api.spaces.list(token),
+    api.build.spaces(token),
+  ]);
   const airlocks = (await Promise.all(spaces.map((s) => api.airlocks.list(token, s.id)))).flat();
-  return { at: Date.now(), spaces, airlocks };
+  return { at: Date.now(), spaces, airlocks, buildSpaces };
 }
 
 /** The cached overview while it is fresh, else one fetch shared by every concurrent caller. */

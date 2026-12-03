@@ -95,6 +95,49 @@ describe("IdentityForm of a space or an airlock", () => {
   });
 });
 
+describe("IdentityForm of a space's people", () => {
+  it("given_identity_form_with_builders_list_when_rendered_then_a_Builders_field", () => {
+    // Arrange
+    const initial = {
+      id: "acme",
+      name: "Acme",
+      description: "",
+      developers: ["jasmine@example.com"],
+      builders: ["nora@example.com"],
+      roles: ["staff"],
+    };
+
+    // Act
+    const html = renderToStaticMarkup(
+      createElement(IdentityForm, {
+        initial,
+        id: "fixed",
+        url: { label: "Space URL", path: "/spaces/" },
+        lists: ["developers", "builders", "roles"],
+        label: "Save",
+        errors: [],
+        busy: false,
+        onSubmit: () => undefined,
+        onCancel: () => undefined,
+      }),
+    );
+
+    // Assert: under Developers, with the builders the space lists
+    expect(labels(html)).toEqual([
+      "Name",
+      "Space URL",
+      "Description",
+      "Developers",
+      "Builders",
+      "Roles",
+    ]);
+    expect(html).toContain(
+      "The e-mails of who builds versions from the versions a developer opened; they see the Build page and nothing else.",
+    );
+    expect(html).toContain("nora@example.com");
+  });
+});
+
 describe("IdentityForm of a version", () => {
   it("givenANewVersion_whenCreated_thenNameThenTheModelToPickThenOptionalDescription", () => {
     // Arrange
