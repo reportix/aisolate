@@ -30,16 +30,22 @@ import io.fabric8.mockwebserver.utils.BodyProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 // A cluster of its own for each test: what one test tells the API server to answer, and what it
 // leaves there, never reaches the next.
 @EnableKubernetesMockClient(crud = true)
+@ExtendWith(OutputCaptureExtension.class)
 class ClusterSyncServiceTest {
 
   KubernetesClient client; // injected by the mock server extension
@@ -47,7 +53,11 @@ class ClusterSyncServiceTest {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
+  private static final String GLOBALS = "/apis/aisolate.dev/v1/namespaces/aisolate/globals";
+
   private static final String PATH = "/apis/aisolate.dev/v1/namespaces/aisolate/spaces";
+
+  private static final String AIRLOCKS = "/apis/aisolate.dev/v1/namespaces/aisolate/airlocks";
 
   private static final String VERSIONS =
       "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions";
@@ -67,34 +77,14 @@ class ClusterSyncServiceTest {
 
   private static final List<String> TESTERS = List.of("guest@example.com", "eric@example.com");
 
-  private static final Space SPACE =
-      new Space(
-          "hr-acme",
-          "HR Acme",
-          "",
-          List.of("jasmine@example.com"),
-          List.of("guest@example.com"),
-          List.of("employee"),
-          List.of(),
-          List.of(),
-          "jasmine",
-          null,
-          null,
-          null,
-          null);
+  private static final Space SPACE = aSpace("hr-acme", "HR Acme");
 
-  private static final Airlock CONTRACTS =
-      new Airlock(
-          "hr-contracts",
-          "hr-acme",
-          1,
-          2,
-          "jasmine",
-          null,
-          null,
-          null,
-          new AirlockFormDTO(
-              "hr-contracts", "HR contracts", "", List.of(), List.of("*"), null, null, null));
+  private static final Airlock CONTRACTS = anAirlock("hr-contracts", "hr-acme", "HR contracts");
+
+  /** A second space, for what a sync of every space does. */
+  private static final Space LEGAL = aSpace("legal-acme", "Legal Acme");
+
+  private static final Airlock BRIEFS = anAirlock("legal-briefs", "legal-acme", "Legal briefs");
 
   private final SpaceRepository spaces = mock(SpaceRepository.class);
   private final AirlockRepository airlocks = mock(AirlockRepository.class);
@@ -103,6 +93,58 @@ class ClusterSyncServiceTest {
 
   /** How many of the requests this test's cluster received the test has read. */
   private int read;
+
+  /** The client the sync under test asks this test's cluster with. */
+  private KubernetesClient impatient;
+
+  // The backend's client tries a 5xx again ten times, after 100 ms and then twice as long each
+  // time up to 3.2 s: about 19 seconds for every request of a test whose API server keeps
+  // failing. This one gives up at once, and fails the same way.
+  @BeforeEach
+  void buildTheImpatientClient() {
+    impatient =
+        new KubernetesClientBuilder()
+            .withConfig(
+                new ConfigBuilder(client.getConfiguration())
+                    .withRequestRetryBackoffLimit(0)
+                    .build())
+            .build();
+  }
+
+  @AfterEach
+  void closeTheImpatientClient() {
+    impatient.close();
+  }
+
+  private static Space aSpace(String id, String name) {
+    return new Space(
+        id,
+        name,
+        "",
+        List.of("jasmine@example.com"),
+        List.of("guest@example.com"),
+        List.of("employee"),
+        List.of(),
+        List.of(),
+        "jasmine",
+        null,
+        null,
+        null,
+        null);
+  }
+
+  private static Airlock anAirlock(String id, String spaceId, String name) {
+    return new Airlock(
+        id,
+        spaceId,
+        1,
+        2,
+        "jasmine",
+        null,
+        null,
+        null,
+        new AirlockFormDTO(id, name, "", List.of(), List.of("*"), null, null, null));
+  }
 
   private static GenericKubernetesResource space(String resourceVersion) {
     GenericKubernetesResource space = new GenericKubernetesResource();
@@ -212,6 +254,124 @@ class ClusterSyncServiceTest {
     assertThat(outcome.applied()).isFalse();
     assertThat(outcome.problem()).contains("PUT", PATH + "/hr-acme");
     assertThat(inCluster(BUILT)).isNull();
+  }
+
+  // The same one level up. A space is not applied over a Global that failed, and for as long as
+  // the API server refuses the Global a stopped version would keep its pods: what runs nothing is
+  // removed all the same, and nothing else of the space reaches the cluster.
+  @Test
+  void
+      givenAGlobalTheClusterRefusesAndAStoppedVersionInTheCluster_whenTheSpaceIsSynced_thenTheVersionIsGoneAndNoDocumentIsApplied()
+          throws InterruptedException {
+    // Arrange: a stopped version's resource, and an API server that refuses the Global's write
+    create(BUILT);
+    server.expect().post().withPath(GLOBALS).andReturn(403, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the caller is told of the Global, which failed first
+    assertThat(inCluster(BUILT)).isNull();
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("POST", GLOBALS);
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .filteredOn(ClusterSyncServiceTest::isAStoredWrite)
+        .containsExactly("POST " + GLOBALS);
+    assertThat(inCluster("hr-contracts-v1")).isNull();
+  }
+
+  // The sync of every space heals what a failed apply left behind, a failed removal included: it
+  // must not wait for the Global either.
+  @Test
+  void
+      givenAGlobalTheClusterRefusesAndWhatRunsNothingInTwoSpaces_whenEverySpaceIsSyncedAgain_thenAllOfItIsGoneAndNoSpaceIsApplied(
+          CapturedOutput output) throws InterruptedException {
+    // Arrange: a stopped version's resource in one space, a withdrawn one's in another
+    create(BUILT);
+    create("legal-briefs-spring");
+    server.expect().post().withPath(GLOBALS).andReturn(403, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+    alsoInLegal(opened(BRIEFS), built(BRIEFS, "spring", Built.State.WITHDRAWN, TESTERS));
+    received();
+
+    // Act
+    sync.resyncAll();
+
+    // Assert: it answers nobody, so the Global's failure is in the log
+    assertThat(inCluster(BUILT)).isNull();
+    assertThat(inCluster("legal-briefs-spring")).isNull();
+    assertThat(output).contains("the Global could not be applied to the cluster", GLOBALS);
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .filteredOn(ClusterSyncServiceTest::isAStoredWrite)
+        .containsExactly("POST " + GLOBALS);
+    assertThat(inCluster("hr-contracts-v1")).isNull();
+    assertThat(inCluster("legal-briefs-v1")).isNull();
+  }
+
+  // The removal is all such a sync does for the space, and its failure must become neither the
+  // answer nor an exception a save would end with: the Global failed first.
+  @Test
+  void
+      givenAGlobalTheClusterRefusesAndAVersionItWillNotDelete_whenTheSpaceIsSynced_thenTheCallerIsToldOfTheGlobal(
+          CapturedOutput output) {
+    // Arrange
+    create(BUILT);
+    server.expect().post().withPath(GLOBALS).andReturn(403, "{}").always();
+    server.expect().delete().withPath(VERSIONS + "/" + BUILT).andReturn(500, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the delete's failure is in the log
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("POST", GLOBALS).doesNotContain("DELETE");
+    assertThat(output).contains("what runs nothing could not be removed from the cluster");
+  }
+
+  // One space whose removal fails must not keep the next space's version running.
+  @Test
+  void
+      givenAGlobalTheClusterRefusesAndASpaceWhoseVersionItWillNotDelete_whenEverySpaceIsSyncedAgain_thenTheNextSpacesVersionIsGone() {
+    // Arrange: hr-acme comes first, and its stopped version's resource cannot be deleted
+    create(BUILT);
+    create("legal-briefs-spring");
+    server.expect().post().withPath(GLOBALS).andReturn(403, "{}").always();
+    server.expect().delete().withPath(VERSIONS + "/" + BUILT).andReturn(500, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+    alsoInLegal(opened(BRIEFS), built(BRIEFS, "spring", Built.State.WITHDRAWN, TESTERS));
+
+    // Act
+    sync.resyncAll();
+
+    // Assert
+    assertThat(inCluster(BUILT)).isNotNull();
+    assertThat(inCluster("legal-briefs-spring")).isNull();
+  }
+
+  // Most spaces hold nothing to remove, and a refused Global must not make each of them ask the
+  // cluster what it holds at every sync.
+  @ParameterizedTest
+  @ValueSource(strings = {"sync", "resyncAll"})
+  void
+      givenAGlobalTheClusterRefusesAndNothingToRemove_whenSynced_thenTheGlobalsWriteIsAllTheClusterIsAsked(
+          String through) throws InterruptedException {
+    // Arrange: every built version of the space runs
+    server.expect().post().withPath(GLOBALS).andReturn(403, "{}").always();
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.PUBLISHED, TESTERS));
+
+    // Act: the sync after a write, or the one of every space
+    if (through.equals("sync")) {
+      sync.sync("hr-acme");
+    } else {
+      sync.resyncAll();
+    }
+
+    // Assert
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .containsExactly("POST " + GLOBALS);
   }
 
   // The removal failing must not cost the space its apply either: what a developer deployed still
@@ -439,9 +599,9 @@ class ClusterSyncServiceTest {
     assertThat(outcome).isEqualTo(Cluster.ok());
     assertThat(received().stream().map(ClusterSyncServiceTest::line))
         .containsExactly(
-            "POST /apis/aisolate.dev/v1/namespaces/aisolate/globals",
+            "POST " + GLOBALS,
             "POST " + PATH,
-            "POST /apis/aisolate.dev/v1/namespaces/aisolate/airlocks",
+            "POST " + AIRLOCKS,
             "POST " + VERSIONS,
             "POST " + VERSIONS);
   }
@@ -527,19 +687,11 @@ class ClusterSyncServiceTest {
 
   /** The sync of hr-acme over this test's cluster, its airlock hr-contracts holding these rows. */
   private ClusterSyncService syncOf(Row... rows) {
+    when(spaces.list()).thenReturn(List.of(SPACE));
     when(spaces.require("hr-acme")).thenReturn(SPACE);
     when(airlocks.list("hr-acme")).thenReturn(List.of(CONTRACTS));
     when(versions.listInSpace("hr-acme")).thenReturn(List.of(rows));
     when(globals.document()).thenReturn(GlobalDocument.empty());
-    // The backend's client tries a 5xx again, ten times and ever more slowly: minutes for a test
-    // of an API server that keeps failing. This one gives up at once, and fails the same way.
-    KubernetesClient impatient =
-        new KubernetesClientBuilder()
-            .withConfig(
-                new ConfigBuilder(client.getConfiguration())
-                    .withRequestRetryBackoffLimit(0)
-                    .build())
-            .build();
     return new ClusterSyncService(
         new ClusterProperties("aisolate"),
         new StaticListableBeanFactory(Map.of("client", impatient))
@@ -551,11 +703,24 @@ class ClusterSyncServiceTest {
         event -> {});
   }
 
+  /** The database holds legal-acme beside hr-acme, its airlock legal-briefs holding these rows. */
+  private void alsoInLegal(Row... rows) {
+    when(spaces.list()).thenReturn(List.of(SPACE, LEGAL));
+    when(spaces.require("legal-acme")).thenReturn(LEGAL);
+    when(airlocks.list("legal-acme")).thenReturn(List.of(BRIEFS));
+    when(versions.listInSpace("legal-acme")).thenReturn(List.of(rows));
+  }
+
   /** v1 of hr-contracts as a developer deployed it and opened it for building. */
   private static Row opened() {
+    return opened(CONTRACTS);
+  }
+
+  /** v1 of that airlock as a developer deployed it and opened it for building. */
+  private static Row opened(Airlock airlock) {
     return new Row(
-        "hr-contracts",
-        "hr-acme",
+        airlock.id(),
+        airlock.spaceId(),
         "v1",
         "",
         1,
@@ -584,11 +749,17 @@ class ClusterSyncServiceTest {
     return built("summer", state, testers);
   }
 
-  /** A version of that name that guest built from v1, in that state. */
+  /** A version of that name that guest built from v1 of hr-contracts, in that state. */
   private static Row built(String version, Built.State state, List<String> testers) {
+    return built(CONTRACTS, version, state, testers);
+  }
+
+  /** A version of that name that guest built from v1 of that airlock, in that state. */
+  private static Row built(
+      Airlock airlock, String version, Built.State state, List<String> testers) {
     return new Row(
-        "hr-contracts",
-        "hr-acme",
+        airlock.id(),
+        airlock.spaceId(),
         version,
         "",
         1,

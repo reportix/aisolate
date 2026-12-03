@@ -53,8 +53,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Nothing is deleted from the cluster by a sync but the AirlockVersion of a version built in the
  * AIsolate UI that runs nothing any more (stopped, withdrawn or Invalid: it has no document), and
  * that of a draft the cluster would not keep to its testers ({@link #DROPS_DRAFT}). What runs
- * nothing is removed before the space's documents are applied, and whatever becomes of them. A
- * draft is tried on the cluster, as a server-side dry run, before it is stored there.
+ * nothing is removed before the space's documents are applied, and whatever becomes of them and of
+ * the Global. A draft is tried on the cluster, as a server-side dry run, before it is stored there.
  */
 @Component
 @RequiredArgsConstructor
@@ -114,6 +114,14 @@ public class ClusterSyncService {
       return new Outcome(cluster, null);
     }
   }
+
+  /**
+   * A space as the database holds it when its sync reads it.
+   *
+   * @param rows every version of the space's airlocks
+   * @param documents what the space is rendered as: a version that runs nothing is not among them
+   */
+  private record Committed(List<AirlockVersionRepository.Row> rows, List<Object> documents) {}
 
   private static final int CONFLICT_TRIES = 5;
 
@@ -202,7 +210,8 @@ public class ClusterSyncService {
 
   /**
    * Heals what a failed apply left behind, an API server that was away included. The Global is
-   * applied once, before the spaces; if it fails, the spaces wait for the next round.
+   * applied once, before the spaces; if it fails, their documents wait for the next round, and only
+   * what runs nothing in them is removed.
    */
   @Scheduled(
       initialDelayString = "${aisolate.cluster.resync:PT5M}",
@@ -212,10 +221,12 @@ public class ClusterSyncService {
       return;
     }
     // With no space yet, nothing else writes the Global.
-    if (!syncGlobalAfterWrite().orElse(false)) {
-      return;
-    }
+    boolean globalApplied = syncGlobalAfterWrite().orElse(false);
     for (Space space : spaces.list()) {
+      if (!globalApplied) {
+        removeOnly(space.id());
+        continue;
+      }
       Cluster outcome = syncSpace(space.id());
       if (!outcome.applied()) {
         log.warn("space {} not applied to the cluster: {}", space.id(), outcome.problem());
@@ -244,6 +255,7 @@ public class ClusterSyncService {
         applyGlobal(client.getObject());
       } catch (RuntimeException failed) {
         log.warn("the Global could not be applied to the cluster", failed);
+        removeOnlyLocked(spaceId);
         return Outcome.of(Cluster.failed(describe(failed)));
       }
       return applySpaceLocked(spaceId);
@@ -262,10 +274,45 @@ public class ClusterSyncService {
     }
   }
 
+  /** {@link #removeOnlyLocked} with the same locks as {@link #sync}. */
+  private void removeOnly(String spaceId) {
+    resetLock.readLock().lock();
+    try {
+      removeOnlyLocked(spaceId);
+    } finally {
+      resetLock.readLock().unlock();
+    }
+  }
+
   private Outcome applySpaceLocked(String spaceId) {
     synchronized (spaceLocks.computeIfAbsent(spaceId, id -> new Object())) {
       return applySpace(spaceId);
     }
+  }
+
+  /**
+   * All a space gets while the Global cannot be applied: what runs nothing in it leaves the
+   * cluster, and none of its documents is applied. The API server may refuse the Global for as long
+   * as it likes, and a version that was stopped must not keep its pods until it relents. Nothing is
+   * answered: the caller is told of the Global, which failed first, and a failure here is in the
+   * log.
+   */
+  private void removeOnlyLocked(String spaceId) {
+    synchronized (spaceLocks.computeIfAbsent(spaceId, id -> new Object())) {
+      try {
+        removeWhatRunsNothing(client.getObject(), read(spaceId));
+      } catch (RuntimeException failed) {
+        log.warn(
+            "space {}: what runs nothing could not be removed from the cluster", spaceId, failed);
+      }
+    }
+  }
+
+  private Committed read(String spaceId) {
+    Space space = spaces.require(spaceId);
+    List<Airlock> ofTheSpace = airlocks.list(spaceId);
+    List<AirlockVersionRepository.Row> rows = versions.listInSpace(spaceId);
+    return new Committed(rows, Documents.toDocuments(space, ofTheSpace, rows));
   }
 
   /**
@@ -278,16 +325,14 @@ public class ClusterSyncService {
     String problem = null;
     boolean draftDropped = false;
     try {
-      Space space = spaces.require(spaceId);
-      List<Airlock> ofTheSpace = airlocks.list(spaceId);
-      List<AirlockVersionRepository.Row> rows = versions.listInSpace(spaceId);
-      List<Object> documents = Documents.toDocuments(space, ofTheSpace, rows);
+      Committed space = read(spaceId);
+      List<Object> documents = space.documents();
       KubernetesClient k8s = client.getObject();
       // First, and whatever becomes of the applies: a version that runs nothing must not keep
       // its pods because the API server refuses another document of the space. Gone before the
       // version it follows is applied, it never runs beside that version's new code either.
       try {
-        removeWhatRunsNothing(k8s, rows, documents);
+        removeWhatRunsNothing(k8s, space);
       } catch (RuntimeException failed) {
         log.warn(
             "space {}: what runs nothing could not be removed from the cluster", spaceId, failed);
@@ -435,19 +480,16 @@ public class ClusterSyncService {
    *
    * <p>A resource the cluster will not delete does not keep the others: each is tried.
    *
-   * @param rows every version of the space's airlocks
-   * @param documents what they are rendered as: a version that runs nothing is not among them
    * @throws RuntimeException the first failure, once every resource was tried
    */
-  private void removeWhatRunsNothing(
-      KubernetesClient k8s, List<AirlockVersionRepository.Row> rows, List<Object> documents) {
+  private void removeWhatRunsNothing(KubernetesClient k8s, Committed space) {
     Set<String> rendered =
-        documents.stream()
+        space.documents().stream()
             .filter(AirlockVersionDocument.class::isInstance)
             .map(document -> ((AirlockVersionDocument) document).name())
             .collect(Collectors.toSet());
     Set<String> runNothing =
-        rows.stream()
+        space.rows().stream()
             .filter(row -> row.built() != null)
             .map(AirlockVersionRepository.Row::name)
             .filter(name -> !rendered.contains(name))
