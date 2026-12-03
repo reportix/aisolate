@@ -360,8 +360,8 @@ which tools ran, without the conversation.
 - **The scheme.** Each line gets one random AES-256 key. Each sealed part is encrypted under it with AES-GCM and a
   random 96-bit nonce of its own, and `c` is the ciphertext followed by the 128-bit tag; the plain value of a part is its JSON value in canonical form (keys sorted, no
   insignificant whitespace), as UTF-8. The line's key is wrapped with the public key of the person who asked,
-  RSA-3072 with OAEP, SHA-256 for the digest and for MGF1 and an empty label (`RSA-OAEP-256`), and the wrapped key
-  goes on the line.
+  RSA-3072 (public exponent 65537) with OAEP, SHA-256 for the digest and for MGF1 and an empty label
+  (`RSA-OAEP-256`), and the wrapped key goes on the line.
 - **The additional authenticated data** of a part is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>`, where `<part>` is `question`,
   `answer`, `grounding` or `tools[<i>].args` (`i` counts from 0) and a missing trace id is empty. A part copied to

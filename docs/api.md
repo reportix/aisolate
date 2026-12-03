@@ -464,9 +464,10 @@ Content-Type: application/json
 ```
 
 200 `{"key_id": "pk_00000000000000a1", "public_key": "MIIB…", "algorithm": "RSA-OAEP-256"}`: `public_key` is the key's
-DER SubjectPublicKeyInfo in standard base64 with its padding, an RSA key of 3,072 bits, and `algorithm` how the pod
-wraps a line's key with it. A pod refuses any other algorithm and any other key, and a key written otherwise (without
-its padding, in the URL-safe alphabet or broken into lines). A body sent without `Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
+DER SubjectPublicKeyInfo in standard base64 with its padding, an RSA key of 3,072 bits with the public exponent 65537,
+and `algorithm` how the pod wraps a line's key with it. A pod refuses any other algorithm and any other key, and a key
+written otherwise (without its padding, in the URL-safe alphabet or broken into lines). A body sent without
+`Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
 
 | Status | When |
 |---|---|

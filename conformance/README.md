@@ -237,7 +237,8 @@ The scheme:
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
 
 A key is taken only when its id is `pk_` and 16 lower-case hex digits and its bytes are the DER
-`SubjectPublicKeyInfo` of an RSA key of at least 3,072 bits (`SealingKey.of`); each runtime's own tests hold that.
+`SubjectPublicKeyInfo` of an RSA key of at least 3,072 bits with the public exponent 65537 (`SealingKey.of`); each
+runtime's own tests hold that.
 A bare PKCS#1 key and a key of type RSASSA-PSS are no such bytes: the JDK refuses both, and the Python airlock's
 tests hold its `sealing_key` to that.
 
