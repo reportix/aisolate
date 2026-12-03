@@ -60,9 +60,15 @@ class Principal:
         return cls(sub, email, azp, frozenset(roles(claims, roles_claim)), attributes)
 
     def admission_failure(
-        self, allowed_roles: Collection[str], callers: Collection[str], clients: Collection[str] = ()
+        self,
+        allowed_roles: Collection[str],
+        callers: Collection[str],
+        clients: Collection[str] = (),
+        *,
+        testers: Collection[str] | None,
     ) -> admission.Failure | None:
-        return admission.failure(self.email, self.azp, self.roles, allowed_roles, callers, clients)
+        """``testers``: a draft's, None for a version that is no draft; never left out (``admission.failure``)."""
+        return admission.failure(self.email, self.azp, self.roles, allowed_roles, callers, clients, testers=testers)
 
 
 def roles(claims: Mapping[str, Any], roles_claim: str) -> list[str]:

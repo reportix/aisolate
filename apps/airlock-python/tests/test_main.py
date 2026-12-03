@@ -1,8 +1,11 @@
+import dataclasses
+
 import pytest
 from aisolate import Stage
 from aisolate_runtime import config
 
 from aisolate_airlock.__main__ import seconds, size, version_of
+from aisolate_airlock.exchange import Airlock
 
 
 @pytest.mark.parametrize(("text", "expected"), [("8m", 480), ("90s", 90), ("500ms", 0.5), ("1h", 3600),
@@ -24,7 +27,7 @@ def test_given_spring_data_size_when_read_then_bytes(text, expected):
     assert read == expected
 
 
-def _served() -> config.Version:
+def _served(testers: tuple[str, ...] | None = None) -> config.Version:
     return config.Version(
         name="hr-v1", space="acme", airlock="hr", label="v1", description=None, prompt="Answer HR questions.",
         tools=("read_my_records",), handlers={Stage.CONTEXT_PREPARATOR: ("Docs",), Stage.CONVERSATION_MEMORY: (),
@@ -33,7 +36,7 @@ def _served() -> config.Version:
                              config.Llm("nomic", "ollama", "http://ollama:11434", "nomic-embed-text")),
         data_sources=(config.DataSource("hr", "jdbc:postgresql://db/hr", "s"),),
         access=config.Access(("employee",), ("acme-chat",), ("knime",)),
-        code=config.Code("sha256:" + "0" * 64, ("read_my_records",), "python"))
+        code=config.Code("sha256:" + "0" * 64, ("read_my_records",), "python"), testers=testers)
 
 
 def test_given_served_version_when_mapped_then_the_airlock_definition_of_java():
@@ -50,6 +53,28 @@ def test_given_served_version_when_mapped_then_the_airlock_definition_of_java():
     assert (airlock.data_sources, airlock.roles, airlock.callers, airlock.clients) == (
         ("hr",), ("employee",), ("acme-chat",), ("knime",))
     assert airlock.pin == {"airlock": "hr", "version": "v1", "revision": "7b2280eab4b5"}
+
+
+@pytest.mark.parametrize("testers", [None, ("eric@example.com", "nora@example.com"), ()],
+                         ids=["no draft", "a draft", "a draft nobody can ask"])
+def test_given_served_version_when_mapped_then_the_airlock_carries_its_testers(testers):
+    # Arrange
+    configuration = config.Configuration("7b2280eab4b5", {"hr-v1": _served(testers)})
+
+    # Act
+    airlock = version_of(configuration, "hr", "v1")
+
+    # Assert: none stays none, a version that is no draft, never a draft without testers
+    assert airlock.testers == testers
+    assert (airlock.testers is None) == (testers is None)
+
+
+def test_given_airlock_when_made_without_testers_then_refused():
+    # Arrange: a default would read a forgotten list as a version that is no draft, open to everyone its airlock admits
+    [testers] = [field for field in dataclasses.fields(Airlock) if field.name == "testers"]
+
+    # Act / Assert
+    assert testers.default is dataclasses.MISSING and testers.default_factory is dataclasses.MISSING
 
 
 @pytest.mark.parametrize(("airlock", "label"), [("sales", "v1"), ("hr", "v2")], ids=["airlock", "version"])

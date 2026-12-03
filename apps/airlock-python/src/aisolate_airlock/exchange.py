@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import anyio
@@ -57,6 +57,10 @@ class Airlock:
     description: str = ""
     clients: tuple[str, ...] = ()
     """Machine clients admitted by azp alone, without an e-mail."""
+    testers: tuple[str, ...] | None = field(kw_only=True)
+    """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft.
+    Named at every construction: a default would read a forgotten list as no draft, open to everyone its
+    airlock admits."""
 
     @property
     def pin(self) -> dict:

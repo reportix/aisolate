@@ -15,7 +15,7 @@ from aisolate_airlock.mcp_client import ToolCallFailedException, ToolSpec
 
 AIRLOCK = Airlock(space="acme", id="hr", version="v1", revision="7b2280eab4b5", model="ollama",
                   roles=("employee",), callers=("acme-chat",), tools=("read_my_records",),
-                  data_sources=("hr",), system_prompt="You answer HR questions.")
+                  data_sources=("hr",), system_prompt="You answer HR questions.", testers=None)
 PATH = "/v1/spaces/acme/airlocks/hr/versions/v1/chat"
 GOOD = {"Authorization": "Bearer good"}
 SCHEMA = json.dumps({"type": "object", "properties": {"entity": {"type": "string"}, "limit": {"type": "integer"}}})

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import platform
 from pathlib import Path
@@ -14,8 +15,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aisolate import build
+from aisolate_runtime import config
 from aisolate_runtime.artifact import ArtifactError
 from aisolate_tool_server.__main__ import start
+from aisolate_tool_server.governed import Policy, PolicySource
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -141,9 +144,36 @@ async def test_given_deployed_airlock_when_user_asks_then_own_row_from_postgres(
 
 
 def _revision(env: dict[str, str]) -> str:
-    from aisolate_runtime import config
-
     return config.load(env["AISOLATE_CONFIG_DIR"], None).revision
+
+
+@pytest.mark.parametrize(
+    ("draft", "testers"),
+    [("", None), ("  draft:\n    testers:\n    - eric@example.com\n", ("eric@example.com",)),
+     ("  draft:\n    testers: []\n", ())],
+    ids=["no draft", "a draft", "a draft nobody can ask"],
+)
+def test_given_documents_when_policies_read_then_a_draft_carries_its_testers(
+        tmp_path: Path, draft: str, testers: tuple[str, ...] | None) -> None:
+    # Arrange: the version's document as the controller writes it, spec.draft last
+    for name, text in DOCUMENTS.items():
+        (tmp_path / name).write_text(text + (draft if name.startswith("AirlockVersion-") else ""))
+    configuration = config.load(tmp_path, None)
+
+    # Act
+    policy = PolicySource.of(configuration).find({"airlock": "a", "version": "v1", "revision": configuration.revision})
+
+    # Assert: none is a version that is no draft, never a draft without testers
+    assert policy.testers == testers
+    assert (policy.testers is None) == (testers is None)
+
+
+def test_given_policy_when_made_without_testers_then_refused() -> None:
+    # Arrange: a default would read a forgotten list as a version that is no draft, open to everyone its airlock admits
+    [testers] = [field for field in dataclasses.fields(Policy) if field.name == "testers"]
+
+    # Act / Assert
+    assert testers.default is dataclasses.MISSING and testers.default_factory is dataclasses.MISSING
 
 
 @pytest.mark.parametrize(

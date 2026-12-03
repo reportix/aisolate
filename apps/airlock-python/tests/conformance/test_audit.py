@@ -11,7 +11,7 @@ from conftest import conformance_dir, read_case
 
 AUDIT = conformance_dir() / "audit"
 SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-8"))
-EXAMPLES = ["exchange.json", "refusal.json", "error.json", "tool-error.json"]
+EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "error.json", "tool-error.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]

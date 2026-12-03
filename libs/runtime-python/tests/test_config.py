@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -29,7 +30,8 @@ def _with(file: str, change: Any) -> dict[str, str]:
 
 @pytest.mark.parametrize("release", RENDERED["releases"], ids=[r["revision"] for r in RENDERED["releases"]])
 def test_given_controller_rendered_files_when_loaded_then_revision_is_the_one_java_rendered(tmp_path: Path, release: dict[str, Any]) -> None:
-    # Arrange: four kinds; Java sorts them as strings, Airlock before AirlockVersion
+    # Arrange: four kinds; Java sorts them as strings, Airlock before AirlockVersion. The last two
+    # releases hold a draft: Java's canonical form, and so its revision, carries spec.draft
     directory = _write(tmp_path / "config", release["files"])
 
     # Act
@@ -37,6 +39,21 @@ def test_given_controller_rendered_files_when_loaded_then_revision_is_the_one_ja
 
     # Assert
     assert configuration.revision == release["revision"]
+
+
+@pytest.mark.parametrize("release", RENDERED["releases"], ids=[r["revision"] for r in RENDERED["releases"]])
+def test_given_controller_rendered_files_when_loaded_then_testers_are_the_ones_java_read(
+        tmp_path: Path, release: dict[str, Any]) -> None:
+    # Arrange: a release without testers holds no draft
+    directory = _write(tmp_path / "config", release["files"])
+    expected = tuple(release["testers"]) if "testers" in release else None
+
+    # Act
+    [version] = config.load(directory, release["revision"]).versions.values()
+
+    # Assert: none and no testers are told apart, as a version that is no draft and a draft nobody can ask
+    assert version.testers == expected
+    assert (version.testers is None) == (expected is None)
 
 
 def test_given_rendered_files_when_loaded_then_version_resolved_from_its_airlock_and_space(tmp_path: Path) -> None:
@@ -137,6 +154,190 @@ def test_given_a_date_like_version_as_java_renders_it_when_loaded_then_read_as_t
 
     # Assert
     assert version.name == "hr-assistant-2026-10-26"
+
+
+def _with_draft(draft: str) -> dict[str, str]:
+    """The first release with ``draft``, as YAML, added to hr-assistant-v1's spec."""
+    return _with(VERSION_FILE, lambda t: t.replace("  version: v1\n", f"  version: v1\n  {draft}\n", 1))
+
+
+def _draft_problems(*problems: str) -> list[str]:
+    return [f"{VERSION_FILE}: AirlockVersion hr-assistant-v1: {problem}" for problem in problems]
+
+
+def test_given_draft_when_loaded_then_version_carries_testers(tmp_path: Path) -> None:
+    # Arrange
+    files = _with_draft("draft: {testers: [eric@example.com, nora@example.com]}")
+
+    # Act
+    version = config.load(_write(tmp_path / "c", files), None).version("hr-assistant", "v1")
+
+    # Assert: in the document's order
+    assert version.testers == ("eric@example.com", "nora@example.com")
+
+
+def test_given_version_when_made_without_testers_then_refused() -> None:
+    # Arrange: a default would read a forgotten list as a version that is no draft, open to everyone its airlock admits
+    [testers] = [field for field in dataclasses.fields(config.Version) if field.name == "testers"]
+
+    # Act / Assert
+    assert testers.default is dataclasses.MISSING and testers.default_factory is dataclasses.MISSING
+
+
+def test_given_version_without_draft_when_loaded_then_no_testers(tmp_path: Path) -> None:
+    # Arrange
+    directory = _write(tmp_path / "c", RENDERED["releases"][0]["files"])
+
+    # Act
+    version = config.load(directory, None).version("hr-assistant", "v1")
+
+    # Assert
+    assert version.testers is None
+
+
+@pytest.mark.parametrize(
+    "draft",
+    ["draft: {}", "draft:", "draft: null", "draft: ~", "draft: {testers: }", "draft: {testers: null}", "draft: {testers: ~}"],
+)
+def test_given_draft_without_testers_when_loaded_then_refused(tmp_path: Path, draft: str) -> None:
+    # Arrange: read as a version that is no draft, it would answer everyone its airlock admits
+    directory = _write(tmp_path / "c", _with_draft(draft))
+
+    # Act
+    with pytest.raises(ConfigurationError) as refused:
+        config.load(directory, None)
+
+    # Assert
+    assert refused.value.problems == _draft_problems("spec.draft.testers is required")
+
+
+def test_given_draft_with_empty_testers_when_loaded_then_empty_tuple_not_none(tmp_path: Path) -> None:
+    # Arrange: a draft nobody can ask, never a version that is no draft
+    files = _with_draft("draft: {testers: []}")
+
+    # Act
+    version = config.load(_write(tmp_path / "c", files), None).version("hr-assistant", "v1")
+
+    # Assert
+    assert version.testers == () and version.testers is not None
+
+
+@pytest.mark.parametrize(
+    ("draft", "problem"),
+    [
+        # The empty values a lenient reader would take for no draft
+        ("draft: []", "AirlockVersion hr-assistant-v1: spec.draft must be an object"),
+        ('draft: ""', "AirlockVersion hr-assistant-v1: spec.draft must be an object"),
+        ("draft: false", "AirlockVersion hr-assistant-v1: spec.draft must be an object"),
+        ("draft: 0", "AirlockVersion hr-assistant-v1: spec.draft must be an object"),
+        ("draft: eric@example.com", "AirlockVersion hr-assistant-v1: spec.draft must be an object"),
+        ("draft: {testers: eric@example.com}", "AirlockVersion hr-assistant-v1: spec.draft.testers must be a list"),
+        ("draft: {testers: {eric@example.com: true}}", "AirlockVersion hr-assistant-v1: spec.draft.testers must be a list"),
+        ("draft: {testers: [7]}", "AirlockVersion hr-assistant-v1: spec.draft.testers[0] must be a string"),
+        ("draft: {testers: [[eric@example.com]]}", "AirlockVersion hr-assistant-v1: spec.draft.testers[0] must be a string"),
+        ("draft: {testers: [eric@example.com], roles: [ceo]}", "AirlockVersion hr-assistant-v1: spec.draft.roles: unknown field"),
+        ("draft: {Testers: [eric@example.com]}", "AirlockVersion hr-assistant-v1: spec.draft.Testers: unknown field"),
+        ("Draft: {testers: [eric@example.com]}", "AirlockVersion hr-assistant-v1: spec.Draft: unknown field"),
+        ("draft: {testers: [eric@example.com]}\n  draft: {testers: [nora@example.com]}", "duplicate key draft"),
+    ],
+)
+def test_given_draft_of_another_shape_when_loaded_then_refused_naming_it(tmp_path: Path, draft: str, problem: str) -> None:
+    # Arrange: each of these Java refuses too, in its parser's words
+    directory = _write(tmp_path / "c", _with_draft(draft))
+
+    # Act
+    with pytest.raises(ConfigurationError) as refused:
+        config.load(directory, None)
+
+    # Assert
+    assert refused.value.problems == [f"{VERSION_FILE}: {problem}"]
+
+
+@pytest.mark.parametrize(
+    ("testers", "problems"),
+    [
+        ("[eric]", ["eric is no e-mail"]),
+        ("['']", ["must not contain a blank e-mail"]),
+        ("[' ']", ["must not contain a blank e-mail"]),
+        ("[null]", ["must not contain a blank e-mail"]),
+        ("[eric@example.com, null]", ["must not contain a blank e-mail"]),
+        ("[eric@example.com, ERIC@example.com]", ["lists eric@example.com twice"]),
+        ("['eric smith@example.com']", ['"eric smith@example.com" has a space in it']),
+        ("[eric, '*', eric]", ["lists eric twice", "eric is no e-mail", "* is no e-mail"]),
+    ],
+)
+def test_given_draft_with_unusable_tester_when_loaded_then_refused_as_java_refuses_it(
+        tmp_path: Path, testers: str, problems: list[str]) -> None:
+    # Arrange: a blank tester above all, which the token with an empty e-mail would be
+    directory = _write(tmp_path / "c", _with_draft(f"draft: {{testers: {testers}}}"))
+
+    # Act
+    with pytest.raises(ConfigurationError) as refused:
+        config.load(directory, None)
+
+    # Assert
+    assert refused.value.problems == _draft_problems(*(f"spec.draft.testers {problem}" for problem in problems))
+
+
+@pytest.mark.parametrize(
+    "testers",
+    [("jos\u00e9@example.com", "jos\u00c9@example.com"), ("erik@example.com", "eri\u212a@example.com"), ("Eric@Example.com",)],
+    ids=["two that differ in a capital with an accent", "two that differ in the Kelvin sign for a k", "one in capitals"],
+)
+def test_given_testers_admission_tells_apart_when_loaded_then_each_kept_as_written(
+        tmp_path: Path, testers: tuple[str, ...]) -> None:
+    # Arrange: a list admission reads as two testers must load as two, in both languages; JSON
+    # escapes the letters outside ASCII, and a JSON list is a YAML one
+    files = _with_draft(f"draft: {{testers: {json.dumps(list(testers))}}}")
+
+    # Act
+    version = config.load(_write(tmp_path / "c", files), None).version("hr-assistant", "v1")
+
+    # Assert: folded when compared, never when read
+    assert version.testers == testers
+
+
+# Each row is what Java's Names.emailProblems answers for the same list, taken by running it.
+@pytest.mark.parametrize(
+    ("emails", "expected"),
+    [
+        (["eric@example.com", "nora@example.com"], []),
+        ([], []),
+        (["eric@example.com", "Eric@Example.com"], ["lists eric@example.com twice"]),
+        # Only the letters A to Z tell a repeat: admission holds each of these pairs for two people
+        (["jos\u00e9@example.com", "jos\u00c9@example.com"], []),
+        (["erik@example.com", "eri\u212a@example.com"], []),
+        (["mo\ua7cb@example.com", "mo\u0264@example.com"], []),
+        (["eric", "*", "eric"], ["lists eric twice", "eric is no e-mail", "* is no e-mail"]),
+        (["Eric", "eric"], ["lists eric twice", "Eric is no e-mail", "eric is no e-mail"]),
+        (["@"], []),
+        ([""], ["must not contain a blank e-mail"]),
+        ([None], ["must not contain a blank e-mail"]),
+        (["eric@example.com", "", " "], ["must not contain a blank e-mail"]),
+        (["Eric Smith@example.com", "eric smith@example.com"],
+         ['"eric smith@example.com" has a space in it', "lists eric smith@example.com twice"]),
+        (["a\tb@example.com", "a\nb", "A\tB@example.com"],
+         ['"a\tb@example.com" has a space in it', '"a\nb" has a space in it', "lists a\tb@example.com twice",
+          "a\nb is no e-mail"]),
+        # Blank as Java's isBlank and a space as Java's \s, which are not Python's: a no-break space
+        # and a next-line are neither, a file separator and an em space are blank and no space
+        (["eric\u00a0@example.com"], []),
+        (["\u00a0"], ["\u00a0 is no e-mail"]),
+        (["a\u0085b@example.com"], []),
+        (["\u0085"], ["\u0085 is no e-mail"]),
+        (["a\u001cb@example.com"], []),
+        (["\u001c"], ["must not contain a blank e-mail"]),
+        (["a\u2003b@example.com"], []),
+        (["\u2003"], ["must not contain a blank e-mail"]),
+    ],
+)
+def test_given_emails_when_checked_then_problems_mirror_names_email_problems(
+        emails: list[str | None], expected: list[str]) -> None:
+    # Arrange / Act
+    problems = config._email_problems(emails)
+
+    # Assert
+    assert problems == expected
 
 
 def _with_clients(clients: str) -> dict[str, str]:
