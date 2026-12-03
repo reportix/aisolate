@@ -39,7 +39,10 @@ public class GlobalReconciler implements Reconciler<Global> {
       return Releases.patchIfChanged(
           global, ResourceStatus.invalid(generation, invalid.problems()));
     }
-    List<String> leftOut = Release.ServedGlobal.of(document, settings.egress()).problems();
+    List<String> leftOut =
+        Release.ServedGlobal.of(
+                document, settings.egress(), settings.llms().bedrock().crossRegion())
+            .problems();
     return Releases.patchIfChanged(global, ResourceStatus.ready(null, generation, null, leftOut));
   }
 

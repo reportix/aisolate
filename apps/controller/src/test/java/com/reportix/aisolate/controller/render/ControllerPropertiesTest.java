@@ -3,11 +3,14 @@ package com.reportix.aisolate.controller.render;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.reportix.aisolate.config.BedrockModels;
 import java.io.IOException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
@@ -144,6 +147,53 @@ class ControllerPropertiesTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"geography, GEOGRAPHY", "none, NONE", "any, ANY", "'', ANY"})
+  void givenSettingsYaml_whenBound_thenTheBedrockCrossRegionBindsAndDefaultsToAny(
+      String written, BedrockModels.CrossRegion bound) throws IOException {
+    // Arrange: the chart's platform.llms.bedrock.crossRegion, or a settings.yaml without it
+    String yaml =
+        written.isEmpty()
+            ? """
+            aisolate:
+              controller:
+                namespace: aisolate
+            """
+            : """
+            aisolate:
+              controller:
+                llms: {bedrock: {crossRegion: %s}}
+            """
+                .formatted(written);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.llms().bedrock().crossRegion()).isEqualTo(bound);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"eu", "global"})
+  void givenAnUnknownCrossRegion_whenBound_thenTheBindingFails(String written) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            llms: {bedrock: {crossRegion: %s}}
+        """
+            .formatted(written);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start on a setting it cannot read
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .hasMessageContaining("aisolate.controller.llms.bedrock.cross-region");
+  }
+
+  @ParameterizedTest
   @CsvSource({"false, true", "true, false"})
   void givenATagOnlyImage_whenImagesBuilt_thenRefusedNamingItUnlessTagsAreAllowed(
       boolean allowTags, boolean refused) {
@@ -199,5 +249,15 @@ class ControllerPropertiesTest {
         .rootCause()
         .hasMessage(
             "egress.hosts[models.example.com]: the cidr 0.0.0.0/0 is too wide: /8 or longer");
+  }
+
+  private static ControllerProperties bind(String yaml) throws IOException {
+    StandardEnvironment environment = new StandardEnvironment();
+    new YamlPropertySourceLoader()
+        .load("settings.yaml", new ByteArrayResource(yaml.getBytes()))
+        .forEach(source -> environment.getPropertySources().addFirst(source));
+    return new Binder(ConfigurationPropertySources.get(environment))
+        .bind("aisolate.controller", ControllerProperties.class)
+        .get();
   }
 }

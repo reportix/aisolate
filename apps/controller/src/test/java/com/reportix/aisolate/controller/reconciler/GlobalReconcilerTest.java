@@ -27,18 +27,23 @@ class GlobalReconcilerTest {
         "ollama|http://ollama.elsewhere.example:11434|Ready|llms[gemma].url: the host"
             + " ollama.elsewhere.example is not allowed",
         "gpt|https://models.example.com|Invalid|spec.llms[2].provider gpt is not one of [ollama,"
-            + " openai, bedrock]"
+            + " openai, bedrock]",
+        "bedrock|https://"
+            + TestSettings.BEDROCK_HOST
+            + "|Ready|llms[gemma].model: gemma3 is no model id or profile AIsolate can place, which"
+            + " platform.llms.bedrock.crossRegion geography does not admit"
       })
   void givenAGlobalLlm_whenReconciled_thenTheStatusNamesWhatNoReleaseServes(
       String provider, String url, String phase, String problem) {
-    // Arrange: the fixtures' Global and one more LLM
+    // Arrange: the fixtures' Global and one more LLM, its keys in a Secret
     GlobalDocument.Spec fixtures = FIXTURES.global().spec();
     Global global =
         TestResources.global(
             new GlobalDocument.Spec(
                 Stream.concat(
                         fixtures.llms().stream(),
-                        Stream.of(new Llm("gemma", provider, url, "gemma3")))
+                        Stream.of(
+                            new Llm("gemma", provider, url, "gemma3", "aisolate-llm-gemma-v1w2x3")))
                     .toList(),
                 fixtures.dataSources()));
 

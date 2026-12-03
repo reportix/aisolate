@@ -1,5 +1,6 @@
 package com.reportix.aisolate.controller.render;
 
+import com.reportix.aisolate.config.BedrockModels;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -23,6 +24,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param code where an airlock's pods fetch its code; none without the AIsolate UI
  * @param scheduling the chart's {@code platform.scheduling}, a nodeSelector and tolerations on
  *     every pod rendered; none: the scheduler's choice
+ * @param llms the chart's {@code platform.llms}: the models an airlock may name, by provider
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -37,10 +39,12 @@ public record ControllerProperties(
     PodResources resources,
     Audit audit,
     Code code,
-    Scheduling scheduling) {
+    Scheduling scheduling,
+    Llms llms) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
+    llms = llms == null ? new Llms(null) : llms;
   }
 
   /**
@@ -184,6 +188,24 @@ public record ControllerProperties(
     public Scheduling {
       nodeSelector = nodeSelector == null ? Map.of() : Map.copyOf(nodeSelector);
       tolerations = tolerations == null ? List.of() : List.copyOf(tolerations);
+    }
+  }
+
+  public record Llms(Bedrock bedrock) {
+    public Llms {
+      bedrock = bedrock == null ? new Bedrock(null) : bedrock;
+    }
+  }
+
+  /**
+   * @param crossRegion the chart's {@code platform.llms.bedrock.crossRegion}: {@code any} (unset),
+   *     {@code geography} or {@code none}; a version that sees a Bedrock model it does not admit is
+   *     held back, and a global one is left out of every catalog. Another value refuses to bind and
+   *     the controller does not start
+   */
+  public record Bedrock(BedrockModels.CrossRegion crossRegion) {
+    public Bedrock {
+      crossRegion = crossRegion == null ? BedrockModels.CrossRegion.ANY : crossRegion;
     }
   }
 

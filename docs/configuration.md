@@ -128,8 +128,10 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 The controller derives both tokens from the install's ingest key (`AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, the chart's
 Secret `audit-ingest`),
 so each admits one version's lines or one version's code and nothing else. A pod only reads the file. An
-`openai` LLM's API key and a data source's login reach the pods as variables from their own Secrets
-(`AISOLATE_LLM_<i>_API_KEY`, `AISOLATE_DATASOURCE_<i>_USERNAME`, `_PASSWORD`), never as files.
+`openai` LLM's API key, a `bedrock` LLM's two keys and a data source's login reach the pods as variables from
+their own Secrets, never as files: `AISOLATE_LLM_<i>_API_KEY` from the Secret's `apiKey`;
+`AISOLATE_LLM_<i>_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from its `accessKeyId` and `secretAccessKey`;
+`AISOLATE_DATASOURCE_<i>_USERNAME`, `_PASSWORD`. An LLM's keys reach the airlock pod alone.
 
 ### The code
 
@@ -189,7 +191,13 @@ and a port; a wider block or a missing port refuses to bind and the controller d
 through; the airlock pods' replicas and the runtime class of every pod; CORS origins; `observability.otlpEndpoint`, where the pods send
 their traces; `audit.url`, `audit.failClosed` and `audit.stdout`, where and how the airlock pods hand over their
 audit lines (an empty URL without the AIsolate UI); `code.url`, the backend's code endpoint the pods fetch an
-airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI).
+airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
+`llms.bedrock.crossRegion`, the chart's `platform.llms.bedrock.crossRegion`, the Bedrock model ids an airlock
+may name: `any` (the default, also when unset), `geography` (model ids and geography profiles, such as `eu.…`) or
+`none` (model ids alone). A version that sees a Bedrock model the setting does not admit is `Invalid` and runs
+nothing, as for a host the admin did not map; a global one is left out of every catalog, with the problem on the
+`Global`'s status ([What the controller checks](release.md#what-the-controller-checks)). Another value refuses
+to bind and the controller does not start.
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest
 token Secret and code token Secret are derived from. Label keys and hosts with dots are written
 bracketed (`"[kubernetes.io/metadata.name]"`, `"[acme-db.aisolate.svc]"`), or the map binding splits
