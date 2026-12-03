@@ -4,6 +4,8 @@ import { AlertIcon, Banner, Field, cx, fieldClass } from "@aisolate/ui";
 import { useState } from "react";
 import {
   EDITOR_FIELDS,
+  MOST_DESCRIPTION_CHARS,
+  MOST_TESTERS,
   buildProblems,
   chars,
   otherTesters,
@@ -63,6 +65,8 @@ export function BuildEditor({
     errors,
   );
   const length = chars(draft.prompt);
+  // The description as it is sent, trimmed: the count the limit is checked against.
+  const described = chars(form.description);
   const offered = opened.models.some((m) => m.id === draft.llm);
   const gone = draft.tools.filter((t) => !opened.tools.some((o) => o.name === t));
   const tools = [
@@ -112,7 +116,12 @@ export function BuildEditor({
           onChange={(e) => setDraft({ ...draft, version: e.target.value })}
         />
       </Field>
-      <Field {...problems.field("description")} label="Description" optional>
+      <Field
+        {...problems.field("description")}
+        label="Description"
+        help={`At most ${MOST_DESCRIPTION_CHARS} characters.`}
+        optional
+      >
         <textarea
           {...problems.control("description")}
           rows={2}
@@ -120,6 +129,14 @@ export function BuildEditor({
           value={draft.description}
           onChange={(e) => setDraft({ ...draft, description: e.target.value })}
         />
+        <p
+          className={cx(
+            "justify-self-end text-xs tabular-nums",
+            described > MOST_DESCRIPTION_CHARS ? "text-error" : "text-ink-tertiary",
+          )}
+        >
+          {`${described} / ${MOST_DESCRIPTION_CHARS}`}
+        </p>
       </Field>
       <Field
         {...problems.field("llm")}
@@ -201,7 +218,7 @@ export function BuildEditor({
       <Field
         {...problems.field("testers")}
         label="Testers"
-        help="Who may ask the draft, one e-mail a line; each still needs a role its airlock admits. You always may."
+        help={`Who may ask the draft, one e-mail a line, at most ${MOST_TESTERS} with you; each still needs a role its airlock admits. You always may.`}
         optional
       >
         <div className="grid gap-2">

@@ -48,6 +48,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -653,6 +654,41 @@ class BuildIntegrationTest {
               form.withTesters(List.of("eric@example.com" + lineBreak)),
               "testers: " + held));
     }
+    // What a builder writes lands in the shared discovery: bounded, so that one draft cannot
+    // stop it for every space
+    rows.add(
+        broken(
+            "description: 2001 characters",
+            form.withDescription("x".repeat(2001)),
+            "description: at most 2000 characters, not 2001"));
+    rows.add(
+        broken(
+            "testers: 201, the builder among them",
+            form.withTesters(
+                IntStream.range(0, 200).mapToObj(i -> "tester-" + i + "@example.com").toList()),
+            "testers: at most 200, you among them, not 201"));
+    rows.add(
+        broken(
+            "testers: an e-mail of 255 characters",
+            form.withTesters(List.of("e".repeat(243) + "@example.com")),
+            "testers: an e-mail holds at most 254 characters, not 255"));
+    // PostgreSQL stores no U+0000: each was a 500 before it was refused here
+    String nul = Character.toString(0x0000);
+    String nulHeld = "holds U+0000, a character AIsolate does not take: remove it";
+    rows.add(broken("prompt: U+0000", form.withPrompt("Answer." + nul), "prompt: " + nulHeld));
+    rows.add(
+        broken(
+            "description: U+0000",
+            form.withDescription("Summer contracts." + nul),
+            "description: " + nulHeld));
+    rows.add(
+        broken(
+            "tools: U+0000", form.withTools(List.of("read_records" + nul)), "tools: " + nulHeld));
+    rows.add(
+        broken(
+            "testers: U+0000",
+            form.withTesters(List.of("eric@example.com" + nul)),
+            "testers: " + nulHeld));
     return rows.stream();
   }
 

@@ -36,15 +36,16 @@ tools, and has these fields:
 | Field | What it is |
 |---|---|
 | Name | The name of your version, as any version is named: lowercase letters, digits and dashes, 1 to 31 characters, not ending in a dash. It is fixed once you build, and a name that is taken is refused. |
-| Description | Optional. |
+| Description | Optional; at most 2,000 characters. |
 | Model | One of the models offered, shown by id and name, never with an address or a credential. The offer is the models defined for all of AIsolate, on the space and on the airlock, each id once, without the models the opened version defines for itself. When the opened version answers with a model of its own, the editor starts with no model picked. |
 | Prompt | At most as many characters as your admin allows, 8,000 unless changed; a longer prompt is refused, with the limit named. |
 | Tools | Ticked among the tools the opened version lists, each shown with its description and the data source it reads. |
-| Testers | The people who may ask your draft, besides you, by e-mail. You are always the first. |
+| Testers | The people who may ask your draft, besides you, by e-mail. You are always the first. At most 200 testers, you among them, each e-mail at most 254 characters. |
 
-A name, a model or a prompt that breaks a rule is refused, with the field named. A prompt, a description or a tester
-that holds one of three rare line-break characters (the next-line, line-separator and paragraph-separator
-characters) is refused too, with the field named.
+A name, a description, a model, a prompt or a tester list that breaks a rule is refused, with the field named; the
+lengths are counted in characters. A prompt, a description or a tester that holds one of three rare line-break
+characters (the next-line, line-separator and paragraph-separator characters) is refused too, with the field named,
+and so is any text you write (the prompt, the description, a tool, a tester, a note) that holds the null character.
 
 ### What you cannot change
 

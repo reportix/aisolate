@@ -8,6 +8,7 @@ import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.config.Names;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -69,6 +70,18 @@ class BuildFormDTOTest {
             named(
                 "a prompt of the most characters, each held as two",
                 FORM.withPrompt(TWO_CHARS.repeat(MAX_PROMPT))),
+            List.of()),
+        // As a note: it travels in the version's documents and in the discovery every space shares
+        arguments(
+            named("a description of the most characters", FORM.withDescription("x".repeat(2000))),
+            List.of()),
+        arguments(
+            named("a description one character longer", FORM.withDescription("x".repeat(2001))),
+            List.of("description: at most 2000 characters, not 2001")),
+        arguments(
+            named(
+                "a description of the most characters, each held as two",
+                FORM.withDescription(TWO_CHARS.repeat(2000))),
             List.of()),
         arguments(
             named("a tool chosen twice", FORM.withTools(List.of("read_records", "read_records"))),
@@ -149,6 +162,24 @@ class BuildFormDTOTest {
     assertThat(errors).containsExactly("description: " + held, "prompt: " + held);
   }
 
+  // PostgreSQL stores no U+0000 in a text or a jsonb: unrefused here, the write fails as a 500.
+  @Test
+  void givenTheNullCharacter_whenValidated_thenEachTextHoldingItIsRefusedByItsField() {
+    // Arrange: in the prompt, at the end of the description, and in a tool's name
+    String nul = Character.toString(0x0000);
+    BuildFormDTO form =
+        FORM.withPrompt("Answer." + nul)
+            .withDescription("Summer contracts." + nul)
+            .withTools(List.of("read" + nul + "records"));
+
+    // Act
+    List<String> errors = form.validate(MAX_PROMPT);
+
+    // Assert
+    String held = "holds U+0000, a character AIsolate does not take: remove it";
+    assertThat(errors).containsExactly("description: " + held, "prompt: " + held, "tools: " + held);
+  }
+
   static Stream<Arguments> testerLists() {
     // By code point, so that no editor folds them: a dotless i and the Kelvin sign
     String dotless = "m" + Character.toString(0x0131) + "a@example.com";
@@ -221,7 +252,37 @@ class BuildFormDTOTest {
                     "nora@example.com" + Character.toString(0x2029))),
             List.of(
                 "testers: holds U+0085, a line break AIsolate does not take: remove it",
-                "testers: holds U+2029, a line break AIsolate does not take: remove it")));
+                "testers: holds U+2029, a line break AIsolate does not take: remove it")),
+        arguments(
+            named(
+                "an e-mail holding the null character",
+                List.of(GUEST, "eric@example.com" + Character.toString(0x0000))),
+            List.of("testers: holds U+0000, a character AIsolate does not take: remove it")),
+        // The longest address mail carries (RFC 5321), in characters as a prompt is counted
+        arguments(
+            named("an e-mail of the most characters", List.of(GUEST, emailOf(254))), List.of()),
+        arguments(
+            named("an e-mail one character longer", List.of(GUEST, emailOf(255))),
+            List.of("testers: an e-mail holds at most 254 characters, not 255")),
+        arguments(named("the most testers, the builder among them", testers(200)), List.of()),
+        // Refused for its length alone, before each of them is looked at
+        arguments(
+            named("one tester more", testers(201)),
+            List.of("testers: at most 200, you among them, not 201")));
+  }
+
+  /** An e-mail of that many characters. */
+  private static String emailOf(int characters) {
+    String domain = "@example.com";
+    return "e".repeat(characters - domain.length()) + domain;
+  }
+
+  /** That many testers, the builder first. */
+  private static List<String> testers(int count) {
+    return Stream.concat(
+            Stream.of(GUEST),
+            IntStream.range(1, count).mapToObj(i -> "tester-" + i + "@example.com"))
+        .toList();
   }
 
   // What the loader refuses in a draft's document is refused before it is stored: a list stored

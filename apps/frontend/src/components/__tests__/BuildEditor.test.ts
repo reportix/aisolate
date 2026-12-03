@@ -67,6 +67,17 @@ describe("BuildEditor", () => {
     expect(html).toContain("8001 / 8000");
   });
 
+  it("given_description_over_the_limit_when_rendered_then_the_count_and_the_limit_shown", () => {
+    // Arrange
+    const initial = { ...formFrom(openedOf(), "nora@example.com"), description: "a".repeat(2001) };
+
+    // Act
+    const html = editor({ initial });
+
+    // Assert: as the prompt's
+    expect(html).toContain("2001 / 2000");
+  });
+
   it("given_existing_draft_when_rendered_then_name_is_fixed", () => {
     // Arrange
     const initial = { ...formFrom(openedOf(), "nora@example.com"), version: "trial" };

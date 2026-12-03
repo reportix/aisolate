@@ -99,14 +99,16 @@ public final class BuildRules {
    * @param opened the version it follows, as stored now
    * @param modelIds the ids of {@link #modelsOffered}
    * @param llm the model chosen, by id; none chosen is the form's to refuse, not a problem here
-   * @param tools the tools chosen; a blank one is the form's to refuse
+   * @param tools the tools chosen; a blank one, or one holding the null character, is the form's to
+   *     refuse
    */
   public static List<String> fitProblems(
       Row opened, List<String> modelIds, String llm, List<String> tools) {
     List<String> offered = VersionFormDTO.from(opened, JSON).tools();
     List<String> problems = new ArrayList<>();
     tools.stream()
-        .filter(tool -> tool != null && !tool.isBlank() && !offered.contains(tool))
+        .filter(tool -> tool != null && !tool.isBlank() && !BuildFormDTO.holdsNul(tool))
+        .filter(tool -> !offered.contains(tool))
         .distinct()
         .forEach(tool ->
             problems.add("tools: " + tool + " is not a tool " + opened.version() + " offers"));
@@ -157,8 +159,8 @@ public final class BuildRules {
    * @param note as sent; null for none
    * @param required a refusal's, which says why
    * @return null for none
-   * @throws InvalidFormException 400: longer than {@value #MOST_NOTE_CHARS} characters, or none
-   *     where one is required
+   * @throws InvalidFormException 400: longer than {@value #MOST_NOTE_CHARS} characters, holding the
+   *     null character, or none where one is required
    */
   public static String note(String note, boolean required) {
     if (note == null || note.isBlank()) {
@@ -168,10 +170,13 @@ public final class BuildRules {
       return null;
     }
     // In characters, as the limit is told and as a prompt is measured.
-    int length = note.codePointCount(0, note.length());
+    int length = BuildFormDTO.characters(note);
     if (length > MOST_NOTE_CHARS) {
       throw new InvalidFormException(
           List.of("note: at most " + MOST_NOTE_CHARS + " characters, not " + length));
+    }
+    if (BuildFormDTO.holdsNul(note)) {
+      throw new InvalidFormException(List.of("note: " + BuildFormDTO.NUL_REFUSED));
     }
     return note;
   }

@@ -691,6 +691,11 @@ describe("tryItUrl", () => {
 
 describe("buildProblems", () => {
   const form = () => ({ ...formFrom(openedOf(), "nora@example.com"), version: "trial" });
+  /** That many testers as the editor sends them, the builder first. */
+  const testers = (count: number) => [
+    "nora@example.com",
+    ...Array.from({ length: count - 1 }, (_, i) => `tester-${i + 1}@example.com`),
+  ];
 
   it.each([
     ["fits", {}, false, []],
@@ -710,6 +715,34 @@ describe("buildProblems", () => {
       { testers: ["nora@example.com", "eric"] },
       false,
       ["testers: eric is no e-mail"],
+    ],
+    // As a note: counted in code points, refused one character past the limit.
+    [
+      "with_a_description_over_the_limit",
+      { description: "a".repeat(2001) },
+      false,
+      ["description: at most 2000 characters, not 2001"],
+    ],
+    [
+      "with_a_description_at_the_limit_in_another_script",
+      { description: "𝔸".repeat(2000) },
+      false,
+      [],
+    ],
+    // The builder is one of the 200.
+    ["with_the_most_testers", { testers: testers(200) }, false, []],
+    [
+      "with_one_tester_more",
+      { testers: testers(201) },
+      false,
+      ["testers: at most 200, you among them, not 201"],
+    ],
+    // Counted as the backend stores them: once each, the letters A to Z without case.
+    [
+      "with_the_most_testers_and_one_typed_again_in_capitals",
+      { testers: [...testers(200), "TESTER-1@EXAMPLE.COM"] },
+      false,
+      [],
     ],
   ])("given_build_form_%s_when_checked_then_its_problems", (_, over, nameFixed, expected) => {
     // Arrange

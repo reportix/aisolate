@@ -201,6 +201,10 @@ version is published. A build or a save takes `{airlock_id, from, version, descr
 `from` is the version it is built from: an opened version, or a published version the caller built, and then the new
 draft's `built_from` is the opened version that one follows, not `from`. A save cannot change `airlock_id` or `version`,
 and sends `from` as the version's `built_from`. The builder is always among the testers, whatever the form sends.
+`prompt` holds at most `max_prompt_chars` characters, `description` at most 2,000, and `testers` at most 200 e-mails,
+the builder's among them, each at most 254 characters, every length counted in code points. No `prompt`,
+`description`, tool, tester or `note` holds U+0000, and neither `prompt`, `description` nor a tester holds U+0085,
+U+2028 or U+2029. Each is a 400 naming its field, as `description: at most 2000 characters, not 2001`.
 
 - **A version that is not the caller's to read** is the `404` of a version that does not exist: a version of another
   space, another builder's version and a developer's version alike. So the answer tells nobody which names others

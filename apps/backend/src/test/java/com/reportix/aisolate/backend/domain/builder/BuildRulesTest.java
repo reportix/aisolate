@@ -437,6 +437,25 @@ class BuildRulesTest {
         refused -> assertThat(refused.getErrors()).containsExactly(refusal));
   }
 
+  // PostgreSQL stores no U+0000 in a text: unrefused here, the step fails as a 500.
+  @ParameterizedTest
+  @CsvSource({"false", "true"})
+  void givenANoteHoldingTheNullCharacter_whenRead_then400NamingTheField(boolean required) {
+    // Arrange: a request's note, or a refusal's
+    String sent = "Ready." + Character.toString(0x0000);
+
+    // Act
+    var read = assertThatThrownBy(() -> BuildRules.note(sent, required));
+
+    // Assert
+    read.isInstanceOfSatisfying(
+        InvalidFormException.class,
+        refused ->
+            assertThat(refused.getErrors())
+                .containsExactly(
+                    "note: holds U+0000, a character AIsolate does not take: remove it"));
+  }
+
   private static List<String> twice(String name) {
     return List.of(name, name);
   }

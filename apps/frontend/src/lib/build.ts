@@ -262,6 +262,12 @@ export const chars = (text: string) => [...text].length;
 /** The most characters a note to a reviewer, or a reviewer's note, holds. */
 export const MOST_NOTE_CHARS = 2000;
 
+/** The most characters a built version's description holds, as a note. */
+export const MOST_DESCRIPTION_CHARS = 2000;
+
+/** The most testers a draft has, its builder among them. */
+export const MOST_TESTERS = 200;
+
 /**
  * Blank as the backend's Java `isBlank` reads it (Character.isWhitespace): the space separators
  * but the three no-break ones, the line and paragraph separators, tab to carriage return, and the
@@ -321,14 +327,26 @@ export function splitErrors(
 
 /**
  * What the editor finds wrong before it saves, keyed by its fields and in the backend's words: the
- * name of a new version, a model picked, the prompt's length, each tester an e-mail.
+ * name of a new version, the description's length, a model picked, the prompt's length, and the
+ * testers: no more than a draft may have, counted once each as the backend stores them, and each an
+ * e-mail.
  */
 export function buildProblems(form: BuildForm, maxPromptChars: number, nameFixed: boolean) {
   const problems = nameFixed ? [] : validateVersion(form.version);
+  const described = chars(form.description);
+  if (described > MOST_DESCRIPTION_CHARS) {
+    problems.push(`description: at most ${MOST_DESCRIPTION_CHARS} characters, not ${described}`);
+  }
   if (!form.llm) problems.push("llm: pick the model that answers");
   const length = chars(form.prompt);
   if (length > maxPromptChars) {
     problems.push(`prompt: at most ${maxPromptChars} characters, not ${length}`);
+  }
+  const testers = new Set(form.testers.map(lowerAscii)).size;
+  if (testers > MOST_TESTERS) {
+    // The backend says this alone of a list that long, so the editor does too.
+    problems.push(`testers: at most ${MOST_TESTERS}, you among them, not ${testers}`);
+    return problems;
   }
   for (const tester of form.testers) {
     if (!/^[^\s@]+@[^\s@]+$/.test(tester)) problems.push(`testers: ${tester} is no e-mail`);

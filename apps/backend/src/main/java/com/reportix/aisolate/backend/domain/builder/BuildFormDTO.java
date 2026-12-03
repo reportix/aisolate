@@ -47,6 +47,29 @@ public record BuildFormDTO(
    */
   private static final int[] LINE_BREAKS = {0x0085, 0x2028, 0x2029};
 
+  /**
+   * The null character: PostgreSQL stores none in a text or a jsonb, so a text holding one would
+   * fail its write as an error of the backend's rather than be refused by its field.
+   */
+  private static final int NUL = 0x0000;
+
+  /** The sentence that refuses the null character, after the name of the field that held it. */
+  static final String NUL_REFUSED =
+      String.format("holds U+%04X, a character AIsolate does not take: remove it", NUL);
+
+  /**
+   * The most characters a description holds, as a note does. It travels in every document of the
+   * version and in the discovery every space of the install shares, which one draft must not be
+   * able to make too large for the cluster to take.
+   */
+  public static final int MOST_DESCRIPTION_CHARS = 2000;
+
+  /** The most testers a draft has, its builder among them: bounded for the same discovery. */
+  public static final int MOST_TESTERS = 200;
+
+  /** The most characters a tester's e-mail holds: the longest address mail carries (RFC 5321). */
+  public static final int MOST_EMAIL_CHARS = 254;
+
   public BuildFormDTO {
     // Unset strings read "" on the wire, as a developer's version form does.
     airlockId = strip(airlockId);
@@ -76,19 +99,25 @@ public record BuildFormDTO(
       errors.add("from: a version is not built from itself");
     }
     errors.addAll(VersionFormDTO.nameProblems(version));
-    lineBreakProblems(List.of(description))
+    int described = characters(description);
+    if (described > MOST_DESCRIPTION_CHARS) {
+      errors.add(
+          "description: at most " + MOST_DESCRIPTION_CHARS + " characters, not " + described);
+    }
+    characterProblems(List.of(description), true)
         .forEach(problem -> errors.add("description: " + problem));
     if (llm.isEmpty()) {
       errors.add("llm: pick the model that answers");
     }
-    // In characters, as the limit is told: counted in Java's chars, a prompt in a script that takes
-    // two of them a character would be refused at half the length.
-    int length = prompt.codePointCount(0, prompt.length());
+    int length = characters(prompt);
     if (length > maxPromptChars) {
       errors.add("prompt: at most " + maxPromptChars + " characters, not " + length);
     }
-    lineBreakProblems(List.of(prompt)).forEach(problem -> errors.add("prompt: " + problem));
+    characterProblems(List.of(prompt), true).forEach(problem -> errors.add("prompt: " + problem));
     Names.problems("name", tools).forEach(problem -> errors.add("tools: " + problem));
+    // A tool's name reaches no document unless the opened version lists it, so the line breaks
+    // are no tool's problem; the null character is, before any check reads the name.
+    characterProblems(tools, false).forEach(problem -> errors.add("tools: " + problem));
     return errors;
   }
 
@@ -109,17 +138,31 @@ public record BuildFormDTO(
   }
 
   /**
-   * What keeps a tester list from being stored, each message naming the field: one of the three
-   * line breaks, and whatever the loader refuses in a draft's document ({@link
-   * Names#emailProblems}), so that no list is stored that the loader, or a Python pod, then refuses
-   * for as long as the row holds it.
+   * What keeps a tester list from being stored, each message naming the field: more testers than a
+   * draft may have, which alone is said of a list that long; the null character or one of the three
+   * line breaks; an e-mail longer than one may be; and whatever the loader refuses in a draft's
+   * document ({@link Names#emailProblems}), so that no list is stored that the loader, or a Python
+   * pod, then refuses for as long as the row holds it.
    *
    * @param stored the list as {@link #testersWith} gives it
    */
   public static List<String> testerProblems(List<String> stored) {
-    List<String> problems = new ArrayList<>(lineBreakProblems(stored));
-    problems.addAll(Names.emailProblems(stored));
-    return problems.stream().map(problem -> "testers: " + problem).toList();
+    if (stored.size() > MOST_TESTERS) {
+      return List.of("testers: at most " + MOST_TESTERS + ", you among them, not " + stored.size());
+    }
+    List<String> problems = new ArrayList<>(characterProblems(stored, true));
+    List<String> fitting = new ArrayList<>();
+    for (String tester : stored) {
+      int length = tester == null ? 0 : characters(tester);
+      if (length > MOST_EMAIL_CHARS) {
+        // Said by its length, never repeated back: the answer stays as short as the limit.
+        problems.add("an e-mail holds at most " + MOST_EMAIL_CHARS + " characters, not " + length);
+      } else {
+        fitting.add(tester);
+      }
+    }
+    problems.addAll(Names.emailProblems(fitting));
+    return problems.stream().distinct().map(problem -> "testers: " + problem).toList();
   }
 
   /**
@@ -133,23 +176,44 @@ public record BuildFormDTO(
         .withDefaultPrompt();
   }
 
-  /** One sentence for each of the three line breaks the texts hold, in the characters' order. */
-  private static List<String> lineBreakProblems(List<String> texts) {
+  /**
+   * One sentence for each refused character the texts hold, in the characters' order: the null
+   * character, and with {@code lineBreaks} the three line breaks, which matter only in a text that
+   * reaches a document.
+   */
+  private static List<String> characterProblems(List<String> texts, boolean lineBreaks) {
+    int[] refused = lineBreaks ? LINE_BREAKS : new int[0];
     Set<Integer> held = new TreeSet<>();
     for (String text : texts) {
-      if (text != null) {
-        for (int lineBreak : LINE_BREAKS) {
-          if (text.indexOf(lineBreak) >= 0) {
-            held.add(lineBreak);
-          }
+      if (holdsNul(text)) {
+        held.add(NUL);
+      }
+      for (int lineBreak : refused) {
+        if (text != null && text.indexOf(lineBreak) >= 0) {
+          held.add(lineBreak);
         }
       }
     }
     return held.stream()
-        .map(lineBreak ->
-            String.format(
-                "holds U+%04X, a line break AIsolate does not take: remove it", lineBreak))
+        .map(character ->
+            character == NUL
+                ? NUL_REFUSED
+                : String.format(
+                    "holds U+%04X, a line break AIsolate does not take: remove it", character))
         .toList();
+  }
+
+  /**
+   * A text's length as every limit of a builder's is told: in characters. Counted in Java's chars,
+   * a text in a script that takes two of them a character would be refused at half the length.
+   */
+  static int characters(String text) {
+    return text.codePointCount(0, text.length());
+  }
+
+  /** Whether the text holds the null character, which no text a builder writes may hold. */
+  static boolean holdsNul(String text) {
+    return text != null && text.indexOf(NUL) >= 0;
   }
 
   private static String strip(String s) {

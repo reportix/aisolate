@@ -734,6 +734,31 @@ class PublicationIntegrationTest {
         .isEqualTo(TWO_CHARS.repeat(2000));
   }
 
+  // PostgreSQL stores no U+0000 in a text: before the note refused it, the step failed as a 500.
+  @Test
+  void givenANoteHoldingTheNullCharacter_whenAskedOrRefused_then400NamingTheNote() {
+    // Arrange: guest's draft and guest's request
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    lab.builtRow(airlock, "asked", "v1", GUEST, "awaiting_approval");
+    String held = "Ready." + Character.toString(0x0000);
+
+    // Act
+    HttpResponse<String> asked = lab.step(guest, airlock, "summer", "ask", held);
+    HttpResponse<String> refused = lab.step(jasmine, airlock, "asked", "refuse", held);
+
+    // Assert: refused by the field, and neither step taken
+    assertThat(List.of(asked, refused))
+        .allSatisfy(response -> {
+          assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+          assertThat(errors(response))
+              .containsExactly("note: holds U+0000, a character AIsolate does not take: remove it");
+        });
+    assertThat(stateOf(airlock, "summer")).isEqualTo(Built.State.DRAFT);
+    assertThat(stateOf(airlock, "asked")).isEqualTo(Built.State.AWAITING_APPROVAL);
+    assertThat(events(airlock, "asked")).isEmpty();
+  }
+
   // Review Focus 3. The reviewer must not let go live a version that runs nothing, and refusing it
   // is how it returns to its builder, who alone can repair it.
   @Test
