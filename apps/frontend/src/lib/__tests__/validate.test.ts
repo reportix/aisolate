@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  conversationsOf,
   validateDataSources,
   validateLlms,
   validateMainLlm,
@@ -179,6 +178,11 @@ describe("validateRetentionDays", () => {
     [true, "1.5", PROBLEM],
     [true, "abc", PROBLEM],
     [true, "-3", PROBLEM],
+    [true, "030", PROBLEM],
+    [true, "1e3", PROBLEM],
+    [true, "123456789", []],
+    [true, "1234567890", PROBLEM],
+    [true, " 30 ", []],
     [false, "abc", []],
   ])("givenKeep_%j_andDays_%j_whenValidateRetentionDays_thenErrors_%j", (keep, days, expected) => {
     // Arrange: the table's checkbox and text
@@ -188,23 +192,5 @@ describe("validateRetentionDays", () => {
 
     // Assert
     expect(errors).toEqual(expected);
-  });
-});
-
-describe("conversationsOf", () => {
-  it.each<[boolean, string, { keep: boolean; retention_days: number | null }]>([
-    [false, "", { keep: false, retention_days: null }],
-    [false, "30", { keep: false, retention_days: null }],
-    [true, "", { keep: true, retention_days: null }],
-    [true, "30", { keep: true, retention_days: 30 }],
-    [true, " 7 ", { keep: true, retention_days: 7 }],
-  ])("givenKeep_%j_andDays_%j_whenConversationsOf_thenSent_%j", (keep, days, expected) => {
-    // Arrange: the table's checkbox and text
-
-    // Act
-    const sent = conversationsOf(keep, days);
-
-    // Assert
-    expect(sent).toStrictEqual(expected);
   });
 });

@@ -3,8 +3,8 @@
 import { Field, cx, fieldClass } from "@aisolate/ui";
 import { useState, useSyncExternalStore } from "react";
 import type { Conversations, Llm } from "@/lib/types";
+import { conversationsOf } from "@/lib/scope";
 import {
-  conversationsOf,
   validateMainLlm,
   validateName,
   validateRetentionDays,
@@ -85,7 +85,8 @@ export function IdentityForm({
   onCancel,
 }: Props) {
   const [draft, setDraft] = useState({
-    ...initial,
+    name: initial.name,
+    description: initial.description,
     id: initial.id ?? "",
     llm: initial.llm ?? llms?.[0]?.id ?? "",
     developers: initial.developers ?? [],
@@ -93,7 +94,7 @@ export function IdentityForm({
     keep: initial.conversations?.keep ?? false,
     days: initial.conversations?.retention_days?.toString() ?? "",
   });
-  const keeps = initial.conversations !== undefined;
+  const showsConversations = initial.conversations !== undefined;
   // The host is the browser's; the server renders none, so hydration matches.
   const host = useSyncExternalStore(
     () => () => {},
@@ -104,7 +105,7 @@ export function IdentityForm({
     ? [...validateVersion(draft.name), ...(llms ? validateMainLlm(draft.llm) : [])]
     : [
         ...validateName(draft.name),
-        ...(keeps ? validateRetentionDays(draft.keep, draft.days) : []),
+        ...(showsConversations ? validateRetentionDays(draft.keep, draft.days) : []),
       ];
   const problems = useProblems(url ? { ...FIELDS, id: url.label } : FIELDS, found, errors);
 
@@ -118,7 +119,7 @@ export function IdentityForm({
           ...(llms && { llm: draft.llm }),
           ...(lists.includes("developers") && { developers: draft.developers }),
           ...(lists.includes("roles") && { roles: draft.roles }),
-          ...(keeps && { conversations: conversationsOf(draft.keep, draft.days) }),
+          ...(showsConversations && { conversations: conversationsOf(draft.keep, draft.days) }),
         })
       }
       busy={busy}
@@ -224,7 +225,7 @@ export function IdentityForm({
           />
         </Field>
       )}
-      {keeps && (
+      {showsConversations && (
         <>
           <Field
             {...problems.field("conversations.keep")}
@@ -246,9 +247,8 @@ export function IdentityForm({
           >
             <input
               {...problems.control("conversations.retention_days")}
-              type="number"
-              min={1}
-              step={1}
+              type="text"
+              inputMode="numeric"
               className={fieldClass}
               placeholder="the install's default"
               disabled={!draft.keep}

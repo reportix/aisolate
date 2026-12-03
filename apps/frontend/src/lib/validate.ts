@@ -1,5 +1,5 @@
 import { REGION_RULE, bedrockRegion } from "./bedrock";
-import type { Conversations, DataSourceInput, LlmInput } from "./types";
+import type { DataSourceInput, LlmInput } from "./types";
 
 /** Same rule as the backend's for data sources and LLMs: a data source's id becomes part of its Secret's name. */
 const ENTRY_ID = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -99,28 +99,15 @@ export function validateVersion(name: string): string[] {
   return trimmed === "new" ? ["name: new is reserved"] : [];
 }
 
-/** The retention days as typed: a whole number, empty for the install's default. */
-const DAYS = /^\d+$/;
+/** The retention days as typed: 1 to 9 digits, no leading zero, so it always fits the backend's integer. */
+const DAYS = /^[1-9]\d{0,8}$/;
 
 /**
  * The idle days of an airlock that keeps conversations, in the backend's words: empty, or a whole
- * number of at least 1. Unchecked, the field is disabled and its text is not looked at.
+ * number of at least 1 and at most 9 digits. Surrounding spaces are ignored. Unchecked, the field is disabled and its text is not looked at.
  */
 export function validateRetentionDays(keep: boolean, days: string): string[] {
   const typed = days.trim();
   if (!keep || typed === "") return [];
-  return DAYS.test(typed) && Number(typed) >= 1
-    ? []
-    : ["conversations.retention_days: a whole number, at least 1"];
-}
-
-/**
- * What a save sends for the conversations fields. Unchecked is exactly off, never a leftover
- * number: the backend does not read `{ keep: false, retention_days: 30 }` as off.
- */
-export function conversationsOf(keep: boolean, days: string): Conversations {
-  const typed = days.trim();
-  return keep && typed !== ""
-    ? { keep: true, retention_days: Number(typed) }
-    : { keep, retention_days: null };
+  return DAYS.test(typed) ? [] : ["conversations.retention_days: a whole number, at least 1"];
 }

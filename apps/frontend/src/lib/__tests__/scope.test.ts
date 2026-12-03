@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { airlockFormOf, emptyAirlockForm, writeOwner } from "../scope";
+import { airlockFormOf, conversationsOf, emptyAirlockForm, writeOwner } from "../scope";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
 const SPACE = spaceOf({
@@ -77,27 +77,6 @@ describe("writeOwner", () => {
     });
   });
 
-  it("givenANewAirlock_whenEmptyAirlockForm_thenItKeepsNoConversations", () => {
-    // Arrange: nothing
-
-    // Act
-    const form = emptyAirlockForm();
-
-    // Assert
-    expect(form.conversations).toStrictEqual({ keep: false, retention_days: null });
-  });
-
-  it("givenAnAirlockThatKeepsConversations_whenAirlockFormOf_thenTheFormCarriesTheSetting", () => {
-    // Arrange
-    const keeping = airlockOf({ conversations: { keep: true, retention_days: null } });
-
-    // Act
-    const form = airlockFormOf(keeping);
-
-    // Assert
-    expect(form.conversations).toStrictEqual({ keep: true, retention_days: null });
-  });
-
   it("givenASpaceRoute_whenWriteItsLlms_thenTheWholeSpaceGoesBackWithTheLlmsReplaced", async () => {
     // Arrange
     const fetch = vi.fn(async () => Response.json(SPACE));
@@ -125,5 +104,46 @@ describe("writeOwner", () => {
       llms: [nomic],
       data_sources: [],
     });
+  });
+});
+
+describe("the airlock's form", () => {
+  it("givenANewAirlock_whenEmptyAirlockForm_thenItKeepsNoConversations", () => {
+    // Arrange: nothing
+
+    // Act
+    const form = emptyAirlockForm();
+
+    // Assert
+    expect(form.conversations).toStrictEqual({ keep: false, retention_days: null });
+  });
+
+  it("givenAnAirlockThatKeepsConversations_whenAirlockFormOf_thenTheFormCarriesTheSetting", () => {
+    // Arrange
+    const keeping = airlockOf({ conversations: { keep: true, retention_days: null } });
+
+    // Act
+    const form = airlockFormOf(keeping);
+
+    // Assert
+    expect(form.conversations).toStrictEqual({ keep: true, retention_days: null });
+  });
+});
+
+describe("conversationsOf", () => {
+  it.each<[boolean, string, { keep: boolean; retention_days: number | null }]>([
+    [false, "", { keep: false, retention_days: null }],
+    [false, "30", { keep: false, retention_days: null }],
+    [true, "", { keep: true, retention_days: null }],
+    [true, "30", { keep: true, retention_days: 30 }],
+    [true, " 7 ", { keep: true, retention_days: 7 }],
+  ])("givenKeep_%j_andDays_%j_whenConversationsOf_thenSent_%j", (keep, days, expected) => {
+    // Arrange: the table's checkbox and text
+
+    // Act
+    const sent = conversationsOf(keep, days);
+
+    // Assert
+    expect(sent).toStrictEqual(expected);
   });
 });

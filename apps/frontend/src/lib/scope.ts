@@ -11,6 +11,7 @@ import { plainErrors } from "./text";
 import type {
   Airlock,
   AirlockForm,
+  Conversations,
   DataSource,
   DataSourceInput,
   Global,
@@ -46,6 +47,17 @@ export const emptyAirlockForm = (): AirlockForm => ({
   clients: [],
   conversations: { keep: false, retention_days: null },
 });
+
+/**
+ * What a save sends for the conversations fields. Unchecked is exactly off, never a leftover
+ * number: the backend does not read `{ keep: false, retention_days: 30 }` as off.
+ */
+export const conversationsOf = (keep: boolean, days: string): Conversations => {
+  const typed = days.trim();
+  return keep && typed !== ""
+    ? { keep: true, retention_days: Number(typed) }
+    : { keep, retention_days: null };
+};
 
 /** What a part's page changes: an airlock's roles, a space's developers and roles, either's LLMs or data sources. */
 export type Part = Partial<AirlockForm & SpaceForm>;
