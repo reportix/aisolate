@@ -233,6 +233,33 @@ class ClusterSyncServiceTest {
     assertThat(inCluster(BUILT)).isNull();
   }
 
+  // The removal goes before any document of the space, also when nothing fails: gone before the
+  // version it follows is applied, a version that runs nothing never runs beside that version's
+  // new code.
+  @Test
+  void
+      givenAStoppedVersionInTheCluster_whenTheSpaceIsApplied_thenItIsRemovedBeforeAnyDocumentIsApplied()
+          throws InterruptedException {
+    // Arrange: an API server that answers every request
+    create(BUILT);
+    ClusterSyncService sync = syncOf(opened(), built(Built.State.STOPPED, TESTERS));
+    received();
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert: the Global, which a space is never applied without, then the removal, then the space
+    assertThat(outcome).isEqualTo(Cluster.ok());
+    assertThat(received().stream().map(ClusterSyncServiceTest::line))
+        .containsExactly(
+            "POST " + GLOBALS,
+            "GET " + VERSIONS,
+            "DELETE " + VERSIONS + "/" + BUILT,
+            "POST " + PATH,
+            "POST " + AIRLOCKS,
+            V1_CREATED);
+  }
+
   // What runs nothing leaves the cluster whatever else fails. The removal goes first, so no
   // document the API server refuses afterwards can leave a stopped version its pods.
   @Test
@@ -444,6 +471,76 @@ class ClusterSyncServiceTest {
     assertThat(inCluster(BUILT)).isNull();
     assertThat(outcome.applied()).isFalse();
     assertThat(outcome.problem()).contains("POST", VERSIONS + DRY_RUN);
+  }
+
+  // The caller is told the first thing that failed, in the order things are done. The removal
+  // goes first, so its failure is the answer whatever document fails after it: one that stops the
+  // apply, or a draft, which does not.
+  @ParameterizedTest
+  @ValueSource(strings = {"the Space", "a draft"})
+  void givenARemovalAndADocumentThatBothFail_whenTheSpaceIsApplied_thenTheCallerIsToldOfTheRemoval(
+      String document) {
+    // Arrange: a stopped version the cluster will not delete, and the Space's create refused or the
+    // draft's dry run answered with an error
+    create("hr-contracts-autumn");
+    server
+        .expect()
+        .delete()
+        .withPath(VERSIONS + "/hr-contracts-autumn")
+        .andReturn(500, "{}")
+        .always();
+    if (document.equals("the Space")) {
+      server.expect().post().withPath(PATH).andReturn(403, "{}").always();
+    } else {
+      server.expect().post().withPath(VERSIONS + DRY_RUN).andReturn(500, "{}").always();
+    }
+    ClusterSyncService sync =
+        syncOf(
+            opened(),
+            built(Built.State.DRAFT, TESTERS),
+            built("autumn", Built.State.STOPPED, TESTERS));
+
+    // Act
+    Cluster outcome = sync.sync("hr-acme");
+
+    // Assert
+    assertThat(outcome.applied()).isFalse();
+    assertThat(outcome.problem()).contains("DELETE", VERSIONS + "/hr-contracts-autumn");
+  }
+
+  // The word goes with a draft kept out, not with the first failure: its builder is told why the
+  // draft runs nowhere whatever else of the space failed, before the draft or after it.
+  @ParameterizedTest
+  @ValueSource(strings = {"before it", "after it"})
+  void givenAnotherFailureBesideADraftKeptOut_whenTheSpaceIsSynced_thenTheAnswerStillSaysWhy(
+      String failed) {
+    // Arrange: a cluster that prunes spec.draft, and a stopped version it will not delete, which
+    // is tried first, or the create of v1, which comes after the draft, refused
+    theClusterTriesTheDraft("created", ClusterSyncServiceTest::withoutDraft);
+    ClusterSyncService sync;
+    if (failed.equals("before it")) {
+      create("hr-contracts-autumn");
+      server
+          .expect()
+          .delete()
+          .withPath(VERSIONS + "/hr-contracts-autumn")
+          .andReturn(500, "{}")
+          .always();
+      sync =
+          syncOf(
+              opened(),
+              built(Built.State.DRAFT, TESTERS),
+              built("autumn", Built.State.STOPPED, TESTERS));
+    } else {
+      server.expect().post().withPath(VERSIONS).andReturn(403, "{}").always();
+      sync = syncOf(built(Built.State.DRAFT, TESTERS), opened());
+    }
+
+    // Act
+    Optional<Synced> synced = sync.syncAfterWriteSayingWhy("hr-acme");
+
+    // Assert
+    assertThat(synced).contains(new Synced(false, Reason.DEFINITION_DROPS_DRAFT));
   }
 
   // Review Focus 1. Helm installs a chart's CRDs on the first install only, so an upgraded install
