@@ -32,6 +32,10 @@ _LINE_KEY_BYTES = 32
 _NONCE_BYTES = 12
 # The backend makes no smaller key, so a smaller one is not the backend's.
 _MIN_BITS = 3072
+# The exponent of every key the backend's key service makes, so another is not the backend's. Checked here rather than
+# left to the library: which degenerate exponents a library or a JDK refuses to wrap with is its own choice (a JDK
+# wraps under 1, which encrypts nothing), and a pod must not depend on it.
+_EXPONENT = 65537
 # As the backend's key directory makes them. The id is written into every part's additional authenticated data
 # between "|": one of another shape could pass for other fields.
 _KEY_ID = re.compile(r"pk_[0-9a-f]{16}")
@@ -59,7 +63,8 @@ class SealingKey(NamedTuple):
 def sealing_key(key_id: str, spki: bytes) -> SealingKey:
     """``SealingKey.of``: ``spki`` is the key's DER ``SubjectPublicKeyInfo``, which the backend's answer carries as
     base64. ``ValueError`` for a key id that is not ``pk_`` and 16 hex digits, bytes that are not the
-    ``SubjectPublicKeyInfo`` of an RSA key, fewer than 3,072 bits; None for either, as an answer without it gives."""
+    ``SubjectPublicKeyInfo`` of an RSA key, fewer than 3,072 bits, an exponent other than 65537; None for either, as an
+    answer without it gives."""
     if spki is None:
         raise ValueError("public key: none")
     _require_key_id(key_id)
@@ -73,7 +78,7 @@ def sealing_key(key_id: str, spki: bytes) -> SealingKey:
     if not isinstance(public_key, RSAPublicKey) or public_key.public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != spki:
         raise ValueError("public key: not an RSA key")
-    _require_size(public_key)
+    _require_size_and_exponent(public_key)
     return SealingKey(key_id, public_key)
 
 
@@ -132,9 +137,11 @@ def _require_key_id(key_id) -> None:
         raise ValueError("key id: pk_ and 16 hex digits")
 
 
-def _require_size(public_key: RSAPublicKey) -> None:
+def _require_size_and_exponent(public_key: RSAPublicKey) -> None:
     if public_key.key_size < _MIN_BITS:
         raise ValueError("public key: RSA of at least 3,072 bits")
+    if public_key.public_numbers().e != _EXPONENT:
+        raise ValueError("public key: an RSA key with the exponent 65537")
 
 
 def _require_usable(key: SealingKey) -> None:
@@ -142,7 +149,7 @@ def _require_usable(key: SealingKey) -> None:
     _require_key_id(key.key_id)
     if not isinstance(key.public_key, RSAPublicKey):
         raise ValueError("public key: not an RSA key")
-    _require_size(key.public_key)
+    _require_size_and_exponent(key.public_key)
 
 
 def _require_place_for_text(line: dict) -> None:

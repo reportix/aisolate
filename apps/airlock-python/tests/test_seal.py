@@ -267,6 +267,16 @@ def _rsassa_pss(spki: bytes) -> bytes:
     return bytes.fromhex("3082") + len(rest).to_bytes(2, "big") + rest
 
 
+def _with_exponent(spki: bytes, exponent: int) -> bytes:
+    """The person's own modulus under an exponent of one byte, as the DER SubjectPublicKeyInfo: the library's own DER
+    of the exponent 3 with its last byte, the exponent's, changed, as the library makes no key of the exponent 1."""
+    modulus = serialization.load_der_public_key(spki).public_numbers().n
+    of_three = _spki(rsa.RSAPublicNumbers(3, modulus).public_key())
+    # The exponent is the DER's last INTEGER: its tag, its length, 3
+    assert of_three[-3:] == bytes([2, 1, 3])
+    return of_three[:-1] + bytes([exponent])
+
+
 def _as_rsa(public_key: bytes) -> bytes:
     """The bytes, once the library is seen to read them as an RSA key of the scheme's size: so it is their form that
     is refused, which the JDK refuses too, and not bytes that are no key."""
@@ -287,6 +297,12 @@ NOT_AUDIT_KEYS = {
                                                 "public key: not an RSA key"),
     # A backend's answer without public_key
     "no bytes": lambda person: (KEY_ID, None, "public key: none"),
+    "an RSA-3072 key of the exponent 3": lambda person: (KEY_ID, _with_exponent(person.spki, 3),
+                                                          "public key: an RSA key with the exponent 65537"),
+    # RSA under 1 encrypts nothing. The library refuses to read such a key ("e must be >= 3"), so it is refused as
+    # bytes that are no RSA key are, before the exponent is looked at
+    "an RSA-3072 key of the exponent 1": lambda person: (KEY_ID, _with_exponent(person.spki, 1),
+                                                          "public key: not an RSA key"),
 }
 
 
@@ -355,6 +371,13 @@ def _key_of(key_id: str, public_key):
     return lambda key: seal.SealingKey(key_id, key.public_key if public_key is None else public_key)
 
 
+def _of_exponent(exponent: int):
+    """The person's key made again without sealing_key, its modulus under this exponent: the library makes no key of
+    the exponent 1, so 3 is the one it can be given."""
+    return lambda key: seal.SealingKey(KEY_ID, rsa.RSAPublicNumbers(exponent, key.public_key.public_numbers().n)
+                                       .public_key())
+
+
 _RSA_2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key()
 _EC = ec.generate_private_key(ec.SECP256R1()).public_key()
 
@@ -373,6 +396,8 @@ WHAT_SEAL_CANNOT_USE = {
     "a key whose id is pk_1": (None, _key_of("pk_1", None), None, "key id: pk_ and 16 hex digits", False),
     "a key that is no RSA key": (None, _key_of(KEY_ID, _EC), None, "public key: not an RSA key", False),
     "an RSA-2048 key": (None, _key_of(KEY_ID, _RSA_2048), None, "public key: RSA of at least 3,072 bits", False),
+    "an RSA-3072 key of the exponent 3": (None, _of_exponent(3), None, "public key: an RSA key with the exponent 65537",
+                                          False),
 }
 
 
