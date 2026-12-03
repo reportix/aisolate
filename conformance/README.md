@@ -25,6 +25,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
 | `cases/llm/catalog.json` | The LLMs and data sources an airlock sees over the three levels, its main LLM, and the loader's refusals | `Configuration.llmsOf`, `mainLlmOf`, `dataSourcesOf`, `ConfigurationLoader` | `libs/config` `LlmCatalogConformanceTest` | `libs/runtime-python/tests/conformance/test_llm_catalog.py` |
 | `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id or a model that cannot embed or chat | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
+| `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -226,6 +227,33 @@ that value, `null` for absent; `null`: nothing sent), then one of `result`, `err
 `LlmException` with exactly that message) or `failure` (raises, but no `LlmError` / `LlmException`). The 501 and
 400 bodies are Ollama's own (0.40.6, 2026-10-19); the `gpt` entry is OpenAI-compatible (provider `openai`, its key
 `sk-test-1234`).
+
+## documents/draft.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
+`AirlockVersion`'s file, whose text ends inside its `spec`. A case: `draft`, the text of a draft block as it stands
+in that document, its indentation included (`null`: the version has none), and `expect`. The runner appends the
+block to the version's text, writes every file and loads the directory. `expect` is one of three: `testers`, what
+the loader reads for `AirlockVersion hr-v1` (`null` for a version that is no draft, `[]` for a draft nobody can
+ask, else the list as written, in its order, never folded); `problems`, the loader's exact lines, compared as a
+set; or `refused: true`, where the loader refuses the document and each language says so in its own parser's words
+(a `draft` or a `testers` of another shape, an unknown or repeated key, a null entry in the list).
+
+Pinned: the key makes the draft, whatever stands under it, because a draft read as a version that is no draft
+would answer everyone its airlock admits. So `draft` with nothing under it, `null`, `{}`, or `testers` with nothing
+under it is refused with `spec.draft.testers is required`, never read as no draft, and so is every other shape, a
+key in another case and a `draft` outside the `spec` (refused, in the parser's words). `testers: []` is a draft
+with an empty list, not `null`. An entry is refused when it is blank (`must not contain a blank e-mail`), has a
+space (`"<entry>" has a space in it`), has no `@` (`<entry> is no e-mail`, so `*` is no wildcard) or is listed
+twice (`lists <entry> twice`); every problem of a list is told. Blank is Java's `String.isBlank` and a space is
+Java's `\s`, which are not Python's `str.strip()` and `\s`: a no-break space is neither to Java, an em space is
+blank and no space. A repeat is told once the letters `A` to `Z` of both entries are lower-cased and nothing else,
+as admission compares them (see admission/airlock.json), so two entries that differ in a capital outside `A` to
+`Z`, or in the Kelvin sign for a `k`, are two testers and load as written. The letters outside ASCII are JSON
+escapes.
+
+Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
+Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
 
 ## Grounding
 
