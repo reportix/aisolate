@@ -100,6 +100,8 @@ differently; where the two differ, the code and this list are right.
   listener after its commit included: the transaction would hold its connection while the key is made, and a rollback
   would remove a key that was already handed out to that caller. A caller takes the key before it opens its
   transaction. `find` and `unwrap` work inside one.
+- **`getOrCreate` answers `IllegalStateException` when the row it stored is gone at its second read** (deleted between
+  the two statements). It does not make the key again.
 - **Tests beyond the tables:** `KeyServiceConfigStartTest` starts a small context from `application.properties` and
   the variables an operator sets; the eight callers meet at a barrier inside the key service, so all eight create; the
   table test has one case per `NOT NULL`; `BackendTestConfig.AUDIT_KEY_REF` is the test master key's reference. The
@@ -114,6 +116,9 @@ differently; where the two differ, the code and this list are right.
   generated Secret carries `helm.sh/resource-policy: keep`, so Helm never deletes the master key, not on an uninstall,
   a rollback or once an existing Secret is named. Its README says the master key is handed to the backend's pod
   alone, that the controller's Role reads every Secret of the namespace, and that the master key is not rotated.
+  The parameter's row in `chart/README.md` and its property in `chart/values.schema.json` were written by hand: both
+  generated files were already behind `values.yaml` on the chart's `main`, and a regeneration would have carried
+  that older drift into this change.
 
 ## Review Focus
 
