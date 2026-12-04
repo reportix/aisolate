@@ -16,7 +16,7 @@
     "revision": {"type": "string"},
     "user": {"type": "string", "description": "The token's email claim as sent (case kept); its sub when the token has none (a machine client)."},
     "client": {"type": ["string", "null"], "description": "The token's azp."},
-    "conversation": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "The conversation the chat request named; null when it named none. The client's own id: it holds no text."},
+    "conversation": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "The conversation the chat request named, whether or not its airlock keeps conversations; null when it named none. The client's own id, up to 64 letters, digits, - and _, which may spell words. Readable on a sealed line as on a clear one, right after client: it is no part of the seal, and no part's additional authenticated data names it."},
     "text": {"enum": ["clear", "sealed"], "description": "clear: question, answer, grounding and each tool call's args are on the line. sealed: they are in sealed alone, for the person the token's sub names."},
     "question": {"type": "string", "description": "The message as sent. A clear line's alone."},
     "answer": {"type": ["string", "null"], "description": "The answer chunks concatenated; null when the model never answered. An error after partial chunks keeps them. A clear line's alone."},

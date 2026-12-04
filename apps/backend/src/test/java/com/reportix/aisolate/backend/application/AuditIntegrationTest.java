@@ -50,6 +50,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -565,6 +566,26 @@ class AuditIntegrationTest {
         .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
   }
 
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenASealedLineNamingAConversationOrNone_whenIngestedAndRead_thenTheApiHandsItBack(
+      String conversation) {
+    // Arrange: the line as a pod with an ingest writes it, the conversation between client and text
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String line = withConversation(line(space, airlock, "named"), conversation);
+
+    // Act
+    HttpResponse<String> stored = ingest(token, line);
+    JsonNode read = event(JSON.readTree(stored.body()).path("id").asLong());
+
+    // Assert: the line as stored holds it, an id and null alike; no column does
+    assertThat(stored.statusCode()).as(stored.body()).isEqualTo(201);
+    JsonNode named = read.path("event").path("conversation");
+    assertThat(named.isMissingNode()).isFalse();
+    assertThat(named.isNull() ? null : named.asString()).isEqualTo(conversation);
+  }
+
   static Stream<String> cases() {
     return SealedLines.cases().stream();
   }
@@ -914,6 +935,18 @@ class AuditIntegrationTest {
             "airlock", airlock,
             "version", version,
             "user", user));
+  }
+
+  /** The line with the conversation a request named where a pod writes it, right after client. */
+  private static String withConversation(String line, String conversation) {
+    ObjectNode named = JSON.createObjectNode();
+    JSON.readTree(line)
+        .properties()
+        .forEach(field -> {
+          named.set(field.getKey(), field.getValue());
+          if (field.getKey().equals("client")) named.put("conversation", conversation);
+        });
+    return JSON.writeValueAsString(named);
   }
 
   /** A sealed exchange that called no tool. */

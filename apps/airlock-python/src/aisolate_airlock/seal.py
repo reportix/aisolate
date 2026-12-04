@@ -83,22 +83,23 @@ def sealing_key(key_id: str, spki: bytes) -> SealingKey:
 
 
 def clear(line: dict) -> dict:
-    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``client``, nothing else changed. ``ValueError``
-    for a line without ``client``, or one that already has ``text``; its message names the field."""
-    _require_place_for_text(line)
+    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``conversation`` (after ``client`` on a line without
+    one), nothing else changed. ``ValueError`` for a line without ``client``, or one that already has ``text``; its
+    message names the field."""
+    followed = _text_follows(line)
     marked = {}
     for name, value in line.items():
         marked[name] = value
-        if name == "client":
+        if name == followed:
             marked["text"] = "clear"
     return marked
 
 
 def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urandom) -> dict:
-    """``AuditSeal.seal``: the sealed line. ``"text": "sealed"`` after ``client``, no ``question``, ``answer`` or
-    ``grounding``, no ``args`` in a tool entry, and ``sealed`` last, so the readable fields stay together at the
-    front. ``sealed.parts`` holds a part for each of the three the line has (null is not having it) and ``tools``,
-    one entry per tool call, null where the call recorded no arguments.
+    """``AuditSeal.seal``: the sealed line. ``"text": "sealed"`` where :func:`clear` puts its ``text``, no
+    ``question``, ``answer`` or ``grounding``, no ``args`` in a tool entry, and ``sealed`` last, so the readable fields
+    stay together at the front. ``sealed.parts`` holds a part for each of the three the line has (null is not having
+    it) and ``tools``, one entry per tool call, null where the call recorded no arguments.
 
     ``line`` is the line as the airlock builds it, the grounding stripped, without ``text``; it is left as it is.
     ``random`` answers that many fresh random bytes: it is asked for the line key (32) first, then for one nonce (12)
@@ -110,7 +111,7 @@ def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urando
     key or a byte. Any other failure raises too, and its message holds no key and no text either: the type of a value
     that is not JSON, the cipher's own refusal."""
     _require_usable(key)
-    _require_place_for_text(line)
+    _text_follows(line)
     for field in _NAMES:
         _require_name(line, field)
     line_key = _fresh(random, _LINE_KEY_BYTES, "the line key")
@@ -152,13 +153,15 @@ def _require_usable(key: SealingKey) -> None:
     _require_size_and_exponent(key.public_key)
 
 
-def _require_place_for_text(line: dict) -> None:
-    """``text`` goes after ``client``: without it there is no place for it, and a line that already has one was marked
-    before."""
+def _text_follows(line: dict) -> str:
+    """The field ``text`` goes after: ``conversation``, which follows ``client``, so the readable names of who asked
+    stay together; ``client`` on a line without one, as the shared vectors' lines were written before the field.
+    Without ``client`` there is no place for it, and a line that already has one was marked before."""
     if "client" not in line:
         raise ValueError("the line has no client, which text follows")
     if "text" in line:
         raise ValueError("the line already has a text")
+    return "conversation" if "conversation" in line else "client"
 
 
 def _require_name(line: dict, field: str) -> None:
@@ -176,13 +179,14 @@ def _fresh(random: Callable[[int], bytes], size: int, what: str) -> bytes:
 
 
 def _readable(line: dict) -> dict:
-    """The line without its text, saying so after ``client``."""
+    """The line without its text, saying so where :func:`clear` would."""
+    followed = _text_follows(line)
     readable = {}
     for name, value in line.items():
         if name in _TEXT_FIELDS:
             continue
         readable[name] = _without_args(value) if name == "tools" else value
-        if name == "client":
+        if name == followed:
             readable["text"] = "sealed"
     return readable
 

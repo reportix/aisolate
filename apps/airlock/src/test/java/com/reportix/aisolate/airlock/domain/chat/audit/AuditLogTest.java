@@ -288,12 +288,14 @@ class AuditLogTest {
     log.record(exchange(), null);
     log.record(exchange(), KEY);
 
-    // Assert: text after client, the text in place, and the key changed nothing
+    // Assert: text after the conversation that follows client, the text in place, and the key
+    // changed nothing
     assertThat(audit.lines()).hasSize(2);
     assertThat(audit.lines().get(1)).isEqualTo(audit.lines().getFirst());
     JsonNode line = audit.events().getFirst();
     List<String> keys = new ArrayList<>(line.propertyNames());
-    assertThat(keys.get(keys.indexOf("client") + 1)).isEqualTo("text");
+    assertThat(keys.subList(keys.indexOf("client") + 1, keys.indexOf("client") + 3))
+        .containsExactly("conversation", "text");
     assertThat(line.path("text").asString()).isEqualTo("clear");
     assertThat(line.path("question").asString()).isEqualTo(QUESTION);
     assertThat(line.has("sealed")).isFalse();

@@ -211,11 +211,12 @@ arguments' refusal: answered to the model, not logged.
   null or empty. `text` says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's
   `args`): `clear`, the text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest
   writes sealed lines only; a pod without one (headless) has no backend to have a key from and writes clear ones.
-  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`, `text`
-  after `client`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
-  `question`, `answer` and `grounding`, with `sealed` last; a tool entry's keys are its properties, without `args` on
-  a sealed line. A runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts`
-  has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`,
+  `conversation` after `client` and `text` after `conversation`: a clear line's keys are the properties without
+  `sealed`, a sealed line's the properties without `question`, `answer` and `grounding`, with `sealed` last; a tool
+  entry's keys are its properties, without `args` on a sealed line. A runner checks the order of the lines its runtime
+  writes, both kinds, not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as
+  `java.time.Instant` prints it.
 - `exchange.json`, `refusal.json`, `error.json`, `tool-error.json` (a call whose data source refused the login): one
   line each, valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without
   an ingest writes them.
@@ -272,10 +273,12 @@ The scheme:
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `client`, no `question`, `answer` or `grounding`, no `args` in its
-  tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer` and
-  `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry per
-  tool call in call order, `null` where the call's `args` is null. No readable field changes.
+- **The sealed line** has `"text": "sealed"` after `conversation`, no `question`, `answer` or `grounding`, no `args`
+  in its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`
+  and `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry
+  per tool call in call order, `null` where the call's `args` is null. No readable field changes. `conversation` is a
+  readable field like `client`, and no part's additional authenticated data names it; the lines of this file were
+  written before the field, so they have none, and `text` follows `client` there.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.

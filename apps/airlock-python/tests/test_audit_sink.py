@@ -307,12 +307,12 @@ def test_given_no_ingest_when_recorded_then_the_clear_line_says_so():
     pod.log.record(_exchange(), None)
     pod.log.record(_exchange(), AuditBackend.key())
 
-    # Assert: text after client, the text in place, and the key changed nothing
+    # Assert: text after the conversation that follows client, the text in place, and the key changed nothing
     first, second = pod.out.getvalue().splitlines()
     assert second == first
     line = json.loads(first)
     keys = list(line)
-    assert keys[keys.index("client") + 1] == "text"
+    assert keys[keys.index("client") + 1:keys.index("client") + 3] == ["conversation", "text"]
     assert line["text"] == "clear"
     assert line["question"] == QUESTION
     assert "sealed" not in line
