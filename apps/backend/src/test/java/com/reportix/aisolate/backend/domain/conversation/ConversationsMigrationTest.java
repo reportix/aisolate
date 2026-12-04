@@ -14,8 +14,10 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 
 /**
- * The conversation tables come after audit sealing: an install that already ran V5 runs V6 alone,
- * and V6 leaves V5's audit table as V5 left it.
+ * The conversation tables come after audit sealing and builders: an install that already ran V5 and
+ * V6 runs V7 alone, and V7 leaves V5's audit table and V6's versions and record of building as they
+ * were. Both V6 and V7 add an append-only events table with a grant to the role that writes the
+ * trails; neither takes a name of the other's.
  */
 class ConversationsMigrationTest {
 
@@ -23,23 +25,25 @@ class ConversationsMigrationTest {
 
   @Test
   void
-      givenADatabaseThatRanAuditSealing_whenMigrated_thenTheConversationTablesComeAndTheAuditTableStays()
+      givenADatabaseThatRanAuditSealingAndBuilders_whenMigrated_thenTheConversationTablesComeAndTheOthersStay()
           throws SQLException {
-    // Arrange: an install of the version before conversations
+    // Arrange: an install of the version before conversations, with builders
     String url = freshDatabase();
-    migrate(url, "5");
+    migrate(url, "6");
     List<String> auditColumns = columnsOf(url, "audit_events");
+    List<String> versionColumns = columnsOf(url, "airlock_versions");
+    List<String> recordColumns = columnsOf(url, "version_events");
 
     // Act
-    migrate(url, "6");
+    migrate(url, "7");
 
-    // Assert: in that order, each once, and nothing of audit_events changed
+    // Assert: in that order, each once, and nothing of audit_events or of builders changed
     assertThat(
             query(
                 url,
                 "SELECT version || ' ' || description FROM flyway_schema_history WHERE version IS"
                     + " NOT NULL ORDER BY installed_rank"))
-        .endsWith("5 audit sealing", "6 conversations");
+        .endsWith("5 audit sealing", "6 builders", "7 conversations");
     assertThat(
             query(
                 url,
@@ -47,14 +51,36 @@ class ConversationsMigrationTest {
                     + " AND table_name LIKE 'conversation%' ORDER BY table_name"))
         .containsExactly("conversation_events", "conversation_exchanges", "conversations");
     assertThat(columnsOf(url, "audit_events")).isEqualTo(auditColumns).contains("text_mode text");
-    // The role that writes the trails adds an erasure's row and changes none
+    assertThat(columnsOf(url, "airlock_versions"))
+        .isEqualTo(versionColumns)
+        .contains("built_from text");
+    assertThat(columnsOf(url, "version_events")).isEqualTo(recordColumns);
+    // The role that writes the trails adds an erasure's row and changes none, and adds a step of
+    // building as before
+    for (String table : List.of("conversation_events", "version_events")) {
+      assertThat(
+              query(
+                  url,
+                  "SELECT privilege_type FROM information_schema.role_table_grants WHERE grantee ="
+                      + " 'aisolate_audit_writer' AND table_name = '"
+                      + table
+                      + "' ORDER BY privilege_type"))
+          .as(table)
+          .containsExactly("INSERT", "SELECT");
+    }
+    // Each events table keeps its own refusal: one function and two triggers each
     assertThat(
             query(
                 url,
-                "SELECT privilege_type FROM information_schema.role_table_grants WHERE grantee ="
-                    + " 'aisolate_audit_writer' AND table_name = 'conversation_events' ORDER BY"
-                    + " privilege_type"))
-        .containsExactly("INSERT", "SELECT");
+                "SELECT c.relname || ' ' || t.tgname || ' ' || p.proname FROM pg_trigger t JOIN"
+                    + " pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid WHERE"
+                    + " NOT t.tgisinternal AND c.relname IN ('conversation_events',"
+                    + " 'version_events') ORDER BY 1"))
+        .containsExactly(
+            "conversation_events conversation_events_append_only conversation_events_refuse",
+            "conversation_events conversation_events_no_truncate conversation_events_refuse",
+            "version_events version_events_append_only version_events_refuse",
+            "version_events version_events_no_truncate version_events_refuse");
   }
 
   /** A database of its own in the shared container, so the other classes' rows never meet it. */
