@@ -85,6 +85,13 @@ tester alone, its publication, and a salary rule its developer tightens reaching
 that calls tools, so CI does not run it; its header names its options, the people it signs in as and the space it
 leaves behind.
 
+`scripts/e2e-audit.sh` drives an install through sealed audit text, over the backend's API and the version's endpoint
+([Audit, Openings](docs/audit.md#openings)): a person's question is in clear neither in the backend's database nor in
+the airlock pods' stdout, and its text is served within an opening alone, an auditor's and a developer's, each approved
+by another person, and no longer once one is closed or expired. It needs an install that seals, with
+`platform.audit.openings.hours: 1`, so a run lasts a little over an hour, and a model that answers, so CI does not run
+it; its header names its options, the people it signs in as and what it leaves behind.
+
 ## Conventions
 
 - Tests are named `given<State>_when<Action>_then<Outcome>` and structured with `// Arrange`, `// Act`,
