@@ -333,8 +333,7 @@ public record GatewayRequest(
     call.only(Set.of("id", "index", "type", "function"));
     call.get("id").string(true);
     // Ollama's answers number their tool calls and OpenAI's client writes the number back; it goes
-    // on as received, and a Bedrock model, which keeps the calls in their order, needs nothing of
-    // it
+    // on as received to an OpenAI or Ollama server, and Converse has no field for it
     call.get("index").integer();
     At function = call.get("function");
     function.object(true);
@@ -438,8 +437,10 @@ public record GatewayRequest(
    * Ollama 0.17.5 ignored {@code max_completion_tokens}, and called the tool with {@code
    * tool_choice} {@code none} or {@code required}: its OpenAI layer has no field for either. Its
    * layer has no place for a tool's {@code strict}, for a message's {@code name} but a tool
-   * message's, nor for a schema's {@code description}, guidance the model never sees
-   * (GatewayRequestTest says what its source holds).
+   * message's, nor for a schema's {@code description}, guidance the model never sees. It passes a
+   * {@code developer} message on unmapped, where its templates and its truncation know {@code
+   * system} alone, and makes each part of a tool message a tool result of its own without the
+   * call's id (GatewayRequestTest says what its source holds).
    */
   private static void checkOllama(At body) {
     body.get("max_completion_tokens").unhonoured();
@@ -453,13 +454,27 @@ public record GatewayRequest(
     }
     checkNoStrictTool(body);
     checkNoName(body);
+    At messages = body.get("messages");
+    for (int i = 0; i < messages.value().size(); i++) {
+      At message = messages.get(i);
+      String role = message.value().get("role").stringValue();
+      if (DEVELOPER.equals(role)) {
+        throw message.get("role").unsupported("this model cannot honour this role");
+      }
+      if (TOOL.equals(role) && message.value().get("content").isArray()) {
+        throw message
+            .get("content")
+            .unsupported("this model takes a tool result as a string alone");
+      }
+    }
   }
 
   /**
    * Converse has no seed and no penalties, no way to forbid the tools but to offer none, no JSON
    * mode without a schema, no strict tool, no name on a message, one token limit, its system blocks
    * before every message, and refuses an assistant message without content, a blank text block
-   * among it.
+   * among it, and tool calls or tool results without the tools offered, which the gateway does not
+   * invent.
    */
   private static void checkBedrock(At body) {
     body.get("seed").unhonoured();
@@ -482,6 +497,16 @@ public record GatewayRequest(
           .unsupported("this model takes max_tokens or max_completion_tokens, not both");
     }
     At messages = body.get("messages");
+    if (!body.get("tools").given() || body.get("tools").value().isEmpty()) {
+      for (int i = 0; i < messages.value().size(); i++) {
+        JsonNode message = messages.value().get(i);
+        if (TOOL.equals(message.get("role").stringValue())
+            || hasToolCalls(message.get("tool_calls"))) {
+          throw body.get("tools")
+              .unsupported("this model needs the tools offered beside tool calls and results");
+        }
+      }
+    }
     boolean otherSeen = false;
     for (int i = 0; i < messages.value().size(); i++) {
       At message = messages.get(i);

@@ -70,6 +70,17 @@ class GatewayRequestTest {
           + CALL
           + "]},{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]";
 
+  /**
+   * A tool round trip as OpenAI's client writes it back from an answer: the tool call's index, the
+   * answer's refusal, audio and function call, null. No tools are offered.
+   */
+  static final String WRITTEN_BACK =
+      "'messages':[{'role':'user','content':'Which room is free?'},"
+          + "{'role':'assistant','content':null,'refusal':null,'audio':null,"
+          + "'function_call':null,'tool_calls':[{'id':'call_1','index':0,'type':'function',"
+          + "'function':{'name':'find_rooms','arguments':'{}'}}]},"
+          + "{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]";
+
   /** JSON written with single quotes, which no case's text holds, for legibility. */
   static String json(String singleQuoted) {
     return singleQuoted.replace('\'', '"');
@@ -810,11 +821,17 @@ class GatewayRequestTest {
    * {@code tool} message alone, as its tool's name, and {@code api.Message} ({@code role}, {@code
    * content}, {@code thinking}, {@code images}, {@code tool_calls}, {@code tool_name}, {@code
    * tool_call_id}) has no place for it: a {@code name} on a system, developer, user or assistant
-   * message, the roles a name is admitted on, never reaches the model. {@code openai.JsonSchema}
-   * holds {@code schema} alone: a schema's {@code description}, guidance to the model, never
-   * reaches it and is refused; its {@code name}, which OpenAI's format requires and which changes
-   * no output, and its {@code strict}, since Ollama constrains decoding to the schema so a strict
-   * schema holds, are admitted.
+   * message, the roles a name is admitted on, never reaches the model. A {@code tool} message whose
+   * content is parts is refused: {@code FromChatRequest} makes each part an {@code
+   * api.Message{Role, Content}} of its own and sets the tool call's id and name on the string form
+   * alone, and {@code collate} ({@code template/template.go}), which merges consecutive messages of
+   * one role, keeps tool messages apart, so the parts would reach the model as several tool results
+   * with no id. A {@code developer} message is refused: its role goes on unmapped, and only {@code
+   * system} is collated, kept when {@code server/prompt.go} truncates, or read by the older
+   * templates. {@code openai.JsonSchema} holds {@code schema} alone: a schema's {@code
+   * description}, guidance to the model, never reaches it and is refused; its {@code name}, which
+   * OpenAI's format requires and which changes no output, and its {@code strict}, since Ollama
+   * constrains decoding to the schema so a strict schema holds, are admitted.
    */
   static final List<Unhonoured> UNHONOURED =
       List.of(
@@ -867,6 +884,42 @@ class GatewayRequestTest {
                   + ",'response_format':{'type':'json_schema','json_schema':{'name':'room',"
                   + "'description':'A free meeting room','schema':{'type':'object'}}}",
               Map.of(OLLAMA, "response_format.json_schema.description")),
+          new Unhonoured(
+              "a developer message",
+              "'messages':[{'role':'developer','content':'In English.'},"
+                  + "{'role':'user','content':'Hello'}]",
+              Map.of(OLLAMA, "messages[0].role")),
+          new Unhonoured(
+              "a tool result of text parts",
+              "'messages':[{'role':'user','content':'Which room is free?'},"
+                  + "{'role':'assistant','content':null,'tool_calls':["
+                  + CALL
+                  + "]},{'role':'tool','tool_call_id':'call_1','content':[{'type':'text',"
+                  + "'text':'Kestrel'},{'type':'text','text':' and Osprey'}]}],'tools':["
+                  + PLAIN_TOOL
+                  + "]",
+              Map.of(OLLAMA, "messages[2].content")),
+          new Unhonoured("a tool round trip with no tools", WRITTEN_BACK, Map.of(BEDROCK, "tools")),
+          new Unhonoured(
+              "a tool round trip beside an empty tool list",
+              ROUND_TRIP + ",'tools':[]",
+              Map.of(BEDROCK, "tools")),
+          new Unhonoured(
+              "a tool round trip beside tools null",
+              ROUND_TRIP + ",'tools':null",
+              Map.of(BEDROCK, "tools")),
+          new Unhonoured(
+              "a tool call with no tools",
+              "'messages':[{'role':'user','content':'Which room is free?'},"
+                  + "{'role':'assistant','content':null,'tool_calls':["
+                  + CALL
+                  + "]}]",
+              Map.of(BEDROCK, "tools")),
+          new Unhonoured(
+              "a tool result with no tools",
+              "'messages':[{'role':'user','content':'Which room is free?'},"
+                  + "{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]",
+              Map.of(BEDROCK, "tools")),
           new Unhonoured("seed", HELLO + ",'seed':42", Map.of(BEDROCK, "seed")),
           new Unhonoured(
               "frequency_penalty",
@@ -895,7 +948,7 @@ class GatewayRequestTest {
                   + "{'role':'user','content':'Hello'},{'role':'assistant','content':'Hi.'},"
                   + "{'role':'developer','content':'In English.'},"
                   + "{'role':'user','content':'Which room is free?'}]",
-              Map.of(BEDROCK, "messages[3].role")),
+              Map.of(BEDROCK, "messages[3].role", OLLAMA, "messages[3].role")),
           new Unhonoured(
               "an assistant message of empty text",
               "'messages':[{'role':'user','content':'Hello'},{'role':'assistant','content':''}]",
@@ -960,24 +1013,26 @@ class GatewayRequestTest {
   static final List<String> HONOURED_BY_EVERY_PROVIDER =
       List.of(
           // What OpenAI's client writes back from an answer of an Ollama server, and of others
-          "'messages':[{'role':'user','content':'Which room is free?'},"
-              + "{'role':'assistant','content':null,'refusal':null,'audio':null,"
-              + "'function_call':null,'tool_calls':[{'id':'call_1','index':0,'type':'function',"
-              + "'function':{'name':'find_rooms','arguments':'{}'}}]},"
-              + "{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]",
+          WRITTEN_BACK + ",'tools':[" + PLAIN_TOOL + "]",
+          HELLO + ",'tools':[]",
+          "'messages':[{'role':'user','content':'Hello'},"
+              + "{'role':'assistant','content':'Kestrel.','tool_calls':[]}]",
           HELLO + ",'tools':[{'type':'function','function':{'name':'f','strict':false}}]",
           HELLO + ",'tools':[{'type':'function','function':{'name':'f','strict':null}}]",
           HELLO + ",'tools':[" + PLAIN_TOOL + "],'tool_choice':'auto'",
           HELLO + ",'tools':[" + PLAIN_TOOL + "],'tool_choice':null",
           "'messages':[{'role':'system','content':'Be brief.','name':null},"
-              + "{'role':'developer','content':'In English.','name':null},"
+              + "{'role':'system','content':'In English.','name':null},"
               + "{'role':'user','content':'Hello','name':null},"
               + "{'role':'assistant','content':'Hi.','name':null},"
               + "{'role':'user','content':'Which room is free?'}]",
           "'messages':[{'role':'user','content':'Which room is free?'},"
               + "{'role':'assistant','content':'','tool_calls':["
               + CALL
-              + "]},{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]",
+              + "]},{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}],"
+              + "'tools':["
+              + PLAIN_TOOL
+              + "]",
           HELLO + ",'max_tokens':64",
           HELLO + ",'max_tokens':64,'max_completion_tokens':null",
           HELLO + ",'seed':null,'frequency_penalty':null,'presence_penalty':null",

@@ -929,25 +929,37 @@ replaced.
 
 ## As built
 
-**Task 8, Ollama's rows** (read 2026-12-04 at tag `v0.17.5`: `openai/openai.go`, `middleware/openai.go`,
-`api/types.go`). `ChatMiddleware` binds the body into `openai.ChatCompletionRequest` with Go's decoder, which drops
-what the struct has no field for, and `FromChatRequest` converts it to the `api.ChatRequest` the model is asked with.
-`ChatCompletionRequest` has no `max_completion_tokens` and no `tool_choice`, as measured. Its `Tools` are `[]api.Tool`,
-whose `api.ToolFunction` holds `name`, `description` and `parameters` alone: a tool's `strict: true` is refused for
-`ollama` (`false`, OpenAI's default, asks for nothing). `openai.Message` holds `role`, `content`, `reasoning`,
-`tool_calls`, `name` and `tool_call_id`, but `FromChatRequest` reads `name` only on a `tool` message, as its tool's name,
-and `api.Message` (`role`, `content`, `thinking`, `images`, `tool_calls`, `tool_name`, `tool_call_id`) has no place for
-it: `name` on a system, developer, user or assistant message is refused for `ollama`. `JsonSchema` holds `schema` alone,
-so `response_format.json_schema`'s `name`, `description` and `strict` do not reach the model. By the controller's
-ruling, `description`, guidance to the model that Ollama never passes on, is refused for `ollama` (400 `unsupported`,
-param `response_format.json_schema.description`; a null one passes); `name` (OpenAI's format requires it, and it changes
-no output) and `strict` (Ollama constrains decoding to the schema, so a strict schema holds) are admitted. Also seen,
-not refused: text parts become one message each.
-Ollama's `openai.ToolCall` writes `index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's
-`toParam()` writes it back (measured with openai-java 4.101.0), as it writes back an answer's `refusal`, `audio` and
-`function_call` when they are null. Decision 12 as built therefore also admits, on an assistant message, `index` (an
-integer) on each tool call and `audio` and `function_call` as null only, like `refusal`: a tool round trip through
-OpenAI's own client works with every provider (Review Focus 1). `index` goes on as received to `openai` and `ollama`;
-for `bedrock` it maps to nothing, the tool uses keeping their order. `GatewayRequestTest` pins the client's own output:
-answers as Ollama, OpenAI and a server writing those nulls send them, read by the client, written back with
-`toParam()` and serialised as the client sends a request, are admitted for each provider.
+**Task 8, Ollama's rows** (read 2026-12-04 at tag `v0.17.5`: `openai/openai.go`, `middleware/openai.go`, `api/types.go`,
+`template/template.go`, `server/prompt.go`). `ChatMiddleware` binds the body into `openai.ChatCompletionRequest` with
+Go's decoder, which drops what the struct has no field for, and `FromChatRequest` converts it to the `api.ChatRequest`
+the model is asked with. `ChatCompletionRequest` has no `max_completion_tokens` and no `tool_choice`, as measured. Its
+`Tools` are `[]api.Tool`, whose `api.ToolFunction` holds `name`, `description` and `parameters` alone: a tool's `strict:
+true` is refused for `ollama` (`false`, OpenAI's default, asks for nothing). `openai.Message` holds `role`, `content`,
+`reasoning`, `tool_calls`, `name` and `tool_call_id`, but `FromChatRequest` reads `name` only on a `tool` message, as
+its tool's name, and `api.Message` (`role`, `content`, `thinking`, `images`, `tool_calls`, `tool_name`, `tool_call_id`)
+has no place for it: `name` on a system, developer, user or assistant message is refused for `ollama`. `JsonSchema`
+holds `schema` alone, so `response_format.json_schema`'s `name`, `description` and `strict` do not reach the model. By
+the controller's ruling, `description`, guidance to the model that Ollama never passes on, is refused for `ollama` (400
+`unsupported`, param `response_format.json_schema.description`; a null one passes); `name` (OpenAI's format requires it,
+and it changes no output) and `strict` (Ollama constrains decoding to the schema, so a strict schema holds) are
+admitted. `FromChatRequest` makes each text part an `api.Message{Role, Content}` of its own (`openai.go:477`), and
+`collate` (`template.go:366`) merges consecutive messages of one role back into one, joined with a blank line, tool
+messages excepted; the tool call's id and name are set on a tool message's string form alone (`openai.go:464`,
+`:502-510`). So (ruling T8-d) a `tool` message whose content is parts is refused for `ollama` (400 `unsupported`, param
+`messages[i].content`): its parts would reach the model as several tool results with no id. A tool message with string
+content, and the parts form for `openai` and `bedrock`, stay admitted. Ollama passes a `developer` role on unmapped, and
+only `system` is collated (`template.go:361`), kept on truncation (`server/prompt.go:39`) or read by older templates
+(`template.go:306-323`): (ruling T8-e) a `developer` message is refused for `ollama` (400 `unsupported`, param
+`messages[i].role`), admitted for `openai` and `bedrock`. For `bedrock` (ruling T8-f), a request whose messages hold
+tool calls or tool results while `tools` is absent, null or empty is refused (400 `unsupported`, param `tools`):
+Converse refuses `toolUse` and `toolResult` blocks without a `toolConfig`, and the gateway invents none. `tools: []`
+without tool calls or results stays admitted (Task 12 maps it to no `toolConfig`). Ollama's `openai.ToolCall` writes
+`index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's `toParam()` writes it back (measured
+with openai-java 4.101.0), as it writes back an answer's `refusal`, `audio` and `function_call` when they are null.
+Decision 12 as built therefore also admits, on an assistant message, `index` (an integer) on each tool call and `audio`
+and `function_call` as null only, like `refusal`: a tool round trip through OpenAI's own client works with every
+provider (Review Focus 1). `index` goes on as received to `openai` and `ollama`. For `bedrock`, Task 12's translation
+must confirm that `index` has no place in Converse and that the `toolUse` blocks keep the order of `tool_calls`, so that
+dropping `index` there loses nothing. `GatewayRequestTest` pins the client's own output: answers as Ollama, OpenAI and a
+server writing those nulls send them, read by the client, written back with `toParam()` and serialised as the client
+sends a request, are admitted for each provider.
