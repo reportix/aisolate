@@ -117,6 +117,21 @@ def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_
     jsonschema.validate(written, SCHEMA)
 
 
+@pytest.mark.parametrize("case", CASES, ids=IDS)
+def test_given_a_case_when_its_tool_entries_are_read_then_each_has_the_schemas_keys_in_order(case):
+    # Arrange: a case must seal the line an airlock writes, every readable field of a call in it
+    keys = list(SCHEMA["properties"]["tools"]["items"]["properties"])
+    sealed_keys = [key for key in keys if key != "args"]
+
+    # Act
+    before = [list(tool) for tool in case["line"]["tools"]]
+    after = [list(tool) for tool in case["expect"]["line"]["tools"]]
+
+    # Assert: rules and obligations_hash among them, readable after sealing as before
+    assert before == [keys] * len(before)
+    assert after == [sealed_keys] * len(before)
+
+
 @pytest.mark.parametrize("tamper", TAMPERS)
 def test_given_the_exchange_when_tampered_then_it_does_not_open(tamper):
     # Arrange: the file's line opens as it is, so only the tamper can be what stops it

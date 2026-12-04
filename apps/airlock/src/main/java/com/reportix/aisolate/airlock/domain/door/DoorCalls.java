@@ -175,6 +175,7 @@ public class DoorCalls {
             evidence.rowCount(),
             evidence.ruleVersion(),
             evidence.rules() == null ? List.of() : evidence.rules(),
+            evidence.obligationsHash(),
             evidence.sqlHash(),
             RowsHash.of(evidence.rows()),
             null);

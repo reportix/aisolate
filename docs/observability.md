@@ -95,7 +95,7 @@ already. The Python pod's carries the route in its name (`http get <route>`) and
 `http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request, the chat
 endpoint's included, and never the path.
 The question and the answer are in the audit line
-only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
+only, and there, on a sealing install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
 call that fails other than on its arguments, are logged by the type and the frames of each exception, without the
 messages. An airlock's handler code sees them while the exchange runs and can log them itself, or put them in an
@@ -106,8 +106,8 @@ log what it sees too ([Residual risks](security.md#residual-risks)).
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
 time, each with its outcome (a call through the door reads as the Audit page reads it, `Tool call: answered`),
-duration, tokens, model calls and tool calls; the list has no search of the text,
-which is sealed. One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
+duration, tokens, model calls and tool calls; the list does not search the text
+(sealed on a sealing install). One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
 they develop; the auditor reads the **Audit** pages instead.
@@ -115,7 +115,7 @@ they develop; the auditor reads the **Audit** pages instead.
 The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
 exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
 and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
-arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. A request at the
+arguments; for a line in clear (stored before sealing, or a development install's), the question, the answer and the tool call's arguments. A request at the
 door, a call it relayed or one it refused, asked no question: what the audit line gives of it is its call, the tool
 and its arguments, sealed or in clear as the line keeps them, with the outcome. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query

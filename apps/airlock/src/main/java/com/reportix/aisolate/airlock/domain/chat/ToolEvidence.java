@@ -15,6 +15,10 @@ import tools.jackson.databind.json.JsonMapper;
  *     a tool that reads none or a tool server that does not say
  * @param labels what the columns mean ({@code com.reportix.aisolate.sdk.Result.Labels}); null for a
  *     result the tool built itself
+ * @param obligationsHash the fingerprint of the restrictions the tool server applied ({@code
+ *     com.reportix.aisolate.sdk.Result#obligationsHash}), for the audit line alone; {@code ""} for
+ *     a denied call or a result the tool built itself, null from a tool server that does not send
+ *     one
  */
 public record ToolEvidence(
     String entity,
@@ -25,7 +29,8 @@ public record ToolEvidence(
     List<String> rules,
     @JsonProperty("sql_hash") String sqlHash,
     @JsonProperty("data_source") String dataSource,
-    Labels labels) {
+    Labels labels,
+    @JsonProperty("obligations_hash") String obligationsHash) {
 
   /** Exact decimals: 78000.00 stays 78000.00, for the model, every figure and the rows' hash. */
   private static final JsonMapper EVIDENCE =

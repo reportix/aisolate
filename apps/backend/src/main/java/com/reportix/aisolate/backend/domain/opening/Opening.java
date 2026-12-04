@@ -11,7 +11,8 @@ import java.util.Locale;
  * One row of {@code audit_openings}: a request to read one person's sealed audit lines for a
  * period, and where it stands. The person is told by the key their lines are sealed with.
  *
- * @param user the {@code user} of the newest line sealed with the key when the request was made
+ * @param user the {@code user} of the newest line sealed with the key when the request was made,
+ *     for a developer's within its space (and airlock)
  * @param client that line's {@code client}
  * @param from the period's first day, in UTC
  * @param to the period's last day, in UTC, included
@@ -19,7 +20,7 @@ import java.util.Locale;
  * @param airlock the only airlock of {@code space} whose lines it covers; null for all of them
  * @param requesterSub the requester's token {@code sub}: whose the opening is
  * @param requester the requester as a record names a person: the e-mail as sent, else the username
- * @param requesterRole {@code auditor}
+ * @param requesterRole {@code auditor} for a holder of the auditor's role, else {@code developer}
  * @param state as stored; {@link #stateAt} gives it as of an instant
  * @param expiresAt from when an approved opening serves nothing; null until approved
  * @param endedAt when it was denied, withdrawn, closed, or its lapse or expiry recorded

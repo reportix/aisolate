@@ -15,14 +15,16 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission (the door's for a call marked as relayed from it), the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
-| `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
+| `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `ObligationsHash`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
+| `cases/rules/obligations-hash.json` | The fingerprint of the restrictions a governed query applied: its canonical text and its SHA-256 | `ObligationsHash` | `apps/tool-server` `ObligationsHashConformanceTest` | `apps/tool-server-python/tests/conformance/test_obligations_hash.py` |
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
 | `cases/audit/` | The audit line, of each kind (an exchange, a refusal at the chat or at the door, a call the door relayed): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `ToolCallLine`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `RowsHash.of` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`, and checks each case's tool entries as the Java runner does) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
+| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig` | `apps/airlock` `AuditTextConformanceTest` | `apps/airlock-python/tests/conformance/test_audit_text.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -139,15 +141,15 @@ call relayed from the door its mark `door`; `null` for none), `tool`, and `expec
 on to the rules), or `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment
 of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
-(`entity` `""`, `rule_version` `""` without a policy, the served one with it), never an error; the metric's
-airlock and version are the served policy's, `none` without one, so a caller cannot invent a label; nothing is looked up or
-queried for a refused call; a draft's policy refuses whoever its testers do not list, the airlock's machine client
-included, in the same way. A call whose `meta.door` is the JSON value `true`, the mark the version's airlock pod adds
-to a call it relays from the door to the airlock's tools, is admitted by the door's admission
-(`Principal.toolCallerAdmissionFailure`, see admission/airlock.json), the policy's `tool_callers` in the place of its
-`callers`: a client among the callers and not the tool callers is refused a marked call, and so is a machine client
-among the clients and not the tool callers (`door-machine-client-not-a-tool-caller`, refused `client`), and a tool
-caller that is no caller a call without the mark.
+(`entity` `""`, `rule_version` `""` without a policy, the served one with it, `obligations_hash` `""`), never an
+error; the metric's airlock and version are the served policy's, `none` without one, so a caller cannot invent a
+label; nothing is looked up or queried for a refused call; a draft's policy refuses whoever its testers do not
+list, the airlock's machine client included, in the same way. A call whose `meta.door` is the JSON value `true`, the
+mark the version's airlock pod adds to a call it relays from the door to the airlock's tools, is admitted by the
+door's admission (`Principal.toolCallerAdmissionFailure`, see admission/airlock.json), the policy's `tool_callers` in
+the place of its `callers`: a client among the callers and not the tool callers is refused a marked call, and so is a
+machine client among the clients and not the tool callers (`door-machine-client-not-a-tool-caller`, refused
+`client`), and a tool caller that is no caller a call without the mark.
 The mark is `true` alone (Java `GovernedToolsConfig.readDoor`, Python `is True`): the string `"true"`, the number `1`
 and `false` are no mark, and the call is judged as any other. The mark changes nothing else: the pin, the tool list,
 a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.
@@ -177,14 +179,75 @@ runner adds `sub` and `email` to the attributes, as the token does), `query` (`a
 - `{"obligations": {…}, "sql": "…", "params": […], "sql_hash": "…", "result": {…}}`: `obligations` as
   `all_rows`, `rows` (`column`, `value`), `hidden`, `masked`, `min_group_size`, `matched_rules` (in rule-set order);
   `result` the tool result JSON before `data_source` (`entity`, `row_count`, `columns`, `rows`, `rule_version`,
-  `rules`, `sql_hash`, `labels`).
+  `rules`, `sql_hash`, `labels`, `obligations_hash`). `obligations_hash` is the fingerprint of `obligations` under
+  the fixture's `rule_version` (`rules/obligations-hash.json`); a denied query's empty result carries `""`.
 
 The order is the Java one and part of the contract: the SDK shapes the raw arguments inside the tool first (an
 unknown `op` or `function` is an error even for a denied user), then the rules are evaluated (a denied user gets the
 empty result even for a filter on a hidden column), then the arguments are checked against the columns the user may
 see, then the statement is built. A runner without a database checks `error`, `obligations`, `sql`, `params` and
-the result's `columns`, `rules` and `labels`; with Postgres (Testcontainers, `postgres:17`) it also runs `sql` with
-`params` on the seeded table and compares `rows`.
+the result's `columns`, `rules`, `labels` and `obligations_hash`; with Postgres (Testcontainers, `postgres:17`) it
+also runs `sql` with `params` on the seeded table and compares `rows`.
+
+## rules/obligations-hash.json
+
+A case: `rule_version`, `obligations` as the rules cases write them (`all_rows`, `rows` of `column` and `value`,
+`hidden`, `masked`, `min_group_size`, `matched_rules`), and `expect`: `canonical`, the exact text hashed, and
+`obligations_hash`. The runner builds the obligations from the case, a number with a fraction read as a decimal and
+one without as a whole number, and checks both. Unlike the other files, the texts were written by hand from the rule
+below and each hash taken of its text with `sha256sum`, so the file holds the Java code to the rule, not to itself.
+
+The rule: `obligations_hash` is the lower-case hex SHA-256 of the UTF-8 bytes of the canonical text of
+`{"all_rows", "hidden", "masked", "min_group_size", "rows", "rule_version"}`, keys in that (sorted) order, written
+compact:
+
+- `rows`: the bound predicates `{"column", "value"}` (keys in that order), each once, ordered by the UTF-8 bytes of
+  their own canonical text; `[]` when `all_rows` is true, since a rule granting every row makes them moot;
+- `hidden` and `masked`: sorted, by their UTF-8 bytes too; `min_group_size`: a whole number or `null`;
+  `rule_version`: the policy's revision;
+- a value: a string as a JSON string; a boolean; a whole number as its digits; a decimal as a JSON number in plain
+  notation with its fraction's trailing zeros removed (`2.50` → `2.5`, `100.00` → `100`); any other type (a UUID, a
+  date) as its text. The matched rules' names are not in it: the result's `rules` carries them;
+- non-ASCII characters unescaped, control characters as `audit/rows-hash.json` writes them (`\u001F`).
+
+Values no case can carry, since a case's number reads as a decimal or a whole number and JSON has no NaN, are
+written as `ObligationsHash` writes them, and the Python runtime writes them the same way:
+
+- a float (Java `Double` and `Float`, Python `float`): a JSON number, its shortest round-trip text in plain notation
+  without its fraction's trailing zeros (`2.0` → `2`, `1e20` → `100000000000000000000`, `1e-7` → `0.0000001`, `-0.0`
+  → `0`). That is Java's `Double.toString`, which, where the shortest text is one digit, takes the closest two
+  instead: 2^-1074 is `4.9E-324`, where Python's `repr` says `5e-324`;
+- NaN, infinity and minus infinity: the JSON strings `"NaN"`, `"Infinity"` and `"-Infinity"`, the Java text of a
+  `Double` or a `Float` that is not finite; a Python `Decimal` NaN or infinity likewise, which a `BigDecimal` cannot
+  be;
+- bytes (Java `byte[]`, Python `bytes`, as a driver reads a `bytea` column): the JSON string of their lower-case hex,
+  two digits a byte (`00ff10ab`), since Java's `toString` of an array is its identity, which changes from call to call,
+  and Python's `str` is `b'...'`;
+- any other type (a UUID, a date, a timestamp): the JSON string of its text, Java's `toString`, Python's `str`.
+
+Not guaranteed the same text in both runtimes: a float32 value (a Java `Float`, as a driver reads a `real` column,
+writes `0.1` where Python, which reads the column as a double, writes `0.10000000149011612`) and a timestamp (a Java
+`Timestamp` writes `2024-01-31 10:00:00.0`, a `LocalDateTime` `2024-01-31T10:00`, Python's `datetime`
+`2024-01-31 10:00:00`). A UUID and a date are written alike.
+
+So two people whose calls applied the same restrictions get the same fingerprint, whatever the rules' order or names,
+and two whose row filter bound different values do not: a filter binding the asker's own identity gives each person a
+fingerprint of their own, which is intended. Pinned: a decimal's scale (`decimal-2-50`, `decimal-2-5` and
+`decimal-2-500` share one hash), plain notation (`whole-decimal`), byte order (`astral-after-bmp`: U+FFFF before
+U+1F600, where Java's `String.compareTo`, which orders UTF-16 units, puts U+1F600 first; Python's string order is
+the byte order), a predicate two rules grant counted once (`repeated-predicate`), a boolean told from a whole number
+(`boolean-value`: `true` and `1` are two texts, though Python's `True == 1` and a set of the two holds one), that the
+rules' names are not hashed (`reordered`), that the order the obligations come in does not count
+(`unsorted-columns-and-predicates`), and a lone surrogate, which a token's JSON may escape (`lone-surrogate`: the
+canonical text holds it as it is, and the hash is taken of the text with `?` in its place, what both runtimes' UTF-8
+encoders write for a character UTF-8 cannot hold, Java's `getBytes` as Python's `encode` with `errors="replace"`).
+Python's `json.dumps` writes `\u001f` in lower case; the Python runtime must produce Java's text. A `\uXXXX` in the
+file's JSON is the file's own escape (`astral-after-bmp` spells U+FFFF and U+1F600 so, as `\uFFFF` and
+`\uD83D\uDE00`, and `lone-surrogate` U+D800 as `\uD800`) except in `control-character`'s `canonical`, which spells
+`\\u001F`: there it is the text's.
+
+The tool result carries the fingerprint after `labels` (`rules/compensation.json`). A denied query's empty result
+carries `""`, and so does a result a tool built itself, unless it copies one from a governed query's result.
 
 ## rules/rule-set-load.json
 
@@ -265,26 +328,37 @@ arguments' refusal: answered to the model, not logged.
 - A `tool_call` line has no `conversation`, `question`, `answer`, `reason`, `evidence`, `verifiers`, `figures`,
   `grounding` or `model`: clear, its keys are `ts, event, trace_id, space, airlock, version, revision, user, client,
   text, outcome, tools, duration_ms`; sealed, the same with `sealed` last. `tools` holds its one call, an exchange's
-  entry with `rules` (the ids of the rules the tool server matched, `[]` when none) after `rule_version`, so its
-  arguments are sealed as `tools[0].args` and the line has no part of its own. `outcome` is `answered` when the tool
-  server returned a result, an empty one included, or `error` when the call failed: the entry's `error` says how, and
-  all but `name`, `data_source` and `error` are null, `args` included, as in an exchange.
+  entry, `rules` and `obligations_hash` included, so its arguments are sealed as `tools[0].args` and the line has no
+  part of its own. `outcome` is `answered` when the tool server returned a result, an empty one included, or `error`
+  when the call failed: the entry's `error` says how, and all but `name`, `data_source` and `error` are null, `args`
+  included, as in an exchange.
 - A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else), and
   `tools` `[]`, or the one call it refused (`tools/call`), its `name` and `args` alone, the rest null, so the arguments
   are sealed as a chat refusal's question is. Its `reason` is one of the chat's, or `tool` (a tool the version does not
   serve) or `limit` (a call past the calls a person may make in a minute), which refuse a call alone.
-- A tool entry's keys are its properties, without `rules` on an exchange or a refusal, and without `args` on a sealed
-  line. A runner reads the keys a line must have from the schema: its `required`, and the `required` of every rule of
-  `allOf` whose `if` the line meets (each such `if` pins fields by `const` or `enum`, and names any it needs present
-  in `required`); a tool entry's likewise, from `properties.tools.items` and each such rule's `tools.items`. A runner
-  checks the order of the lines its runtime writes, clear and sealed, not only the schema. `ts` has no fraction when
-  its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+- A tool entry's keys are its properties, without `args` on a sealed line. A runner reads the keys a line must have
+  from the schema: its `required`, and the `required` of every rule of `allOf` whose `if` the line meets (each such
+  `if` pins fields by `const` or `enum`, and names any it needs present in `required`); a tool entry's likewise, from
+  `properties.tools.items` and each such rule's `tools.items`. A runner checks the order of the lines its runtime
+  writes, clear and sealed, not only the schema. `ts` has no fraction when its millisecond is 0
+  (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+- A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
+  the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
+  tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
+  are `null` for a failed call, as the rest of its evidence is, and `obligations_hash` is `null` too when the tool
+  server sent none (an older image). A call the door relayed carries them as a call the model made does; the call a
+  refusal at the door turned away has `null` for both, as no tool server saw it. Both are readable on a clear and on a
+  sealed line alike: neither is in a part of the seal or in its additional authenticated data. The chat's `evidence`
+  event carries `rules` and never `obligations_hash`, which is the audit line's alone, as `rows_hash` is.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `refusal-door.json` (the door refusing a call to a tool the version does not serve: `reason` `tool`, `question`
   null, the call with its `args`), `error.json`, `tool-error.json` (a call whose data source refused the login),
   `tool-call.json` (a call the door relayed, which read one row), `tool-call-error.json` (a relayed call whose data
   source refused the login: `outcome` `error`, `args` null): one line each, valid against the schema and in wire
-  order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
+  order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them. `exchange.json`'s call and
+  `tool-call.json`'s have `rules` and the same fingerprint, the same restrictions applied whichever way the call came;
+  `tool-error.json`'s and `tool-call-error.json`'s failed calls and `refusal-door.json`'s refused one have `null` for
+  both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -345,7 +419,9 @@ The scheme:
   it (a null or absent field has no part: a `tool_call` line and a refusal at the door have none of the three), then
   `tools`, always there: one entry per tool call in call order, `null` where the call's `args` is null. No readable
   field changes. `conversation` is a readable field like `client`, and no part's additional authenticated data names
-  it, so the lines of this file carry it, `null`, and their parts are those they had before the field existed.
+  it, so the lines of this file carry it, `null`, and their parts are those they had before the field existed. So are
+  a tool entry's `rules` and `obligations_hash`: each line of this file carries them, in `line` and in `expect.line`
+  alike, and every `n` and `c` is what it was before they existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
@@ -421,6 +497,42 @@ line break or without its padding is outside the contract and refused, as anothe
 an unpaired surrogate, is unavailable without asking, since the JDK writes it as `?` and the subject could then name
 another person. The refusal quotes neither the answer nor the subject, and nothing is chained to it. The key cache, its
 clock and a port nothing listens on are each runtime's own tests, in the same two runners.
+
+## audit/text-mode.json
+
+Whether an install's airlock pods seal their audit lines' text: the chart's `platform.audit.text`, which the
+controller renders into every airlock pod with an ingest as `AISOLATE_AUDIT_TEXT`, beside `AISOLATE_AUDIT_URL`,
+`sealed` included. A pod without an ingest is told none.
+
+Shared inputs: `question`, a known question, and `marker`, a token of it that no other text of the run holds. A case:
+`ingest`, whether the pod has the backend's ingest (`false`: a headless pod), `text`, the variable's value (absent: no
+variable, and the runner removes any the machine exports), and `expect`: either `start`, the exact sentence the pod's
+start is refused with, or `text` (`sealed` or `clear`: what every copy of every line says), `key_asked` (whether the pod
+asked the backend's key endpoint) and `question_in`, where the question is found in clear: a subset of `stdout`,
+`buffer` and `ingest`, compared as a set. The runner looks for `marker` there, not the whole question, so any part of
+the question in clear that holds the marker is found too.
+
+The runner starts a pod of its own for each case, as the controller renders one, against a stub of the backend's ingest
+port: with an ingest, the stub's ingest URL, a token file and a buffer directory; without one, no URL. A person the
+airlock admits asks `question`. With an ingest the runner waits for the stub to take that line and for the buffer to
+empty, makes the ingest answer 503 and asks again, so the second line waits on the pod's disk. `stdout` is everything
+the pod printed, its own log included, and holds each of its trail lines; `buffer` is the files in the buffer
+directory; `ingest` the lines the stub took.
+
+Pinned: no variable or a blank one is `sealed`, so an absent setting never makes an install clear. Blank is Java's
+`String.isBlank`: empty, or whitespace alone by `Character.isWhitespace`, which a no-break space is not. `sealed` and
+`clear` are read exactly, a mode never trimmed into one; any other value (`CLEAR`, ` clear`, `plain`, a no-break space)
+stops the start, before any question, with or without an ingest, with
+`AISOLATE_AUDIT_TEXT must be sealed or clear, not "<value>"`, the one sentence the backend and the controller refuse it
+with too (Java `AuditText.of`, Python `audit.text_mode`). With an ingest and `sealed` the pod is the sealing pod of
+`sealing.json` and `keys.json`: it asks for the asker's key, and the question is nowhere in clear. With an ingest and
+`clear`, a development install's, it asks for no key, and its clear line, `"text": "clear"` without `sealed`, goes to
+stdout, its buffer and the backend alike. Without an ingest the lines are clear, on stdout alone, whatever the variable
+says. A pod is never made with keys that do not go with its mode (`AuditLog`): keys exactly with an ingest and `sealed`.
+
+The backend's side, that a sealing install refuses a clear line 400 `text: sealed is required` while a development
+install takes both kinds, is tested in the backend itself (`AuditLineTest`, `AuditClearInstallIntegrationTest`): there
+is one backend, so it has no second runner.
 
 ## delivery/fetch.json
 

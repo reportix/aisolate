@@ -84,6 +84,31 @@ class SealingConformanceTest {
         .isEqualTo(base64(vectors.path("line_key")));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void givenACase_whenItsToolEntriesAreRead_thenEachHasTheSchemasKeysInOrder(JsonNode c) {
+    // Arrange: a case must seal the line an airlock writes, every readable field of a call in it
+    List<String> keys =
+        new ArrayList<>(
+            read("audit-event.schema.json")
+                .path("properties")
+                .path("tools")
+                .path("items")
+                .path("properties")
+                .propertyNames());
+    List<String> sealedKeys = new ArrayList<>(keys);
+    sealedKeys.remove("args");
+
+    // Act
+    List<List<String>> before = keysOfEach(line(c).path("tools"));
+    List<List<String>> after = keysOfEach(c.path("expect").path("line").path("tools"));
+
+    // Assert: rules and obligations_hash among them, readable after sealing as before
+    assertThat(before).allSatisfy(entry -> assertThat(entry).isEqualTo(keys));
+    assertThat(after).hasSameSizeAs(before);
+    assertThat(after).allSatisfy(entry -> assertThat(entry).isEqualTo(sealedKeys));
+  }
+
   static Stream<Arguments> wraps() {
     JsonNode vectors = vectors();
     // This runtime's wrap must be there; any other the file holds is opened too
@@ -221,11 +246,21 @@ class SealingConformanceTest {
     return Base64.getDecoder().decode(text.asString());
   }
 
+  private static List<List<String>> keysOfEach(JsonNode tools) {
+    List<List<String>> keys = new ArrayList<>();
+    tools.forEach(tool -> keys.add(new ArrayList<>(tool.propertyNames())));
+    return keys;
+  }
+
   private static JsonNode vectors() {
+    return read("sealing.json");
+  }
+
+  private static JsonNode read(String file) {
     String cases = System.getProperty("aisolate.conformance.dir");
     if (cases == null) {
       throw new IllegalStateException("the build passes aisolate.conformance.dir");
     }
-    return EXACT.readTree(Path.of(cases, "audit", "sealing.json").toFile());
+    return EXACT.readTree(Path.of(cases, "audit", file).toFile());
   }
 }

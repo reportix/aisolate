@@ -8,6 +8,9 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.toolserver.ToolServerApplication;
+import com.reportix.aisolate.toolserver.domain.rules.Obligations;
+import com.reportix.aisolate.toolserver.domain.rules.ObligationsHash;
+import com.reportix.aisolate.toolserver.domain.rules.RowPredicate;
 import com.reportix.aisolate.toolserver.support.McpTestClient;
 import com.reportix.aisolate.toolserver.support.ToolServerTestConfig;
 import io.micrometer.core.instrument.Counter;
@@ -22,6 +25,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -326,6 +330,29 @@ class GovernedToolsIntegrationTest {
     // Assert: arguments are arguments; only _meta selects the airlock
     assertThat(strings(evidence.path("rules"))).containsExactly("own-record");
     assertThat(evidence.path("row_count").asInt()).isEqualTo(1);
+  }
+
+  @Test
+  void givenEmployeeReadingOwnRow_whenReadRecords_thenTheResultCarriesTheFingerprintOfItsRules() {
+    // Arrange: own-record binds Eric's id from the identity join, hides notes and masks the iban
+    String applied =
+        ObligationsHash.of(
+            REVISION,
+            new Obligations(
+                false,
+                List.of(new RowPredicate("employee_id", 2)),
+                Set.of("internal_notes"),
+                Set.of("iban"),
+                null,
+                List.of("own-record")));
+
+    // Act
+    JsonNode evidence = mcp.resultJson(mcp.callTool(eric, "read_records", Map.of()));
+
+    // Assert: the restrictions the query ran under, at the served revision, right after labels
+    assertThat(evidence.path("obligations_hash").asString()).isEqualTo(applied);
+    assertThat(List.copyOf(evidence.propertyNames()))
+        .endsWith("labels", "obligations_hash", "data_source");
   }
 
   static Stream<Arguments> givenDatabaseError_whenCalled_thenFixedToolErrorWithoutSql() {

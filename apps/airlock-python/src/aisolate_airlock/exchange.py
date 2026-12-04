@@ -410,7 +410,8 @@ class ChatExchange:
                            "row_count": returned.row_count, "columns": returned.columns,
                            "rule_version": returned.rule_version, "rules": returned.rules,
                            "sql_hash": returned.sql_hash, "data_source": returned.data_source, "type": "evidence",
-                           "_rows_hash": audit.rows_hash(returned.rows)}
+                           # The audit line's alone: the browser learns the rules that matched, not what they bound
+                           "_obligations_hash": returned.obligations_hash, "_rows_hash": audit.rows_hash(returned.rows)}
             self.browser_evidence.append(for_browser)
             self.emit(for_browser)
             self.retained[evidence_id] = Evidence(evidence_id, name, text)

@@ -327,7 +327,8 @@ async def test_given_a_full_buffer_when_a_tool_caller_posts_then_503_and_no_line
     pytest.param(INITIALIZED, [], id="notifications/initialized"),
     pytest.param(LIST, [], id="tools/list"),
     pytest.param(CALL, [{"name": "read_my_records", "args": {"entity": "hr.compensation"}, "data_source": None,
-                         "rows": None, "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}],
+                         "rows": None, "rule_version": None, "rules": None, "obligations_hash": None,
+                         "sql_hash": None, "rows_hash": None, "error": None}],
                  id="tools/call"),
 ])
 async def test_given_a_person_through_a_caller_of_the_chat_only_when_at_the_door_then_403_and_one_refusal_line(

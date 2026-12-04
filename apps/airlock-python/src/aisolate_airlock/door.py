@@ -377,7 +377,7 @@ class Door:
             structured = json.loads(relayed.text)
             entry = audit.tool_entry(tool, caller.arguments, evidence.data_source, evidence.row_count,
                                      evidence.rule_version, evidence.rules if evidence.rules is not None else [],
-                                     evidence.sql_hash, audit.rows_hash(evidence.rows), None)
+                                     evidence.obligations_hash, evidence.sql_hash, audit.rows_hash(evidence.rows), None)
         except Exception as unreadable:  # noqa: BLE001 - its type alone: a parser's message quotes the rows
             log.warning("the door's call to tool %s of %s returned no evidence: %s", tool, self._key,
                         type(unreadable).__name__)

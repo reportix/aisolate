@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -60,6 +61,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -90,10 +92,12 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Requesting an opening of a person's audit text, deciding it, ending it, and reading the requests
- * and their record: the auditor alone requests; an approver other than the requester decides; the
- * requester withdraws and closes; the auditor, the approver and the admin read; a developer and a
- * person with no role reach none of it. The lines are the shared vectors', ingested once with their
- * versions' ingest tokens, all sealed with the vectors' key.
+ * and their record: the auditor requests for any space and a space's developer for that space; an
+ * approver other than the requester decides; the requester withdraws and closes; the auditor, the
+ * approver and the admin read every request and the record, a developer their own requests and
+ * their events; a person with no role reaches none of it. The lines are the shared vectors', and
+ * the person's lines in jasmine's space and in another, ingested once with their versions' ingest
+ * tokens, all sealed with the vectors' key, one of the other space's under another key's id.
  *
  * <p>The backend's clock is a {@link MovableClock}, which the tests move on by a lapse or an
  * expiry, and they run the job themselves: its schedule is pushed out of reach. The database is the
@@ -154,12 +158,20 @@ class OpeningIntegrationTest {
   private static final String NOTE = "Within the complaint's scope and period.";
   private static final String DENIAL = "The complaint names another period.";
 
-  /** jasmine develops it: a developer is among the callers refused. */
+  /** jasmine develops it: she requests for it alone, and reads her own requests alone. */
+  private static final String LAB = "openings-lab";
+
   private static final String DEVELOPED =
       """
       {"id":"openings-lab","name":"Openings lab","developers":["jasmine@example.com"],
        "roles":["employee"]}
       """;
+
+  /** A space nobody develops, which holds the person's lines too. */
+  private static final String OTHER = "openings-other";
+
+  /** A key whose one line is in the other space. */
+  private static final String OTHERS_ONLY = "pk_00000000000000c4";
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
@@ -178,19 +190,42 @@ class OpeningIntegrationTest {
   private Backend backend;
 
   @BeforeAll
-  void theVectorsLinesAndASpaceJasmineDevelops() {
+  void theLinesTheVectorsAndTwoSpaces() {
+    // The person's lines in jasmine's space, then in the other, before the vectors': the newest
+    // under the key is elena's in acme, then ruth's in the other space, so a developer's request
+    // shows that it looks within its scope
+    List<String> lines = new ArrayList<>();
+    lines.add(SealedLines.sealed("exchange", inThe(LAB, "lab-a", "ivy@example.com", "lab-chat")));
+    lines.add(
+        SealedLines.sealed("exchange", inThe(LAB, "lab-b", "omar@example.com", "lab-portal")));
+    lines.add(
+        SealedLines.sealed("exchange", inThe(OTHER, "other", "ruth@example.com", "other-chat")));
+    ObjectNode othersOnly =
+        (ObjectNode)
+            SealedLines.JSON.readTree(
+                SealedLines.sealed(
+                    "exchange", inThe(OTHER, "other", "paul@example.com", "other-portal")));
+    // Its key rewritten without sealing the line again: a request looks the key up and opens no
+    // line, so the seal under the old key matters to no test
+    ((ObjectNode) othersOnly.get("sealed")).put("key_id", OTHERS_ONLY);
+    lines.add(SealedLines.JSON.writeValueAsString(othersOnly));
     // Decision 4 takes the newest line by id: no-trace-id, elena's, goes last (ruling 3)
     List<String> cases = new ArrayList<>(SealedLines.cases());
     cases.remove("no-trace-id");
     cases.add("no-trace-id");
-    for (String id : cases) {
+    cases.forEach(id -> lines.add(SealedLines.sealed(id)));
+    for (String line : lines) {
       // 201 each, a new line: the order of the ids is the order sent
-      assertThat(ingest(SealedLines.sealed(id)).statusCode()).as(id).isEqualTo(201);
+      assertThat(ingest(line).statusCode()).as(line).isEqualTo(201);
     }
     Backend setup = new Backend(port);
     assertThat(setup.send("andrew", "POST", "/v1/spaces", DEVELOPED).statusCode()).isEqualTo(201);
-    assertThat(setup.send("jasmine", "GET", "/v1/spaces/openings-lab", "").statusCode())
-        .isEqualTo(200);
+    assertThat(setup.send("jasmine", "GET", "/v1/spaces/" + LAB, "").statusCode()).isEqualTo(200);
+    String other =
+        """
+        {"id":"openings-other","name":"Openings other","developers":[],"roles":["employee"]}
+        """;
+    assertThat(setup.send("andrew", "POST", "/v1/spaces", other).statusCode()).isEqualTo(201);
   }
 
   @BeforeEach
@@ -253,9 +288,10 @@ class OpeningIntegrationTest {
   }
 
   // The approver decides and reads no line, the admin reads what the auditor reads and asks
-  // nothing, a developer and a person with no role reach no opening: none of them requests.
+  // nothing, a person with no role reaches no opening: none of them requests. A developer requests
+  // for their own space (decision 7's tests below).
   @ParameterizedTest
-  @ValueSource(strings = {"approver", "andrew", "jasmine", "guest"})
+  @ValueSource(strings = {"approver", "andrew", "guest"})
   void givenACallerWhoMayNotRequest_whenRequesting_then403AndNothingRecorded(String caller) {
     // Arrange
     String form = form(KEY, "2026-10-16", "2026-10-16", "acme", null, REASON);
@@ -269,6 +305,252 @@ class OpeningIntegrationTest {
     assertThat(response.statusCode()).isEqualTo(403);
     assertThat(count("audit_openings")).isEqualTo(rows);
     assertThat(count("audit_opening_events")).isEqualTo(events);
+  }
+
+  // A space's developer (decisions 6 to 8)
+
+  // Decision 7: the person is the newest line's within the request's scope, the space and its
+  // airlock when named, so a developer learns nothing of their lines elsewhere. The newest line
+  // under the key is elena's, in acme, and the newest in the other space ruth's.
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "the space,         ,      omar@example.com, lab-portal",
+    "one airlock of it, lab-a, ivy@example.com,  lab-chat"
+  })
+  void givenADeveloper_whenRequestingForTheirSpace_thenCreatedAsDeveloper(
+      String scope, String airlock, String user, String client) {
+    // Arrange
+    String form = form(KEY, "2026-10-16", "2026-10-16", LAB, airlock, REASON);
+
+    // Act
+    HttpResponse<String> response = backend.send("jasmine", "POST", OPENINGS, form);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("requested");
+    assertThat(opening.path("requester").asString()).isEqualTo("jasmine@example.com");
+    assertThat(opening.path("requester_role").asString()).isEqualTo("developer");
+    assertThat(opening.path("space").asString()).isEqualTo(LAB);
+    assertThat(opening.path("user").asString()).isEqualTo(user);
+    assertThat(opening.path("client").asString()).isEqualTo(client);
+    assertThat(opening.path("mine").asBoolean()).isTrue();
+    List<JsonNode> events = events("approver", opening.path("id").asLong());
+    assertThat(kinds(events)).containsExactly("requested");
+    JsonNode requested = events.getFirst().path("event");
+    assertThat(requested.path("actor").asString()).isEqualTo("jasmine@example.com");
+    assertThat(requested.path("role").asString()).isEqualTo("developer");
+    assertThat(requested.path("user").asString()).isEqualTo(user);
+    assertThat(requested.path("client").asString()).isEqualTo(client);
+    assertThat(requested.path("space").asString()).isEqualTo(LAB);
+  }
+
+  static Stream<Arguments> notTheirSpace() {
+    List<String> required =
+        List.of("space: required: a developer requests for one of their spaces");
+    String notTheirs = "not a developer of this space";
+    return Stream.of(
+        arguments(named("no space", null), 400, "invalid form", required),
+        arguments(named("a blank space", " \t "), 400, "invalid form", required),
+        arguments(named("a space she does not develop", OTHER), 403, notTheirs, List.of()),
+        arguments(
+            named("a space that does not exist", "openings-none"), 403, notTheirs, List.of()));
+  }
+
+  // Decision 7, after the key id's form: nothing of the person is looked for until the space is
+  // one the developer develops, and nothing is written for a refused request. The other space
+  // holds the person's lines, which the refusal does not name.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("notTheirSpace")
+  void givenADeveloper_whenRequestingWithoutASpaceOrForAnother_thenRefusedAndNothingRecorded(
+      String space, int status, String detail, List<String> errors) {
+    // Arrange
+    String form = form(KEY, "2026-10-16", "2026-10-16", space, null, REASON);
+    long rows = count("audit_openings");
+    long events = count("audit_opening_events");
+
+    // Act
+    HttpResponse<String> response = backend.send("jasmine", "POST", OPENINGS, form);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+    assertThat(detail(response)).isEqualTo(detail);
+    assertThat(errors(response)).isEqualTo(errors);
+    assertThat(response.body()).doesNotContain("ruth@example.com", "other-chat");
+    assertThat(count("audit_openings")).isEqualTo(rows);
+    assertThat(count("audit_opening_events")).isEqualTo(events);
+  }
+
+  @Test
+  void givenADeveloper_whenTheKeysLinesAreInAnotherSpaceOnly_then404AndNothingOfThem() {
+    // Arrange: the key's one line, which a request for every space would name, is in the other
+    String form = form(OTHERS_ONLY, "2026-10-16", "2026-10-16", LAB, null, REASON);
+    assertThat(
+            db.sql("SELECT count(*) FROM audit_events WHERE key_id = ? AND space = ?")
+                .params(OTHERS_ONLY, OTHER)
+                .query(Long.class)
+                .single())
+        .isEqualTo(1);
+    long rows = count("audit_openings");
+    long events = count("audit_opening_events");
+
+    // Act
+    HttpResponse<String> response = backend.send("jasmine", "POST", OPENINGS, form);
+
+    // Assert: as for a key no line carries, so she cannot tell the person has lines elsewhere
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(404);
+    assertThat(detail(response)).isEqualTo("no audit line carries this key");
+    assertThat(response.body()).doesNotContain("paul@example.com", "other-portal", OTHER);
+    assertThat(count("audit_openings")).isEqualTo(rows);
+    assertThat(count("audit_opening_events")).isEqualTo(events);
+  }
+
+  // Decision 6: the auditor's role decides, so an auditor whom a space's list names requests as
+  // the auditor, with the auditor's scope, whether naming no space or the one they develop: the
+  // person is the newest line anywhere's, where a developer naming that space, which holds no line,
+  // would be 404
+  @ParameterizedTest(name = "space {0}")
+  @NullSource
+  @ValueSource(strings = "openings-audited")
+  void givenADeveloperWhoAudits_whenRequesting_thenAsAuditor(String space) {
+    // Arrange: the auditor on a space's list; the first row makes the space, the second finds it
+    String audited =
+        """
+        {"id":"openings-audited","name":"Openings audited","developers":["auditor@example.com"],
+         "roles":["employee"]}
+        """;
+    assertThat(backend.send("andrew", "POST", "/v1/spaces", audited).statusCode()).isIn(201, 409);
+    String form = form(KEY, "2026-10-16", "2026-10-16", space, null, REASON);
+
+    // Act
+    HttpResponse<String> response = backend.send("auditor", "POST", OPENINGS, form);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("requester_role").asString()).isEqualTo("auditor");
+    assertThat(opening.path("space").isNull() ? null : opening.path("space").asString())
+        .isEqualTo(space);
+    assertThat(opening.path("user").asString()).isEqualTo("elena@example.com");
+    JsonNode requested = events("auditor", opening.path("id").asLong()).getFirst().path("event");
+    assertThat(requested.path("role").asString()).isEqualTo("auditor");
+  }
+
+  // Decision 6: the admin's role answers for neither requester, even where a space's list names
+  // the admin, as the AIsolate UI shows the admin as admin in every space
+  @Test
+  void givenTheAdminOnASpacesList_whenRequesting_then403AndNothingRecorded() {
+    // Arrange: andrew on jasmine's space's list, which changes nothing else of his: the admin's
+    // role opens every space already
+    String listsAndrew =
+        DEVELOPED.replace(
+            "\"jasmine@example.com\"", "\"jasmine@example.com\",\"andrew@example.com\"");
+    HttpResponse<String> listed = backend.send("andrew", "PUT", "/v1/spaces/" + LAB, listsAndrew);
+    assertThat(listed.statusCode()).as(listed.body()).isEqualTo(200);
+    assertThat(
+            JSON.readTree(listed.body()).path("developers").valueStream().map(JsonNode::asString))
+        .contains("andrew@example.com");
+    long rows = count("audit_openings");
+    long events = count("audit_opening_events");
+
+    // Act: for that space, and for every space
+    List<HttpResponse<String>> answers =
+        Stream.of(LAB, null)
+            .map(space ->
+                backend.send(
+                    "andrew",
+                    "POST",
+                    OPENINGS,
+                    form(KEY, "2026-10-16", "2026-10-16", space, null, REASON)))
+            .toList();
+
+    // Assert
+    assertThat(answers).extracting(HttpResponse::statusCode).containsOnly(403);
+    assertThat(answers).extracting(OpeningIntegrationTest::detail).containsOnly("forbidden");
+    assertThat(count("audit_openings")).isEqualTo(rows);
+    assertThat(count("audit_opening_events")).isEqualTo(events);
+  }
+
+  // Decision 8: her own requests, each of them and their events; the others', the waiting ones
+  // and the whole record not
+  @Test
+  void givenADeveloper_whenReadingOpenings_thenTheirOwnAlone() {
+    // Arrange: one request of hers, one of the auditor's
+    long theirs = requestedInTheLab();
+    long another = requested("auditor");
+    List<String> paths =
+        List.of(
+            OPENINGS,
+            OPENINGS + "?view=all",
+            OPENINGS + "?view=waiting",
+            OPENINGS + "/" + theirs,
+            OPENINGS + "/" + another,
+            OPENINGS + "/events?opening=" + theirs,
+            OPENINGS + "/events?opening=" + another,
+            OPENINGS + "/events",
+            OPENINGS + "/verify");
+
+    // Act
+    List<JsonNode> mine = listAll("jasmine", "view=mine");
+    Map<String, HttpResponse<String>> answers = new LinkedHashMap<>();
+    paths.forEach(path -> answers.put(path, backend.send("jasmine", "GET", path, "")));
+
+    // Assert
+    assertThat(ids(mine)).contains(theirs).doesNotContain(another);
+    assertThat(mine)
+        .allSatisfy(opening -> {
+          assertThat(opening.path("mine").asBoolean()).isTrue();
+          assertThat(opening.path("requester").asString()).isEqualTo("jasmine@example.com");
+        });
+    Map<String, String> said = new LinkedHashMap<>();
+    answers.forEach((path, answer) ->
+        said.put(
+            path, answer.statusCode() + (answer.statusCode() == 200 ? "" : " " + detail(answer))));
+    assertThat(said)
+        .containsExactly(
+            entry(OPENINGS, "403 forbidden"),
+            entry(OPENINGS + "?view=all", "403 forbidden"),
+            entry(OPENINGS + "?view=waiting", "403 forbidden"),
+            entry(OPENINGS + "/" + theirs, "200"),
+            entry(OPENINGS + "/" + another, "403 not your opening"),
+            entry(OPENINGS + "/events?opening=" + theirs, "200"),
+            entry(OPENINGS + "/events?opening=" + another, "403 not your opening"),
+            entry(OPENINGS + "/events", "403 forbidden"),
+            entry(OPENINGS + "/verify", "403 forbidden"));
+    JsonNode own = JSON.readTree(answers.get(OPENINGS + "/" + theirs).body());
+    assertThat(own.path("id").asLong()).isEqualTo(theirs);
+    assertThat(own.path("mine").asBoolean()).isTrue();
+    JsonNode record = JSON.readTree(answers.get(OPENINGS + "/events?opening=" + theirs).body());
+    assertThat(
+            record.path("events").valueStream().map(e -> e.path("event").path("opening").asLong()))
+        .containsExactly(theirs);
+    for (String refused :
+        List.of(OPENINGS + "/" + another, OPENINGS + "/events?opening=" + another)) {
+      assertThat(answers.get(refused).body()).doesNotContain("elena@example.com", "acme-chat");
+    }
+  }
+
+  // Decision 8: she ends her own as the auditor does
+  @ParameterizedTest(name = "{1} while {0}")
+  @CsvSource({"requested, withdraw, withdrawn", "approved, close, closed"})
+  void givenADevelopersRequest_whenTheyWithdrawOrClose_thenItEnds(
+      String state, String step, String ended) {
+    // Arrange
+    long id = requestedInTheLab();
+    if (state.equals("approved")) {
+      assertThat(step("approver", id, "approve", note(NOTE)).statusCode()).isEqualTo(200);
+    }
+
+    // Act
+    HttpResponse<String> response = step("jasmine", id, step, "");
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()).path("state").asString()).isEqualTo(ended);
+    List<JsonNode> events = events("jasmine", id);
+    assertThat(kinds(events).getFirst()).isEqualTo(ended);
+    assertThat(events.getFirst().path("event").path("actor").asString())
+        .isEqualTo("jasmine@example.com");
   }
 
   static Stream<Arguments> malformed() {
@@ -416,36 +698,42 @@ class OpeningIntegrationTest {
 
   @Test
   void givenRequests_whenListedByEachReader_thenWhatTheyMaySee() {
-    // Arrange: one of the auditor's and one of the person who holds both roles
+    // Arrange: one of the auditor's, one of the person who holds both roles, one of a developer's
     long byAuditor = requested("auditor");
     long byBoth = requested("auditor-approver");
+    long byDeveloper = requestedInTheLab();
 
     // Act
     Map<String, List<Long>> all = new LinkedHashMap<>();
     for (String reader : List.of("auditor", "approver", "andrew")) {
       all.put(reader, ids(listAll(reader, "view=all")));
     }
+    // Every request (the list's default) and what waits: a developer reads her own alone
     List<Integer> refused =
         Stream.of("jasmine", "guest")
-            .map(caller -> backend.send(caller, "GET", OPENINGS, "").statusCode())
+            .flatMap(caller ->
+                Stream.of(OPENINGS, OPENINGS + "?view=waiting")
+                    .map(path -> backend.send(caller, "GET", path, "").statusCode()))
             .toList();
     List<JsonNode> mine = listAll("auditor", "view=mine");
+    List<JsonNode> developersOwn = listAll("jasmine", "view=mine");
     List<JsonNode> waitingForApprover = listAll("approver", "view=waiting");
     List<JsonNode> waitingForBoth = listAll("auditor-approver", "view=waiting");
 
     // Assert: what is waiting is never one's own request, which one may not decide
-    assertThat(all.get("auditor")).contains(byAuditor, byBoth);
+    assertThat(all.get("auditor")).contains(byAuditor, byBoth, byDeveloper);
     assertThat(all.get("approver")).isEqualTo(all.get("auditor"));
     assertThat(all.get("andrew")).isEqualTo(all.get("auditor"));
     assertThat(refused).containsOnly(403);
-    assertThat(ids(mine)).contains(byAuditor).doesNotContain(byBoth);
+    assertThat(ids(mine)).contains(byAuditor).doesNotContain(byBoth, byDeveloper);
+    assertThat(ids(developersOwn)).contains(byDeveloper).doesNotContain(byAuditor, byBoth);
     assertThat(mine)
         .allSatisfy(opening -> {
           assertThat(opening.path("mine").asBoolean()).isTrue();
           assertThat(opening.path("requester").asString()).isEqualTo("auditor@example.com");
         });
-    assertThat(ids(waitingForApprover)).contains(byAuditor, byBoth);
-    assertThat(ids(waitingForBoth)).contains(byAuditor).doesNotContain(byBoth);
+    assertThat(ids(waitingForApprover)).contains(byAuditor, byBoth, byDeveloper);
+    assertThat(ids(waitingForBoth)).contains(byAuditor, byDeveloper).doesNotContain(byBoth);
     assertThat(waitingForBoth)
         .allSatisfy(opening -> {
           assertThat(opening.path("state").asString()).isEqualTo("requested");
@@ -505,15 +793,22 @@ class OpeningIntegrationTest {
     assertThat(notListed).doesNotContain(id);
   }
 
-  @ParameterizedTest(name = "{0}: {1}")
-  @CsvSource({"auditor, 200", "approver, 200", "andrew, 200", "jasmine, 403", "guest, 403"})
+  // The role first: a caller it refuses learns nothing of which ids exist. A developer, whom it
+  // admits for her own requests, is refused another's (decision 8) and told an id that is none,
+  // as a read within an opening and a step already tell her.
+  @ParameterizedTest(name = "{0}: {1}, verify {2}, an unknown id {3}")
+  @CsvSource({
+    "auditor,  200, 200, 404",
+    "approver, 200, 200, 404",
+    "andrew,   200, 200, 404",
+    "jasmine,  403, 403, 404",
+    "guest,    403, 403, 403"
+  })
   void givenAnOpening_whenReadByIdOrItsEvents_thenTheReadersSeeItAndOthersDoNot(
-      String caller, int status) {
-    // Arrange
+      String caller, int ofTheOpening, int ofTheRecord, int ofTheUnknown) {
+    // Arrange: the auditor's
     long id = requested("auditor");
     long unknown = id + 1_000_000;
-    // The role first: a caller refused learns nothing of which ids exist
-    int ofTheUnknown = status == 200 ? 404 : 403;
 
     // Act
     List<Integer> statuses =
@@ -527,7 +822,8 @@ class OpeningIntegrationTest {
             .toList();
 
     // Assert
-    assertThat(statuses).containsExactly(status, status, status, ofTheUnknown, ofTheUnknown);
+    assertThat(statuses)
+        .containsExactly(ofTheOpening, ofTheOpening, ofTheRecord, ofTheUnknown, ofTheUnknown);
   }
 
   @ParameterizedTest(name = "{0}: mine {1}")
@@ -1385,6 +1681,21 @@ class OpeningIntegrationTest {
             caller, "POST", OPENINGS, form(KEY, "2026-10-16", "2026-10-16", "acme", null, REASON));
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
     return JSON.readTree(response.body()).path("id").asLong();
+  }
+
+  /** jasmine's request on the 16th in her space, which the table took; its id. */
+  private long requestedInTheLab() {
+    HttpResponse<String> response =
+        backend.send(
+            "jasmine", "POST", OPENINGS, form(KEY, "2026-10-16", "2026-10-16", LAB, null, REASON));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    return JSON.readTree(response.body()).path("id").asLong();
+  }
+
+  /** A line's readable fields for one of the person's lines in a test's own space. */
+  private static Map<String, Object> inThe(
+      String space, String airlock, String user, String client) {
+    return Map.of("space", space, "airlock", airlock, "user", user, "client", client);
   }
 
   /** A request of the caller's, approved by the approver; its id. */

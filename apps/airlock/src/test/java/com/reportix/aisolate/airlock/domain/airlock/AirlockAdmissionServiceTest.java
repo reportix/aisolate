@@ -17,6 +17,7 @@ import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.Documents;
 import com.reportix.aisolate.airlock.support.SealOpener;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -420,7 +421,8 @@ class AirlockAdmissionServiceTest {
         sink,
         true,
         new AuditKeys(backend.keysUrl(), token(), InstantSource.system()),
-        failClosed);
+        failClosed,
+        AuditText.SEALED);
   }
 
   private AuditSink sink(long maxBytes, boolean failClosed) throws IOException {

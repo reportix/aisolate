@@ -27,7 +27,9 @@ import {
 import { getAccessToken } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { useMonitoring } from "@/lib/monitoring";
+import { mayRequestFor } from "@/lib/roles";
 import { useLoad } from "@/lib/useLoad";
+import { useOverview } from "@/lib/useOverview";
 
 /**
  * One audit event, and whether its airlock's chain holds; within the opening the address names
@@ -35,7 +37,8 @@ import { useLoad } from "@/lib/useLoad";
  */
 export default function AuditEventPage() {
   const { id } = useParams<{ id: string }>();
-  const { requester } = useSession();
+  const { roles } = useSession();
+  const { data: overview } = useOverview();
   // The router's, not the window's: a link within the UI renders this page before the address
   // bar shows its query.
   const opening = useSearchParams().get("opening");
@@ -51,6 +54,8 @@ export default function AuditEventPage() {
   const detail = read?.detail;
   const space = detail?.event.space;
   const airlock = detail?.event.airlock;
+  // A developer's overview holds the spaces they develop: another's line finds none.
+  const requester = mayRequestFor(roles, overview?.spaces.find((s) => s.id === space) ?? null);
   // Within the opening only where it opened the line: the export names it then, and the header
   // says so.
   const within = detail?.opened?.status === "opened" ? opening : null;

@@ -85,6 +85,13 @@ tester alone, its publication, and a salary rule its developer tightens reaching
 that calls tools, so CI does not run it; its header names its options, the people it signs in as and the space it
 leaves behind.
 
+`scripts/e2e-audit.sh` drives an install through sealed audit text, over the backend's API and the version's endpoint
+([Audit, Openings](docs/audit.md#openings)): a person's question is in clear neither in the backend's database nor in
+the airlock pods' stdout, and its text is served within an opening alone, an auditor's and a developer's, each approved
+by another person, and no longer once one is closed or expired. It needs an install that seals, with
+`platform.audit.openings.hours: 1`, so a run lasts a little over an hour, and a model that answers, so CI does not run
+it; its header names its options, the people it signs in as and what it leaves behind.
+
 `scripts/e2e-door.py` (`uv run scripts/e2e-door.py`, the official MCP client `mcp` 2.3.0) drives the door to an
 airlock's tools ([An agent's own tools](docs/integrate.md#an-agents-own-tools)) on an install, for a Java and a Python
 version of airlocks that name the client `agents` in `access.toolCallers`: discovery gives each a `tools_endpoint`, the

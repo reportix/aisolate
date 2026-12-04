@@ -85,7 +85,26 @@ export const buildsOnly = (v: Viewer) =>
   v.builder && !v.admin && !v.developer && !v.auditor && !v.approver;
 
 /** As mayReadOpenings: the admin, an auditor, an approver. */
-const readsOpenings = (v: Viewer) => v.admin || v.auditor || v.approver;
+const readsOpenings = (v: Pick<Viewer, "admin" | "auditor" | "approver">) =>
+  v.admin || v.auditor || v.approver;
+
+/** The sections of the Openings page, each for who has it. */
+export type OpeningsSections = { mine: boolean; waiting: boolean; history: boolean };
+
+/**
+ * What the Openings page shows a viewer: their own requests to a requester (the auditor role
+ * itself, `requester`) or a space's developer, those waiting for their decision to an approver, and
+ * every request with the record to the openings' readers alone. The admin, whom the shell counts a
+ * developer once a space exists, requests nothing, so has no requests of their own.
+ */
+export const openingsSectionsOf = (
+  v: Pick<Viewer, "admin" | "auditor" | "developer" | "approver">,
+  requester: boolean,
+): OpeningsSections => ({
+  mine: requester || (v.developer && !v.admin),
+  waiting: v.approver,
+  history: readsOpenings(v),
+});
 
 /**
  * Where the shell sends a viewer from `pathname`, or null to leave them there: an auditor alone
@@ -106,9 +125,9 @@ export function redirectOf(
 
 /**
  * Dashboard, Spaces, then for who may use them Build, AIsolate's Models and Data sources,
- * Monitoring, the Audit and Openings; a builder alone sees Build only, an auditor alone the Audit
- * and Openings, an approver alone Openings (each with Build when a space lists them as a builder).
- * Each is lit anywhere under its path.
+ * Monitoring, the Audit and Openings (a developer has it for their own requests); a builder alone
+ * sees Build only, an auditor alone the Audit and Openings, an approver alone Openings (each with
+ * Build when a space lists them as a builder). Each is lit anywhere under its path.
  */
 function topRows(pathname: string, v: Viewer): RailRow[] {
   const root = pathname.split("/").filter(Boolean)[0];
@@ -136,7 +155,7 @@ function topRows(pathname: string, v: Viewer): RailRow[] {
       : []),
     ...(v.monitoring ? [row("monitoring", "Monitoring", "monitoring")] : []),
     ...(v.auditor || v.developer ? [audit] : []),
-    ...(readsOpenings(v) ? [openings] : []),
+    ...(readsOpenings(v) || v.developer ? [openings] : []),
   ];
 }
 

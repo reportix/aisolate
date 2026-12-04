@@ -37,6 +37,10 @@ public final class FakeToolClient implements McpToolClient {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
+  /** The fingerprint of the restrictions every result of {@link #evidence} says it applied. */
+  public static final String OBLIGATIONS_HASH =
+      "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5";
+
   private final List<ToolSpec> tools = new CopyOnWriteArrayList<>();
   private final Map<String, Function<Map<String, Object>, String>> handlers =
       new ConcurrentHashMap<>();
@@ -147,6 +151,7 @@ public final class FakeToolClient implements McpToolClient {
                 Map.of(),
                 List.of(),
                 null,
-                List.of())));
+                List.of()),
+            OBLIGATIONS_HASH));
   }
 }

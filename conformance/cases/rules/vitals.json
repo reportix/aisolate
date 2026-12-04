@@ -321,7 +321,8 @@
           "decimals" : { },
           "masked" : [ "national_id" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "9a3c0cb1de236d53b66ded83b3e320c609c2af31bed74497a809b6833b74bef2"
       }
     }
   }, {
@@ -348,7 +349,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -375,7 +377,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -431,7 +434,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "avg"
-        }
+        },
+        "obligations_hash" : "6935b774d0124f70537c741afb206eaad18755f283be95aa35244f52ac9bc903"
       }
     }
   }, {
@@ -504,7 +508,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   } ]

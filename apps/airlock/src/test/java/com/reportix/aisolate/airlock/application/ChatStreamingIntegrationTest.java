@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
+import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -21,6 +22,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.chat.client.observation.ChatClientCompletionObservationHandler;
 import org.springframework.ai.chat.client.observation.ChatClientPromptContentObservationHandler;
 import org.springframework.ai.chat.observation.ChatModelCompletionObservationHandler;
@@ -34,6 +36,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ContextConfiguration;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What the browser sees while an exchange runs: events arrive as they happen, on the request's
@@ -47,6 +51,10 @@ import org.springframework.test.context.ContextConfiguration;
 // ChatEndpointSecurityTest's stubs and documents: one cached Spring context for both classes
 @Import(ChatEndpointSecurityTest.Stubs.class)
 class ChatStreamingIntegrationTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  @RegisterExtension final AuditCapture audit = new AuditCapture();
 
   @LocalServerPort private int port;
   @Autowired private ScriptedChatModel model;
@@ -92,6 +100,34 @@ class ChatStreamingIntegrationTest {
     assertThat(evidence).contains("\"type\":\"evidence\"").doesNotContain("Eric Lindholm");
     releaseHeldExchange.countDown();
     assertThat(remainingDataLines(lines)).anyMatch(line -> line.contains("\"type\":\"done\""));
+  }
+
+  @Test
+  void
+      givenAToolResultWithAFingerprint_whenStreamed_thenTheEvidenceEventCarriesRulesAndNoFingerprint() {
+    // Arrange: the stub's tool server answers with the rule it applied and the fingerprint of it
+    model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
+
+    // Act: read to the stream's end, not to the done frame: the audit line is written after done,
+    // and the stream closes only once it is
+    Iterator<String> lines = chatLines("eric");
+    nextDataLine(lines);
+    String evidence = nextDataLine(lines);
+    List<String> rest = remainingDataLines(lines).toList();
+
+    // Assert: the browser learns which rules matched; what they bound is the audit line's alone,
+    // as the rows' hash is
+    assertThat(rest).anyMatch(line -> line.contains("\"type\":\"done\""));
+    JsonNode event = JSON.readTree(evidence.substring("data:".length()));
+    assertThat(event.path("type").asString()).isEqualTo("evidence");
+    assertThat(event.path("rules").valueStream().map(JsonNode::asString))
+        .containsExactly("own-record");
+    assertThat(event.has("obligations_hash")).isFalse();
+    assertThat(evidence).doesNotContain(FakeToolClient.OBLIGATIONS_HASH);
+    JsonNode tool = audit.events().getFirst().path("tools").get(0);
+    assertThat(tool.path("rules").valueStream().map(JsonNode::asString))
+        .containsExactly("own-record");
+    assertThat(tool.path("obligations_hash").asString()).isEqualTo(FakeToolClient.OBLIGATIONS_HASH);
   }
 
   /**

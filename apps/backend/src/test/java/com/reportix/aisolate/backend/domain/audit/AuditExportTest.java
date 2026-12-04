@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
 class AuditExportTest {
 
   private final AuditExport export =
-      new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32"));
+      new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32", ""));
 
   @ParameterizedTest
   @CsvSource({

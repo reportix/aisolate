@@ -11,6 +11,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.SealOpener;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -70,6 +71,8 @@ class AuditLogTest {
                     "hr-documents",
                     1,
                     "7b2280eab4b5",
+                    RULES,
+                    FINGERPRINT,
                     "abc123def456",
                     "9f86d0",
                     null)),
@@ -127,6 +130,8 @@ class AuditLogTest {
             "data_source",
             "rows",
             "rule_version",
+            "rules",
+            "obligations_hash",
             "sql_hash",
             "rows_hash",
             "error");
@@ -186,7 +191,8 @@ class AuditLogTest {
     // Act
     new AuditLog(JSON, meters).record(call, null);
 
-    // Assert: the event after ts, text after client, and the entry's rules after its rule version
+    // Assert: the event after ts, text after client, and the entry an exchange's, rules and
+    // fingerprint included
     assertThat(audit.lines()).hasSize(1);
     JsonNode line = audit.events().getFirst();
     assertThat(new ArrayList<>(line.propertyNames()))
@@ -217,11 +223,13 @@ class AuditLogTest {
             "rows",
             "rule_version",
             "rules",
+            "obligations_hash",
             "sql_hash",
             "rows_hash",
             "error");
     assertThat(tool.path("args").path("entity").asString()).isEqualTo(ARGUMENT);
     assertThat(tool.path("rules").get(0).asString()).isEqualTo("own-record");
+    assertThat(tool.path("obligations_hash").asString()).isEqualTo(FINGERPRINT);
   }
 
   @Test
@@ -342,6 +350,12 @@ class AuditLogTest {
   private static final String ARGUMENT = "walrus-clause";
   private static final String QUOTE = "Either party may end the walrus agreement with notice.";
 
+  /** What the tool server says it applied: the rule that matched, and its restrictions' hash. */
+  private static final List<String> RULES = List.of("own-record");
+
+  private static final String FINGERPRINT =
+      "faadcc93a2bd8092ca115b85c4bb74f868ea4f0bdfad2505431d364c6199d856";
+
   /** As the pod's own mapper builds the line: nothing configured. */
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -460,6 +474,118 @@ class AuditLogTest {
     assertThat(line.has("sealed")).isFalse();
   }
 
+  static Stream<Arguments> appliedRestrictions() {
+    return Stream.of(
+        arguments(named("a rule matched", RULES), FINGERPRINT),
+        // [] and "" say nothing was applied: written as they are, never dropped or made null
+        arguments(named("nothing matched", List.of()), ""),
+        // A tool server of an older image sends no fingerprint: the line does not invent one
+        arguments(named("no fingerprint sent", RULES), null));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("appliedRestrictions")
+  void givenAToolCallWithRulesAndAFingerprint_whenRecorded_thenBothAreOnTheEntryInWireOrder(
+      List<String> rules, String fingerprint) {
+    // Arrange
+    AuditEvent event =
+        exchange("acme", List.of(ran(Map.of("entity", ARGUMENT), rules, fingerprint)));
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert: every key always there, null included, so a reader finds both on every entry
+    JsonNode tool = audit.events().getFirst().path("tools").get(0);
+    assertThat(new ArrayList<>(tool.propertyNames()))
+        .containsExactly(
+            "name",
+            "args",
+            "data_source",
+            "rows",
+            "rule_version",
+            "rules",
+            "obligations_hash",
+            "sql_hash",
+            "rows_hash",
+            "error");
+    assertThat(tool.path("rules").valueStream().map(JsonNode::asString))
+        .containsExactlyElementsOf(rules);
+    assertThat(tool.path("rules").isArray()).isTrue();
+    assertThat(tool.get("obligations_hash").isNull()).isEqualTo(fingerprint == null);
+    assertThat(fingerprint == null ? null : tool.get("obligations_hash").asString())
+        .isEqualTo(fingerprint);
+  }
+
+  @Test
+  void givenASealingLog_whenAToolCallIsRecorded_thenRulesAndTheFingerprintStayReadable()
+      throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+
+    // Act
+    log.record(exchange(), KEY);
+
+    // Assert: what was applied is read without an opening; the call's part is its arguments alone
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    JsonNode tool = line.path("tools").get(0);
+    assertThat(tool.has("args")).isFalse();
+    assertThat(tool.path("rules").valueStream().map(JsonNode::asString))
+        .containsExactlyElementsOf(RULES);
+    assertThat(tool.path("obligations_hash").asString()).isEqualTo(FINGERPRINT);
+    Map<String, String> opened = SealOpener.open(line, AuditBackendStub.privateKey());
+    assertThat(JSON.readTree(opened.get("tools[0].args")))
+        .isEqualTo(JSON.valueToTree(Map.of("entity", ARGUMENT)));
+  }
+
+  @Test
+  void
+      givenAFailedCallBetweenTwoThatRan_whenRecorded_thenItsRulesAndFingerprintAreNullAndTheOthersKeepTheirs()
+          throws Exception {
+    // Arrange: the second call's data source refused the login, so nothing was applied to it
+    AuditLog log = sealing(true);
+    AuditEvent event =
+        exchange(
+            "acme",
+            List.of(
+                ran(Map.of("entity", ARGUMENT), RULES, FINGERPRINT),
+                new AuditEvent.Tool(
+                    "read_records",
+                    null,
+                    "hr",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "login_refused"),
+                ran(Map.of(), List.of(), "")));
+
+    // Act
+    log.record(event, KEY);
+
+    // Assert: each entry keeps its own, the failed one's present and null
+    JsonNode line = audit.events().getFirst();
+    JsonNode tools = line.path("tools");
+    assertThat(tools).hasSize(3);
+    assertThat(tools.get(0).path("rules").valueStream().map(JsonNode::asString))
+        .containsExactlyElementsOf(RULES);
+    assertThat(tools.get(0).path("obligations_hash").asString()).isEqualTo(FINGERPRINT);
+    assertThat(tools.get(1).has("rules")).isTrue();
+    assertThat(tools.get(1).get("rules").isNull()).isTrue();
+    assertThat(tools.get(1).has("obligations_hash")).isTrue();
+    assertThat(tools.get(1).get("obligations_hash").isNull()).isTrue();
+    assertThat(tools.get(2).path("rules").isArray()).isTrue();
+    assertThat(tools.get(2).path("rules")).isEmpty();
+    assertThat(tools.get(2).path("obligations_hash").asString()).isEmpty();
+    JsonNode parts = line.path("sealed").path("parts").path("tools");
+    assertThat(parts).hasSize(3);
+    assertThat(parts.get(0).isObject()).isTrue();
+    assertThat(parts.get(1).isNull()).isTrue();
+    assertThat(parts.get(2).isObject()).isTrue();
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void givenASealingLog_whenTheKeyCannotBeHad_thenUnavailableOrNoKeyByTheRule(boolean failClosed)
@@ -499,15 +625,52 @@ class AuditLogTest {
     assertThat(key).isNull();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void givenAnIngestAndKeysNotInStep_whenTheLogIsMade_thenRefused(boolean ingest) throws Exception {
-    // Arrange: a pod with an ingest seals, so it cannot be without its keys, nor keys without one
-    AuditSink sink = ingest ? sink(true) : AuditSink.OFF;
-    AuditKeys keys = ingest ? AuditKeys.OFF : keys();
+  @Test
+  void givenAnIngestAndClearText_whenRecorded_thenTheClearLineGoesEverywhereAndNoKeyIsAsked()
+      throws Exception {
+    // Arrange: a development install's pod. Its keys are none: asking them would throw, so a key
+    // asked is a failure here, not a quiet null
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
 
     // Act
-    Throwable thrown = catchThrowable(() -> new AuditLog(JSON, meters, sink, true, keys, true));
+    SealingKey key = log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+    log.record(exchange(), key);
+
+    // Assert: the one clear line, the same on stdout and in the buffer the backend is sent from
+    assertThat(log.seals()).isFalse();
+    assertThat(key).isNull();
+    assertThat(audit.lines()).hasSize(1);
+    assertThat(buffered()).containsExactly(audit.lines().getFirst());
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(line.has("sealed")).isFalse();
+    assertThat(line.path("question").asString()).isEqualTo(QUESTION);
+    assertThat(line.path("tools").get(0).path("args").path("entity").asString())
+        .isEqualTo(ARGUMENT);
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
+  static Stream<Arguments> keysThatDoNotMatchTheMode() {
+    return Stream.of(
+        arguments(named("an ingest, sealed, no keys", true), AuditText.SEALED, false),
+        arguments(named("an ingest, clear, keys", true), AuditText.CLEAR, true),
+        arguments(named("no ingest, sealed, keys", false), AuditText.SEALED, true),
+        arguments(named("no ingest, clear, keys", false), AuditText.CLEAR, true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("keysThatDoNotMatchTheMode")
+  void givenKeysThatDoNotMatchTheMode_whenTheLogIsMade_thenRefused(
+      boolean ingest, AuditText text, boolean withKeys) throws Exception {
+    // Arrange: keys go exactly with a pod that seals, an ingest and sealed text, so that a pod
+    // never asks for a key it will not seal with, nor goes without one it must seal with
+    AuditSink sink = ingest ? sink(true) : AuditSink.OFF;
+    AuditKeys keys = withKeys ? keys() : AuditKeys.OFF;
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> new AuditLog(JSON, meters, sink, true, keys, true, text));
 
     // Assert
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
@@ -515,7 +678,7 @@ class AuditLogTest {
 
   /** A pod with an ingest: its sink never sends (nothing started), so the buffer keeps the line. */
   private AuditLog sealing(boolean failClosed) throws IOException {
-    return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed);
+    return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed, AuditText.SEALED);
   }
 
   private AuditSink sink(boolean failClosed) throws IOException {
@@ -585,6 +748,7 @@ class AuditLogTest {
                 1,
                 "v1.7b2280eab4b5",
                 List.of("own-record"),
+                FINGERPRINT,
                 "3f9a1c0d2b7e",
                 "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
                 null)),
@@ -593,6 +757,26 @@ class AuditLogTest {
 
   /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
   private static AuditEvent exchange(String space) {
+    return exchange(space, List.of(ran(Map.of("entity", ARGUMENT), RULES, FINGERPRINT)));
+  }
+
+  /** A call that ran and returned evidence. */
+  private static AuditEvent.Tool ran(
+      Map<String, Object> args, List<String> rules, String fingerprint) {
+    return new AuditEvent.Tool(
+        "read_records",
+        args,
+        "hr",
+        1,
+        "v1.7b2280eab4b5",
+        rules,
+        fingerprint,
+        "3f9a1c0d2b7e",
+        "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+        null);
+  }
+
+  private static AuditEvent exchange(String space, List<AuditEvent.Tool> tools) {
     return new AuditEvent(
         Instant.parse("2026-10-16T20:15:30.123Z"),
         AuditEvent.Event.EXCHANGE,
@@ -608,16 +792,7 @@ class AuditLogTest {
         ANSWER,
         AuditEvent.Outcome.ANSWERED,
         null,
-        List.of(
-            new AuditEvent.Tool(
-                "read_records",
-                Map.of("entity", ARGUMENT),
-                "hr",
-                1,
-                "v1.7b2280eab4b5",
-                "3f9a1c0d2b7e",
-                "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
-                null)),
+        tools,
         List.of("ev-1", "ev-2"),
         List.of(),
         new AuditEvent.Figures(0, 0, 0, 0),

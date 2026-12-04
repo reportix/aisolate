@@ -1,7 +1,7 @@
 """The audit trail: one line per exchange and per refusal (``AuditEvent``, ``ExchangeAudit``), and one per call the
 door relays to the version's tools (``ToolCallLine``), on stdout and handed to the backend's ingest through an ordered
-on-disk buffer (``AuditLog``, ``AuditSink``), its text sealed with the asker's key on a pod with an ingest; the pod's
-metrics are counted from the same lines."""
+on-disk buffer (``AuditLog``, ``AuditSink``), its text sealed with the asker's key on a pod with an ingest unless the
+install is a development one (``text_mode``); the pod's metrics are counted from the same lines."""
 
 from __future__ import annotations
 
@@ -82,23 +82,27 @@ def door_refusal(ts, trace_id, space, airlock, version, revision, user, client, 
     ``tool`` is None for a request that is no call, whose line then has no tool entry; ``args`` None when it sent
     none."""
     attempted = [] if tool is None else [{"name": tool, "args": args, "data_source": None, "rows": None,
-                                          "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}]
+                                          "rule_version": None, "rules": None, "obligations_hash": None,
+                                          "sql_hash": None, "rows_hash": None, "error": None}]
     return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, None, None, None,
                  "refused", reason, attempted, [], [], None, None, None, duration_ms)
 
 
-def tool_entry(name, args, data_source, rows, rule_version, rules, sql_hash, rows_hash, error) -> dict:
-    """A ``tool_call`` line's one entry (``ToolCallLine.Tool``): an exchange's, with the ids of the rules the tool
-    server matched after ``rule_version``. ``args`` are what the server ran the call with; a failed call has none
-    (:func:`failed_tool_entry`)."""
+def tool_entry(name, args, data_source, rows, rule_version, rules, obligations_hash, sql_hash, rows_hash,
+               error) -> dict:
+    """A ``tool_call`` line's one entry (``ToolCallLine.Tool``): an exchange's, field for field and in its order, so a
+    reader takes a call at the door as it takes a call the model made. ``args`` are what the server ran the call with;
+    a failed call has none (:func:`failed_tool_entry`). ``obligations_hash`` is the fingerprint as the server's result
+    wrote it, ``""`` for its silent deny, None when it sent none."""
     return {"name": name, "args": args, "data_source": data_source, "rows": rows, "rule_version": rule_version,
-            "rules": rules, "sql_hash": sql_hash, "rows_hash": rows_hash, "error": error}
+            "rules": rules, "obligations_hash": obligations_hash, "sql_hash": sql_hash, "rows_hash": rows_hash,
+            "error": error}
 
 
 def failed_tool_entry(name, data_source, error) -> dict:
     """``ToolCallLine.Tool.failed``: a call that produced no result, its name, its data source and why
     (``login_refused``, ``unreachable`` or ``failed``), nothing else, so ``args`` always means what the server ran."""
-    return tool_entry(name, None, data_source, None, None, None, None, None, error)
+    return tool_entry(name, None, data_source, None, None, None, None, None, None, error)
 
 
 _TOOL_CALL_OUTCOMES = ("answered", "error")
@@ -147,16 +151,20 @@ class ExchangeAudit:
     def accept(self, event: dict) -> None:
         kind = event["type"]
         if kind == "tool_call":
+            # A failed call has no evidence: its rules and fingerprint stay None, not [] and "", which would say the
+            # tool server applied nothing
             self.tools[event["id"]] = {"name": event["tool"], "args": None, "data_source": None, "rows": None,
-                                       "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}
+                                       "rule_version": None, "rules": None, "obligations_hash": None,
+                                       "sql_hash": None, "rows_hash": None, "error": None}
             self.arguments[event["id"]] = event["args"]
         elif kind == "evidence":
             self.evidence.append(event["id"])
             tool = self.tools.get(event["call_id"])
             if tool is not None:
                 tool.update(args=self.arguments.get(event["call_id"]), data_source=event["data_source"],
-                            rows=event["row_count"], rule_version=event["rule_version"],
-                            sql_hash=event["sql_hash"], rows_hash=event.get("_rows_hash"))
+                            rows=event["row_count"], rule_version=event["rule_version"], rules=event["rules"],
+                            obligations_hash=event.get("_obligations_hash"), sql_hash=event["sql_hash"],
+                            rows_hash=event.get("_rows_hash"))
         elif kind == "tool_error":
             tool = self.tools.get(event["call_id"])
             if tool is not None:
@@ -379,14 +387,30 @@ def _java(value) -> str:
     return "null" if value is None else str(value)
 
 
+def text_mode(value: str | None) -> str:
+    """``AuditText.of``: the install's ``platform.audit.text`` as the controller renders it, ``AISOLATE_AUDIT_TEXT``.
+    None or blank is ``"sealed"``, so an absent setting never makes an install clear; blank as Java's ``isBlank`` reads
+    it, whitespace by ``Character.isWhitespace``, which a no-break space is not. Otherwise exactly ``"sealed"`` or
+    ``"clear"``: a near miss (``Clear``, ``" clear"``) is neither.
+
+    ``ValueError`` for any other value, naming it: a setting, never a person's text. It stops the pod's start."""
+    if value is None or not java_strip(value):
+        return "sealed"
+    if value in ("sealed", "clear"):
+        return value
+    raise ValueError(f'AISOLATE_AUDIT_TEXT must be sealed or clear, not "{value}"')
+
+
 class AuditLog:
     """Each line to stdout (unless off; always without an ingest) and to the sink; metrics from it.
 
-    A pod with an ingest seals: every line it writes, wherever it goes, has its text sealed with the asker's key
-    (:func:`seal.seal`), which admission took through :meth:`sealing_key`. Without that key it writes nothing and
-    counts the drop: a sealing pod never writes a clear line. A pod without an ingest has no backend to have a key from,
-    so its lines say ``"text":"clear"``. Which of the two it is comes from its own configuration alone, never from a
-    caller.
+    A pod with an ingest seals, unless its install is a development one (``platform.audit.text: clear``): every line it
+    writes, wherever it goes, has its text sealed with the asker's key (:func:`seal.seal`), which admission took through
+    :meth:`sealing_key`. Without that key it writes nothing and counts the drop: a sealing pod never writes a clear
+    line. A pod that does not seal writes its lines with ``"text":"clear"``, and asks for no key: a pod without an
+    ingest, which has no backend to have a key from, whatever the setting says, and a development install's pod with
+    one, to stdout, its buffer and the backend alike. Which of these it is comes from its own configuration alone,
+    never from a caller.
 
     The metrics are counted from the line whether it was written or dropped: ``aisolate_exchanges`` by outcome
     (refusals included, the door's too), ``aisolate_refusals`` by reason, ``aisolate_tool_calls`` by tool and
@@ -394,12 +418,22 @@ class AuditLog:
     outcome. ``aisolate_audit_dropped`` counts the lines not kept."""
 
     def __init__(self, sink: AuditSink, stdout: bool = True, out=None, keys: AuditKeys | None = None,
-                 fail_closed: bool = True):
-        """``keys`` are the asker's keys, enabled exactly when the sink is: ``ValueError`` for an ingest without keys,
-        or keys without an ingest. ``fail_closed`` is ``platform.audit.failClosed``: when the key cannot be had, refuse
-        the request (True) or answer it and drop its line (False)."""
-        if sink.enabled != (keys is not None and keys.enabled):
-            raise ValueError("a pod with an ingest seals: its keys go with it")
+                 fail_closed: bool = True, text: str = "sealed"):
+        """``keys`` are the asker's keys, enabled exactly when the pod :attr:`seals`. ``fail_closed`` is
+        ``platform.audit.failClosed``: when the key cannot be had, refuse the request (True) or answer it and drop its
+        line (False). ``text`` is the install's mode as :func:`text_mode` read it: with an ingest, ``"sealed"`` seals
+        every line and ``"clear"`` writes it in clear; without one, every line is clear whatever it says.
+
+        ``ValueError`` for a ``text`` that is no mode, and for keys where the pod does not seal, or none where it
+        does."""
+        if text not in ("sealed", "clear"):
+            # A mode, never a setting: a string can be a near miss, which with an ingest and no keys would write clear
+            raise ValueError(f"a pod's audit text is sealed or clear, not {text!r}")
+        self._seals = sink.enabled and text == "sealed"
+        if (keys is not None and keys.enabled) != self._seals:
+            # A pod with keys it will not seal with would ask the backend for them all the same, and one that seals
+            # without them would drop every line
+            raise ValueError("keys go exactly with a pod that seals: an ingest and sealed text")
         self.sink = sink
         self.stdout = stdout or not sink.enabled
         self.out = out or sys.stdout
@@ -412,8 +446,8 @@ class AuditLog:
 
     @property
     def seals(self) -> bool:
-        """Whether this pod seals its lines: exactly when it has an ingest."""
-        return self.sink.enabled
+        """Whether every line is sealed: an ingest, and the install's text sealed."""
+        return self._seals
 
     def kept_sealing_key(self, subject: str) -> SealingKey | None:
         """The asker's key when this pod seals and keeps it, else None, which only :meth:`sealing_key` can then turn
@@ -421,9 +455,9 @@ class AuditLog:
         return self.keys.kept_key_of(subject) if self.seals else None
 
     def sealing_key(self, space: str, airlock: str, version: str, subject: str) -> SealingKey | None:
-        """None when this pod does not seal, and when the key cannot be had and the pod does not fail closed;
-        ``AuditKeyUnavailable`` when it does. ``subject`` is the token's ``sub``: the person the line is sealed for.
-        Blocking, as :meth:`AuditKeys.key_of` is."""
+        """None when this pod does not seal, without asking the backend, and when the key cannot be had and the pod
+        does not fail closed; ``AuditKeyUnavailable`` when it does. ``subject`` is the token's ``sub``: the person the
+        line is sealed for. Blocking, as :meth:`AuditKeys.key_of` is."""
         if not self.seals:
             return None
         try:
@@ -443,14 +477,14 @@ class AuditLog:
         Never raises: the exchange is over, and a line that cannot be written must not undo it. A line that cannot be
         built or sealed is dropped and counted like one without a key, never written in clear instead."""
         try:
-            if self.sink.enabled and key is None:
+            if self.seals and key is None:
                 self._drop(line, "no audit key for its asker")
             else:
                 if line.get("grounding") is not None:
                     line = {**line, "grounding": strip_row_values(line["grounding"])}
                 # As the Java pod prints and buffers it: a lone surrogate, in a clear line's question or in any
                 # readable field, is a ?.
-                text = jsonw.utf8_text(jsonw.dumps(seal.seal(line, key) if self.sink.enabled else seal.clear(line)))
+                text = jsonw.utf8_text(jsonw.dumps(seal.seal(line, key) if self.seals else seal.clear(line)))
                 if self.stdout:
                     with self._lock:
                         self.out.write(text + "\n")

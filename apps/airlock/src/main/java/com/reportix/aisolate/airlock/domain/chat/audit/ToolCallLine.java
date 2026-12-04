@@ -42,13 +42,16 @@ public record ToolCallLine(
   public static final String EVENT = "tool_call";
 
   /**
-   * An exchange's tool entry ({@link AuditEvent.Tool}) with the rules the call matched after its
-   * rule version.
+   * An exchange's tool entry ({@link AuditEvent.Tool}), field for field and in its order, so a
+   * reader takes a call at the door as it takes a call the model made.
    *
    * @param args the arguments the tool server ran the call with; null when the call failed, as in
    *     an exchange, so {@code args} always means what the server ran
-   * @param rules the ids of the rules the tool server matched, as its result names them; null when
-   *     the call failed
+   * @param rules the names of the rules the tool server matched, as its result names them; null
+   *     when the call failed
+   * @param obligationsHash the fingerprint of the restrictions the tool server applied, as its
+   *     result wrote it; {@code ""} for its silent deny; null when the call failed or the server
+   *     sent none, as in an exchange
    * @param error null when the call returned a result; else {@code login_refused}, {@code
    *     unreachable} or {@code failed}
    */
@@ -60,6 +63,7 @@ public record ToolCallLine(
       Integer rows,
       String ruleVersion,
       List<String> rules,
+      String obligationsHash,
       String sqlHash,
       String rowsHash,
       String error) {
@@ -70,7 +74,7 @@ public record ToolCallLine(
 
     /** A call that produced no result: its name, its data source and why, nothing else. */
     public static Tool failed(String name, String dataSource, String error) {
-      return new Tool(name, null, dataSource, null, null, null, null, null, error);
+      return new Tool(name, null, dataSource, null, null, null, null, null, null, error);
     }
   }
 

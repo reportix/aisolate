@@ -43,9 +43,10 @@ public class GovernedToolsConfig {
   private final PolicySource policies;
 
   /**
-   * A tool result as the airlock reads it: rowCount, ruleVersion and sqlHash travel as row_count,
-   * rule_version, sql_hash; the labels' facts only when a fact column is readable, so a result
-   * without one is written as before.
+   * A tool result as the airlock reads it: rowCount, ruleVersion, sqlHash and obligationsHash
+   * travel as row_count, rule_version, sql_hash and obligations_hash, the components in their
+   * order; the labels' facts only when a fact column is readable, so a result without one is
+   * written as before.
    */
   public static final JsonMapper RESULT_JSON =
       JsonMapper.builder()
