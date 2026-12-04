@@ -454,12 +454,14 @@ version answers its chat path alone, so these two paths on it, and the chat path
 
 **Who is asking.** The bearer is the person's token from the users' identity provider, the same token and the same
 admission as the chat path: the person is the token's `sub`, the airlock's `access` decides, and the person's key
-seals the lines. A person's own token is one with an `email` claim.
+seals the lines (a development install writes them in clear, with no key). A person's own token is one with an `email`
+claim.
 
 A machine client the gateway lists in `gateway.onBehalfOf` may name the person instead, in the header
 `AIsolate-On-Behalf-Of`, with the subject as the identity provider issues it: 1 to 255 visible ASCII characters
 (anything else, or the header sent twice, is 400 `on_behalf_of_invalid`). The lines then carry that subject as their
-`user`, are sealed with that person's key and record the client as `asserted_by`. The rest:
+`user`, are sealed with that person's key (in clear on a development install) and record the client as `asserted_by`.
+The rest:
 
 | Caller | Header | Result |
 |---|---|---|
@@ -577,7 +579,9 @@ serve, so a client that probes the newer era first falls back to the handshake.
 **Discovery.** `GET /v1/airlocks` gives each listed version a `tools_endpoint`,
 `<public url>/v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp`, when the door admits the asking token for
 that version, and leaves it out otherwise: a token learns of a door only when it may open it. `endpoint`, the chat's,
-stays on every listed version. An airlock is listed to a token its chat or its door admits.
+stays on every listed chat version. An airlock is listed to a token its chat or its door admits. A gateway has no door:
+it carries no `tools_endpoint`, its `endpoint` is its OpenAI base URL, and it is listed to a token its chat path would
+admit alone.
 
 **Methods.** `POST` only: `GET` and `DELETE` are 405 with `Allow: POST`. The body is `application/json` (415
 otherwise), at most 65,536 bytes (413).

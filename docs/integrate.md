@@ -198,8 +198,8 @@ client = OpenAI(
 )
 ```
 
-The audit lines then name that person as `user`, are sealed with that person's key and record the client as
-`asserted_by`. AIsolate has not seen that person's token, so the line is as good as the system that names the person
+The audit lines then name that person as `user`, are sealed with that person's key (in clear on a development install)
+and record the client as `asserted_by`. AIsolate has not seen that person's token, so the line is as good as the system that names the person
 ([Security, Gateways](security.md#gateways)). The header from a client that is not listed is 403; beside a person's own
 token it is 400. A listed client that sends no header asks as itself, and needs a place in the airlock's
 `access.clients` for it.

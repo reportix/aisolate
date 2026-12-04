@@ -31,7 +31,8 @@ or kept in clear alike on a development install ([A development install](#a-deve
   whose request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one
   call it refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at
   the chat, or at the door alone `tool` (a call to a tool the version does not list) and `limit` (a call past the
-  calls a person may make in a minute).
+  calls a person may make in a minute). A gateway's refusal holds no question either ([Gateway lines](#gateway-lines)):
+  for `role`, `client` or `tester` with no call, the two lines are alike.
 - **`tool_call`**: one call an agent made through the door and the airlock relayed to the version's MCP server
   ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). Its `outcome` is `answered` when the
   server returned a result, an empty one included, and `error` when the call failed, its kind in the tool's `error`
@@ -230,8 +231,12 @@ its airlock's chain is intact. A line in clear (stored before sealing, or a deve
 figure's provenance and the tools with their arguments. A `tool_call` line opens as a **Tool call** (the tool, the data
 source, the rows, the rule version, the two hashes, the error, and a note that its arguments are sealed, or the
 arguments themselves within an opening that opened them or on a line in clear) in place of the question, the answer
-and the model, its rules and fingerprint in **Rules** and **Obligations hashes** as any call's; a refusal at the door
-says it was refused at the tools' door, and its Tools section names the call the request asked for, which never ran.
+and the model, its rules and fingerprint in **Rules** and **Obligations hashes** as any call's. A refusal that names
+its call, or refuses for `tool` or `limit`, says it was refused at the tools' door, and its Tools section names the call
+the request asked for, which never ran. An admission refusal that names no call (`role`, `client` or `tester`, no
+question) says it was refused **at the tools' door or at a gateway**: the door and a gateway write that line alike, and
+nothing on it tells which. A refusal for a reason a gateway alone gives (`invalid`, `field`, `unsupported`, `model`,
+`size`, `on_behalf_of_*`) is shown as that refusal.
 `Request opening` is on a sealed `tool_call` line and a sealed refusal at the door as on any sealed line, for an
 auditor or a developer of its space.
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).

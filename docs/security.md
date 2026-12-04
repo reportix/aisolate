@@ -70,7 +70,7 @@ sequenceDiagram
 | Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
 | At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
 | At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
-| At the door: a version whose airlock names no tool callers | 404, no line: the door does not exist |
+| At the door: a version whose airlock names no tool callers, or a gateway, which runs no tool | 404, no line: the door does not exist |
 | Model names an unknown, hidden or masked column, or an unknown operator | Tool error "Invalid arguments", no SQL built |
 | Database or driver failure in the MCP server | Fixed tool error by kind (login refused, unreachable, failed) with its data source id, no SQL text or credential leaks |
 | The MCP server cannot be listed | `error` event; the exchange fails closed |
