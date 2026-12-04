@@ -172,8 +172,7 @@ silent, or the code decides, this plan decides:
     new `CHANGELOG.md` names the AIsolate release each goes with: 0.1.21 and later, the first whose chat endpoints
     name the version (`docs/releases/0.1.21.md` promises it).
 
-**Open at approval:** the merge request !11 of the integrations (below, Task 9), the install of Task 11, and how
-this plan is executed.
+**Open at approval:** the install of Task 11, and how this plan is executed.
 
 ## The gate
 
@@ -601,11 +600,10 @@ suite before going on. If plan I has not merged when Task 4 is done, run Task 9,
 
 **Implementer:** Opus 5.5.
 
-**Open at approval:** the merge request !11 (`feat/airlock-versions`, one commit of 2026-11-12 by another author)
-moves both clients to the versioned endpoints with one choice per version and no newest default, and updates the
-workflows, the KNIME workflow file and the README. Recommended: branch `feat/version-choice` from
-`origin/feat/airlock-versions`, so that commit and its authorship are kept, build this task on it, open a new merge
-request, and close !11 as superseded once the new one is open, with a comment that links it.
+**Builds on !11** (https://gitlab.reportix.com/aisolate/integrations/-/merge_requests/11, merged 2026-12-04): both
+clients already post to a version's endpoint, with one choice per version (`"<airlock name> / <version>"`, its
+endpoint as the value) and no newest default; the workflows, the KNIME workflow file and the README name
+`hr-space/hr-contracts/v1`. This task replaces that one list with the choice below and leaves gateways out.
 
 **Files** (paths in `/home/federico/reportix/aisolate/integrations`):
 - Modify: `n8n/n8n-nodes-aisolate/nodes/AIsolate/client.ts`, `n8n/n8n-nodes-aisolate/nodes/AIsolate/AIsolate.node.ts`,
@@ -631,7 +629,8 @@ request, and close !11 as superseded once the new one is open, with a comment th
   version, raising a plain error for a key not listed. `AirlockSelector` stores the key; an empty choice is the first
   airlock's newest.
 
-- [ ] **Step 1: The branch.** As decided at approval; otherwise from `origin/main`. `git -C /home/federico/reportix/aisolate/integrations status` clean first.
+- [ ] **Step 1: The branch.** `feat/version-choice` from `origin/main`, after
+  `git -C /home/federico/reportix/aisolate/integrations status` shows a clean `main`.
 - [ ] **Step 2: Write the failing tests.** In both clients, a discovery fixture with two airlocks: one with versions
   `v1`, `v2`, `v10` (in discovery's order) and a gateway `gw` (`kind: gateway`, an OpenAI base as `endpoint`)
   between them, the other with no version. n8n (`node:test`): the airlock choices hold the first airlock alone; the
@@ -645,7 +644,10 @@ request, and close !11 as superseded once the new one is open, with a comment th
   "hr-space/hr-contracts"` and `version: "newest"`; the KNIME workflows keep !11's versioned URL. `README.md` says
   how the version is chosen, that `newest` is resolved when the node runs, and that workflows saved with 0.1.0 choose
   their airlock again. `CHANGELOG.md`: `0.2.0`, goes with AIsolate 0.1.21 and later, what changed.
-- [ ] **Step 6: Run the suites.** `npm run build && npm test` and `pixi run -e test test` → PASS.
+- [ ] **Step 6: Run the suites.** `npm run build && npm test` and `pixi run -e test test` → PASS. This machine
+  has no pixi: the KNIME tests import the standard library and pytest alone, so
+  `uv run --no-project --python 3.12 --with pytest python -m pytest -q tests` runs the same tests (CI runs only
+  n8n's).
 - [ ] **Step 7: Commit.** `git commit -s -m "feat: each integration lets its user choose a version, the newest by default"`.
   Push and open the merge request in Task 11, after looking at the repository's open merge requests and pipelines.
 
@@ -706,7 +708,7 @@ airlock of each runtime, that nothing is stored, and that the line names the for
   Its description names the guarantees it touches (admission of a request in OpenAI's format, nothing stored, the
   audit line's two fields, the refusals), decisions 1, 2, 3 and 14 (no chart change), and what the release notes
   must say (handoff H46 writes them): the two paths, the two audit fields, the integrations' release. Then the
-  integrations' merge request (Task 9), after looking at that repository's pipelines; and !11 as decided at approval.
+  integrations' merge request (Task 9), after looking at that repository's pipelines.
 - [ ] **Step 3: The end-to-end path** against the install agreed at approval, built from this branch, once for a
   version built from a Java template and once for one built from a Python template → eight `PASS` lines each. Then
   the integrations against the same install, with a machine client the airlock admits: the n8n client's
@@ -733,4 +735,4 @@ airlock of each runtime, that nothing is stored, and that the line names the for
   `AirlockOpenAi.models`/`completions` (Task 6); the Python `RequestFormat`, `parse_request`, `CompletionRefused`,
   `carried`, `Header` and writers (Tasks 2, 4, 7); `versionChoices`, `versionEndpoint`, `choices`, `endpoint_of`
   (Task 9): each named once and used under that name.
-- **Open at approval:** !11 of the integrations (Task 9); the install of Task 11; how this plan is executed.
+- **Open at approval:** the install of Task 11; how this plan is executed.
