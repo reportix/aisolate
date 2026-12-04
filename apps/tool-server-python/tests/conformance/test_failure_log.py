@@ -23,7 +23,7 @@ CASES = case_file("errors/failure-log.json")
 FIXTURE = CASES["fixture"]
 REVISION = "0123456789ab"
 META = {"airlock": "hr", "version": "v1", "revision": REVISION}
-KINDS = {"runtime": RuntimeError, "checked": Exception, "assertion": AssertionError}
+KINDS = {"runtime": RuntimeError, "checked": Exception, "assertion": AssertionError, "stack-overflow": RecursionError}
 
 
 def _plugin(case: dict[str, Any]) -> ToolPlugin:
