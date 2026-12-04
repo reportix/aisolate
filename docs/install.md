@@ -437,6 +437,15 @@ Naming the first tool callers on an airlock gives its version's airlock pods `AI
 change of the limit or of `platform.airlock.replicas`; the pods of a version whose airlock names no tool callers are
 untouched.
 
+**With the chart's Keycloak and its demo cast, chart 0.2.20 adds the demo machine client `reporting`** to the users
+realm, for a gateway's on-behalf-of opt-in, its secret the key `reporting-secret` of Keycloak's Secret. The Secret
+`keycloak` the chart generates gains the key on the upgrade; an install that names `platform.keycloak.existingSecret`
+with `platform.keycloak.demoUsers` adds `reporting-secret` to its Secret before it upgrades, or Keycloak's pod cannot
+start. Keycloak imports a realm only when it does not exist yet, so an install whose users realm is already imported
+does not gain the client from the upgrade: create `reporting` in Keycloak's admin console (confidential, client
+credentials alone with a service account, the `aisolate` client scope among its defaults), or delete the claim
+`keycloak` to import the realms again.
+
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
 and a backend older than the release that brought builders does not know built versions: it applies every one of them,
 stopped and withdrawn ones included, as an ordinary version without code that answers everyone its airlock admits (one
