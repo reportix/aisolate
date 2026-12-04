@@ -132,7 +132,7 @@ version, and only while the opened version it follows is still open.
 A draft is stopped when it has run for as many days as your admin allows (7 unless changed) without being used: an
 exchange, or a call of one of its tools by a client its airlock names in `toolCallers`. The days count from the later of
 when it last started running (when you built it, when a reviewer returned it to you, or when you restarted it) and its
-newest use; a question or a call the draft turned away is no use. Only a draft is stopped this way: a version awaiting
+newest use; a question or a call the draft refused is no use. Only a draft is stopped this way: a version awaiting
 approval waits for its reviewer. The record names `aisolate` as who stopped it. Start it again with **Restart**.
 
 ## Invalid

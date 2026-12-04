@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param maxDrafts running drafts per builder per space, those awaiting approval included
  * @param maxPublished published built versions per airlock
- * @param idleDays days without an exchange before a draft is stopped
+ * @param idleDays days without an exchange or a tool call before a draft is stopped
  * @param maxPromptChars the longest prompt a builder may write
  */
 @ConfigurationProperties("aisolate.builder")

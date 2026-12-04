@@ -20,7 +20,8 @@ A chat, agent or application connects with nothing configured but AIsolate's URL
    register again if the provider forgot it, RFC 7592), and sign the user in with Authorization Code and PKCE.
    Keep the token in memory.
 4. Send the token on every call. `GET /v1/airlocks` lists the airlocks this user may use, in every space, with
-   the versions and endpoints it may post to. A client names the version it talks to.
+   the versions and endpoints it may post to, and, for an agent that speaks MCP, each version's `tools_endpoint`
+   ([The door to an airlock's tools](#the-door-to-an-airlocks-tools)). A client names the version it talks to.
 
 Nobody types a username or password into the client, and nobody configures the identity provider in it. An
 airlock that admits any registered client lists `*` in `access.callers`; identity still comes from the token,
@@ -36,7 +37,8 @@ from your workflow](integrate.md).
 | Method and path | Served by | Caller | Purpose |
 |---|---|---|---|
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
-| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools}]}`, `tools` none without code. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
+| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/mcp` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a client the airlock names in `access.toolCallers`; or a machine client the airlock lists in `access.clients` and `access.toolCallers` | The door to the version's tools, MCP over HTTP: the handshake, `tools/list` and `tools/call`, with no model. 404 when the airlock names no tool callers ([The door to an airlock's tools](#the-door-to-an-airlocks-tools)) |
+| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools, tools_endpoint}]}`, `tools` none without code, `tools_endpoint` the door's endpoint where the door admits this token for that version and left out otherwise. An airlock or a version is listed to a token its chat or its door admits. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
 | `GET /build/spaces` | backend | any valid token | The spaces the caller builds in, `[{id, name, description, caller_role}]`, with `caller_role` `admin`, `developer` or `builder`: every space for the admin, those they develop, those that list them as a builder, none for anyone else (200, `[]`). A space with its name and description, and no more of it |
@@ -50,8 +52,8 @@ from your workflow](integrate.md).
 | `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; then every person's conversations with their exchanges, once the pods are gone (the answer counts `conversations`; the records of erasures, `conversation_events`, which hold persons' `sub`, survive: the table is append-only); last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). The record of building stays, and gains a `withdrawn` row, noted `the spaces were reset`, for each built version not withdrawn already. No confirmation and no undo: the install's clean slate. |
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
-| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `conversations`, own `llms` and `data_sources` |
-| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them |
+| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `conversations`, own `llms` and `data_sources` |
+| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them |
 | `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
 | `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools and no handlers until a deploy brings them; a save keeps the code the last deploy brought. A built version is changed on the Build page alone: a `PUT` of one, and a deploy that names one, are 400 `version: a built version is changed on the Build page` |
 | `PUT /spaces/{space}/airlocks/{airlock}/versions/{version}/opened` | backend | admin, developer of the space | `{"opened": true}` opens the version for building, `false` closes it; the version as it is. No save: its revision and `updated_at` stay and nothing is applied to the cluster. 400 for a version without code or a built version, `opened: required, true or false` without the field |
@@ -64,7 +66,7 @@ from your workflow](integrate.md).
 | `POST …/build/versions/{airlock}/{version}/approve`, `…/refuse` | backend | admin, developer of the space | Approve a request, with `If-Match`; refuse it, with `{"note": …}` |
 | `GET …/build/versions/{airlock}/{version}/counts` | backend | admin, developer or builder of the space | `{exchanges, dont_know, verifications: {pass, warn, fail}}` |
 | `GET /spaces/{space}/build/events?airlock=&version=&before=` | backend | admin, auditor, developer or builder of the space | The record of the space's versions' steps, newest first, 500 at most |
-| `GET /audit/events`, `GET /audit/events/{id}`, `GET /audit/events/{id}/export`, `GET /audit/export`, `GET /audit/verify`, `GET /audit/data-error` | backend | admin, auditor; a developer for the spaces they develop | The audit trail: the exchanges and refusals, newest first; one with all it recorded; all a search finds, or one event, as a PDF, JSON or XBRL file; whether an airlock's chain is intact; the data source a version could not read ([The audit endpoints](#the-audit-endpoints)) |
+| `GET /audit/events`, `GET /audit/events/{id}`, `GET /audit/events/{id}/export`, `GET /audit/export`, `GET /audit/verify`, `GET /audit/data-error` | backend | admin, auditor; a developer for the spaces they develop | The audit trail: the exchanges, refusals and tool calls, newest first; one with all it recorded; all a search finds, or one event, as a PDF, JSON or XBRL file; whether an airlock's chain is intact; the data source a version could not read ([The audit endpoints](#the-audit-endpoints)) |
 | `GET /monitoring` | backend | admin, developer of any space | Which of Monitoring's views the install has: `{tracing, metrics}`, each `true` when its store is configured; the AIsolate UI shows the rail item and a tab per view |
 | `GET /metrics?space=&airlock=&version=&period=` | backend, with a metrics store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's charts ([The metrics endpoint](#the-metrics-endpoint)) |
 | `GET /traces`, `GET /traces/{trace_id}` | backend, with a trace store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's traces: the exchanges, newest first; one exchange's audit line and its steps from the trace store ([The trace endpoints](#the-trace-endpoints)) |
@@ -87,6 +89,11 @@ A `PUT` that leaves out `roles` clears the airlock's own roles; `roles` may be e
 are client ids matched exactly: a blank, repeated or spaced one, or `*`, is 400.
 A `PUT` that leaves out `clients` clears them too; the AIsolate UI has no field for them and
 sends them back unchanged on every save.
+`tool_callers` are the OAuth clients, matched on the token's `azp` exactly, that may use the airlock's tools directly,
+through [the door](#the-door-to-an-airlocks-tools); absent or empty, the airlock has no door. The same rules as
+`clients` hold: a blank, repeated or spaced one, or `*`, is 400 (`tool_callers: * is no wildcard: list each client
+id`). A `PUT` that leaves out `tool_callers` clears them, and so closes the door; the AIsolate UI edits them (the
+**Tool callers** list of the airlock's page) and `aisolate deploy` writes them from `access.toolCallers`.
 An airlock's form also holds `conversations`, `{"keep": true, "retention_days": 30}`: whether it keeps each person's
 earlier questions ([Concepts](concepts.md#vocabulary)), off unless `keep` is `true`, and the days a conversation may
 sit idle before it is removed, `null` for the install's. A form that leaves `conversations` out keeps none, so a
@@ -404,6 +411,87 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
   this AIsolate has no client for; "The assistant could not complete the request" for the tool-call limit, the
   exchange deadline and anything unexpected. The cause stays in the pod's log.
 
+## The door to an airlock's tools
+
+```
+POST /v1/spaces/acme/airlocks/hr/versions/v1/mcp
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+ "params": {"name": "read_my_records", "arguments": {"entity": "hr.compensation"}}}
+```
+
+An agent's own tools: MCP's streamable HTTP, stateless, in the airlock pod of the version, for the OAuth clients its
+airlock names in `access.toolCallers` ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). The
+protocol versions are `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25`: a request whose `MCP-Protocol-Version`
+header names another is 400, and `server/discover` of the 2026-07-28 era is `-32601` like any method the door does not
+serve, so a client that probes the newer era first falls back to the handshake.
+
+**Discovery.** `GET /v1/airlocks` gives each listed version a `tools_endpoint`,
+`<public url>/v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp`, when the door admits the asking token for
+that version, and leaves it out otherwise: a token learns of a door only when it may open it. `endpoint`, the chat's,
+stays on every listed version. An airlock is listed to a token its chat or its door admits.
+
+**Methods.** `POST` only: `GET` and `DELETE` are 405 with `Allow: POST`. The body is `application/json` (415
+otherwise), at most 65,536 bytes (413).
+
+- `initialize` is answered with `serverInfo` `{"name": "<space>/<airlock>", "version": "<version>"}` and the
+  capabilities `{"tools": {"listChanged": false}}`, at the protocol version the client offers when it is one of the
+  four, else the latest.
+- A notification, `notifications/initialized` or any other, is 202 with no body.
+- `tools/list` gives the version's tools in its `tools` order, each with the name, description and input schema its
+  MCP server lists. A tool of the version that the server does not list, or whose name is outside MCP's grammar
+  (`[A-Za-z0-9_.-]{1,128}`), is left out and logged.
+- `tools/call` gives the MCP server's answer as `content[0].text`, byte for byte, its parse as `structuredContent` and
+  `isError` false. A tool error is `isError` true with the server's sentence; a tool server that cannot be reached
+  or rejects the request, `isError` true with the pod's own sentence (`the tool server could not be reached`, `the
+  tool server rejected the request`); an answer the pod cannot read as evidence, `isError` true,
+  `the tool server's answer could not be read`. No `_meta` is passed on, and the MCP server's own argument errors
+  reach the caller as it words them.
+- Any other method is 200 with the JSON-RPC error `-32601`, `Method not found: <method>`.
+
+**The limit.** A person (the token's `sub`) may make `platform.tools.callsPerMinute` calls in any 60 seconds, 30 by
+default, through one version's door; its airlock pods share the figure, each admitting `max(1, ⌊figure ÷ pods⌋)`
+([Configuration](configuration.md#the-pods-of-an-airlock)). A call refused for it is not counted.
+
+**What the door answers**, in the order it checks:
+
+| Status | Answer | Line |
+|---|---|---|
+| 401 | No token, a forged or expired one, one for another audience: the `WWW-Authenticate` header of the chat | none |
+| 405, 415, 413 | The method, a body that is not `application/json`, one over 65,536 bytes: problem documents | none |
+| 400 | A body that is not JSON: `-32700` `Parse error`. Not one request object with `"jsonrpc": "2.0"` and a string `method`, a batch included: `-32600` `Invalid Request`. A `tools/call` whose `params` is no object with a string `name` of MCP's grammar and an absent or object `arguments`: `-32602` `Invalid params`. An unsupported `MCP-Protocol-Version`: `-32600` `Unsupported protocol version: <value>`. The `id` is `null` | none |
+| 503 | `audit unavailable`: the audit buffer is full, or the person's key cannot be had | none |
+| 404 | The version is not this pod's, or its airlock names no tool callers: a problem document | none |
+| 403 | `forbidden`, the chat's problem document: a person with no role the space or the airlock lists, a client that is not among the tool callers (or, for a machine client, not in both lists), or, of a draft, a person who is not one of its testers. The handshake is refused too: it is the first request | one `refusal` line, `role`, `client` or `tester` |
+| 200 | `-32601` `Method not found: <method>` | none |
+| 200 | `-32603`, the pod's sentence: the version's tools could not be listed because the MCP server could not be reached or rejected the listing | none |
+| 200 | `-32602` `Unknown tool: <name>`: a name of MCP's grammar the version does not list | one `refusal` line, `tool` |
+| 200 | `-32000` `Tool call limit reached: <figure> calls per minute`, the install's figure | one `refusal` line, `limit` |
+
+A `tools/call` whose `name` is outside MCP's grammar is 400 `-32602` `Invalid params` before admission and leaves no
+line; a name within it that the version does not list is the `Unknown tool` refusal, with its line. The errors the
+door writes itself are the same in both runtimes, down to their words, and pinned by
+[`conformance/cases/door/door.json`](../conformance/README.md).
+
+**Audit.** A call the door relays leaves one `tool_call` line, whether the tool answered or failed; a request it
+refuses after the token leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)). The calls count
+in `aisolate_door_calls_total` and the door request's span is named `door <space>/<airlock>`
+([Observability](observability.md)).
+
+**Where the runtimes differ**, at the edges that concern neither admission nor the audit trail:
+
+- the Python door does not check `Accept`, where the Java pod's Spring stack might answer 406;
+- `OPTIONS` on the door's path is answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404;
+- a failure to list the tools other than the tool server's refusal is `-32603` in Python and 500 in Java;
+- an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python, where the Java pod
+  fails to start;
+- a tool without a description is listed with `""` by Python and `null` by Java;
+- an `initialize` without `params` is answered with the latest protocol version by Python and with an error by Java;
+- the 403, 404 and 503 problem documents carry the extra `type` and `instance` keys in the Python pod, as the chat's
+  already do.
+
 ## The audit endpoints
 
 The audit trail lives in the backend's database ([Audit](audit.md)). Its readers: `aisolate-admin` and
@@ -412,13 +500,15 @@ develop, the list filtered to them and another space's event or chain 403. Any o
 
 ### `GET /v1/audit/events`
 
-The audit lines, newest first (in the order the backend received them), a page at a time.
+The audit lines, newest first (in the order the backend received them), a page at a time. A line's `event` is
+`exchange`, `refusal` or, for a call an agent made at the door to an airlock's tools, `tool_call`: the third event,
+stored, chained and filtered as the others, with no `figures`, tokens or model.
 
 | Parameter | |
 |---|---|
 | `space`, `airlock`, `version` | only that space's, airlock's or version's lines |
 | `user` | only that user's (the token's e-mail, case ignored) |
-| `outcome` | `answered`, `dont_know`, `refused` or `error` |
+| `outcome` | `answered`, `dont_know`, `refused` or `error` (a `tool_call` line is `answered` or `error`) |
 | `trace_id` | only the line of that exchange's trace (the chat answer's `trace_id`) |
 | `q` | only lines whose space, airlock, version, user, client or trace id holds it, case ignored (the Audit page's search). The text is sealed, so it is not searched |
 | `from`, `to` | when the exchange began (`ts`), both included: a date in UTC (`2026-10-01`) or an instant (`2026-10-01T08:00:00Z`) |
@@ -479,7 +569,8 @@ One line with all it recorded, and its link in the chain:
 }
 ```
 
-`event` is the audit line as the airlock pod sent it, as stored, every field described in [Security, Audit
+`event` is the audit line as the airlock pod sent it, as stored (a `tool_call` line's `tools` holds its one call, with
+`rules` after `rule_version`, and its `sealed.parts` holds `tools` alone), every field described in [Security, Audit
 trail](security.md#audit-trail) (the line above is a sealed one, `wrapped_key` and the grounding's ciphertext shortened
 with `…`). A sealed line has no `question`, `answer` or `grounding` and no `args` in its tools: they are
 in `sealed.parts`, ciphertext that cannot be read in AIsolate yet. A line stored before sealing existed has no `text` and holds
@@ -783,9 +874,9 @@ Errors are RFC 9457 problem documents.
 | Status | When |
 |---|---|
 | 400 | An invalid form, with field errors; a blank or too long message; a conversation id that breaks its rule; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match`; a conversation call whose body or field is refused, naming the field; an erasure of conversations whose `subject`, `space` or `airlock` is refused, naming it |
-| 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`. On the ingest port's conversation calls: no ingest token, or a person's token the open refuses |
-| 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
-| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own |
+| 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`, at the door to an airlock's tools too. On the ingest port's conversation calls: no ingest token, or a person's token the open refuses |
+| 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit (at the door, one its `toolCallers` do not name), or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
+| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own, and the door of a version whose airlock names no tool callers |
 | 409 | An open or an append for an airlock that keeps no conversations. On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
 | 500, 503 | The conversation calls' 503: the users' identity provider or the key service cannot serve. The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 

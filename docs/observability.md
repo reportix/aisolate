@@ -60,6 +60,13 @@ http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat
 
 A refusal is three spans: the HTTP span (403), `exchange` and `admission`, both with status ERROR.
 
+A request at the door to an airlock's tools ([Call an airlock from your workflow](integrate.md#an-agents-own-tools))
+has the same root, named `door <space>/<airlock>` in place of `exchange <space>/<airlock>`, and the same `admission`
+under it; the HTTP span is `http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/mcp`. A call that
+is relayed adds one `tool <name>` span, with `aisolate.tool` and `aisolate.rows`, and the tool server's spans under it
+as for a question. No model, handler or verifier runs, so there is none of their spans. The Monitoring trace tree
+reads a root that starts with `door ` as kind `door`.
+
 A memory's `remember` is optional: in Java a default that does nothing, in Python `@memory` needs `recall` alone
 ([Develop, Conversations](develop.md#conversations)). A memory without one still leaves the same span after the
 answer, and the same `handler_ran stage=memory_remember` line, as one that has it; AIsolate records the exchange in
@@ -132,7 +139,8 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals with a 403: `role`, `client` or `tester` |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past `platform.tools.callsPerMinute`) |
+| `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |
 | `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used: `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |

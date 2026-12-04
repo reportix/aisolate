@@ -368,6 +368,21 @@ Deployment, so every version's airlock pod restarts once. The Deployment's strat
 before the new one starts, and the airlock answers nothing meanwhile ([The pods of an
 airlock](configuration.md#the-pods-of-an-airlock)).
 
+Apply the CRDs in the same way before you name the first tool caller. The release that brings the door to an airlock's
+tools adds `spec.access.toolCallers` to the `Airlock` definition, and an older definition drops it in silence: the door
+then stays closed (404), which is safe, but no airlock opens it until the definitions are applied and the airlock is
+applied again. The migration also lets the audit table take `tool_call` lines.
+
+The same upgrade gives the controller `platform.tools.callsPerMinute` (default 30), and **the controller refuses to
+start when it is below 1 or below `platform.airlock.replicas`** (`platform.tools.callsPerMinute is at least
+platform.airlock.replicas, 3, not 2`), whether or not any airlock opens a door, so that a version's airlock pods, each
+admitting its share, together never pass the figure ([Configuration](configuration.md#controller)): an install
+that runs more than 30 airlock replicas raises the limit before it upgrades. The chart refuses the same at render.
+Naming the first tool callers on an airlock gives its version's airlock pods `AISOLATE_TOOLS_CALLS_PER_MINUTE` and
+`AISOLATE_TOOLS_PODS`, which restarts them once (`Recreate`: the airlock answers nothing meanwhile), and so does a later
+change of the limit or of `platform.airlock.replicas`; the pods of a version whose airlock names no tool callers are
+untouched.
+
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
 and a backend older than the release that brought builders does not know built versions: it applies every one of them,
 stopped and withdrawn ones included, as an ordinary version without code that answers everyone its airlock admits (one
