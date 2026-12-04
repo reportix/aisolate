@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditsOnly, buildsOnly, railOf, redirectOf, trailOf } from "../rail";
+import { approvesOnly, auditsOnly, buildsOnly, railOf, redirectOf, trailOf } from "../rail";
 import type { Overview } from "../useOverview";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
@@ -188,37 +188,50 @@ describe("trailOf", () => {
   });
 });
 
+const ADMIN = {
+  admin: true,
+  auditor: true,
+  developer: false,
+  builder: false,
+  monitoring: true,
+  approver: false,
+};
+const DEVELOPER = {
+  admin: false,
+  auditor: false,
+  developer: true,
+  builder: false,
+  monitoring: true,
+  approver: false,
+};
+const AUDITOR = {
+  admin: false,
+  auditor: true,
+  developer: false,
+  builder: false,
+  monitoring: false,
+  approver: false,
+};
+const USER = {
+  admin: false,
+  auditor: false,
+  developer: false,
+  builder: false,
+  monitoring: false,
+  approver: false,
+};
+const APPROVER = { ...USER, approver: true };
+
 describe("the top rail by role", () => {
-  const ADMIN = { admin: true, auditor: true, developer: false, builder: false, monitoring: true };
-  const DEVELOPER = {
-    admin: false,
-    auditor: false,
-    developer: true,
-    builder: false,
-    monitoring: true,
-  };
-  const AUDITOR = {
-    admin: false,
-    auditor: true,
-    developer: false,
-    builder: false,
-    monitoring: false,
-  };
-  const USER = {
-    admin: false,
-    auditor: false,
-    developer: false,
-    builder: false,
-    monitoring: false,
-  };
   const BUILDER = { ...USER, builder: true };
   const ALL = ["dashboard", "spaces", "builder", "llms", "data-sources", "monitoring", "audit"];
 
   it.each([
-    ["Admin", ADMIN, ALL],
+    ["Admin", ADMIN, [...ALL, "openings"]],
+    // A developer reads their spaces' audit; requesting an opening is not theirs yet.
     ["Developer", DEVELOPER, ALL],
-    ["AuditorAndDeveloper", { ...DEVELOPER, auditor: true }, ALL],
-    ["AuditorOnly", AUDITOR, ["audit"]],
+    ["AuditorAndDeveloper", { ...DEVELOPER, auditor: true }, [...ALL, "openings"]],
+    ["AuditorOnly", AUDITOR, ["audit", "openings"]],
     ["UserOnly", USER, ["dashboard", "spaces"]],
   ])("given%s_whenTheTopRailIsShown_thenOnlyTheRowsTheyMayUse", (_, viewer, keys) => {
     // Arrange / Act
@@ -270,13 +283,13 @@ describe("the top rail by role", () => {
 
   it.each([
     // The admin and a developer build in every space they see, whether or not a space lists them.
-    ["admin", ADMIN, TODAY_AND_BUILD],
+    ["admin", ADMIN, [...TODAY_AND_BUILD, "Openings"]],
     ["developer", DEVELOPER, TODAY_AND_BUILD],
-    ["auditor_only", AUDITOR, ["Audit"]],
+    ["auditor_only", AUDITOR, ["Audit", "Openings"]],
     ["builder_only", BUILDER, ["Build"]],
     ["builder_and_developer", { ...DEVELOPER, builder: true }, TODAY_AND_BUILD],
     // An auditor a space lists as a builder may read both, and nothing else.
-    ["auditor_and_builder", { ...AUDITOR, builder: true }, ["Build", "Audit"]],
+    ["auditor_and_builder", { ...AUDITOR, builder: true }, ["Build", "Audit", "Openings"]],
   ])("given_%s_when_rail_built_then_its_rows", (_, viewer, rows) => {
     // Arrange / Act
     const rail = railOf("/", null, viewer);
@@ -321,5 +334,115 @@ describe("the top rail by role", () => {
 
     // Assert
     expect(sent).toBe(to);
+  });
+});
+
+const OPENINGS = ["openings", "/openings", "Openings", "openings"];
+
+describe("an approver alone has Openings for a rail and lands there", () => {
+  it.each([
+    ["ApproverAlone", APPROVER, [OPENINGS]],
+    // A space lists them as a builder: Build too, as for an auditor alone.
+    [
+      "ApproverWhomASpaceListsAsABuilder",
+      { ...APPROVER, builder: true },
+      [["builder", "/builder", "Build", "build"], OPENINGS],
+    ],
+  ])("given%s_whenTheTopRailIsShown_thenItsRows", (_, viewer, rows) => {
+    // Arrange / Act
+    const rail = railOf("/", null, viewer);
+
+    // Assert
+    expect(rail.rows.map((r) => [r.key, r.href, r.label, r.icon])).toEqual(rows);
+  });
+
+  it.each([
+    ["ApproverAlone", APPROVER, true],
+    ["ApproverWhoBuilds", { ...APPROVER, builder: true }, true],
+    // Each of these has a rail of their own, which holds Openings too.
+    ["AuditorAndApprover", { ...AUDITOR, approver: true }, false],
+    ["AdminAndApprover", { ...ADMIN, approver: true }, false],
+    ["DeveloperAndApprover", { ...DEVELOPER, approver: true }, false],
+    ["NoApprover", USER, false],
+  ])("given%s_whenAsked_thenWhetherTheyApproveAndNothingElse", (_, viewer, expected) => {
+    // Arrange / Act
+    const only = approvesOnly(viewer);
+
+    // Assert
+    expect(only).toBe(expected);
+  });
+
+  it.each([
+    ["ApproverAlone", "/", "/openings", APPROVER],
+    ["ApproverAlone", "/openings", null, APPROVER],
+    ["ApproverAlone", "/openings/12", null, APPROVER],
+    ["ApproverAlone", "/spaces", null, APPROVER],
+    ["ApproverWhoBuilds", "/", "/openings", { ...APPROVER, builder: true }],
+    // A builder who approves is no builder alone: the Openings are never taken from them.
+    ["ApproverWhoBuilds", "/openings/12", null, { ...APPROVER, builder: true }],
+    ["ApproverWhoBuilds", "/builder", null, { ...APPROVER, builder: true }],
+    ["AuditorAndApprover", "/", "/audit", { ...AUDITOR, approver: true }],
+    ["AdminAndApprover", "/", null, { ...ADMIN, approver: true }],
+  ])("given%s_at_%s_whenTheShellDecides_thenSentTo_%s", (_, path, to, viewer) => {
+    // Arrange / Act
+    const sent = redirectOf(path, viewer);
+
+    // Assert
+    expect(sent).toBe(to);
+  });
+});
+
+describe("an auditor's rail has the Audit and Openings", () => {
+  it.each([
+    ["AuditorAlone", AUDITOR, ["audit", "openings"]],
+    ["AuditorAndApprover", { ...AUDITOR, approver: true }, ["audit", "openings"]],
+    [
+      "Admin",
+      ADMIN,
+      ["dashboard", "spaces", "builder", "llms", "data-sources", "monitoring", "audit", "openings"],
+    ],
+    [
+      "DeveloperAndApprover",
+      { ...DEVELOPER, approver: true },
+      ["dashboard", "spaces", "builder", "llms", "data-sources", "monitoring", "audit", "openings"],
+    ],
+  ])("given%s_whenTheTopRailIsShown_thenOpeningsComesAfterTheAudit", (_, viewer, keys) => {
+    // Arrange / Act
+    const rail = railOf("/", null, viewer);
+
+    // Assert
+    expect(rail.rows.map((r) => r.key)).toEqual(keys);
+    expect(rail.rows.find((r) => r.key === "openings")).toMatchObject({
+      href: "/openings",
+      label: "Openings",
+      icon: "openings",
+    });
+  });
+
+  it.each(["/openings", "/openings/new", "/openings/12"])(
+    "givenPath_%s_whenRailOf_thenOnlyOpeningsIsLit",
+    (path) => {
+      // Arrange / Act
+      const rail = railOf(path, null, AUDITOR);
+
+      // Assert
+      expect(rail.context).toBe("top");
+      expect(rail.rows.filter((r) => r.lit).map((r) => r.key)).toEqual(["openings"]);
+    },
+  );
+});
+
+describe("the trail names openings", () => {
+  it.each([
+    ["/openings", [["Openings"]]],
+    ["/openings/new", [["Openings", "/openings"], ["New request"]]],
+    ["/openings/12", [["Openings", "/openings"], ["Opening 12"]]],
+  ])("givenPath_%s_whenTrailOf_thenItsCrumbs", (path, crumbs) => {
+    // Arrange / Act
+    const trail = trailOf(path, null);
+
+    // Assert
+    expect(trail.crumbs.map((c) => (c.href ? [c.label, c.href] : [c.label]))).toEqual(crumbs);
+    expect(trail.heading).toBe(false);
   });
 });

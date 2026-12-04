@@ -4,10 +4,20 @@ import { displayName } from "@aisolate/ui";
 import type { User } from "oidc-client-ts";
 import { createContext, useContext, type ReactNode } from "react";
 import { rolesOf } from "@/lib/auth";
-import { isAdmin, mayAudit } from "@/lib/roles";
+import { isAdmin, mayApprove, mayAudit, mayRequestOpenings } from "@/lib/roles";
 
-/** `admin` creates spaces; what one may do inside a space is the space's `caller_role`. */
-type Session = { name: string; email: string | null; admin: boolean; auditor: boolean };
+/**
+ * `admin` creates spaces; what one may do inside a space is the space's `caller_role`. `approver`
+ * decides the requests of openings; `requester` makes them, holding the auditor role itself.
+ */
+type Session = {
+  name: string;
+  email: string | null;
+  admin: boolean;
+  auditor: boolean;
+  approver: boolean;
+  requester: boolean;
+};
 
 const SessionContext = createContext<Session | null>(null);
 
@@ -18,6 +28,8 @@ function sessionOf(user: User): Session {
     email: user.profile.email ?? null,
     admin: isAdmin(roles),
     auditor: mayAudit(roles),
+    approver: mayApprove(roles),
+    requester: mayRequestOpenings(roles),
   };
 }
 
