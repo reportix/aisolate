@@ -1,5 +1,6 @@
 package com.reportix.aisolate.controller.render;
 
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.BedrockModels;
 import java.util.List;
 import java.util.Map;
@@ -57,8 +58,25 @@ public record ControllerProperties(
    * @param ingestKey the install's key each airlock's token derives from, from the chart's Secret
    * @param failClosed an airlock pod refuses new questions while its buffer of unsent lines is full
    * @param stdout each line printed to the pod's stdout too
+   * @param text the chart's {@code platform.audit.text}: whether the pods with an ingest seal their
+   *     lines' text, {@code SEALED} when none is given
    */
-  public record Audit(String url, String ingestKey, boolean failClosed, boolean stdout) {
+  public record Audit(
+      String url, String ingestKey, boolean failClosed, boolean stdout, AuditText text) {
+
+    public Audit {
+      text = text == null ? AuditText.SEALED : text;
+    }
+
+    /**
+     * The setting as written, read by {@link AuditText#of}: none or blank is sealed, so a chart
+     * from before the setting renders sealing pods; any value but the two stops the controller at
+     * start rather than render a mode it guessed.
+     */
+    @ConstructorBinding
+    public Audit(String url, String ingestKey, boolean failClosed, boolean stdout, String text) {
+      this(url, ingestKey, failClosed, stdout, AuditText.of(text));
+    }
 
     public boolean enabled() {
       return url != null && !url.isBlank() && ingestKey != null && !ingestKey.isBlank();
