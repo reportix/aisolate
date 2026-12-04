@@ -142,9 +142,12 @@ master key.
   (`platform.audit.keys.awsKms.serviceAccountAnnotations: {eks.amazonaws.com/role-arn: <role ARN>}`); or EKS Pod
   Identity (an association for the ServiceAccount `backend`, and
   `platform.audit.keys.awsKms.credentialsEgress: {cidr: 169.254.170.23/32, port: 80}`); or, as a last resort, static
-  keys in a Secret (`platform.audit.keys.awsKms.credentialsSecret`), which are long-lived. The role needs no IAM
-  policy for this key: the key policy below grants it what it needs, and an IAM policy that allowed `kms:Decrypt` on
-  the key would get around the split by purpose.
+  keys in a Secret (`platform.audit.keys.awsKms.credentialsSecret`), which are long-lived. Static keys are an IAM
+  user's, not a role's: the user's ARN (`arn:aws:iam::<account>:user/<name>`) then takes the place of
+  `role/aisolate-backend` in the key policy's AIsolate statements and as the grant's grantee (`kms:GranteePrincipal`,
+  `--grantee-principal`). The role, or that user, needs no IAM policy for this key: the key policy below grants it
+  what it needs, and without the account's default statement an IAM policy has no effect on the key. With that
+  statement, an IAM policy that allowed `kms:Decrypt` on the key would get around the split by purpose.
 - **Egress**: empty, `platform.audit.keys.awsKms.egress` is public HTTPS, which also reaches STS for IAM roles for
   service accounts. With KMS's VPC endpoint, name its subnets as the peer (`cidr`, `port: 443`), and give STS its own
   endpoint through `credentialsEgress`; `.endpoint` stays empty, since with private DNS the Region's name resolves to
@@ -155,12 +158,14 @@ master key.
   `platform.audit.failClosed` off, answered and its line dropped). Raise the quota in Service Quotas before many
   people start at once. `Decrypt` and `GenerateDataKeyWithoutPlaintext` share the symmetric quota of 10,000 a second
   or more.
-- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons and every
-  opening (503); cancel it within the period. A deleted key takes every sealed text and conversation with it.
-- **The key policy**, by purpose, as below, merged into the customer's own. It leaves out the account's default
-  statement (`arn:aws:iam::<account>:root` with `kms:*`), which would let any IAM policy of the account allow
-  `kms:Decrypt` on the key. The administrators' statement holds no cryptographic operation and no `kms:CreateGrant`;
-  an administrator can still change the policy, and KMS logs that too.
+- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503), and
+  openings will wait for the key service; cancel it within the period, then enable the key, which a cancelled deletion
+  leaves disabled. A deleted key takes every sealed audit text with it, and the conversations too once they exist.
+- **The key policy**, by purpose, as below: merge the AIsolate statements into the customer's own policy, and remove
+  the account's default statement (`arn:aws:iam::<account>:root` with `kms:*`) from it. That statement would let any
+  IAM policy of the account, `AdministratorAccess` among them, allow `kms:Decrypt` or `kms:CreateGrant` on the key,
+  around the split by purpose and the approvers' grants. The administrators' statement holds no cryptographic
+  operation and no `kms:CreateGrant`; an administrator can still change the policy, and KMS logs that too.
 
 KMS checks a new key policy against whoever applies it, and refuses one that would leave them unable to change it
 again: apply this one as the administrators' role it names (`kms-key-administrators` here). Without the account's
