@@ -39,7 +39,6 @@ class OpenAiUnauthorizedConformanceTest {
     JsonNode unauthorized = cases.getFirst();
     String path = unauthorized.get("path").asString();
     MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
-    request.setRequestURI(path);
     MockHttpServletResponse response = new MockHttpServletResponse();
     JsonNode expect = unauthorized.get("expect");
 

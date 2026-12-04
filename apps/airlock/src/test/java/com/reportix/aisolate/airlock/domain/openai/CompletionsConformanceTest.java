@@ -58,6 +58,11 @@ class CompletionsConformanceTest {
             shared.get("model").asString());
     byte[] document = FILE.get("document").asString().getBytes(StandardCharsets.UTF_8);
     JsonNode expect = answer.get("expect");
+    if (answer.has("sentence")) {
+      // The case's sentence is the airlock's own, which its chat endpoint tells too
+      assertThat(answer.get("sentence").asString())
+          .isEqualTo(ChatEvent.Error.MODEL_UNAVAILABLE.message());
+    }
 
     // Act
     Written written =
@@ -121,12 +126,7 @@ class CompletionsConformanceTest {
       case "audit_unavailable" -> CompletionRefusal.auditUnavailable();
       case "not_found" -> CompletionRefusal.notFound();
       case "model_not_found" -> CompletionRefusal.modelNotFound();
-      case "exchange_failed" -> {
-        // The case's sentence is the airlock's own, which its chat endpoint tells too
-        String sentence = answer.get("sentence").asString();
-        assertThat(sentence).isEqualTo(ChatEvent.Error.MODEL_UNAVAILABLE.message());
-        yield CompletionRefusal.exchangeFailed(sentence);
-      }
+      case "exchange_failed" -> CompletionRefusal.exchangeFailed(answer.get("sentence").asString());
       default -> throw new IllegalArgumentException("no such refusal");
     };
   }

@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.springframework.stereotype.Component;
@@ -72,6 +73,8 @@ public final class Completions {
       Integer promptTokens,
       Integer completionTokens,
       byte[] document) {
+    // A null would be the last chunk's empty delta, no message at all
+    Objects.requireNonNull(content, "content");
     return write(json -> {
       head(json, header, "chat.completion");
       choices(json, "message", content, "stop");
@@ -81,6 +84,7 @@ public final class Completions {
 
   /** A stream's one content chunk: the role and the whole answer, no finish reason yet. */
   public String contentChunk(Header header, String content) {
+    Objects.requireNonNull(content, "content");
     return text(
         write(json -> {
           head(json, header, "chat.completion.chunk");

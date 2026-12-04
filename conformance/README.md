@@ -1325,8 +1325,10 @@ one (`CompletionRequestTest`): 404 `not_found`, `no airlock version answers at t
 What an airlock writes in OpenAI's chat completion format, compared byte for byte: the bytes a runtime writes, decoded
 from UTF-8, equal the case's text. Shared inputs: `header`, what a completion and each of its chunks begin with, `id`
 (`chatcmpl-` and the exchange's trace id), `created` (the second the request arrived) and `model` (the airlock's id);
-and `document`, the chat endpoint's JSON answer as that endpoint writes it, as text, handed over as its UTF-8 bytes. A
-case's `kind` says what is written, from what:
+and `document`, an answer document in the chat endpoint's form, as text, handed over as its UTF-8 bytes. It is written
+as no JSON writer writes one: a space after some colons and none after the others, `\u00a5` where a writer writes the
+character as itself, and `1.0E7`, which Java's reader reads as a double and writes back as `1.0E7` and Python's as
+`10000000.0`. A case's `kind` says what is written, from what:
 
 - `completion`: `content`, `prompt_tokens` and `completion_tokens` (each `null` when the provider did not report it),
   a `chat.completion`;
@@ -1349,10 +1351,13 @@ Pinned:
   whatever `stream_options` asked.
 - `usage`: `prompt_tokens`, `completion_tokens` and their sum, `total_tokens`. A count the provider did not report is 0
   (`completion-one-count`); `usage` is `null` when it reported neither (`completion-no-usage`, `last-chunk-no-usage`).
-- `aisolate` is the document's bytes as they came: never read and written again.
-- Compact JSON in UTF-8, strings as Jackson writes them (`completion-escaping`): a character beyond ASCII as itself, a
-  quote and a line break as `\"` and `\n`, a control character as `\u00XX` in upper-case hex (`\u0007`, `\u001F`), a
-  slash as itself.
+- `aisolate` is the document's bytes as they came: never read and written again. A runtime that reads the document
+  and writes it back fails every `completion` and `last_chunk` case.
+- Compact JSON in UTF-8, strings as Jackson writes them (`completion-escaping`): a character beyond ASCII as itself,
+  one outside the Basic Multilingual Plane too, as its four bytes and not as an escaped pair; a quote and a line break
+  as `\"` and `\n`; a control character as `\u00XX` in upper-case hex (`\u0007`, `\u001F`); a slash as itself. A lone
+  surrogate, which no UTF-8 encodes, as its escape in upper-case hex, in a chunk as in a completion
+  (`content-chunk-lone-surrogate`): every body is written as UTF-8 bytes, a chunk's too.
 - The error object, `{"error": {"message", "type", "param", "code"}}`, its `message` the refusal's caller message and
   never the exception's own, and each refusal's status: 403 `forbidden`; 503 `audit_unavailable`; 404 `not_found`,
   `no airlock version answers at this path`, which a gateway's paths answer too for a path no version of the pod
