@@ -383,7 +383,8 @@ public class OpeningService {
     return blankToNull(note);
   }
 
-  private static AuditException conflict(Opening.State state) {
+  /** The refusal of a step or a read on an opening in {@code state}: one wording for both. */
+  static AuditException conflict(Opening.State state) {
     return new AuditException(HttpStatus.CONFLICT, "the opening is " + state.stored());
   }
 

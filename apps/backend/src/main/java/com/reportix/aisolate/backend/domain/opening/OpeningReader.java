@@ -13,6 +13,8 @@ import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import java.security.GeneralSecurityException;
 import java.security.interfaces.RSAPrivateKey;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -58,19 +60,22 @@ public class OpeningReader {
   private final AuditService audit;
   private final Access access;
   private final TransactionOperations transactions;
+  private final Clock clock;
 
   /**
    * The person's key for one read: one kept from an earlier read, one unwrapped for this read from
-   * its row ({@code unwrappedFrom}), or none, for the reason an {@code unreadable} event gives.
+   * its row ({@code unwrappedFrom}, the instant before the unwrap {@code unwrappedAt}), or none,
+   * for the reason an {@code unreadable} event gives.
    */
-  private record Held(RSAPrivateKey key, PersonKey unwrappedFrom, String unreadable) {
+  private record Held(
+      RSAPrivateKey key, PersonKey unwrappedFrom, Instant unwrappedAt, String unreadable) {
 
     static Held kept(RSAPrivateKey key) {
-      return new Held(key, null, null);
+      return new Held(key, null, null, null);
     }
 
     static Held none(String reason) {
-      return new Held(null, null, reason);
+      return new Held(null, null, null, reason);
     }
 
     boolean fresh() {
@@ -121,7 +126,7 @@ public class OpeningReader {
     }
     record(openingId, held, opened);
     if (held.fresh()) {
-      keys.keep(openingId, held.key());
+      keys.keep(openingId, held.key(), held.unwrappedAt(), opening.expiresAt());
       // An end that committed after this read's commit and before this keep forgot the key
       // before there was one: the opening is looked at again, now the key is there to forget
       if (!openings.approvedNow(openingId)) {
@@ -162,6 +167,8 @@ public class OpeningReader {
     if (row.isEmpty()) {
       return Held.none(NO_KEY);
     }
+    // read before the unwrap: the five minutes the key is kept count from it
+    Instant unwrappedAt = clock.instant();
     byte[] pkcs8;
     try {
       pkcs8 = directory.unwrap(row.get());
@@ -173,7 +180,7 @@ public class OpeningReader {
       return Held.none(e.reason().name().toLowerCase(Locale.ROOT));
     }
     try {
-      return new Held(AuditTextOpener.privateKey(pkcs8), row.get(), null);
+      return new Held(AuditTextOpener.privateKey(pkcs8), row.get(), unwrappedAt, null);
     } catch (IllegalArgumentException notAKey) {
       // what opened under the master key is no audit key: as damaged as a row whose tag fails
       return Held.none(KeyUnreadableException.Reason.DAMAGED.name().toLowerCase(Locale.ROOT));
@@ -248,8 +255,7 @@ public class OpeningReader {
           last = record.append(openingId, OpeningEvent.Kind.READ, actor, read(served));
         }
         if (last != null && !last.at().isBefore(locked.expiresAt())) {
-          throw new AuditException(
-              HttpStatus.CONFLICT, "the opening is " + Opening.State.EXPIRED.stored());
+          throw OpeningService.conflict(Opening.State.EXPIRED);
         }
       });
     } catch (AuditException refused) {

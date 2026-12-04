@@ -65,6 +65,16 @@ public record Opened(
     return OPENED.equals(status);
   }
 
+  /**
+   * The status alone: a record's text would hold the question, the answer, the arguments and the
+   * whole line before sealing, and whatever logs a value logs its text (Spring at TRACE logs a body
+   * so).
+   */
+  @Override
+  public String toString() {
+    return "Opened[status=" + status + "]";
+  }
+
   /** A part's text: a pod seals the question and the answer as strings, or null for none. */
   private static String text(JsonNode part) {
     if (part == null || part.isNull()) return null;

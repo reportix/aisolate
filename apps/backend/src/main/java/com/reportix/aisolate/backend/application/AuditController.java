@@ -123,7 +123,14 @@ public class AuditController {
    * read line by line.
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record OpenedSummary(String status, String question) {}
+  public record OpenedSummary(String status, String question) {
+
+    /** The status alone, as {@link Opened#toString}: never the question. */
+    @Override
+    public String toString() {
+      return "OpenedSummary[status=" + status + "]";
+    }
+  }
 
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record PageDTO(List<SummaryDTO> events, String nextCursor) {}

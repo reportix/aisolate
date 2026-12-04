@@ -11,13 +11,14 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
 /**
- * A person's private key per opening, in memory, until {@link #KEPT} after its unwrap or the
- * opening's end, whichever comes first (decision 12); a restart keeps none. Never written anywhere,
- * never logged. Two openings of one person each hold the key they unwrapped, under their own id, so
- * each unwrap is on its own opening's record.
+ * A person's private key per opening, in memory, until five minutes after its unwrap or the
+ * opening's expiry, whichever comes first, or until the opening ends otherwise; a restart keeps
+ * none (decision 12). Never written anywhere, never logged. Two openings of one person each hold
+ * the key they unwrapped, under their own id, so each unwrap is on its own opening's record.
  *
- * <p>The JDK's RSA private key cannot be destroyed: removing the last reference is all that ends
- * it, which is why no other class holds one longer than a read.
+ * <p>The JDK's RSA private key cannot be destroyed: dropping the last reference is all that ends
+ * it. The map's entry is that reference, and the only one: the scheduled removal holds a token of
+ * its keeping, never the key, so a key forgotten at its opening's end is held by nothing here.
  */
 @Component
 public class OpenedKeys {
@@ -30,17 +31,20 @@ public class OpenedKeys {
   private final Clock clock;
 
   /**
-   * One keeping of a key: compared by identity, so the removal of an earlier keeping never takes a
-   * later one, though the key and the instant be the same.
+   * One keeping of a key, compared by identity, and no record: its text would name the key. The
+   * removal of an earlier keeping never takes a later one, though the key and the instant be the
+   * same, as each has a token of its own.
    */
   private static final class Kept {
 
     private final RSAPrivateKey key;
     private final Instant until;
+    private final Object token;
 
-    Kept(RSAPrivateKey key, Instant until) {
+    Kept(RSAPrivateKey key, Instant until, Object token) {
       this.key = key;
       this.until = until;
+      this.token = token;
     }
   }
 
@@ -50,8 +54,8 @@ public class OpenedKeys {
   }
 
   /**
-   * The opening's key while it is kept. One whose five minutes have passed is never handed out,
-   * whether or not its removal has run yet.
+   * The opening's key while it is kept. One whose time has come is never handed out, whether or not
+   * its removal has run yet.
    */
   public Optional<RSAPrivateKey> get(long openingId) {
     Kept kept = keys.get(openingId);
@@ -66,17 +70,29 @@ public class OpenedKeys {
   }
 
   /**
-   * Keeps the key, in place of any the opening held, and has the scheduler remove it exactly {@link
-   * #KEPT} from now. Only once the read's {@code key_unwrapped} event has committed.
+   * Keeps the key, in place of any the opening held, until the earlier of {@link #KEPT} after its
+   * unwrap and the opening's expiry, and has the scheduler remove it exactly then. Only once the
+   * read's {@code key_unwrapped} event has committed.
+   *
+   * @param unwrappedAt the instant read just before the key was unwrapped: the five minutes count
+   *     from there, not from the commit that came after
+   * @param expiresAt the opening's expiry: the key goes with it, whether or not the job has
+   *     recorded it yet
    */
-  public void keep(long openingId, RSAPrivateKey key) {
-    Kept kept = new Kept(key, clock.instant().plus(KEPT));
-    // scheduled before it is kept: a scheduler that refuses leaves nothing kept without its end
-    scheduler.schedule(() -> keys.remove(openingId, kept), kept.until);
-    keys.put(openingId, kept);
+  public void keep(long openingId, RSAPrivateKey key, Instant unwrappedAt, Instant expiresAt) {
+    Instant fiveMinutes = unwrappedAt.plus(KEPT);
+    Instant until = expiresAt.isBefore(fiveMinutes) ? expiresAt : fiveMinutes;
+    Object token = new Object();
+    // The removal holds the token alone: holding the keeping, it would hold the key, which a
+    // forget at the opening's end would then leave reachable from the scheduler's queue. It is
+    // scheduled before the key is kept: a scheduler that refuses leaves nothing kept.
+    scheduler.schedule(
+        () -> keys.computeIfPresent(openingId, (id, kept) -> kept.token == token ? null : kept),
+        until);
+    keys.put(openingId, new Kept(key, until, token));
   }
 
-  /** The opening ended: its key goes now, its removal later finds nothing. */
+  /** The opening ended: its key goes now, and its removal later finds nothing of it. */
   public void forget(long openingId) {
     keys.remove(openingId);
   }

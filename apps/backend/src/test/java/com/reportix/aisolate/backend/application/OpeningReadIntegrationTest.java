@@ -1,7 +1,7 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,6 +14,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.opening.OpenedKeys;
 import com.reportix.aisolate.backend.domain.opening.OpeningEvent;
 import com.reportix.aisolate.backend.domain.opening.OpeningExpiry;
@@ -105,10 +106,10 @@ class OpeningReadIntegrationTest {
    * One clock for the class's contexts, the restarted one's included: they append to one record,
    * whose ids and instants rise together.
    *
-   * <p>The time budget: two expiries of 8 hours, the five minutes a key is kept and a minute, about
-   * 16 hours in all. The record's partitions hold this month and the next, so the total must stay
-   * under 28 days whatever day the class starts on; {@link MovableClock#advance} refuses to go
-   * further, naming the cause.
+   * <p>The time budget: two expiries of 8 hours, twice the five minutes a key is kept, and two
+   * minutes, about 16 hours in all. The record's partitions hold this month and the next, so the
+   * total must stay under 28 days whatever day the class starts on; {@link MovableClock#advance}
+   * refuses to go further, naming the cause.
    */
   private static final MovableClock CLOCK = new MovableClock();
 
@@ -373,8 +374,9 @@ class OpeningReadIntegrationTest {
     assertThat(kinds(events(opening))).isEqualTo(before);
   }
 
-  // Review focus 1: the close commits while the read opens the lines, after the read's first look
-  // at the opening; the read's record, written under the row's lock, sees it
+  // A close that commits while the read opens the lines, after the read's first look at the
+  // opening: the read's record, written under the row's lock, sees it, so no text leaves after the
+  // opening's end
   @Test
   void givenACloseDuringTheRead_whenTheRecordIsWritten_then409AndNoText() throws Exception {
     // Arrange: the requester's token, fetched for the request, lets the close leave at once
@@ -403,7 +405,8 @@ class OpeningReadIntegrationTest {
     assertThat(keys.get(opening)).isEmpty();
   }
 
-  // Review focus 2: no text is served without its record
+  // No text is served without its record: a read whose record fails serves nothing and keeps no
+  // key, so the next read unwraps again and that unwrap is on the record
   @Test
   void givenTheRecordCannotBeWritten_whenRead_then503AndNoTextAndNoKeyKept() {
     // Arrange: the record refuses the read's first event, and takes the next read's
@@ -555,9 +558,10 @@ class OpeningReadIntegrationTest {
     assertThat(keys.get(opening)).isEmpty();
   }
 
-  // Review focus 5, through the endpoints: a line at 00:00Z of the period's first day is covered,
-  // one at 00:00Z of the day after its last is not. Those two lines sit on days no other test's
-  // opening names; their ts is bound into their seal, so the first is covered and does not open.
+  // The period's edges through the endpoints, where a bound off by one would open a line of the
+  // day after the period: a line at 00:00Z of its first day is covered, one at 00:00Z of the day
+  // after its last is not. Those two lines sit on days no other test's opening names; their ts is
+  // bound into their seal, so the first is covered and does not open.
   @Test
   void givenThePeriodsEdges_whenRead_thenFromItsFirstInstantToTheNextDaysFirst() {
     // Arrange
@@ -592,9 +596,11 @@ class OpeningReadIntegrationTest {
   @Test
   void
       givenTheWholePath_whenAnAuditorRequestsAndAnApproverApproves_thenTheRequesterReadsUntilItExpires() {
+    // Arrange: the person's lines and key are the class's; the request is the auditor's own
+    String request = form("2026-10-16", "2026-10-16", "acme", null);
+
     // Act
-    HttpResponse<String> requested =
-        backend.send("auditor", "POST", OPENINGS, form("2026-10-16", "2026-10-16", "acme", null));
+    HttpResponse<String> requested = backend.send("auditor", "POST", OPENINGS, request);
     long opening = JSON.readTree(requested.body()).path("id").asLong();
     HttpResponse<String> approved = step("approver", opening, "approve", "");
     HttpResponse<String> open = readLine("auditor", lines.get("exchange"), opening);
@@ -646,6 +652,52 @@ class OpeningReadIntegrationTest {
     assertThat(keys.get(opening)).isEmpty();
   }
 
+  // The key goes with its opening's expiry when that comes before its five minutes, whether or
+  // not the job has recorded the expiry yet
+  @Test
+  void givenAnOpeningExpiringWithinFiveMinutes_whenItsExpiryComes_thenItsKeyIsGone() {
+    // Arrange: due in a minute by the table
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    Duration minute = Duration.ofMinutes(1);
+    db.sql("UPDATE audit_openings SET expires_at = ? WHERE id = ?")
+        .params(Timestamp.from(clock.instant().plus(minute)), opening)
+        .update();
+    assertThat(readLine("auditor", lines.get("exchange"), opening).statusCode()).isEqualTo(200);
+    boolean keptUntilThen = keys.get(opening).isPresent();
+
+    // Act: the minute passes, the job not run
+    clock.advance(minute);
+
+    // Assert
+    assertThat(keptUntilThen).isTrue();
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // The five minutes count from the unwrap, not from the commit that follows it: an unwrap that
+  // took a while has its time counted from before it
+  @Test
+  void givenAnUnwrapThatTookTime_whenFiveMinutesPassFromIt_thenItsKeyIsGone() {
+    // Arrange: two minutes go by while the key service unwraps
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    Duration slow = Duration.ofMinutes(2);
+    doAnswer(
+            unwrap -> {
+              clock.advance(slow);
+              return unwrap.callRealMethod();
+            })
+        .when(directory)
+        .unwrap(any());
+    assertThat(readLine("auditor", lines.get("exchange"), opening).statusCode()).isEqualTo(200);
+    boolean keptUntilThen = keys.get(opening).isPresent();
+
+    // Act: the rest of the five minutes from the unwrap
+    clock.advance(OpenedKeys.KEPT.minus(slow));
+
+    // Assert
+    assertThat(keptUntilThen).isTrue();
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
   // An end that commits between the read's commit and the keeping of its key has already
   // evicted, before there was a key to evict: the read looks at the opening again once it kept it
   @Test
@@ -662,7 +714,7 @@ class OpeningReadIntegrationTest {
                 return keep.callRealMethod();
               })
           .when(keys)
-          .keep(anyLong(), any());
+          .keep(anyLong(), any(), any(), any());
 
       // Act
       HttpResponse<String> response = readLine("auditor", lines.get("exchange"), opening);
@@ -709,9 +761,14 @@ class OpeningReadIntegrationTest {
   // would commit with the caller, after the key was kept and the text handed back
   @Test
   void givenACallersTransaction_whenRead_thenRefused() {
-    // Act / Assert
-    assertThatThrownBy(() -> transactions.execute(status -> reader.read(1, List.of())))
-        .isInstanceOf(IllegalStateException.class);
+    // Arrange: refused before anything is read, so no opening and no line are needed
+    List<AuditRepository.Row> none = List.of();
+
+    // Act
+    Throwable refused = catchThrowable(() -> transactions.execute(status -> reader.read(1, none)));
+
+    // Assert
+    assertThat(refused).isInstanceOf(IllegalStateException.class);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -721,6 +778,8 @@ class OpeningReadIntegrationTest {
     "/v1/audit/events/1?opening=abc,        opening: an opening's id"
   })
   void givenAMalformedKeyIdOrOpening_whenRead_then400NamingIt(String path, String detail) {
+    // Arrange: the auditor, whom the endpoints' role admits, so nothing but the parameter refuses
+
     // Act
     HttpResponse<String> response = backend.send("auditor", "GET", path, "");
 
@@ -731,6 +790,8 @@ class OpeningReadIntegrationTest {
 
   /** A second backend on the same database: as a restart leaves a person's key, nowhere. */
   @Nested
+  // A property no code reads: it only makes this class's configuration differ, so Spring starts it
+  // a context of its own, with an empty OpenedKeys, as a restarted backend has
   @TestPropertySource(properties = "aisolate.test.backend=restarted")
   class Restarted {
 
