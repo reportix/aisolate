@@ -79,7 +79,7 @@ The design calls its names and parameters open to review. All are kept: `platfor
    sealed line in either mode, so lines a pod buffered or wrote before a switch are kept. In a sealing install a clear
    line is refused 400 `text: sealed is required`, as today. Nothing else is switched off: the key endpoint, openings
    and their record answer as in a sealing install, and stay unused because no clear line names a key; sealed lines
-   stored before a switch stay readable through an opening. **To confirm at approval.** A clear line must say
+   stored before a switch stay readable through an opening. Confirmed by Federico Cavalieri at approval. A clear line must say
    `"text": "clear"` and hold no `sealed`; one without `text` is refused 400 `text: sealed or clear is required`.
    The backend logs one WARN at start in a `clear` install.
 5. **How the AIsolate UI learns the mode.** `GET /v1/audit/text`, for anyone signed in to the operators' realm,
@@ -90,7 +90,7 @@ The design calls its names and parameters open to review. All are kept: `platfor
    `clear` install Helm's notes say the same.
 6. **Who requests.** The auditor, for any space (plan C), and a developer of a space, for that space, by the space's
    developer list. The admin's role answers for neither: an admin requests nothing, even for a space whose list names
-   them, as the AIsolate UI shows the admin as `admin` in every space. **To confirm at approval.** The request's
+   them, as the AIsolate UI shows the admin as `admin` in every space. Confirmed by Federico Cavalieri at approval. The request's
    `requester_role` is `auditor` when the caller holds the auditor role, else `developer`: an auditor who also
    develops a space requests as an auditor, with an auditor's scope.
 7. **A developer's request.** Its checks, after the role: the key id's form (400, as plan C); `space` required (400
@@ -724,6 +724,5 @@ within a live opening.
   Task 2's vectors; `AuditEvent.Tool` (Task 3) by Task 4's wire order and Task 9's fields;
   `Access.OWN_OPENINGS_READER`, `requestsFor`, `newestUnderKey(keyId, space, airlock)` (Task 8) by Task 10's behaviour
   and Task 13's steps. Each is named once and used under that name.
-- **Open at approval:** the install of decision 15; and the two readings a person could want otherwise: decision 4 (a
-  clear install still takes sealed lines and keeps openings) and decision 6 (an admin on a space's list requests
-  nothing).
+- **Settled at approval (2026-12-04):** decisions 4 and 6 as written, and subagent-driven execution. Still open:
+  the install of decision 15, asked when Task 14 reaches it.
