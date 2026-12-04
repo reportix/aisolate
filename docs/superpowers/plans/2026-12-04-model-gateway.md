@@ -937,9 +937,12 @@ whose `api.ToolFunction` holds `name`, `description` and `parameters` alone: a t
 `ollama` (`false`, OpenAI's default, asks for nothing). `openai.Message` holds `role`, `content`, `reasoning`,
 `tool_calls`, `name` and `tool_call_id`, but `FromChatRequest` reads `name` only on a `tool` message, as its tool's name,
 and `api.Message` (`role`, `content`, `thinking`, `images`, `tool_calls`, `tool_name`, `tool_call_id`) has no place for
-it: `name` on a system, developer, user or assistant message is refused for `ollama`. Also seen, not refused (no rule
-of this plan covers them): `JsonSchema` holds `schema` alone, so `response_format.json_schema`'s `name`, `description`
-and `strict` do not reach the model (the schema itself constrains the answer); text parts become one message each.
+it: `name` on a system, developer, user or assistant message is refused for `ollama`. `JsonSchema` holds `schema` alone,
+so `response_format.json_schema`'s `name`, `description` and `strict` do not reach the model. By the controller's
+ruling, `description`, guidance to the model that Ollama never passes on, is refused for `ollama` (400 `unsupported`,
+param `response_format.json_schema.description`; a null one passes); `name` (OpenAI's format requires it, and it changes
+no output) and `strict` (Ollama constrains decoding to the schema, so a strict schema holds) are admitted. Also seen,
+not refused: text parts become one message each.
 Ollama's `openai.ToolCall` writes `index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's
 `toParam()` writes it back (measured with openai-java 4.101.0), as it writes back an answer's `refusal`, `audio` and
 `function_call` when they are null. Decision 12 as built therefore also admits, on an assistant message, `index` (an

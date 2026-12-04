@@ -437,11 +437,16 @@ public record GatewayRequest(
   /**
    * Ollama 0.17.5 ignored {@code max_completion_tokens}, and called the tool with {@code
    * tool_choice} {@code none} or {@code required}: its OpenAI layer has no field for either. Its
-   * layer has no place for a tool's {@code strict} nor for a message's {@code name} but a tool
-   * message's (GatewayRequestTest says what its source holds).
+   * layer has no place for a tool's {@code strict}, for a message's {@code name} but a tool
+   * message's, nor for a schema's {@code description}, guidance the model never sees
+   * (GatewayRequestTest says what its source holds).
    */
   private static void checkOllama(At body) {
     body.get("max_completion_tokens").unhonoured();
+    At format = body.get("response_format");
+    if (format.given()) {
+      format.get("json_schema").get("description").unhonoured();
+    }
     At choice = body.get("tool_choice");
     if (choice.given() && !"auto".equals(choice.value().stringValue(null))) {
       throw choice.unsupported();

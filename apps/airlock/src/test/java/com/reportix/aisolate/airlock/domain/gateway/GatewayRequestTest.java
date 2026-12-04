@@ -810,7 +810,11 @@ class GatewayRequestTest {
    * {@code tool} message alone, as its tool's name, and {@code api.Message} ({@code role}, {@code
    * content}, {@code thinking}, {@code images}, {@code tool_calls}, {@code tool_name}, {@code
    * tool_call_id}) has no place for it: a {@code name} on a system, developer, user or assistant
-   * message, the roles a name is admitted on, never reaches the model.
+   * message, the roles a name is admitted on, never reaches the model. {@code openai.JsonSchema}
+   * holds {@code schema} alone: a schema's {@code description}, guidance to the model, never
+   * reaches it and is refused; its {@code name}, which OpenAI's format requires and which changes
+   * no output, and its {@code strict}, since Ollama constrains decoding to the schema so a strict
+   * schema holds, are admitted.
    */
   static final List<Unhonoured> UNHONOURED =
       List.of(
@@ -857,6 +861,12 @@ class GatewayRequestTest {
               "a tool with strict true",
               HELLO + ",'tools':[" + TOOL + "]",
               Map.of(OLLAMA, "tools[0].function.strict", BEDROCK, "tools[0].function.strict")),
+          new Unhonoured(
+              "a schema's description",
+              HELLO
+                  + ",'response_format':{'type':'json_schema','json_schema':{'name':'room',"
+                  + "'description':'A free meeting room','schema':{'type':'object'}}}",
+              Map.of(OLLAMA, "response_format.json_schema.description")),
           new Unhonoured("seed", HELLO + ",'seed':42", Map.of(BEDROCK, "seed")),
           new Unhonoured(
               "frequency_penalty",
@@ -973,6 +983,9 @@ class GatewayRequestTest {
           HELLO + ",'seed':null,'frequency_penalty':null,'presence_penalty':null",
           HELLO + ",'response_format':null",
           HELLO + ",'response_format':{'type':'text'}",
+          HELLO
+              + ",'response_format':{'type':'json_schema','json_schema':{'name':'room',"
+              + "'description':null,'schema':{'type':'object'},'strict':true}}",
           HELLO + ",'temperature':0.2,'top_p':0.9,'stop':['END'],'stream':true");
 
   static Stream<Arguments> honoured() {
