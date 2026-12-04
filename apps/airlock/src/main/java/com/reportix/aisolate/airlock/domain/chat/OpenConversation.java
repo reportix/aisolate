@@ -1,6 +1,7 @@
 package com.reportix.aisolate.airlock.domain.chat;
 
 import com.reportix.aisolate.sdk.Conversation;
+import com.reportix.aisolate.sdk.PastQuestion;
 import java.time.Instant;
 import java.util.List;
 
@@ -47,6 +48,34 @@ public interface OpenConversation {
       @Override
       public String requested() {
         return requested;
+      }
+
+      @Override
+      public Conversation view() {
+        return view;
+      }
+
+      @Override
+      public void record(Instant at, String traceId, String question, String answer) {}
+    };
+  }
+
+  /**
+   * A conversation the caller carries in its request, as OpenAI's format does: it names none, so
+   * its id reads "default", and its earlier questions come without the time each was asked. Nothing
+   * is recorded: the caller keeps it, not the airlock.
+   *
+   * @param earlierQuestions the earlier questions, oldest first; the last 20 are kept
+   */
+  static OpenConversation carried(List<String> earlierQuestions) {
+    Conversation view =
+        Conversation.of(
+            null, earlierQuestions.stream().map(text -> new PastQuestion(text, null)).toList());
+    // Not a record: its toString would print the questions.
+    return new OpenConversation() {
+      @Override
+      public String requested() {
+        return null;
       }
 
       @Override

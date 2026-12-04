@@ -36,6 +36,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer and the answer document it sends within the open's limit (H2, H3), when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/history.json` | A person's history on the version's pod (H4): its checks in their order and the status of each, the history request it sends the backend (H5), what it relays of the answer (H6), `no-store` on every answer, the log line of a 503; no handler, no audit line, no model | `ConversationHistoryController`, `AirlockAdmissionService.admitToHistory`, `BackendConversations.history`, `GlobalExceptionHandler` | `apps/airlock` `ConversationHistoryConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
+| `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | none yet |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -830,6 +831,87 @@ escapes.
 
 Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
 Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
+
+## openai/request.json
+
+OpenAI's chat completion request as a chat version reads it, before admission: no endpoint, no token, no line. The
+shared `airlock` is the id of the airlock whose version is asked, the one `model` a request may name. A case:
+`body`, the request body as text, sent encoded in UTF-8, or `body_base64`, its bytes (`not-utf8`); and `expect`,
+either what the request is read as, `question`, `earlier`, `caller_system_text` and `stream`, or its refusal,
+`status`, and the error object's `type`, `code`, `param` (`null` when none) and `message`. The runner reads the
+body with `airlock` and compares every field of `expect`; for a request read, also the earlier questions of the
+conversation a handler is handed and the audit line's format (`format: openai`, `caller_system_text: ignored` when
+`caller_system_text`).
+
+`earlier` is the text of each user message before the last, oldest first, the last 20 of them: every one is held to
+the question's rule all the same (`twenty-six-users`). They are a conversation whose id reads `default`, as a request
+that names none, each question's `at` null; nothing is recorded in it. `caller_system_text` is whether a `system` or
+a `developer` message was sent; neither is read. Assistant and tool messages are not read either.
+
+The first fault is refused, in this order, which both runtimes keep:
+
+1. The body (400 `invalid`, `param` `null`): UTF-8, decoded strictly before it is read (`the body is not UTF-8`);
+   one JSON value, each key once at every depth (`the body is not one JSON value with each key once`); an object
+   (`the body is not a JSON object`); no string, a key's or a value's, holding a lone surrogate (`the body holds a
+   string that is not Unicode`).
+2. The top-level keys, in the body's order (`first-bad-key-wins`, `first-bad-key-wins-tools`): `tools` and
+   `tool_choice` are 400 `unsupported`, `<key>: an airlock runs its own tools`, whatever their value, `[]` too; a key
+   that is none of `model`, `messages`, `stream`, `stream_options`, `n`, `response_format` and the eight sampling
+   settings `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`,
+   `presence_penalty` is 400 `field`, `<key> is not a field this airlock takes`, `user` among them.
+3. The values, in this fixed order whatever the body's (`model-before-stream`), each a 400 with the value's path as
+   `param`:
+   - `model`: a string, else `invalid`, `model must be a string`.
+   - `messages`: an array of one message or more, else `invalid`, `messages must be an array of at least one
+     message`. Then each message whole, in order, before the next:
+     an object (`messages[i] must be an object`); its `role` one of `system`, `developer`, `user`, `assistant`,
+     `tool` (`messages[i].role must be system, developer, user, assistant or tool`); the last one's `user`
+     (`messages[i].role must be user: the last message is the question`); its keys, in the body's order, among its
+     role's (`role`, `content`, `name`; an assistant's also `tool_calls`, `refusal`, `audio`, `function_call`; a
+     tool's `role`, `content`, `tool_call_id`), else `field` with the key's path (`messages[0].audio is not a field
+     this airlock takes`); its `content` a string or an array of parts, else `messages[i].content must be a string
+     or an array of text parts` (an assistant's or a tool's may be absent, nobody else's). Each part in order: an
+     object (`messages[i].content[j] must be an object`); its `type` `text`, else `unsupported`,
+     `messages[i].content[j].type: an airlock reads text only`, checked before its keys, so an image part is refused
+     for its type and not for its `image_url`; its keys `type` and `text` alone (`field`); its `text` a string
+     (`messages[i].content[j].text must be a string`). A message's text is its string, or its parts' texts joined
+     with `\n`, `[]` the empty text. Then a user message's text, the question's and each earlier one's, is held to
+     the chat endpoint's rule: not blank, at most 4,000 characters, else `messages[i].content is blank or longer than
+     4000 characters`. Blank is Java's `String.isBlank`, which the chat endpoint's `@NotBlank` calls, that is
+     `Character.isWhitespace`, Python's `java_strip`: an em space is blank (`question-em-space`), a no-break space is
+     not (`question-no-break-space`). The length is in UTF-16 units, as `String.length()` counts, so a character
+     outside the Basic Multilingual Plane counts two (`question-4000-emoji` is taken, `question-4001-emoji` refused).
+     Nothing else a message holds is read: an assistant's `tool_calls`, a tool's `tool_call_id`, a `name`.
+   - `stream`: `true` or `false`, else `invalid`, `stream must be true or false`.
+   - `stream_options`: an object (`stream_options must be an object`), its keys `include_usage` alone (`field`),
+     that one `true` or `false` (`stream_options.include_usage must be true or false`). Not read: the last chunk
+     of a stream always carries the usage. It is taken without `stream` too.
+   - `n`: an integer, written without a fraction or an exponent and not a boolean (`n-true`, `n-decimal`), else
+     `invalid`, `n must be an integer`; one, else `unsupported`, `n: an airlock gives one answer` (`n-two`,
+     `n-zero`).
+   - `response_format`: an object (`response_format must be an object`) whose `type` is `text`, else
+     `unsupported`, `response_format: an airlock answers in text`, checked before its keys; its keys `type` alone
+     (`field`).
+   - The sampling settings are not read, whatever their value (`sampling-ignored`).
+4. `model` the airlock's id, else 404 `model_not_found`, `param` `model`, `model: not this airlock's id`, after
+   every 400 (`bad-field-and-other-model`).
+
+A key whose value is `null` is absent, everywhere and whatever the key, an unknown one too (`nulls-absent`): a
+required one set to `null` is refused as missing (`user-content-null`). Every 400 and 404 has `type`
+`invalid_request_error`. A message names a path and never a value; the path of a `field` refusal ends in the key the
+caller sent, which is what the caller has to remove, so the refusal goes back to the caller and to no log line.
+
+The reader's limits are Jackson 3.3.0's defaults, which the chat endpoint's reader keeps too; past one, the body is
+not one JSON value with each key once, though the value is a sampling setting nothing reads: nesting past 500
+levels, the body's own object counted (`nested-500` taken, `nested-501` refused); a number of more than 1,000
+digits (`number-of-1000-digits`, `number-of-1001-digits`). Jackson also refuses `NaN` (`nan`), finds no value in an
+empty body (`empty`), and refuses a lone surrogate in a key while it reads one in a value, so the two are refused
+with different sentences (`lone-surrogate-in-key`, `lone-surrogate`).
+
+The other refusals of OpenAI's format are not cases here: they come after the body, and `CompletionRefusal` makes
+each one (`CompletionRequestTest`): 404 `not_found`, `no airlock version answers at this path`; 403
+`permission_error` `forbidden`, `forbidden`; 503 `server_error` `audit_unavailable`, `audit unavailable`; 502
+`server_error` `exchange_failed`, the airlock's sentence; each with `param` `null`.
 
 ## Grounding
 

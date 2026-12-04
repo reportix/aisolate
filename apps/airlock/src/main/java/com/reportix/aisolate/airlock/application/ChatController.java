@@ -9,6 +9,7 @@ import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeFailedException;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
+import com.reportix.aisolate.airlock.domain.chat.QuestionRule;
 import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
 import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.airlock.infrastructure.stream.SseStream;
@@ -41,12 +42,6 @@ import tools.jackson.databind.json.JsonMapper;
 public class ChatController {
 
   /**
-   * One question, not a document: the platform's bound keeps a single request off the model for
-   * minutes.
-   */
-  public static final int MAX_QUESTION_LENGTH = 4000;
-
-  /**
    * A conversation's id, the whole value: the client's own, and long enough that {@code default},
    * the id of a request that names none, is never one.
    */
@@ -55,10 +50,12 @@ public class ChatController {
   /**
    * One question, and the conversation it belongs to.
    *
+   * @param message the question, held to {@link QuestionRule}: a request in OpenAI's format holds
+   *     its questions to the same rule
    * @param conversation the client's id of the conversation; absent or null names none
    */
   public record ChatRequest(
-      @NotBlank @Size(max = MAX_QUESTION_LENGTH) String message,
+      @NotBlank @Size(max = QuestionRule.MAX_LENGTH) String message,
       @Pattern(regexp = CONVERSATION_ID) String conversation) {}
 
   private final AirlockAdmissionService airlockAdmission;
