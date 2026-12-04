@@ -109,13 +109,13 @@ public final class AuditTextOpener {
       Map<String, JsonNode> opened = new LinkedHashMap<>();
       for (String name : TEXT_FIELDS) {
         JsonNode part = parts.get(name);
-        if (part != null) opened.put(name, open(part, lineKey, aadOfLine, name));
+        if (part != null) opened.put(name, openPart(part, lineKey, aadOfLine, name));
       }
       int call = 0;
       for (JsonNode part : parts.get("tools")) {
         String name = "tools[" + call++ + "].args";
         // a call that recorded no arguments has no part, and still takes its place in the count
-        if (!part.isNull()) opened.put(name, open(part, lineKey, aadOfLine, name));
+        if (!part.isNull()) opened.put(name, openPart(part, lineKey, aadOfLine, name));
       }
       return opened;
     } finally {
@@ -129,8 +129,16 @@ public final class AuditTextOpener {
    * {@code args} after its {@code name}, and no {@code sealed}. A part {@code parts} lacks is there
    * as null, as a pod writes a field it has no value for. The key order is otherwise the given
    * line's, so a stored line's stays sorted but for the parts.
+   *
+   * @throws IllegalArgumentException a line whose {@code text} is not {@code sealed} or that has no
+   *     {@code sealed} object: its text is in the line, and the parts would write null over it
    */
   public static ObjectNode clear(JsonNode sealedLine, Map<String, JsonNode> parts) {
+    JsonNode text = sealedLine.path("text");
+    boolean sealed = text.isString() && text.asString().equals("sealed");
+    if (!sealed || !sealedLine.path("sealed").isObject()) {
+      throw new IllegalArgumentException("clear: not a sealed line");
+    }
     ObjectNode clear = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : sealedLine.properties()) {
       switch (field.getKey()) {
@@ -140,7 +148,6 @@ public final class AuditTextOpener {
         default -> clear.set(field.getKey(), field.getValue().deepCopy());
       }
     }
-    if (!clear.has("text")) putText(clear, parts);
     return clear;
   }
 
@@ -181,7 +188,8 @@ public final class AuditTextOpener {
   }
 
   /** A part's plain value; {@code c} is the ciphertext followed by its tag. */
-  private static JsonNode open(JsonNode part, SecretKeySpec lineKey, String aadOfLine, String name)
+  private static JsonNode openPart(
+      JsonNode part, SecretKeySpec lineKey, String aadOfLine, String name)
       throws GeneralSecurityException {
     if (!part.isObject()) throw new GeneralSecurityException("sealed: " + name + " is no part");
     Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");

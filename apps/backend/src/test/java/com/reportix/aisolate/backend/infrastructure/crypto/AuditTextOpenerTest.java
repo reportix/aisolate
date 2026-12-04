@@ -8,28 +8,36 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.backend.domain.audit.AuditLine;
 import com.reportix.aisolate.backend.support.SealedLines;
 import java.math.BigInteger;
-import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPrivateKey;
+import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import javax.crypto.BadPaddingException;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -46,9 +54,15 @@ class AuditTextOpenerTest {
   private static final String TOO_SMALL = "private key: RSA of at least 3,072 bits";
   private static final String NOT_65537 = "private key: an RSA key with the exponent 65537";
 
-  // exact decimals, as every runner reads the cases
-  private static final JsonMapper JSON =
-      JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+  /**
+   * What a malformed line seals in its question: no JSON. The parser's message quotes the token it
+   * stopped at, {@code secret}, so that word is what no message may hold.
+   */
+  private static final String SECRET = "secret";
+
+  private static final String NOT_JSON = SECRET + "{";
+
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   static Stream<Arguments> cases() {
     return SealedLines.cases().stream().map(id -> arguments(named(id, id)));
@@ -172,6 +186,81 @@ class AuditTextOpenerTest {
     assertThat(clear).isEqualTo(expected);
   }
 
+  static Stream<Arguments> notSealed() {
+    ObjectNode clearLine = line("exchange");
+    clearLine.put("text", "clear");
+    ObjectNode saysClear = sealed("exchange");
+    saysClear.put("text", "clear");
+    ObjectNode withoutSeal = sealed("exchange");
+    withoutSeal.remove("sealed");
+    return Stream.of(
+        arguments(named("a clear line, as a pod without an ingest writes it", clearLine)),
+        arguments(named("a sealed line whose text says clear", saysClear)),
+        arguments(named("a line that says sealed and has no seal", withoutSeal)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("notSealed")
+  void givenALineThatIsNotSealed_whenMadeClear_thenRefused(ObjectNode line) {
+    // Act: no parts, as a line that is not sealed opens to none
+    Throwable thrown = catchThrowable(() -> AuditTextOpener.clear(line, Map.of()));
+
+    // Assert: refused, rather than its question and answer written over with null
+    assertThat(thrown)
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("clear: not a sealed line");
+  }
+
+  static Stream<Arguments> malformed() throws Exception {
+    ObjectNode notJson = sealed("exchange");
+    ((ObjectNode) notJson.get("sealed").get("parts"))
+        .set("question", sealedPart(notJson, "question", NOT_JSON));
+    ObjectNode shortKey = sealed("exchange");
+    ((ObjectNode) shortKey.get("sealed"))
+        .put("wrapped_key", Base64.getEncoder().encodeToString(wrapped(shortLineKey())));
+    ObjectNode nonce = sealed("exchange");
+    ((ObjectNode) nonce.get("sealed").get("parts").get("question")).put("n", "not base64!");
+    ObjectNode noTools = sealed("exchange");
+    ((ObjectNode) noTools.get("sealed").get("parts")).remove("tools");
+    ObjectNode noParts = sealed("exchange");
+    ((ObjectNode) noParts.get("sealed")).remove("parts");
+    ObjectNode space = sealed("exchange");
+    space.put("space", 5);
+    return Stream.of(
+        arguments(
+            named("a part whose plaintext is no JSON", notJson),
+            "sealed: question opens to no JSON"),
+        arguments(
+            named("a wrap of a 16-byte line key", shortKey),
+            "sealed: the wrapped key is no line key"),
+        arguments(named("a nonce that is no base64", nonce), "sealed: n is no base64"),
+        arguments(named("no parts.tools", noTools), "sealed: no parts"),
+        arguments(named("no parts", noParts), "sealed: no parts"),
+        arguments(named("a space that is no text", space), "space: no text to bind"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("malformed")
+  void givenALineNotShapedAsASealedOne_whenOpened_thenRefusedWithoutTextOrKey(
+      JsonNode line, String refusal) throws Exception {
+    // Arrange: what no message may carry, a key as base64 or as hex
+    List<String> secrets = new ArrayList<>(List.of(SECRET));
+    for (byte[] key : List.of(lineKey(), shortLineKey(), privateKey("key").getEncoded())) {
+      secrets.add(Base64.getEncoder().encodeToString(key));
+      secrets.add(HexFormat.of().formatHex(key));
+    }
+
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditTextOpener.open(line, privateKey("key")));
+
+    // Assert: refused for the shape the case gives, so Task 6 answers the line unreadable; the
+    // message and every cause free of the text and the keys
+    assertThat(thrown).isInstanceOf(GeneralSecurityException.class).hasMessage(refusal);
+    StringBuilder said = new StringBuilder();
+    for (Throwable t = thrown; t != null; t = t.getCause()) said.append(t).append('\n');
+    assertThat(said.toString()).doesNotContain(secrets);
+  }
+
   static Stream<Arguments> notAuditKeys() throws Exception {
     KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
     ec.initialize(256);
@@ -242,7 +331,7 @@ class AuditTextOpenerTest {
       case "ts-changed" -> changed(line, "ts");
       case "trace-id-changed" -> changed(line, "trace_id");
       case "key-id-changed" ->
-          seal.put("key_id", vectors().path("other_key").path("key_id").asString());
+          seal.put("key_id", SealedLines.vectors().path("other_key").path("key_id").asString());
       case "wrapped-key-flipped" ->
           seal.put("wrapped_key", flipped(seal.get("wrapped_key"), false));
       case "another-persons-key" -> {}
@@ -283,23 +372,77 @@ class AuditTextOpenerTest {
         .getEncoded();
   }
 
+  /**
+   * {@code plaintext} sealed as {@code part} of {@code line}, under the vectors' line key, which
+   * the line's wrap opens to: only what the part opens to is wrong.
+   */
+  private static JsonNode sealedPart(JsonNode line, String part, String plaintext)
+      throws GeneralSecurityException {
+    String aad =
+        String.join(
+            "|",
+            "aisolate-audit-seal/v1",
+            line.get("space").asString(),
+            line.get("airlock").asString(),
+            line.get("version").asString(),
+            line.get("ts").asString(),
+            line.get("trace_id").asString(),
+            line.get("sealed").get("key_id").asString(),
+            part);
+    byte[] nonce = new byte[12];
+    RANDOM.nextBytes(nonce);
+    Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
+    aes.init(
+        Cipher.ENCRYPT_MODE, new SecretKeySpec(lineKey(), "AES"), new GCMParameterSpec(128, nonce));
+    aes.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+    ObjectNode sealed = SealedLines.JSON.createObjectNode();
+    sealed.put("n", Base64.getEncoder().encodeToString(nonce));
+    sealed.put(
+        "c",
+        Base64.getEncoder()
+            .encodeToString(aes.doFinal(plaintext.getBytes(StandardCharsets.UTF_8))));
+    return sealed;
+  }
+
+  /** {@code key} wrapped as a pod wraps a line key, with the vectors' public key. */
+  private static byte[] wrapped(byte[] key) throws GeneralSecurityException {
+    byte[] publicKey =
+        Base64.getDecoder().decode(SealedLines.vectors().path("key").path("public_key").asString());
+    Cipher rsa = Cipher.getInstance("RSA/ECB/OAEPPadding");
+    rsa.init(
+        Cipher.ENCRYPT_MODE,
+        KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(publicKey)),
+        new OAEPParameterSpec(
+            "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT));
+    return rsa.doFinal(key);
+  }
+
+  private static byte[] lineKey() {
+    return Base64.getDecoder().decode(SealedLines.vectors().path("line_key").asString());
+  }
+
+  /** The line key's first 16 bytes: an AES key, of AES-128. */
+  private static byte[] shortLineKey() {
+    return Arrays.copyOf(lineKey(), 16);
+  }
+
   /** The case's sealed line as a pod sends it, with the Java airlock's wrap. */
   private static ObjectNode sealed(String caseId) {
-    return (ObjectNode) JSON.readTree(SealedLines.sealed(caseId));
+    return (ObjectNode) SealedLines.JSON.readTree(SealedLines.sealed(caseId));
   }
 
   /** The case's sealed line as the table stores it. */
   private static JsonNode stored(String caseId) {
-    return JSON.readTree(AuditLine.parse(SealedLines.sealed(caseId)).body());
+    return SealedLines.JSON.readTree(AuditLine.parse(SealedLines.sealed(caseId)).body());
   }
 
   /** The case's line before sealing. */
   private static ObjectNode line(String caseId) {
-    return (ObjectNode) JSON.readTree(SealedLines.clear(caseId));
+    return (ObjectNode) SealedLines.JSON.readTree(SealedLines.clear(caseId));
   }
 
   private static String wrap(String runtime) {
-    JsonNode wrap = vectors().path("wrapped_keys").path(runtime);
+    JsonNode wrap = SealedLines.vectors().path("wrapped_keys").path(runtime);
     assertThat(wrap.isString()).as("sealing.json has wrapped_keys.%s", runtime).isTrue();
     return wrap.asString();
   }
@@ -309,14 +452,7 @@ class AuditTextOpenerTest {
   }
 
   private static byte[] privateKeyBytes(String key) {
-    return Base64.getDecoder().decode(vectors().path(key).path("private_key").asString());
-  }
-
-  private static JsonNode vectors() {
-    String cases = System.getProperty("aisolate.conformance.dir");
-    if (cases == null) {
-      throw new IllegalStateException("the build passes aisolate.conformance.dir");
-    }
-    return JSON.readTree(Path.of(cases, "audit", "sealing.json").toFile());
+    return Base64.getDecoder()
+        .decode(SealedLines.vectors().path(key).path("private_key").asString());
   }
 }
