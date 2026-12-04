@@ -59,7 +59,8 @@ class KeyServiceConfig {
   /**
    * The aws-kms service on the KMS key the settings name. Nothing here calls KMS, and the default
    * chain reads its credentials at the first call: an outage, or no way to the credentials, touches
-   * a person's first exchange and openings alone, and not the start.
+   * a person's first exchange, a conversation whose memory key is no longer in memory and openings
+   * alone, and not the start.
    */
   private static AwsKmsKeyService awsKms(KeyServiceProperties.AwsKms settings) {
     if (isBlank(settings.keyId())) {

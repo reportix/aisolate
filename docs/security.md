@@ -269,7 +269,9 @@ one with `Decrypt`. Every call carries the encryption context `aisolate:subject`
 KMS opens a wrapped key for its own person and purpose alone, and writes the context into the customer's CloudTrail
 log, an independent record of whose key was opened and when. Each row records the key's ARN, and the backend opens
 only rows of the key it is configured with. The key policy can treat the two purposes differently, and can leave
-every opening of an audit key to a grant an approver issues ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms)).
+every opening of an audit key to a grant an approver issues ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms));
+memory keys it lets the backend's role open at any time, since a conversation is recalled without anyone's approval
+([Conversations](#conversations)).
 
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
@@ -289,7 +291,8 @@ random 96-bit nonce for each question and the additional authenticated data
 `aisolate-conversation/v1|<space>|<airlock>|<conversation id>|<position>|question|<subject>`, so a sealed question
 copied to another conversation, another position or another person does not open. The unwrapped key stays in the
 backend's memory at most five minutes after it was unwrapped, for at most 10,000 people, and is written nowhere.
-The backend alone seals and opens: the pod holds no key.
+With the `aws-kms` provider that is one `Decrypt` per person per five minutes of activity, which KMS logs with the
+person's subject. The backend alone seals and opens: the pod holds no key.
 
 **The ingest port takes a person's token, on the open alone.** The open (`POST /v1/conversations/open`) carries the
 version's ingest token and the person's token, in the header `AIsolate-User-Token`, and the backend checks that token
@@ -331,8 +334,9 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 
 - **The backend can open anyone's conversations.** It must, to recall them without anyone's approval. With the
   `secret` provider the master key is in the backend pod's environment, so whoever reads it and the database opens
-  every person's conversations. No endpoint of the API reads a conversation, the Build page's included: an admin can
-  erase one without reading it, not read it.
+  every person's conversations. With `aws-kms`, whoever acts as the backend's AWS role and reads the database opens
+  them too, each person's memory key with a `Decrypt` that KMS logs ([Residual risks](#residual-risks)). No endpoint
+  of the API reads a conversation, the Build page's included: an admin can erase one without reading it, not read it.
 - **Lines stored before audit sealing hold their questions in clear.** In the same database as the sealed
   conversations, with the user of each line: whoever reads the database reads those questions and answers. A sealed
   line still names in clear who asked which airlock, when and under which conversation id, as the conversation tables
@@ -351,7 +355,9 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes the row and makes a new key,
   and the conversations kept under the old one are gone: they stay, fail to open, are skipped and age out. A
   backend started on a wrong master key does this for each person who asks in the meantime
-  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing.
+  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing; with
+  `aws-kms` neither does any refusal of KMS's but `InvalidCiphertextException` and `IncorrectKeyException`, so a key
+  policy that does not let the backend's role open memory keys, or a disabled key, replaces none.
 - **PostgreSQL's own server log is outside "counts only".** The backend's and the pods' spans, metrics and log lines
   hold counts, but the database's error log can hold a ticket's id, when the same ticket is stored twice at once, and a
   person's id with a conversation id, for a ticket forged by someone who holds the install's ingest key.

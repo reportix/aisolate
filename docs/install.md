@@ -135,8 +135,9 @@ backend at start. Set `.region` only to state the ARN's Region, and `.endpoint` 
 ([Configuration](configuration.md#backend)).
 
 Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
-wrapped under the former one do not open under the new one, and the backend logs an ERROR at start, as with a new
-master key.
+wrapped under the former one do not open under the new one. As with a new master key, the backend logs an ERROR at
+start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
+([Security, Conversations](security.md#conversations)).
 
 - **Credentials**, the backend's AWS role, through the AWS SDK's default chain: IAM roles for service accounts
   (`platform.audit.keys.awsKms.serviceAccountAnnotations: {eks.amazonaws.com/role-arn: <role ARN>}`); or EKS Pod
@@ -156,11 +157,15 @@ master key.
   second per account and Region (0.5 in the China Regions) and shared with the account's other callers. Beyond that,
   a new person's first exchange is refused with 503 `audit unavailable` until KMS admits the call (with
   `platform.audit.failClosed` off, answered and its line dropped). Raise the quota in Service Quotas before many
-  people start at once. `Decrypt` and `GenerateDataKeyWithoutPlaintext` share the symmetric quota of 10,000 a second
-  or more.
-- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503), and
-  openings will wait for the key service; cancel it within the period, then enable the key, which a cancelled deletion
-  leaves disabled. A deleted key takes every sealed audit text with it, and the conversations too once they exist.
+  people start at once. A person's first conversation costs one `GenerateDataKeyWithoutPlaintext` (AES_256), and
+  their conversations one `Decrypt` per five minutes of activity, the time the backend keeps a memory key unwrapped.
+  These two share the symmetric quota of 10,000 a second or more; a conversation whose call KMS refuses is answered
+  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)).
+- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503);
+  once a person's memory key has left the backend's memory (five minutes at most), their exchanges are answered
+  without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then
+  enable the key, which a cancelled deletion leaves disabled. A deleted key takes every sealed audit text and every
+  conversation with it.
 - **The key policy**, by purpose, as below: merge the AIsolate statements into the customer's own policy, and remove
   the account's default statement (`arn:aws:iam::<account>:root` with `kms:*`) from it. That statement would let any
   IAM policy of the account, `AdministratorAccess` among them, allow `kms:Decrypt` or `kms:CreateGrant` on the key,
