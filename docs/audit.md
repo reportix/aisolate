@@ -45,7 +45,9 @@ with, and its lines say `"text": "clear"`.
    runs that the trail could not keep. An exchange already admitted is always kept. A pod with an ingest never
    writes a clear line instead. Chart value `platform.audit.failClosed` (default `true`); `false` keeps answering
    and drops the lines that do not fit or have no key, counted in `aisolate.audit.dropped`, which also counts a line
-   that could not be built or sealed and one the backend refused (step 3). `aisolate.audit.buffered.bytes` is the
+   that could not be built or sealed and one the backend refused (step 3). An exchange answered without its line is
+   still remembered by an airlock that keeps conversations, so the conversation store can hold an exchange whose
+   `trace_id` matches no audit line ([Security, Conversations](security.md#conversations)). `aisolate.audit.buffered.bytes` is the
    buffer's fill.
 
 ### Storage

@@ -211,7 +211,7 @@ class BackendConversations:
                 if not again or pause is None:
                     break
                 await anyio.sleep(pause)
-        except Exception as failed:  # noqa: BLE001 - the person has the answer, the audit trail its line
+        except Exception as failed:  # noqa: BLE001 - the person has the answer whatever happens here
             failure = type(failed).__name__
         _count(APPENDS, airlock, "failed")
         log.warning("conversation exchange not stored for %s/%s: %s", airlock.space, airlock.id, failure)

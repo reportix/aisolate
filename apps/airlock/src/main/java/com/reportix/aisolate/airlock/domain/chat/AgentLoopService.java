@@ -161,8 +161,10 @@ public class AgentLoopService {
 
   /**
    * The exchange goes into the conversation with the line's own instant and trace, so the two can
-   * be matched. Whatever goes wrong there, the person already has the answer and the audit trail
-   * its line: a conversation that misses one exchange is the lesser harm.
+   * be matched. Also when the line was dropped (a pod that does not fail closed and could not have
+   * the asker's key): the person was answered, so their next question recalls this one. Whatever
+   * goes wrong here, the person already has the answer: a conversation that misses one exchange is
+   * the lesser harm.
    */
   private static void record(
       AirlockDefinition airlock, OpenConversation conversation, AuditEvent line) {

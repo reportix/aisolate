@@ -468,7 +468,8 @@ which tools ran, without what was said.
   ([Person keys](#person-keys)), so neither the pod, its buffer, its log nor a SIEM's copy can open a line.
 - **Without a key there is no clear line.** A pod with the backend never writes the text in clear. When it cannot
   have the asker's key it refuses the request with 503 `audit unavailable`; with `platform.audit.failClosed` off it
-  answers and drops the line, counted in `aisolate.audit.dropped`.
+  answers and drops the line, counted in `aisolate.audit.dropped`, and an airlock that keeps conversations still
+  remembers the exchange ([Audit](audit.md#how-a-line-reaches-the-backend)).
 - **The backend takes sealed lines only.** It refuses with 400 a line whose question, answer, grounding or tool
   arguments are not sealed: one whose `text` is not `sealed`, that still carries one of those parts in clear, or
   whose `sealed` is no seal. It checks no more than that: the readable fields are stored as the pod wrote them. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.

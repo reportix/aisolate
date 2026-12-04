@@ -2,7 +2,7 @@ import json
 import logging
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 
 import jsonschema
 import pytest
@@ -663,6 +663,32 @@ async def test_given_the_askers_audit_key_unavailable_when_they_ask_then_503_and
     assert len(backend.key_requests) == 1
     assert conversation_backend.requests == []
     assert (out.getvalue(), model.calls) == ("", [])
+
+
+async def test_given_no_audit_key_and_not_failing_closed_when_asked_then_answered_without_a_line_and_remembered(
+        backend, conversation_backend, ingest_token_file, tmp_path):
+    # Arrange: the same pod with an audit ingest that does not fail closed; the backend makes no audit key now
+    backend.answer_keys(503, "")
+    sink, keys = _sealing(backend, tmp_path, fail_closed=False)
+    client, out = harness(Model("Three months."), airlock=KEEPER, verifier=People(), handlers=[RECALL], sink=sink,
+                          keys=keys, fail_closed=False,
+                          conversations=Conversations(conversation_backend.url, ingest_token_file))
+    before = datetime.now(UTC).replace(microsecond=0)
+
+    # Act
+    response = await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0032", "application/json")
+
+    # Assert: the answer stands and its line is dropped, sealed nowhere and clear nowhere
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["answer"] == "Three months."
+    assert (out.getvalue(), list(sink.dir.iterdir())) == ("", [])
+    # The exchange is remembered all the same, with what the line would have carried: its start and its trace
+    assert [path for path, _, _ in conversation_backend.requests] == [OPENED, APPENDED]
+    appended = json.loads(conversation_backend.requests[-1][2])
+    assert appended["question"] == "What is my notice period?"
+    assert len(appended["trace_id"]) == 32 and appended["trace_id"] == answer["trace_id"]
+    assert before <= datetime.fromisoformat(appended["at"]) <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize("body", ['{"message":" ","conversation":"conversation-0014"}',

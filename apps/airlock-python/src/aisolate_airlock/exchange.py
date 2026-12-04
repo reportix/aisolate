@@ -675,9 +675,10 @@ class AgentLoop:
 
 
 async def _record(airlock: Airlock, conversation: OpenConversation, line: dict) -> None:
-    """The exchange goes into the conversation with the line's own instant and trace, so the two can be matched.
-    Whatever goes wrong there, the person already has the answer and the audit trail its line: a conversation that
-    misses one exchange is the lesser harm."""
+    """The exchange goes into the conversation with the line's own instant and trace, so the two can be matched. Also
+    when the line was dropped (a pod that does not fail closed and could not have the asker's key): the person was
+    answered, so their next question recalls this one. Whatever goes wrong here, the person already has the answer: a
+    conversation that misses one exchange is the lesser harm."""
     try:
         await conversation.record(datetime.fromisoformat(line["ts"]), line["trace_id"], line["question"])
     except Exception as failed:  # noqa: BLE001 - record never raises by its contract; a bug costs one exchange

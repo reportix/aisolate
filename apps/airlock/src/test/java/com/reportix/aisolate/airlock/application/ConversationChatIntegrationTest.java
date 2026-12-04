@@ -21,10 +21,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -47,6 +50,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.ContextConfiguration;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -292,6 +296,85 @@ class ConversationChatIntegrationTest {
       assertThat(INGEST.keyRequests()).hasSize(1);
       assertThat(BACKEND.requests()).isEmpty();
       assertThat(sealingModel.prompts()).isEmpty();
+    }
+  }
+
+  /**
+   * The same pod with an audit ingest that does not fail closed: an asker whose audit key cannot be
+   * had is answered and their line dropped. The exchange is remembered all the same: they were
+   * answered, so their next question recalls this one, and memory does not depend on the trail.
+   */
+  @Nested
+  @ContextConfiguration(initializers = WithAnIngestThatDoesNotFailClosed.Ingest.class)
+  class WithAnIngestThatDoesNotFailClosed {
+
+    static final AuditBackendStub INGEST = AuditBackendStub.start();
+    static final Path BUFFER = RELEASE.resolve("buffer-not-failing-closed");
+
+    static final class Ingest
+        implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+      @Override
+      public void initialize(ConfigurableApplicationContext context) {
+        TestPropertyValues.of(
+                "aisolate.audit.url=" + INGEST.ingestUrl(),
+                "aisolate.audit.buffer-dir=" + BUFFER,
+                "aisolate.audit.fail-closed=false")
+            .applyTo(context);
+      }
+    }
+
+    // This context's own, not the enclosing class's
+    @LocalServerPort int openPort;
+    @Autowired ScriptedChatModel openModel;
+
+    @BeforeEach
+    void resetTheIngest() {
+      openModel.reset();
+      INGEST.reset();
+    }
+
+    @AfterAll
+    static void stopTheIngest() {
+      INGEST.close();
+    }
+
+    @Test
+    void givenTheAskersAuditKeyUnavailable_whenTheyAsk_thenAnsweredNoLineAndTheExchangeRemembered()
+        throws Exception {
+      // Arrange
+      INGEST.answerKeys(503, "");
+      openModel.answer("Three months.");
+      Instant before = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+      // Act
+      HttpResponse<String> response =
+          chat(
+              openPort,
+              KEEPER,
+              eric,
+              "application/json",
+              "What is my notice period?",
+              "conversation-0032");
+
+      // Assert: the answer stands and its line is dropped, sealed nowhere and clear nowhere
+      assertThat(response.statusCode()).as("body: %s", response.body()).isEqualTo(200);
+      JsonNode answer = JSON.readTree(response.body());
+      assertThat(answer.path("answer").asString()).isEqualTo("Three months.");
+      assertThat(audit.lines()).isEmpty();
+      try (Stream<Path> buffered = Files.list(BUFFER)) {
+        assertThat(buffered).isEmpty();
+      }
+      // The append carries what the line would have: the exchange's start and its trace
+      List<ConversationBackendStub.Request> requests = BACKEND.requests();
+      assertThat(requests)
+          .extracting(ConversationBackendStub.Request::path)
+          .containsExactly("/v1/conversations/open", "/v1/conversations/exchanges");
+      JsonNode appended = JSON.readTree(requests.get(1).body());
+      assertThat(appended.path("question").asString()).isEqualTo("What is my notice period?");
+      assertThat(appended.path("trace_id").asString())
+          .matches("[0-9a-f]{32}")
+          .isEqualTo(answer.path("trace_id").asString());
+      assertThat(Instant.parse(appended.path("at").asString())).isBetween(before, Instant.now());
     }
   }
 
