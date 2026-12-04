@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.audit;
 
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
 import com.reportix.aisolate.config.AuditIngestToken;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -12,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
@@ -26,13 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
  * the AIsolate UI, the CLI and auditors; and the chain walked again on demand (docs/audit.md).
  */
 @Service
-@RequiredArgsConstructor
 public class AuditService {
-
-  /**
-   * A line is one exchange, not a document: the airlock's question limit, an answer, its figures.
-   */
-  static final int MAX_LINE = 1024 * 1024;
 
   static final int MAX_PAGE = 200;
   private static final int CHAIN_PAGE = 500;
@@ -41,18 +35,46 @@ public class AuditService {
   private final AuditProperties properties;
   private final TransactionOperations transactions;
 
+  /** The largest line the ingest takes, in bytes ({@link #maxLine}). */
+  private final long maxLine;
+
+  public AuditService(
+      AuditRepository repository,
+      AuditProperties properties,
+      AuditProperties.Gateway gateway,
+      TransactionOperations transactions) {
+    this.repository = repository;
+    this.properties = properties;
+    this.transactions = transactions;
+    this.maxLine = maxLine(gateway.maxRequestBytes(), gateway.maxAnswerBytes());
+  }
+
+  /**
+   * A line is one exchange, not a document: the airlock's question limit, an answer, its figures,
+   * within 1 MiB. A gateway's line holds a whole request or answer, sealed: base64 of the larger
+   * with its 16-byte tag, and 64 KiB for its readable part.
+   */
+  static long maxLine(long maxRequestBytes, long maxAnswerBytes) {
+    long part = Math.max(maxRequestBytes, maxAnswerBytes) + 16;
+    return Math.max(1024 * 1024, 4 * Math.ceilDiv(part, 3) + 65536);
+  }
+
   public record Appended(long id, boolean repeat) {}
 
   /**
    * @param token the bearer the pod sent; null without one
-   * @throws AuditException 401 without a token, 400 for a body that is no audit line or no sealed
-   *     one, 403 for a token that is not the ingest token of the version the line names
+   * @throws AuditException 401 without a token, 400 for a body larger than the largest line, that
+   *     is no audit line or no sealed one, 403 for a token that is not the ingest token of the
+   *     version the line names
    */
   public Appended ingest(String token, String json) {
     if (token == null || token.isBlank()) {
       throw new AuditException(HttpStatus.UNAUTHORIZED, "an ingest token is required");
     }
-    if (json.length() > MAX_LINE) throw AuditException.invalid("larger than 1 MiB");
+    // A char is a byte or more: the length alone refuses most of what is too large
+    if (json.length() > maxLine || json.getBytes(StandardCharsets.UTF_8).length > maxLine) {
+      throw AuditException.invalid("larger than " + maxLine + " bytes");
+    }
     AuditLine line = AuditLine.parse(json);
     AuditLine.Columns c = line.columns();
     if (!AuditIngestToken.matches(
@@ -96,7 +118,7 @@ public class AuditService {
       String cursor,
       int limit) {
     if (outcome != null && !AuditLine.OUTCOMES.contains(outcome)) {
-      throw AuditException.invalid("outcome: answered, dont_know, refused or error");
+      throw AuditException.invalid("outcome: " + AuditLine.oneOf(AuditLine.OUTCOMES));
     }
     if (limit < 1 || limit > MAX_PAGE) throw AuditException.invalid("limit: 1 to " + MAX_PAGE);
     Long before = null;

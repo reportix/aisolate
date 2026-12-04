@@ -1,9 +1,16 @@
 package com.reportix.aisolate.backend.support;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -12,7 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Audit lines for the tests, from the vectors both airlock runtimes share ({@code
  * conformance/cases/audit/sealing.json}): a case's line as a pod seals it, and the same line in
- * clear, which the ingest refuses.
+ * clear, which the ingest refuses; and a gateway's request line for a request of a test's own.
  */
 public final class SealedLines {
 
@@ -25,18 +32,10 @@ public final class SealedLines {
 
   private SealedLines() {}
 
-  /**
-   * The ids of the vectors' cases, in the file's order, but for a gateway's lines: the backend does
-   * not take those yet, its ingest refusing their events, so every test here that sends each case
-   * expecting it stored would be refused for a reason that is not its own.
-   */
+  /** The ids of the vectors' cases, in the file's order. */
   public static List<String> cases() {
     List<String> ids = new ArrayList<>();
-    for (JsonNode c : vectors().path("cases")) {
-      if (!c.path("line").path("event").asString().startsWith("gateway_")) {
-        ids.add(c.path("id").asString());
-      }
-    }
+    for (JsonNode c : vectors().path("cases")) ids.add(c.path("id").asString());
     return ids;
   }
 
@@ -73,6 +72,47 @@ public final class SealedLines {
       // set keeps the field where the wire has it
       line.set(field, value == null ? JSON.nullNode() : JSON.valueToTree(value));
     });
+    return JSON.writeValueAsString(line);
+  }
+
+  /**
+   * The gateway-request case's line, its readable fields replaced, for a request of a test's own:
+   * the request's canonical text sealed as a pod seals it, under the vectors' line key, a nonce of
+   * its own and the additional authenticated data of the line it is on (conformance/README.md).
+   *
+   * @param request the request's canonical text: compact, its keys sorted at every depth
+   */
+  public static String sealedRequest(String request, Map<String, Object> readable) {
+    ObjectNode line = (ObjectNode) JSON.readTree(sealed("gateway-request", readable));
+    String aad =
+        String.join(
+            "|",
+            "aisolate-audit-seal/v1",
+            line.path("space").asString(),
+            line.path("airlock").asString(),
+            line.path("version").asString(),
+            line.path("ts").asString(),
+            line.path("trace_id").asString(""),
+            line.path("sealed").path("key_id").asString(),
+            "request");
+    byte[] nonce = new byte[12];
+    new SecureRandom().nextBytes(nonce);
+    try {
+      Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+      gcm.init(
+          Cipher.ENCRYPT_MODE,
+          new SecretKeySpec(
+              Base64.getDecoder().decode(vectors().path("line_key").asString()), "AES"),
+          new GCMParameterSpec(128, nonce));
+      gcm.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+      byte[] sealed = gcm.doFinal(request.getBytes(StandardCharsets.UTF_8));
+      ((ObjectNode) line.path("sealed").path("parts"))
+          .putObject("request")
+          .put("n", Base64.getEncoder().encodeToString(nonce))
+          .put("c", Base64.getEncoder().encodeToString(sealed));
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
     return JSON.writeValueAsString(line);
   }
 

@@ -32,7 +32,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The audit export's PDF and XBRL (docs/api.md): the lines {@link AuditService#all} found, as a
- * plain report to read and as the AIsolate Audit XBRL report.
+ * plain report to read and as the AIsolate Audit XBRL report. Both report an airlock's exchanges
+ * and refusals, which the taxonomy and the layout are made for: a gateway's lines are left out of
+ * them, and the JSON export holds them as stored.
  */
 @Service
 public class AuditExport {
@@ -67,7 +69,7 @@ public class AuditExport {
    */
   public byte[] xbrl(List<AuditRepository.Row> rows, String from, String to) {
     List<com.reportix.aisolate.auditreport.AuditLine> lines = new ArrayList<>();
-    for (AuditRepository.Row row : rows) {
+    for (AuditRepository.Row row : airlocks(rows)) {
       try {
         lines.add(com.reportix.aisolate.auditreport.AuditLine.parse(row.body()));
       } catch (IllegalArgumentException unusable) {
@@ -102,16 +104,20 @@ public class AuditExport {
     return LocalDate.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  /** The lines as they come, one block each: plain text on A4, a new page when one is full. */
+  /**
+   * An airlock's lines as they come, one block each: plain text on A4, a new page when one is full.
+   * {@code Events} counts the blocks.
+   */
   public byte[] pdf(List<AuditRepository.Row> rows, Heading heading) {
+    List<AuditRepository.Row> shown = airlocks(rows);
     try (Pdf pdf = new Pdf()) {
       pdf.title("AIsolate audit report");
       if (!blank(heading.space())) pdf.field("Space", heading.space());
       pdf.field("Search", blank(heading.search()) ? "none" : heading.search());
       pdf.field("Period", period(heading.from(), heading.to()));
       pdf.field("Generated", UTC.format(heading.generated()) + " by " + heading.by());
-      pdf.field("Events", String.valueOf(rows.size()));
-      for (AuditRepository.Row row : rows) {
+      pdf.field("Events", String.valueOf(shown.size()));
+      for (AuditRepository.Row row : shown) {
         AuditLine.Columns c = row.columns();
         JsonNode line = JSON.readTree(row.body());
         pdf.block(
@@ -147,6 +153,11 @@ public class AuditExport {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** The lines but for a gateway's. */
+  private static List<AuditRepository.Row> airlocks(List<AuditRepository.Row> rows) {
+    return rows.stream().filter(row -> !AuditLine.isGateway(row.columns().event())).toList();
   }
 
   private static boolean blank(String s) {

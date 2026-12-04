@@ -31,10 +31,12 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -82,6 +84,15 @@ class AuditIntegrationTest {
 
   /** Text that base64 could spell by chance: a short word among a seal's letters. */
   private static final Pattern BASE64_LETTERS = Pattern.compile("[A-Za-z0-9+/=]*");
+
+  /** The largest request a gateway takes, its default ({@code aisolate.gateway.*}). */
+  private static final int LARGEST_REQUEST = 1_048_576;
+
+  /**
+   * The largest line the ingest takes for the defaults: base64 of the larger part and its 16-byte
+   * tag, and 64 KiB for the readable part, 4 × ceil((1,048,576 + 16) / 3) + 65,536.
+   */
+  private static final int LARGEST_LINE = 1_463_660;
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
@@ -257,6 +268,101 @@ class AuditIntegrationTest {
   }
 
   @Test
+  void givenAGatewaysTwoLines_whenIngested_thenBothStoredTheRequestLineWithoutAnOutcome()
+      throws SQLException {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    Map<String, Object> ours = Map.of("space", space, "airlock", airlock);
+
+    // Act
+    HttpResponse<String> request = ingest(token, SealedLines.sealed("gateway-request", ours));
+    HttpResponse<String> answer = ingest(token, SealedLines.sealed("gateway-answer", ours));
+
+    // Assert: the answer line's model gives the token columns, as an exchange's does
+    assertThat(request.statusCode()).isEqualTo(201);
+    assertThat(answer.statusCode()).isEqualTo(201);
+    assertThat(
+            query(
+                "SELECT concat_ws(' ', event, coalesce(outcome, 'none'), text_mode, key_id,"
+                    + " coalesce(input_tokens::text, 'none'), coalesce(output_tokens::text,"
+                    + " 'none'), coalesce(duration_ms::text, 'none')) FROM audit_events WHERE"
+                    + " space = '"
+                    + space
+                    + "' ORDER BY id"))
+        .containsExactly(
+            "gateway_request none sealed " + SealedLines.keyId() + " none none none",
+            "gateway_answer answered sealed " + SealedLines.keyId() + " 214 38 1657");
+    assertThat(verify(space, airlock, auditor()).path("status").asString()).isEqualTo("ok");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"upstream_error", "cut", "aborted", "timeout"})
+  void givenAGatewaysAnswerLine_whenListedByItsOutcome_thenThatLineAlone(String outcome) {
+    // Arrange: an exchange beside the gateway's two lines
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    ingest(token, line(space, airlock, "salary"));
+    ingest(
+        token, SealedLines.sealed("gateway-request", Map.of("space", space, "airlock", airlock)));
+    ingest(
+        token,
+        SealedLines.sealed(
+            "gateway-answer", Map.of("space", space, "airlock", airlock, "outcome", outcome)));
+
+    // Act
+    JsonNode page = get("/v1/audit/events?space=" + space + "&outcome=" + outcome, auditor());
+
+    // Assert
+    assertThat(page.path("events").size()).isEqualTo(1);
+    assertThat(page.path("events").path(0).path("event").asString()).isEqualTo("gateway_answer");
+    assertThat(page.path("events").path(0).path("outcome").asString()).isEqualTo(outcome);
+  }
+
+  static Stream<Arguments> linesUpToTheLimit() {
+    return Stream.of(
+        arguments(
+            named(
+                "the request line of a request of the gateway's largest",
+                (UnaryOperator<String>) AuditIntegrationTest::wholeRequestLine)),
+        arguments(
+            named(
+                "that line, spaces after it up to the limit",
+                (UnaryOperator<String>) s -> padded(wholeRequestLine(s), LARGEST_LINE))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("linesUpToTheLimit")
+  void givenALineUpToTheLargestALineMayBe_whenIngested_thenStoredWhole(UnaryOperator<String> line) {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String sent = line.apply(space);
+
+    // Act
+    HttpResponse<String> response = ingest(token, sent);
+
+    // Assert: the whole request's part kept, as sent
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    JsonNode stored = event(JSON.readTree(response.body()).path("id").asLong());
+    assertThat(stored.path("event").path("sealed")).isEqualTo(JSON.readTree(sent).path("sealed"));
+    assertThat(verify(space, airlock, auditor()).path("status").asString()).isEqualTo("ok");
+  }
+
+  @Test
+  void givenALineOneBytePastTheLargestALineMayBe_whenIngested_then400AndNothingStored() {
+    // Arrange: a space more after the line, so that its size alone can refuse it
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String line = padded(wholeRequestLine(space), LARGEST_LINE + 1);
+
+    // Act
+    HttpResponse<String> response = ingest(token, line);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()).path("detail").asString())
+        .isEqualTo("larger than 1463660 bytes");
+    assertThat(verify(space, airlock, auditor()).path("events").asLong()).isZero();
+  }
+
+  @Test
   void givenTheIngestPath_whenPostedToTheApiPort_then404() {
     // Arrange
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
@@ -311,6 +417,34 @@ class AuditIntegrationTest {
         .isInstanceOf(SQLException.class)
         .hasMessageMatching("(?s).*(append-only|permission denied).*");
     assertThat(verify(space, airlock, auditor()).path("events").asLong()).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "gateway_request, answered, audit_events_outcome_by_event",
+    "gateway_answer, , audit_events_outcome_by_event",
+    "exchange, , audit_events_outcome_by_event",
+    "refusal, , audit_events_outcome_by_event",
+    "gateway_answer, dont_know_yet, audit_events_outcome_check",
+    "gateway_reply, answered, audit_events_event_check"
+  })
+  void givenARowWhoseEventAndOutcomeDoNotFit_whenInsertedInTheDatabase_thenRefused(
+      String event, String outcome, String check) {
+    // Arrange: as the owner, past the ingest's own checks
+    String row =
+        "INSERT INTO audit_events (ts, space, airlock, event, outcome, text_mode, body, digest,"
+            + " prev_hash, hash) VALUES (now(), '"
+            + space
+            + "', 'hr', '"
+            + event
+            + "', "
+            + (outcome == null ? "NULL" : "'" + outcome + "'")
+            + ", 'clear', '{}', 'd', 'p', 'h')";
+
+    // Act / Assert
+    assertThatThrownBy(() -> execute("SET ROLE aisolate", row))
+        .isInstanceOf(SQLException.class)
+        .hasMessageContaining("violates check constraint \"" + check + "\"");
   }
 
   // The chain
@@ -676,7 +810,7 @@ class AuditIntegrationTest {
 
   @Test
   void givenSealedLines_whenExported_thenJsonAsStoredAndNoTextInPdfOrXbrl() throws Exception {
-    // Arrange: every case of the vectors, as one airlock's lines
+    // Arrange: every case of the vectors, as one airlock's lines, a gateway's two among them
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
     List<JsonNode> sent = new ArrayList<>();
     for (String caseId : SealedLines.cases()) {
@@ -684,6 +818,9 @@ class AuditIntegrationTest {
       assertThat(ingest(token, line).statusCode()).isEqualTo(201);
       sent.add(JSON.readTree(line));
     }
+    List<JsonNode> airlocks =
+        sent.stream().filter(l -> !l.path("event").asString().startsWith("gateway_")).toList();
+    assertThat(airlocks).hasSizeLessThan(sent.size());
 
     // Act
     JsonNode json = JSON.readTree(export("format=json&space=" + space).body()).path("events");
@@ -698,12 +835,22 @@ class AuditIntegrationTest {
     try (PDDocument document = Loader.loadPDF(pdf)) {
       text = new PDFTextStripper().getText(document);
     }
-    // No Question and no Answer field, and nothing of what the cases asked or were answered
+    // No Question and no Answer field, and nothing of what the cases asked or were answered.
+    // The PDF and the XBRL report are an airlock's: a gateway's lines, about a person named by
+    // subject, are in the JSON alone
+    String gatewayUser =
+        JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
     assertThat(text)
-        .contains("Text sealed")
+        .contains("Text sealed", "Events " + airlocks.size())
         .doesNotContain(
-            "Question", "Answer", "gross salary", "78,000", "I don't know", "couldn't reach");
-    assertThat(texts(xbrl, "Outcome")).hasSameSizeAs(sent);
+            "Question",
+            "Answer",
+            "gross salary",
+            "78,000",
+            "I don't know",
+            "couldn't reach",
+            gatewayUser);
+    assertThat(texts(xbrl, "Outcome")).hasSameSizeAs(airlocks);
     assertThat(texts(xbrl, "Question")).isEmpty();
     assertThat(texts(xbrl, "Answer")).isEmpty();
   }
@@ -888,6 +1035,37 @@ class AuditIntegrationTest {
             "user", user));
   }
 
+  /**
+   * A gateway's request line for a request of exactly {@link #LARGEST_REQUEST} bytes, sealed: the
+   * largest part a pod writes.
+   */
+  private static String wholeRequestLine(String space) {
+    String frame = "{\"messages\":[{\"content\":\"\",\"role\":\"user\"}],\"model\":\"qwen\"}";
+    String request =
+        frame.replace(
+            "\"content\":\"\"",
+            "\"content\":\"" + "a".repeat(LARGEST_REQUEST - frame.length()) + "\"");
+    assertThat(request.getBytes(StandardCharsets.UTF_8)).hasSize(LARGEST_REQUEST);
+    return SealedLines.sealedRequest(
+        request,
+        Map.of(
+            "space",
+            space,
+            "airlock",
+            "hr",
+            "message_count",
+            1,
+            "tool_count",
+            0,
+            "request_bytes",
+            LARGEST_REQUEST));
+  }
+
+  /** The line, spaces after it up to {@code bytes}: sent and counted, never stored. */
+  private static String padded(String line, int bytes) {
+    return line + " ".repeat(bytes - line.getBytes(StandardCharsets.UTF_8).length);
+  }
+
   /** A sealed exchange that called no tool. */
   private static String greeting(String space, String airlock) {
     return SealedLines.sealed("error-without-answer", Map.of("space", space, "airlock", airlock));
@@ -940,13 +1118,24 @@ class AuditIntegrationTest {
     return marks;
   }
 
-  /** The case's question, its answer and each text among its tools' arguments: what a pod seals. */
+  /**
+   * The case's question, its answer, each text among its tools' arguments and its request: what a
+   * pod seals. Of a request, what the line's readable part holds anyway is left out: the model's
+   * id, which the line names, and the role {@code user}, the name of one of its fields.
+   */
   private static List<String> knownText(String caseId) {
     JsonNode clear = JSON.readTree(SealedLines.clear(caseId));
     List<String> known = new ArrayList<>();
     strings(clear.path("question"), known);
     strings(clear.path("answer"), known);
     clear.path("tools").forEach(tool -> strings(tool.path("args"), known));
+    ObjectNode readable = (ObjectNode) clear.deepCopy();
+    readable.remove("request");
+    Set<String> held = new HashSet<>();
+    namesAndStrings(readable, held);
+    List<String> request = new ArrayList<>();
+    strings(clear.path("request"), request);
+    request.stream().filter(text -> !held.contains(text)).forEach(known::add);
     return known;
   }
 
@@ -955,6 +1144,16 @@ class AuditIntegrationTest {
       into.add(node.asString());
     } else {
       node.forEach(child -> strings(child, into));
+    }
+  }
+
+  /** Every string of the value and every name of a field in it, at any depth. */
+  private static void namesAndStrings(JsonNode node, Set<String> into) {
+    node.properties().forEach(field -> into.add(field.getKey()));
+    if (node.isString()) {
+      into.add(node.asString());
+    } else {
+      node.forEach(child -> namesAndStrings(child, into));
     }
   }
 

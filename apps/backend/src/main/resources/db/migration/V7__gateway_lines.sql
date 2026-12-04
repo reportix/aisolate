@@ -1,0 +1,15 @@
+-- A gateway's two audit lines (docs/audit.md): gateway_request, recorded before the model is called and so without
+-- an outcome, and gateway_answer, with an outcome of its own. V1 left the event and outcome checks unnamed: PostgreSQL
+-- named them audit_events_event_check and audit_events_outcome_check, on the table and on each partition alike, which
+-- the drop reaches through the table.
+ALTER TABLE audit_events
+    DROP CONSTRAINT audit_events_event_check,
+    DROP CONSTRAINT audit_events_outcome_check,
+    ALTER COLUMN outcome DROP NOT NULL,
+    ADD CONSTRAINT audit_events_event_check
+        CHECK (event IN ('exchange', 'refusal', 'gateway_request', 'gateway_answer')),
+    -- a request line alone has no outcome
+    ADD CONSTRAINT audit_events_outcome_by_event CHECK ((event = 'gateway_request') = (outcome IS NULL)),
+    ADD CONSTRAINT audit_events_outcome_check
+        CHECK (outcome IS NULL OR outcome IN ('answered', 'dont_know', 'refused', 'error',
+                                              'upstream_error', 'cut', 'aborted', 'timeout'));

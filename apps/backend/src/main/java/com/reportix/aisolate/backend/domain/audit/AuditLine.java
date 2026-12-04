@@ -12,8 +12,8 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.StreamWriteFeature;
@@ -31,16 +31,40 @@ public record AuditLine(String body, String digest, Columns columns) {
   /** What the hash of an airlock's first line chains to. */
   public static final String GENESIS = "0".repeat(64);
 
-  static final Set<String> EVENTS = Set.of("exchange", "refusal");
-  static final Set<String> OUTCOMES = Set.of("answered", "dont_know", "refused", "error");
+  /** A gateway's line written before the model is called, and so without an outcome. */
+  static final String GATEWAY_REQUEST = "gateway_request";
+
+  /** A gateway's line written when the call ends. */
+  static final String GATEWAY_ANSWER = "gateway_answer";
+
+  static final List<String> EVENTS =
+      List.of("exchange", "refusal", GATEWAY_REQUEST, GATEWAY_ANSWER);
+
+  /** An airlock's, of an exchange and of a refusal. */
+  private static final List<String> AIRLOCK_OUTCOMES =
+      List.of("answered", "dont_know", "refused", "error");
+
+  /**
+   * A gateway answer line's: how the call it relayed ended. A gateway judges no answer, and a
+   * request it refuses writes a refusal line.
+   */
+  private static final List<String> ANSWER_OUTCOMES =
+      List.of("answered", "upstream_error", "cut", "aborted", "timeout");
+
+  /** Every outcome a stored line can have, which the list filters by. */
+  static final List<String> OUTCOMES =
+      Stream.concat(AIRLOCK_OUTCOMES.stream(), ANSWER_OUTCOMES.stream()).distinct().toList();
 
   /** The text modes: a pod seals a line's text; a line stored before sealing has it in clear. */
   static final String SEALED = "sealed";
 
   static final String CLEAR = "clear";
 
-  /** The line's parts a pod seals, besides each tool call's arguments. */
-  private static final List<String> PARTS = List.of("question", "answer", "grounding");
+  /**
+   * The line's parts a pod seals, besides each tool call's arguments: an exchange's question,
+   * answer and grounding, a gateway request line's request, a gateway answer line's answer.
+   */
+  private static final List<String> PARTS = List.of("question", "answer", "grounding", "request");
 
   /** A person's key, as the key directory names it. */
   private static final Pattern KEY_ID = Pattern.compile("pk_[0-9a-f]{16}");
@@ -57,6 +81,7 @@ public record AuditLine(String body, String digest, Columns columns) {
    * The columns of {@code audit_events} besides id, received_at and the chain's: the readable part
    * of the line, none of its text.
    *
+   * @param outcome null on a gateway's request line, written before the model is called
    * @param keyId the person's key the text is sealed with; null on a line stored before sealing
    * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing
    */
@@ -84,8 +109,9 @@ public record AuditLine(String body, String digest, Columns columns) {
 
   /**
    * @throws AuditException 400 when {@code json} is no audit line: no object, or no {@code ts},
-   *     {@code event}, {@code space}, {@code airlock}, {@code version} or {@code outcome} of the
-   *     kinds the airlock writes; and when it is no sealed line ({@link #requireSealed})
+   *     {@code event}, {@code space}, {@code airlock} or {@code version} of the kinds the pods
+   *     write, or not the outcome its event has ({@link #requireOutcome}); and when it is no sealed
+   *     line ({@link #requireSealed})
    */
   public static AuditLine parse(String json) {
     Map<String, Object> line;
@@ -96,11 +122,8 @@ public record AuditLine(String body, String digest, Columns columns) {
     }
     Columns columns = columnsOf(line);
     if (columns.ts() == null) throw AuditException.invalid("ts: required, an ISO-8601 instant");
-    if (!EVENTS.contains(columns.event()))
-      throw AuditException.invalid("event: exchange or refusal");
-    if (!OUTCOMES.contains(columns.outcome())) {
-      throw AuditException.invalid("outcome: answered, dont_know, refused or error");
-    }
+    if (!in(EVENTS, columns.event())) throw AuditException.invalid("event: " + oneOf(EVENTS));
+    requireOutcome(line, columns.event(), columns.outcome());
     required("space", columns.space());
     required("airlock", columns.airlock());
     required("version", columns.version());
@@ -110,10 +133,50 @@ public record AuditLine(String body, String digest, Columns columns) {
   }
 
   /**
-   * The table takes no question, answer, grounding or tool arguments in clear: the line says it is
-   * sealed, carries none of the parts a pod seals and carries the seal they went into. No more is
-   * checked: the readable fields are stored as the pod wrote them. A refusal names a field, never
-   * its value.
+   * A gateway's request line is written before the model is called: it has no outcome, not even a
+   * null one, which a column would read as none. A gateway's answer line has the outcomes of a call
+   * it relays, an airlock's lines those of an exchange.
+   */
+  private static void requireOutcome(Map<String, Object> line, String event, String outcome) {
+    switch (event) {
+      case GATEWAY_REQUEST -> {
+        if (line.containsKey("outcome")) {
+          throw AuditException.invalid("outcome: none on a " + GATEWAY_REQUEST);
+        }
+      }
+      case GATEWAY_ANSWER -> {
+        if (!in(ANSWER_OUTCOMES, outcome)) {
+          throw AuditException.invalid("outcome: " + oneOf(ANSWER_OUTCOMES));
+        }
+      }
+      default -> {
+        if (!in(AIRLOCK_OUTCOMES, outcome)) {
+          throw AuditException.invalid("outcome: " + oneOf(AIRLOCK_OUTCOMES));
+        }
+      }
+    }
+  }
+
+  /** An immutable list's contains throws on null, which a line without the field gives. */
+  private static boolean in(List<String> values, String value) {
+    return value != null && values.contains(value);
+  }
+
+  /** {@code a, b or c}. */
+  static String oneOf(List<String> values) {
+    return String.join(", ", values.subList(0, values.size() - 1)) + " or " + values.getLast();
+  }
+
+  /** Whether the event is one of a gateway's two lines. */
+  static boolean isGateway(String event) {
+    return GATEWAY_REQUEST.equals(event) || GATEWAY_ANSWER.equals(event);
+  }
+
+  /**
+   * The table takes no question, answer, grounding, request or tool arguments in clear: the line
+   * says it is sealed, carries none of the parts a pod seals and carries the seal they went into.
+   * No more is checked: the readable fields are stored as the pod wrote them. A refusal names a
+   * field, never its value.
    */
   private static void requireSealed(Map<String, Object> line) {
     if (!SEALED.equals(line.get("text"))) throw AuditException.invalid("text: sealed is required");

@@ -116,6 +116,7 @@ class AuditSealingMigrationTest {
     return new AuditService(
         new AuditRepository(JdbcClient.create(database)),
         new AuditProperties(null, 8085, 84, null),
+        new AuditProperties.Gateway(1048576, 1048576),
         new TransactionTemplate(new DataSourceTransactionManager(database)));
   }
 

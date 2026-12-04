@@ -23,7 +23,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * What the ingest takes for an audit line: a sealed one, whole, and nothing that says or carries
- * its text in clear. A line stored before sealing still reads, as clear.
+ * its text in clear; of each event, the outcomes it has. A line stored before sealing still reads,
+ * as clear.
  */
 class AuditLineTest {
 
@@ -220,6 +221,108 @@ class AuditLineTest {
 
     // Assert
     assertRefused(thrown, detail);
+  }
+
+  static Stream<Arguments> linesOfTheFourEvents() {
+    List<Arguments> lines = new ArrayList<>();
+    // Written before the model is called, a request line has no outcome yet
+    lines.add(
+        verdict("a request line", SealedLines.sealed("gateway-request"), "taken, outcome null"));
+    lines.add(
+        verdict(
+            "a request line with an outcome",
+            sealed("gateway-request", line -> line.put("outcome", "answered")),
+            "400 outcome: none on a gateway_request"));
+    lines.add(
+        verdict(
+            "a request line with a null outcome",
+            sealed("gateway-request", line -> line.putNull("outcome")),
+            "400 outcome: none on a gateway_request"));
+    for (String outcome : List.of("answered", "upstream_error", "cut", "aborted", "timeout")) {
+      lines.add(
+          verdict(
+              "an answer line, " + outcome,
+              SealedLines.sealed("gateway-answer", Map.of("outcome", outcome)),
+              "taken, outcome " + outcome));
+    }
+    lines.add(
+        verdict(
+            "an answer line, dont_know",
+            SealedLines.sealed("gateway-answer", Map.of("outcome", "dont_know")),
+            "400 outcome: answered, upstream_error, cut, aborted or timeout"));
+    lines.add(
+        verdict(
+            "an answer line without an outcome",
+            sealed("gateway-answer", line -> line.remove("outcome")),
+            "400 outcome: answered, upstream_error, cut, aborted or timeout"));
+    // An airlock's outcomes are as they were
+    lines.add(
+        verdict(
+            "an exchange, upstream_error",
+            SealedLines.sealed("exchange", Map.of("outcome", "upstream_error")),
+            "400 outcome: answered, dont_know, refused or error"));
+    lines.add(
+        verdict(
+            "a refusal, cut",
+            SealedLines.sealed("refusal", Map.of("outcome", "cut")),
+            "400 outcome: answered, dont_know, refused or error"));
+    lines.add(
+        verdict(
+            "an exchange without an outcome",
+            sealed("exchange", line -> line.remove("outcome")),
+            "400 outcome: answered, dont_know, refused or error"));
+    lines.add(
+        verdict(
+            "a line without an event",
+            sealed("exchange", line -> line.remove("event")),
+            "400 event: exchange, refusal, gateway_request or gateway_answer"));
+    lines.add(
+        verdict(
+            "an event no pod writes",
+            SealedLines.sealed("gateway-answer", Map.of("event", "gateway_reply")),
+            "400 event: exchange, refusal, gateway_request or gateway_answer"));
+    // Sealed in everything but the request left beside its part
+    lines.add(
+        verdict(
+            "a request in clear",
+            sealed(
+                "gateway-request",
+                line ->
+                    line.set(
+                        "request",
+                        JSON.readTree(SealedLines.clear("gateway-request")).path("request"))),
+            "400 request: not on a sealed line"));
+    lines.add(
+        verdict(
+            "a request null",
+            sealed("gateway-request", line -> line.putNull("request")),
+            "400 request: not on a sealed line"));
+    lines.add(
+        verdict(
+            "a request part that is text",
+            sealed("gateway-request", line -> parts(line).put("request", "{\"model\":\"qwen\"}")),
+            "400 sealed: parts.request must be an object"));
+    return lines.stream();
+  }
+
+  private static Arguments verdict(String name, String line, String verdict) {
+    return arguments(named(name, line), verdict);
+  }
+
+  @ParameterizedTest
+  @MethodSource("linesOfTheFourEvents")
+  void givenALineOfAnEvent_whenParsed_thenTakenWithTheOutcomeItsEventHasOrRefused(
+      String line, String expected) {
+    // Arrange / Act
+    String verdict;
+    try {
+      verdict = "taken, outcome " + AuditLine.parse(line).columns().outcome();
+    } catch (AuditException refused) {
+      verdict = refused.getStatus().value() + " " + refused.getMessage();
+    }
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
   }
 
   @Test
