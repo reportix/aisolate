@@ -17,10 +17,11 @@ import tools.jackson.databind.annotation.JsonNaming;
  * an {@link AuditEvent#refusal} instead.
  *
  * <p>The components go in the order the line is written. {@link AuditLog} seals each line, {@code
- * request} or {@code answer} its one part, and puts {@code text} after {@code client}: a gateway's
- * lines have no {@code conversation}. Every field the line's kind has is always written, null when
- * it has nothing. A line the schema would refuse for a missing field is refused when made, its
- * message naming the field, so the backend never receives one.
+ * request} or {@code answer} its one part (a development install's pod writes it in clear, that
+ * field in place), and puts {@code text} after {@code client}: a gateway's lines have no {@code
+ * conversation}. Every field the line's kind has is always written, null when it has nothing. A
+ * line the schema would refuse for a missing field is refused when made, its message naming the
+ * field, so the backend never receives one.
  */
 public sealed interface GatewayLine permits GatewayLine.Request, GatewayLine.Answer {
 

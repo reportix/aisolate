@@ -544,6 +544,63 @@ class AuditLogTest {
     assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
   }
 
+  @Test
+  void givenADevelopmentInstall_whenAGatewaysTwoLinesAreRecordedWithoutAKey_thenBothInClear()
+      throws Exception {
+    // Arrange: a development install's pod, an ingest and clear text, whose admission asked for no
+    // key
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
+
+    // Act
+    boolean kept = log.record(GatewayLineTest.request(), null);
+    log.record(GatewayLineTest.answer(), null);
+
+    // Assert: the gateway calls its model on the request line kept; both lines, each the same on
+    // stdout and in the buffer the backend is sent from, carry their text in clear
+    assertThat(kept).isTrue();
+    assertThat(audit.lines()).hasSize(2);
+    assertThat(buffered()).containsExactlyInAnyOrderElementsOf(audit.lines());
+    JsonNode request = audit.events().get(0);
+    JsonNode answer = audit.events().get(1);
+    assertThat(request.path("text").asString()).isEqualTo("clear");
+    assertThat(answer.path("text").asString()).isEqualTo("clear");
+    assertThat(request.has("sealed")).isFalse();
+    assertThat(answer.has("sealed")).isFalse();
+    assertThat(request.path("request")).isEqualTo(GatewayLineTest.request().request());
+    assertThat(answer.path("answer")).isEqualTo(GatewayLineTest.assistantMessage());
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenAPodWithoutAnIngest_whenAskedWhetherItHasOne_thenNoWhateverItsText(AuditText text) {
+    // Arrange: a headless pod, which a gateway answers nobody from, told either text
+    AuditLog log = new AuditLog(JSON, meters, AuditSink.OFF, true, AuditKeys.OFF, true, text);
+
+    // Act
+    boolean hasIngest = log.hasIngest();
+
+    // Assert
+    assertThat(hasIngest).isFalse();
+  }
+
+  @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenAPodWithAnIngest_whenAskedWhetherItHasOne_thenYesWhateverItsText(AuditText text)
+      throws Exception {
+    // Arrange
+    AuditKeys keys = text == AuditText.SEALED ? keys() : AuditKeys.OFF;
+    AuditLog log = new AuditLog(JSON, meters, sink(true), true, keys, true, text);
+
+    // Act
+    boolean hasIngest = log.hasIngest();
+
+    // Assert
+    assertThat(hasIngest).isTrue();
+  }
+
   static Stream<Arguments> gatewayLinesNotWritten() {
     return Stream.of(
         arguments(
@@ -552,7 +609,7 @@ class AuditLogTest {
         arguments(
             named("a sealing pod whose key seal refuses", true),
             (Supplier<SealingKey>) AuditLogTest::refusedKey),
-        arguments(named("a pod that does not seal", false), (Supplier<SealingKey>) () -> KEY));
+        arguments(named("a pod without an ingest", false), (Supplier<SealingKey>) () -> KEY));
   }
 
   @ParameterizedTest(name = "{0}")

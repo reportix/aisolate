@@ -33,8 +33,9 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * {@code conformance/cases/audit/gateway-line.schema.json}: a gateway's two lines as the airlock
  * writes them, the stored line and its stdout copy, each valid and with its keys in the order of
- * its event's {@code properties}. The Python airlock writes no gateway line: its pod refuses a
- * gateway, and its runner holds the sealed lines of {@code sealing.json} to the same schema.
+ * its event's {@code properties}: sealed, and a development install's in clear. The Python airlock
+ * writes no gateway line: its pod refuses a gateway, and its runner holds the sealed lines of
+ * {@code sealing.json} to the same schema.
  */
 class GatewayLineConformanceTest {
 
@@ -141,6 +142,28 @@ class GatewayLineConformanceTest {
         });
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lines")
+  void givenADevelopmentInstall_whenAGatewayLineIsRecorded_thenStoredAndPrintedTheSchemasClearLine(
+      GatewayLine line) throws Exception {
+    // Arrange: an ingest and clear text, so no key
+    AuditLog log = clearInstall();
+
+    // Act
+    GatewayLineTest.record(log, line, null);
+
+    // Assert: one line, the same in the buffer and on stdout, the schema's clear line in its order
+    assertThat(buffered()).hasSize(1);
+    assertThat(audit.lines()).containsExactly(buffered().getFirst());
+    JsonNode stored = JSON.readTree(buffered().getFirst());
+    assertThat(LINE.validate(stored)).isEmpty();
+    String event = stored.path("event").asString();
+    JsonNode definition = SCHEMA.path("$defs").path(event);
+    assertThat(stored.path("text").asString()).isEqualTo("clear");
+    assertThat(names(stored)).isEqualTo(without(names(definition.path("properties")), "sealed"));
+    assertThat(new HashSet<>(names(stored))).isEqualTo(required(definition, "clear"));
+  }
+
   /**
    * A sealed line's keys are its event's properties without its text, which holds the keys that
    * line requires; {@code sealed} and its parts in the schema's order.
@@ -215,6 +238,29 @@ class GatewayLineConformanceTest {
             URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system()),
         true,
         AuditText.SEALED);
+  }
+
+  /** A development install's pod: an ingest, clear text and no keys; its sink never sends. */
+  private AuditLog clearInstall() throws IOException {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    Path token = Files.writeString(dir.resolve("token"), "the-ingest-token\n");
+    Files.createDirectories(dir.resolve("buffer"));
+    return new AuditLog(
+        JSON,
+        meters,
+        new AuditSink(
+            URI.create("http://127.0.0.1:9/v1/audit/events"),
+            token,
+            dir.resolve("buffer"),
+            1024 * 1024,
+            true,
+            Duration.ofSeconds(1),
+            Duration.ofSeconds(1),
+            meters),
+        true,
+        AuditKeys.OFF,
+        true,
+        AuditText.CLEAR);
   }
 
   private List<String> buffered() throws IOException {

@@ -30,6 +30,9 @@ import org.springframework.stereotype.Service;
  * <p>A refusal is the token's: its line names the token's own identity and is sealed with the
  * token's key, never the person a client named, so no key is made for a subject whose request was
  * turned away. It records the reason alone: no question, and nothing of the body or the header.
+ *
+ * <p>A development install's pod ({@code platform.audit.text: clear}) asks for no key, the token's
+ * or the person's: it writes every line in clear, as its airlock pods do.
  */
 @Service
 @RequiredArgsConstructor
@@ -58,18 +61,20 @@ public class GatewayAdmission {
    * @param caller the token's own identity, which a refusal names
    * @param person who the request's two lines name and whose key seals them: the caller, unless a
    *     client named the person
-   * @param callerKey the caller's key, which a refusal is sealed with; null when the key could not
-   *     be had and the pod does not fail closed
+   * @param callerKey the caller's key, which a refusal is sealed with; null in a development
+   *     install's pod, which seals nothing, and when the key could not be had and the pod does not
+   *     fail closed
    * @param began when admission began, which a line's duration counts from
    */
   public record Admission(
       AirlockDefinition gateway, Asker caller, Asker person, SealingKey callerKey, Instant began) {}
 
   /**
-   * In this order: the buffer (503); the path's version, a gateway of this pod (404); the pod seals
-   * (503: a gateway's lines are sealed or not written, so without an ingest it answers nobody); the
-   * token's key (503); then the header, or without one the airlock's admission (403 or 400).
-   * Nothing before the key writes a line; every refusal after it writes one.
+   * In this order: the buffer (503); the path's version, a gateway of this pod (404); the pod has
+   * an ingest (503: a gateway's lines go to the backend or are not written, so without one it
+   * answers nobody); the token's key, unless the pod writes in clear (503); then the header, or
+   * without one the airlock's admission (403 or 400). Nothing before the key writes a line; every
+   * refusal after it writes one.
    *
    * <p>With the header, who sent it is judged first, then what it holds, so a caller that may name
    * nobody learns nothing of the value: beside a person's own token, one with an e-mail, it is 400
@@ -77,7 +82,7 @@ public class GatewayAdmission {
    * on_behalf_of_unlisted}; naming no one subject, 400 {@code on_behalf_of_invalid}.
    *
    * @param onBehalfOf the header's value; null without the header
-   * @throws AuditUnavailableException the buffer is full, the pod does not seal, or failing closed
+   * @throws AuditUnavailableException the buffer is full, the pod has no ingest, or failing closed
    *     the token's key cannot be had (503); no line
    * @throws AirlockNotFoundException no gateway of this pod at this path (404); no line
    * @throws GatewayRefusal turned away, its line written
@@ -104,7 +109,7 @@ public class GatewayAdmission {
             .filter(found -> found.spaceId().equals(space))
             .filter(found -> found.gateway() != null)
             .orElseThrow(() -> new AirlockNotFoundException(space + "/" + airlock + "/" + version));
-    if (!auditLog.seals()) {
+    if (!auditLog.hasIngest()) {
       throw new AuditUnavailableException();
     }
     Principal user = Principal.of(token.getClaims(), properties.rolesClaim());
@@ -187,8 +192,8 @@ public class GatewayAdmission {
    * no key is made for a subject whose request was turned away; a subject no token has shown gets
    * one within the key directory's limit on new keys.
    *
-   * @return the caller's key when no one was named; null when the key could not be had and the pod
-   *     does not fail closed
+   * @return the caller's key when no one was named; null in a development install's pod, which asks
+   *     for none, and when the key could not be had and the pod does not fail closed
    * @throws AuditUnavailableException failing closed, the key cannot be had (503)
    */
   public SealingKey personKey(Admission admission) {

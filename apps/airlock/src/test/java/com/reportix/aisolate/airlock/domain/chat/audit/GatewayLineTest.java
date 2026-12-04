@@ -165,6 +165,30 @@ class GatewayLineTest {
     assertThat(stdout).isEqualTo(expected);
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lines")
+  void givenADevelopmentInstall_whenAGatewayLineIsRecordedWithoutAKey_thenItIsInClearEverywhere(
+      GatewayLine line, String text, List<String> keys) throws Exception {
+    // Arrange: an ingest and platform.audit.text clear, so the pod asked for no key
+    AuditLog log = clearInstall();
+
+    // Act
+    record(log, line, null);
+
+    // Assert: the readable fields in the sealed line's order, text after client saying clear, and
+    // the line's text in sealed's place, as written; the same line on stdout, no digest of it
+    assertThat(buffered()).hasSize(1);
+    String stored = buffered().getFirst();
+    JsonNode written = JSON.readTree(stored);
+    List<String> clearKeys = new ArrayList<>(keys);
+    clearKeys.set(clearKeys.indexOf("sealed"), text);
+    assertThat(names(written)).isEqualTo(clearKeys);
+    assertThat(written.path("text").asString()).isEqualTo("clear");
+    assertThat(written.get(text)).isEqualTo(textOf(line));
+    assertThat(audit.lines()).containsExactly(stored);
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
   @Test
   void givenTheRequestLinesSeal_whenPutOnItsAnswerLine_thenItDoesNotOpen() throws Exception {
     // Arrange: one request's two lines, its call ending in the millisecond it began. They share
@@ -387,6 +411,31 @@ class GatewayLineTest {
         AuditText.SEALED);
   }
 
+  /**
+   * A pod of a development install: an ingest and {@code platform.audit.text} clear, no keys. Its
+   * sink never sends (nothing started), so the buffer keeps the line.
+   */
+  private AuditLog clearInstall() throws IOException {
+    Path token = Files.writeString(dir.resolve("token"), "the-ingest-token\n");
+    Files.createDirectories(dir.resolve("buffer"));
+    return new AuditLog(
+        JSON,
+        meters,
+        new AuditSink(
+            URI.create("http://127.0.0.1:9/v1/audit/events"),
+            token,
+            dir.resolve("buffer"),
+            1024 * 1024,
+            true,
+            Duration.ofSeconds(1),
+            Duration.ofSeconds(1),
+            meters),
+        true,
+        AuditKeys.OFF,
+        true,
+        AuditText.CLEAR);
+  }
+
   private List<String> buffered() throws IOException {
     List<String> lines = new ArrayList<>();
     try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
@@ -396,9 +445,13 @@ class GatewayLineTest {
   }
 
   static void record(AuditLog log, GatewayLine line) {
+    record(log, line, KEY);
+  }
+
+  static void record(AuditLog log, GatewayLine line, SealingKey key) {
     switch (line) {
-      case GatewayLine.Request request -> log.record(request, KEY);
-      case GatewayLine.Answer answer -> log.record(answer, KEY);
+      case GatewayLine.Request request -> log.record(request, key);
+      case GatewayLine.Answer answer -> log.record(answer, key);
     }
   }
 

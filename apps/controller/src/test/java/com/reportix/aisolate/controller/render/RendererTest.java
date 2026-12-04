@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -636,6 +637,22 @@ class RendererTest {
                 Renderer.DISCOVERY + "/discovery",
                 Optional.empty()));
     assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_URL") != null).isEqualTo(told != null);
+  }
+
+  @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenEachMode_whenAGatewayIsRendered_thenItsPodIsToldItBesideTheIngest(AuditText text) {
+    // Arrange: a gateway's pod always has the ingest, which its lines go to
+    Renderer install = new Renderer(TestSettings.withAuditText(TestSettings.SETTINGS, text));
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    List<HasMetadata> objects = install.render(release, GW, OWNERS);
+
+    // Assert: told as an airlock pod is, so it seals or writes in clear as the install does
+    Deployment gateway = findDeployment(objects, GW_POD);
+    assertThat(findEnv(gateway, AUDIT_TEXT)).isEqualTo(text.json());
+    assertThat(findEnv(gateway, "AISOLATE_AUDIT_URL")).isNotBlank();
   }
 
   @ParameterizedTest

@@ -22,10 +22,10 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
 | `cases/audit/` | An airlock's audit event (`audit-event.schema.json` and its examples): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/gateway-line.schema.json` | A gateway's two lines, `gateway_request` and `gateway_answer`: their fields and key order, the stored line's sealed part and the stdout copy's digest of it | `GatewayLine`, `AuditLog`, `AuditSeal.digested` | `apps/airlock` `GatewayLineConformanceTest`, which validates the lines the airlock writes, stored and printed | `apps/airlock-python/tests/conformance/test_sealing.py`, which validates the sealed lines of `sealing.json`'s gateway cases against it; the Python airlock writes no gateway line, as its pod refuses a gateway |
+| `cases/audit/gateway-line.schema.json` | A gateway's two lines, `gateway_request` and `gateway_answer`: their fields and key order, the stored line's sealed part and the stdout copy's digest of it | `GatewayLine`, `AuditLog`, `AuditSeal.digested` | `apps/airlock` `GatewayLineConformanceTest`, which validates the lines the airlock writes, stored and printed, sealed and a development install's in clear | `apps/airlock-python/tests/conformance/test_sealing.py`, which validates the sealed lines of `sealing.json`'s gateway cases against it; the Python airlock writes no gateway line, as its pod refuses a gateway |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against its event's schema: `audit-event.schema.json` for `exchange` and `refusal`, `gateway-line.schema.json` for `gateway_request` and `gateway_answer`; and checks each case's tool entries as the Java runner does) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
-| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig` | `apps/airlock` `AuditTextConformanceTest` | `apps/airlock-python/tests/conformance/test_audit_text.py` |
+| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig`, `GatewayAdmission` | `apps/airlock` `AuditTextConformanceTest`; `GatewayAuditTextConformanceTest` runs every case on a gateway's pod | `apps/airlock-python/tests/conformance/test_audit_text.py`; no gateway case, as the Python pod refuses a gateway |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -311,9 +311,10 @@ arguments' refusal: answered to the model, not logged.
   event: `gateway_request`, in the pod's buffer before the model is called, and `gateway_answer`, when the call ends.
   Their text is `request`, the body as received, and `answer`, the assistant's message as delivered: `clear` or
   `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. A gateway's pod writes
-  them sealed or not at all: a pod without an ingest drops them and counts the drop. Every field of the line's
-  kind is always present, null when it has nothing (`status` when the caller left before any status was sent), and
-  the keys go in the order of the event's `properties`, `text` after `client`, since a gateway's lines have no
+  them to the backend or not at all: a pod without an ingest drops them and counts the drop. It seals them, but in a
+  development install, whose pod writes them in clear, the same line in the buffer and on stdout. Every field of the
+  line's kind is always present, null when it has nothing (`status` when the caller left before any status was sent),
+  and the keys go in the order of the event's `properties`, `text` after `client`, since a gateway's lines have no
   `conversation`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
   `request` or `answer`. The answer line's `ts` is at least one millisecond after its request line's, which shares its
   trace id and key, so a part's additional authenticated data differs between the two. A part is `part` (`n` and `c`)
@@ -343,8 +344,10 @@ The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest
 and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
 the schema, each of its parts against `part` and not `digested_part`, and the line printed on stdout against the
 schema, each of its parts against `digested_part` and not `part`; for both, the keys are the event's properties
-without its text, holding the keys the line requires, and `sealed` and `parts` follow the schema's order. No Python
-runner writes a gateway line.
+without its text, holding the keys the line requires, and `sealed` and `parts` follow the schema's order. On a
+development install's pod (an ingest, `AISOLATE_AUDIT_TEXT=clear`, no key) it records the same lines and finds one clear
+line, the same in the buffer and on stdout, valid against the schema, its keys the event's properties without
+`sealed`, holding the keys a clear line requires. No Python runner writes a gateway line.
 
 ## audit/sealing.json
 
@@ -501,9 +504,22 @@ with too (Java `AuditText.of`, Python `audit.text_mode`). With an ingest and `se
 stdout, its buffer and the backend alike. Without an ingest the lines are clear, on stdout alone, whatever the variable
 says. A pod is never made with keys that do not go with its mode (`AuditLog`): keys exactly with an ingest and `sealed`.
 
+A gateway follows the install's mode exactly as an airlock pod does. The Java airlock's second runner,
+`GatewayAuditTextConformanceTest`, runs every case on a gateway's pod, against the same stub and a model server whose
+answer holds `marker` too: a person the gateway admits asks the case's question as a chat completion, one it refuses
+asks, and with the ingest away the first asks again. A case that refuses the start refuses a gateway's pod's start with
+the same sentence. With an ingest, the two calls' request and answer lines and the refusal line (five on stdout, three
+taken, two buffered) each say the case's `text`, a clear gateway line holds its `request` or `answer` in place and a
+sealed one does not, the pod asks for the askers' keys exactly as `key_asked` says, and the marker is found exactly
+where `question_in` says (that a development install's gateway asks for no key for a person a client names either is
+`GatewayAdmissionTest`'s). Without an ingest a gateway differs, by design: it
+needs the backend, so it answers 503 and writes no line whatever the variable says, reaching no model. It is Java's
+alone, since the Python pod refuses a gateway; the shared file has no means for a case of one runtime, so the gateway
+reads the same cases from a test of its own.
+
 The backend's side, that a sealing install refuses a clear line 400 `text: sealed is required` while a development
-install takes both kinds, is tested in the backend itself (`AuditLineTest`, `AuditClearInstallIntegrationTest`): there
-is one backend, so it has no second runner.
+install takes both kinds, a gateway's clear line holding its own text alone, is tested in the backend itself
+(`AuditLineTest`, `AuditClearInstallIntegrationTest`): there is one backend, so it has no second runner.
 
 ## delivery/fetch.json
 

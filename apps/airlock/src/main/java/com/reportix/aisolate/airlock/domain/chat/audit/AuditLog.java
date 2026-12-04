@@ -31,10 +31,12 @@ import tools.jackson.databind.node.ObjectNode;
  * development install's pod with one, to stdout, its buffer and the backend alike. Which of these
  * it is comes from its own configuration alone, never from a caller.
  *
- * <p>A gateway's lines ({@link GatewayLine}) are sealed or not written at all: a pod that does not
- * seal drops them and counts the drop. Their stdout copy is {@link AuditSeal#digested}, the sealed
- * line with each part's SHA-256 in place of its text, since a line of a megabyte does not survive a
- * log pipeline; the buffer, and so the backend, holds the whole line.
+ * <p>A gateway's lines ({@link GatewayLine}) go to the backend or are not written at all: a pod
+ * without an ingest drops them and counts the drop. A sealing pod seals them, and their stdout copy
+ * is {@link AuditSeal#digested}, the sealed line with each part's SHA-256 in place of its text,
+ * since a line of a megabyte does not survive a log pipeline; the buffer, and so the backend, holds
+ * the whole line. A development install's pod writes them in clear, as it writes every line: the
+ * same line to stdout, its buffer and the backend, with no key.
  *
  * <p>The pod's metrics are counted from the same events, written or dropped, so the two never
  * disagree: {@code aisolate.exchanges} by outcome (refusals included), {@code aisolate.refusals} by
@@ -113,12 +115,17 @@ public class AuditLog {
     meters.gauge("aisolate.audit.buffered.bytes", sink, AuditSink::bufferedBytes);
   }
 
-  /**
-   * Whether every line is sealed: an ingest, and the install's text sealed. A pod that does not
-   * seal writes no gateway line.
-   */
+  /** Whether every line is sealed: an ingest, and the install's text sealed. */
   public boolean seals() {
     return seals;
+  }
+
+  /**
+   * Whether this pod hands its lines to a backend: false in a headless install, where a gateway
+   * answers nobody, since its lines go to the backend or nowhere.
+   */
+  public boolean hasIngest() {
+    return sink.enabled();
   }
 
   /** Whether a new question may be admitted: false while the sink fails closed on a full buffer. */
@@ -180,16 +187,17 @@ public class AuditLog {
   }
 
   /**
-   * A gateway's request line, written before its model is called: sealed with the person's key into
-   * the buffer, and its {@link AuditSeal#digested} copy on stdout. Without the key, in a pod that
-   * does not seal, or when it cannot be sealed, nothing is written and aisolate.audit.dropped
-   * counts it. A line the buffer did not keep is printed only when the pod does not fail closed:
-   * failing closed, its request is refused and reaches no model, and no request line may say
-   * otherwise.
+   * A gateway's request line, written before its model is called. A sealing pod seals it with the
+   * person's key into the buffer, and prints its {@link AuditSeal#digested} copy on stdout; a
+   * development install's pod writes it in clear, the same line to both. Without an ingest, in a
+   * sealing pod without the key, or when it cannot be written, nothing is written and
+   * aisolate.audit.dropped counts it. A line the buffer did not keep is printed only when the pod
+   * does not fail closed: failing closed, its request is refused and reaches no model, and no
+   * request line may say otherwise.
    *
    * <p>Never throws: the caller decides on the answer alone.
    *
-   * @param key the person's key, which the line is sealed for
+   * @param key the person's key, which the line is sealed for; ignored by a pod that does not seal
    * @return true when the line is in the buffer, which the gateway needs before it calls the model
    */
   public boolean record(GatewayLine.Request line, SealingKey key) {
@@ -222,18 +230,27 @@ public class AuditLog {
   /** The two gateway lines' one way into the trail; true when the buffer kept the line. */
   private boolean write(GatewayLine line, SealingKey key, boolean printWhenNotKept) {
     try {
-      if (!seals) {
-        drop(line.space(), line.airlock(), "a gateway's line is never written in clear");
+      if (!sink.enabled()) {
+        drop(line.space(), line.airlock(), "a gateway's line goes to the backend or nowhere");
         return false;
       }
-      if (key == null) {
+      if (seals && key == null) {
         drop(line.space(), line.airlock(), "no audit key for its person");
         return false;
       }
-      ObjectNode sealed = AuditSeal.seal(jsonMapper.valueToTree(line), key, FRESH);
-      String stored = jsonMapper.writeValueAsString(sealed);
-      // Made before anything is written, so a copy that cannot be made leaves nothing behind
-      String printed = stdout ? jsonMapper.writeValueAsString(AuditSeal.digested(sealed)) : null;
+      ObjectNode built = jsonMapper.valueToTree(line);
+      String stored;
+      String printed;
+      if (seals) {
+        ObjectNode sealed = AuditSeal.seal(built, key, FRESH);
+        stored = jsonMapper.writeValueAsString(sealed);
+        // Made before anything is written, so a copy that cannot be made leaves nothing behind
+        printed = stdout ? jsonMapper.writeValueAsString(AuditSeal.digested(sealed)) : null;
+      } else {
+        // A development install's, as its exchanges' lines are: one clear line everywhere
+        stored = jsonMapper.writeValueAsString(AuditSeal.clear(built));
+        printed = stdout ? stored : null;
+      }
       boolean kept = sink.offer(stored);
       if (!kept) drop(line.space(), line.airlock(), "the buffer did not keep it");
       if (printed != null && (kept || printWhenNotKept)) TRAIL.info(printed);

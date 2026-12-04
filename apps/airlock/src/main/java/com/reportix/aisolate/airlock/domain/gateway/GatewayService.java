@@ -74,10 +74,12 @@ public class GatewayService {
 
   /**
    * Calls the model the request names and answers the caller, the request's two lines around the
-   * call; both share the trace id and are sealed with the person's key.
+   * call; both share the trace id and are sealed with the person's key, or in a development install
+   * written in clear.
    *
-   * @param personKey the key of the person the lines name; null when it could not be had and the
-   *     pod does not fail closed, which drops both lines and counts them
+   * @param personKey the key of the person the lines name; null in a development install's pod,
+   *     which writes both in clear, and when it could not be had and a sealing pod does not fail
+   *     closed, which drops both lines and counts them
    * @throws AuditUnavailableException the request line was not kept and the pod fails closed (503):
    *     nothing was sent, no model was called, and no answer line follows
    */
