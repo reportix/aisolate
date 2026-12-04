@@ -330,11 +330,14 @@ class AwsKmsKeyServiceTest {
     Throwable thrown =
         catchThrowable(() -> service.unwrap(SUBJECT, KeyPurpose.AUDIT_TEXT, WRAPPED, ARN));
 
-    // Assert: the request id finds the call in CloudTrail
+    // Assert: AWS's message whole, whose last clause says which policy is missing, and the request
+    // id, which finds the call in CloudTrail
     assertThat(thrown)
         .isInstanceOf(KeyServiceUnavailableException.class)
-        .hasMessageStartingWith("AWS KMS refused Decrypt: AccessDeniedException (User: ")
-        .hasMessageEndingWith(") [request 0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d]")
+        .hasMessage(
+            "AWS KMS refused Decrypt: AccessDeniedException ("
+                + said
+                + ") [request 0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d]")
         .hasMessageNotContaining(SUBJECT);
   }
 
@@ -365,9 +368,9 @@ class AwsKmsKeyServiceTest {
   }
 
   @Test
-  void givenARefusalOverTwoHundredCharacters_whenItsMessageIsRead_thenItIsCut() {
+  void givenARefusalOverFourHundredCharacters_whenItsMessageIsRead_thenItIsCut() {
     // Arrange
-    String said = "x".repeat(200) + "beyond";
+    String said = "x".repeat(400) + "beyond";
     kms.refusesDataKeys(refusal("AccessDeniedException", said));
 
     // Act
@@ -377,7 +380,7 @@ class AwsKmsKeyServiceTest {
     assertThat(thrown)
         .hasMessage(
             "AWS KMS refused GenerateDataKeyWithoutPlaintext: AccessDeniedException ("
-                + "x".repeat(200)
+                + "x".repeat(400)
                 + ")");
   }
 

@@ -58,7 +58,9 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
   private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(6);
   // an airlock pod waits 10 s for a key: the backend answers 503 before it gives up
   private static final Duration CALL_TIMEOUT = Duration.ofSeconds(9);
-  private static final int MOST_OF_AWS_MESSAGE = 200;
+  // a backstop: the first line break is what keeps an echoed canonical request out. 400 keeps an
+  // AccessDeniedException whole, with its "because no ... policy allows" clause after two ARNs
+  private static final int MOST_OF_AWS_MESSAGE = 400;
 
   private final KmsClient kms;
   private final String keyArn;
@@ -253,7 +255,8 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
 
   /**
    * AWS's message up to its first line break, and at most {@value #MOST_OF_AWS_MESSAGE} characters
-   * of that: what a refusal names lies there, and a canonical request, when AWS echoes one, after.
+   * of that: what a refusal names lies there, and a canonical request, when AWS echoes one, after
+   * it.
    */
   private static String firstLine(String said) {
     String first = said == null ? "" : said.lines().findFirst().orElse("");
