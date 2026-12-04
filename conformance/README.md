@@ -23,6 +23,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
+| `cases/audit/openai.json` | The line of a request in OpenAI's format: `format` and `caller_system_text` readable after `client`, written only when set, so a line of the chat endpoint keeps its bytes; neither sealed nor bound to a sealed part | `AuditEvent`, `RequestFormat`, `ExchangeAudit`, `AirlockAdmissionService`, `AuditLog`, `AuditSeal` | `apps/airlock` `AuditConformanceTest` | none yet: the Python airlock writes neither field |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -229,15 +230,18 @@ arguments' refusal: answered to the model, not logged.
   null or empty. `text` says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's
   `args`): `clear`, the text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest
   writes sealed lines only; a pod without one (headless) has no backend to have a key from and writes clear ones.
-  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`,
-  `conversation` after `client` and `text` after `conversation`: a clear line's keys are the properties without
-  `sealed`, a sealed line's the properties without `question`, `answer` and `grounding`, with `sealed` last; a tool
-  entry's keys are its properties, without `args` on a sealed line. A runner checks the order of the lines its runtime
-  writes, both kinds, not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as
-  `java.time.Instant` prints it.
+  Every field of the line's kind is always present, but for `format` and `caller_system_text`, which no `required`
+  names: a line has each only when it is set (`openai.json`), and a line of the chat endpoint has neither. The keys go
+  in the order of the schema's `properties`, restricted to those the line has: `format` and `caller_system_text` after
+  `client`, `conversation` after them and `text` after `conversation`. A clear line's keys are the properties without
+  `sealed`, a sealed line's the properties without `question`, `answer` and `grounding`, with `sealed` last, and
+  either has every key `required` names; a tool entry's keys are its properties, without `args` on a sealed line. A
+  runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts` has no fraction when
+  its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
-  `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
-  schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
+  `error.json`, `tool-error.json` (a call whose data source refused the login), `openai.json` (in its own section
+  below): one line each, valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a
+  pod without an ingest writes them.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -250,7 +254,7 @@ arguments' refusal: answered to the model, not logged.
 The runner for the airlock builds each event through its own audit code (for the examples: the event's fields, on a
 pod without an ingest; for outcomes: an exchange that ends with that answer or failure) and compares the line it
 writes. It also records each example's event on a pod with an ingest, with `sealing.json`'s `key`, and checks the
-sealed line's keys against the schema as above.
+sealed line's keys against the schema as above and its readable fields against the example's, which they equal.
 
 ## audit/sealing.json
 
@@ -368,6 +372,24 @@ line break or without its padding is outside the contract and refused, as anothe
 an unpaired surrogate, is unavailable without asking, since the JDK writes it as `?` and the subject could then name
 another person. The refusal quotes neither the answer nor the subject, and nothing is chained to it. The key cache, its
 clock and a port nothing listens on are each runtime's own tests, in the same two runners.
+
+## audit/openai.json
+
+The line of an exchange that came in OpenAI's chat completion format, its caller having sent a `system` or
+`developer` message: `exchange.json`'s, with `"format": "openai"` and `"caller_system_text": "ignored"` after `client`
+and `conversation` `null`, since such a request carries its conversation and names none.
+
+- `format` is `openai` on every line of a request in OpenAI's format, its exchange's and its refusal's (`reason`
+  `role`, `client` or `tester`), and absent on every line of the chat endpoint: not `null`, absent, so those lines,
+  every other example and the lines of `sealing.json` keep their bytes.
+- `caller_system_text` is `ignored` on such a line when the request held a `system` or `developer` message, which the
+  exchange never reads, and absent otherwise, on a line of OpenAI's format too.
+- Both are readable fields, like `client`, on a clear line and on a sealed one alike: no part holds them and no
+  part's additional authenticated data names them (`sealing.json`), so a sealed line's `text` still follows
+  `conversation`.
+
+The runner builds the line from the example's event and compares it byte for byte, as for the other examples, and
+records the same event sealed: both fields stay on it, in their place.
 
 ## delivery/fetch.json
 

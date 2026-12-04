@@ -11,6 +11,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -663,6 +664,31 @@ class AirlockAdmissionServiceTest {
 
     // Assert: the id the request named, whatever the airlock keeps; none named is null
     assertThat(recorded).extracting(AuditEvent::conversation).containsExactly(conversation);
+  }
+
+  @Test
+  void givenAnOpenAiRequestTheAirlockRefuses_whenAdmitted_thenItsRefusalLineNamesTheFormat() {
+    // Arrange: hr-assistant admits employee and the space's ceo, not an intern; the request came
+    // in OpenAI's format without system text
+    AirlockAdmissionService admission = service();
+    Jwt intern = jwt(token("u@example.com", "intern"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            admission.admit(
+                "hr-acme", "hr-assistant", "v1", intern, "q", null, RequestFormat.openAi(false)));
+
+    // Assert: 403, and its one line names the format after client and no system text at all
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("event").asString()).isEqualTo("refusal");
+    assertThat(line.path("reason").asString()).isEqualTo("role");
+    assertThat(line.path("format").asString()).isEqualTo("openai");
+    assertThat(line.has("caller_system_text")).isFalse();
+    assertThat(line.propertyNames())
+        .containsSubsequence("client", "format", "conversation", "text");
   }
 
   @Test

@@ -9,6 +9,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.config.AirlockDocument;
@@ -65,7 +66,8 @@ class AuditConformanceTest {
         "refusal.json",
         "refusal-tester.json",
         "error.json",
-        "tool-error.json"
+        "tool-error.json",
+        "openai.json"
       })
   void givenExampleLine_whenItsEventIsRecorded_thenTheSameLineInSchemaOrder(String example)
       throws Exception {
@@ -76,13 +78,14 @@ class AuditConformanceTest {
     // Act
     new AuditLog(JSON, new SimpleMeterRegistry()).record(event, null);
 
-    // Assert: a clear line's keys are the schema's properties without sealed
+    // Assert: a clear line's keys are the schema's properties without sealed, those it has
     assertThat(audit.lines()).containsExactly(expected);
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("clear");
-    assertThat(names(line)).isEqualTo(without(names(schema.path("properties")), "sealed"));
-    assertThat(new HashSet<>(names(line))).isEqualTo(required(schema, "clear"));
+    assertThat(names(line))
+        .isEqualTo(had(without(names(schema.path("properties")), "sealed"), line));
+    assertThat(names(line)).containsAll(required(schema, "clear"));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry -> assertThat(names(entry)).isEqualTo(names(tool.path("properties"))));
@@ -96,12 +99,14 @@ class AuditConformanceTest {
         "refusal.json",
         "refusal-tester.json",
         "error.json",
-        "tool-error.json"
+        "tool-error.json",
+        "openai.json"
       })
   void givenExampleLine_whenItsEventIsRecordedSealed_thenTheSchemasSealedKeysInOrder(
       String example, @TempDir Path dir) throws Exception {
     // Arrange: its sink never sends and its keys are never asked: the key is given
-    AuditEvent event = event(Files.readString(path(example), StandardCharsets.UTF_8).strip());
+    String clear = Files.readString(path(example), StandardCharsets.UTF_8).strip();
+    AuditEvent event = event(clear);
     Path token = Files.writeString(dir.resolve("token"), "the-ingest-token");
     SimpleMeterRegistry meters = new SimpleMeterRegistry();
     AuditLog sealing =
@@ -130,13 +135,22 @@ class AuditConformanceTest {
     // Act
     sealing.record(event, key);
 
-    // Assert: a sealed line's keys are the properties without question, answer and grounding
+    // Assert: a sealed line's keys are the properties without question, answer and grounding,
+    // those it has
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(names(line))
-        .isEqualTo(without(names(schema.path("properties")), "question", "answer", "grounding"));
-    assertThat(new HashSet<>(names(line))).isEqualTo(required(schema, "sealed"));
+        .isEqualTo(
+            had(
+                without(names(schema.path("properties")), "question", "answer", "grounding"),
+                line));
+    assertThat(names(line)).containsAll(required(schema, "sealed"));
+    // and the example's readable fields as they are, format and caller_system_text among them
+    // where it has them
+    JsonNode readable = JSON.readTree(clear);
+    without(names(readable), "text", "question", "answer", "grounding", "tools")
+        .forEach(name -> assertThat(line.get(name)).as(name).isEqualTo(readable.get(name)));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
@@ -157,7 +171,8 @@ class AuditConformanceTest {
       JsonNode outcome) {
     // Arrange
     ExchangeAudit exchange =
-        new ExchangeAudit(airlock(), "eric@example.com", "acme-chat", null, "q");
+        new ExchangeAudit(
+            airlock(), "eric@example.com", "acme-chat", RequestFormat.CHAT, null, "q");
     if (!outcome.path("answer").isNull()) {
       exchange.accept(new ChatEvent.AnswerChunk(outcome.path("answer").asString()));
     }
@@ -224,6 +239,8 @@ class AuditConformanceTest {
             null,
             null,
             null,
+            null,
+            null,
             "q",
             "a",
             AuditEvent.Outcome.ANSWERED,
@@ -286,6 +303,14 @@ class AuditConformanceTest {
     List<String> kept = new ArrayList<>(names);
     kept.removeAll(List.of(left));
     return kept;
+  }
+
+  /**
+   * The names the line has, in their order among {@code names}: a key the schema does not require
+   * is left off a line that has nothing to say in it, and keeps its place on one that does.
+   */
+  private static List<String> had(List<String> names, JsonNode line) {
+    return names.stream().filter(line::has).toList();
   }
 
   /** The keys the schema requires of a line whose {@code text} is this. */

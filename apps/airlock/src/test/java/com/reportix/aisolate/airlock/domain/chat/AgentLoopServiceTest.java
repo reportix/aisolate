@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -344,6 +346,41 @@ class AgentLoopServiceTest {
                 .doesNotContain("trace_id")
                 .doesNotContain("input_tokens")
                 .doesNotContain(AuditLog.LOGGER));
+  }
+
+  @Test
+  void givenTheOpenAiFormat_whenAnswered_thenTheLineNamesItAndTheModelIsReturned() {
+    // Arrange: a request in OpenAI's format whose caller sent system text; two model calls, each
+    // reporting its tokens
+    tools.tool("read_records", args -> FakeToolClient.evidence(1, "own-record"));
+    model
+        .reportingTokens(100, 20)
+        .toolCall("read_records", "{\"limit\":10}")
+        .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
+
+    // Act
+    AuditEvent.Model used =
+        service()
+            .answerUserMessage(
+                AIRLOCK,
+                "What is my salary?",
+                MANAGER,
+                CLIENT,
+                null,
+                NO_CONVERSATION,
+                RequestFormat.openAi(true),
+                events::add);
+
+    // Assert: the line says how the request came, after client; the caller is handed what the
+    // line says the model used, so the two never disagree
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("format").asString()).isEqualTo("openai");
+    assertThat(line.path("caller_system_text").asString()).isEqualTo("ignored");
+    assertThat(line.propertyNames())
+        .containsSubsequence("client", "format", "caller_system_text", "conversation", "text");
+    assertThat(used).isEqualTo(new AuditEvent.Model("ollama", "scripted-model", 2, 200, 40));
+    assertThat((JsonNode) JsonMapper.builder().build().valueToTree(used))
+        .isEqualTo(line.path("model"));
   }
 
   @Test

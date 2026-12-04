@@ -16,6 +16,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.interfaces.RSAPublicKey;
@@ -39,6 +40,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class AuditLogTest {
 
@@ -58,6 +60,8 @@ class AuditLogTest {
             "7b2280eab4b5",
             "eric@example.com",
             "acme-chat",
+            null,
+            null,
             "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
             "What is my salary?",
             "Your salary is 78,000 EUR.",
@@ -301,6 +305,50 @@ class AuditLogTest {
     assertThat(line.has("sealed")).isFalse();
   }
 
+  @Test
+  void givenAChatEndpointLine_whenWritten_thenItHoldsNeitherFormatNorCallerSystemText()
+      throws Exception {
+    // Arrange: exchange.json's event, which names no format, as an exchange of the chat endpoint
+    String example = Files.readString(conformance("exchange.json"), StandardCharsets.UTF_8).strip();
+    ObjectNode written = (ObjectNode) JSON.readTree(example);
+    written.remove("text");
+    AuditEvent event = JSON.treeToValue(written, AuditEvent.class);
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert: the very bytes it had before OpenAI's format, not even a null in their place
+    assertThat(audit.lines()).containsExactly(example);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.has("format")).isFalse();
+    assertThat(line.has("caller_system_text")).isFalse();
+  }
+
+  @Test
+  void givenAnOpenAiLine_whenSealed_thenFormatAndCallerSystemTextAreReadableAfterClient()
+      throws Exception {
+    // Arrange: a request in OpenAI's format whose caller sent system text
+    AuditLog log = sealing(true);
+
+    // Act
+    log.record(exchange("acme", RequestFormat.openAi(true)), KEY);
+
+    // Assert: readable beside who asked, and text still right after conversation
+    JsonNode line = audit.events().getFirst();
+    List<String> keys = new ArrayList<>(line.propertyNames());
+    assertThat(keys.subList(keys.indexOf("user"), keys.indexOf("user") + 6))
+        .containsExactly("user", "client", "format", "caller_system_text", "conversation", "text");
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("format").asString()).isEqualTo("openai");
+    assertThat(line.path("caller_system_text").asString()).isEqualTo("ignored");
+    // The parts open under the additional authenticated data the scheme has always named, which
+    // holds neither field
+    Map<String, String> opened = SealOpener.open(line, AuditBackendStub.privateKey());
+    assertThat(JSON.readTree(opened.get("question")).asString()).isEqualTo(QUESTION);
+    assertThat(JSON.readTree(opened.get("answer")).asString()).isEqualTo(ANSWER);
+    assertThat(opened).containsKeys("grounding", "tools[0].args");
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void givenASealingLog_whenTheKeyCannotBeHad_thenUnavailableOrNoKeyByTheRule(boolean failClosed)
@@ -382,6 +430,14 @@ class AuditLogTest {
     return Files.writeString(dir.resolve("token"), "the-ingest-token\n");
   }
 
+  private static Path conformance(String file) {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    return Path.of(cases, "audit", file);
+  }
+
   private List<String> buffered() throws IOException {
     List<String> lines = new ArrayList<>();
     try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
@@ -406,8 +462,12 @@ class AuditLogTest {
     return exchange("acme");
   }
 
-  /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
   private static AuditEvent exchange(String space) {
+    return exchange(space, RequestFormat.CHAT);
+  }
+
+  /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
+  private static AuditEvent exchange(String space, RequestFormat format) {
     return new AuditEvent(
         Instant.parse("2026-10-16T20:15:30.123Z"),
         AuditEvent.Event.EXCHANGE,
@@ -418,6 +478,8 @@ class AuditLogTest {
         "7b2280eab4b5",
         "eric@example.com",
         "acme-chat",
+        format.format(),
+        format.callerSystemText(),
         null,
         QUESTION,
         ANSWER,

@@ -4,6 +4,7 @@ import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeyUnavailableException;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.IdentityProperties;
@@ -47,6 +48,8 @@ public class AirlockAdmissionService {
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
    * @param conversation the conversation the request named, null when it named none: for the audit
    *     line of a refusal, which names it as an exchange's does; never read otherwise
+   * @param format how the request came, for the audit line of a refusal, which names it as an
+   *     exchange's does; never read otherwise
    * @return the version, and the key its exchange's line is sealed with (null when the pod does not
    *     seal, or could not have the key and does not fail closed)
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
@@ -63,9 +66,25 @@ public class AirlockAdmissionService {
       String version,
       Jwt userToken,
       String question,
+      String conversation,
+      RequestFormat format) {
+    return tracing.admission(span ->
+        admit(spaceId, airlockId, version, userToken, question, conversation, format, span));
+  }
+
+  /**
+   * A question of the chat endpoint: {@link #admit(String, String, String, Jwt, String, String,
+   * RequestFormat)} with {@link RequestFormat#CHAT}.
+   */
+  public Admitted admit(
+      String spaceId,
+      String airlockId,
+      String version,
+      Jwt userToken,
+      String question,
       String conversation) {
-    return tracing.admission(
-        span -> admit(spaceId, airlockId, version, userToken, question, conversation, span));
+    return admit(
+        spaceId, airlockId, version, userToken, question, conversation, RequestFormat.CHAT);
   }
 
   private Admitted admit(
@@ -75,6 +94,7 @@ public class AirlockAdmissionService {
       Jwt userToken,
       String question,
       String conversation,
+      RequestFormat format,
       ExchangeTracing.Admission span) {
     if (!auditLog.accepting()) {
       throw new AuditUnavailableException();
@@ -105,6 +125,7 @@ public class AirlockAdmissionService {
               user.email() != null ? user.email() : user.sub(),
               user.azp(),
               conversation,
+              format,
               question,
               reason,
               Duration.between(began, Instant.now()).toMillis()),

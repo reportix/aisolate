@@ -596,6 +596,23 @@ class AuditIntegrationTest {
     assertThat(named.isNull() ? null : named.asString()).isEqualTo(conversation);
   }
 
+  @Test
+  void givenASealedLineWithFormatAndCallerSystemText_whenIngested_thenTheBackendKeepsBoth() {
+    // Arrange: the line of a request in OpenAI's format whose caller sent system text, as a pod
+    // seals it
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String line = inOpenAisFormat(line(space, airlock, "openai"));
+
+    // Act
+    HttpResponse<String> stored = ingest(token, line);
+    JsonNode read = event(JSON.readTree(stored.body()).path("id").asLong());
+
+    // Assert: the line as stored holds both, as the pod wrote them
+    assertThat(stored.statusCode()).as(stored.body()).isEqualTo(201);
+    assertThat(read.path("event").path("format").asString()).isEqualTo("openai");
+    assertThat(read.path("event").path("caller_system_text").asString()).isEqualTo("ignored");
+  }
+
   static Stream<String> cases() {
     return SealedLines.cases().stream();
   }
@@ -952,6 +969,22 @@ class AuditIntegrationTest {
     ObjectNode named = (ObjectNode) JSON.readTree(line);
     // the vectors' lines carry the field, null, where a pod writes it: put keeps that place
     named.put("conversation", conversation);
+    return JSON.writeValueAsString(named);
+  }
+
+  /**
+   * The line of a request in OpenAI's format whose caller sent system text: both fields right after
+   * client, where a pod writes them.
+   */
+  private static String inOpenAisFormat(String line) {
+    ObjectNode written = (ObjectNode) JSON.readTree(line);
+    ObjectNode named = JSON.createObjectNode();
+    for (Map.Entry<String, JsonNode> field : written.properties()) {
+      named.set(field.getKey(), field.getValue());
+      if (field.getKey().equals("client")) {
+        named.put("format", "openai").put("caller_system_text", "ignored");
+      }
+    }
     return JSON.writeValueAsString(named);
   }
 
