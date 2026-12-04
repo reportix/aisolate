@@ -36,7 +36,8 @@ public record Configuration(
 
   /**
    * Who may ask {@code airlock}, as the airlock pod, the tool server and discovery all read it: its
-   * space's roles then its own, a duplicate kept once, its callers and its machine clients.
+   * space's roles then its own, a duplicate kept once, its callers, its machine clients and its
+   * tool callers.
    */
   public AirlockDocument.Access accessOf(String airlock) {
     SpaceDocument.Access space = spaceOf(airlock).spec().access();
@@ -48,7 +49,8 @@ public record Configuration(
             .distinct()
             .toList(),
         own == null ? List.of() : own.callers(),
-        own == null ? List.of() : own.clients());
+        own == null ? List.of() : own.clients(),
+        own == null ? List.of() : own.toolCallers());
   }
 
   /** The versions of {@code airlock} in document order; none before its first deploy. */
@@ -80,6 +82,20 @@ public record Configuration(
   public Llm mainLlmOf(String versionName) {
     String id = require(airlockVersions, "AirlockVersion", versionName).spec().llm();
     return llmsOf(versionName).stream().filter(llm -> llm.id().equals(id)).findFirst().orElse(null);
+  }
+
+  /**
+   * The LLMs a gateway serves: the entries of {@link #llmsOf} its {@code gateway.models} names,
+   * sorted by id as there; none for a chat version. A gateway's pod is given these alone, no other
+   * model's credentials.
+   */
+  public List<Llm> gatewayLlmsOf(String versionName) {
+    AirlockVersionDocument version = require(airlockVersions, "AirlockVersion", versionName);
+    if (!version.isGateway()) {
+      return List.of();
+    }
+    List<String> models = version.spec().gateway().models();
+    return llmsOf(versionName).stream().filter(llm -> models.contains(llm.id())).toList();
   }
 
   /**

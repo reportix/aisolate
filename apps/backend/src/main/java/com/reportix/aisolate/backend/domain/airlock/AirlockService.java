@@ -197,8 +197,8 @@ public class AirlockService {
 
   /**
    * A new version at revision 1, on its own endpoint, under a name no version of the install has. A
-   * name and its LLM are enough: no prompt is the default one ({@link
-   * VersionFormDTO#DEFAULT_PROMPT}).
+   * name and its LLM are enough for a chat version: no prompt is the default one ({@link
+   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models.
    *
    * @param code what a deploy brings; null for none
    * @throws ConflictException the name is taken on the airlock, or would collide
@@ -307,20 +307,31 @@ public class AirlockService {
     if (tooLong != null) {
       errors.add("version: " + tooLong);
     }
-    checkCode("tools", "a tool", form.tools(), jar == null ? List.of() : jar.toolNames(), errors);
-    checkCode(
-        "context_preparators",
-        "a context preparator",
-        form.contextPreparators(),
-        handlerNames(jar, "context_prep"),
-        errors);
-    checkCode(
-        "memory_handlers",
-        "a conversation memory",
-        form.memoryHandlers(),
-        handlerNames(jar, "memory"),
-        errors);
-    checkCode("verifiers", "a verifier", form.verifiers(), handlerNames(jar, "verifier"), errors);
+    if (form.isGateway()) {
+      // Its tools and handlers are the form's to refuse, once each; code it would never run, here.
+      // Only a deploy brings code, and it brings none to a gateway: this is a version with code
+      // made a gateway by its form.
+      if (jar != null) {
+        errors.add(
+            "gateway: this version has code, and a gateway takes none; create the gateway as a"
+                + " version of its own");
+      }
+    } else {
+      checkCode("tools", "a tool", form.tools(), jar == null ? List.of() : jar.toolNames(), errors);
+      checkCode(
+          "context_preparators",
+          "a context preparator",
+          form.contextPreparators(),
+          handlerNames(jar, "context_prep"),
+          errors);
+      checkCode(
+          "memory_handlers",
+          "a conversation memory",
+          form.memoryHandlers(),
+          handlerNames(jar, "memory"),
+          errors);
+      checkCode("verifiers", "a verifier", form.verifiers(), handlerNames(jar, "verifier"), errors);
+    }
     unresolved(global, space, airlock, form, jar)
         .forEach(problem -> errors.add(problem.ownError()));
     return errors;
@@ -361,11 +372,11 @@ public class AirlockService {
   }
 
   /**
-   * The LLM that answers is defined on the version, its airlock, its space or globally; and every
-   * plugin of the code that names a data source, as each one with entities must, names one the
-   * airlock, the space or the global level define: the tool server refuses to start otherwise,
-   * whichever tools the model may call. Ids that code names at run time ({@code
-   * aisolate.llm("nomic")}) are not checked.
+   * The LLM that answers, or each model a gateway offers, is defined on the version, its airlock,
+   * its space or globally; and every plugin of the code that names a data source, as each one with
+   * entities must, names one the airlock, the space or the global level define: the tool server
+   * refuses to start otherwise, whichever tools the model may call. Ids that code names at run time
+   * ({@code aisolate.llm("nomic")}) are not checked.
    */
   static List<Unresolved> unresolved(
       GlobalDocument global,
@@ -374,8 +385,21 @@ public class AirlockService {
       VersionFormDTO form,
       JarInspector.Contents jar) {
     List<Unresolved> found = new ArrayList<>();
-    if (!form.llm().isEmpty()
-        && AirlockVersion.MainLlm.of(form.llm(), llmLevels(global, space, airlock, form)) == null) {
+    Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
+    if (form.isGateway()) {
+      // Each as the main model of a chat version, so a save that would take one away is refused in
+      // the same words. A blank id is the form's to refuse, and a repeated one is told once.
+      form.gateway().models().stream()
+          .filter(id -> !id.isBlank())
+          .distinct()
+          .filter(id -> AirlockVersion.MainLlm.of(id, levels) == null)
+          .map(id ->
+              new Unresolved(
+                  "llms",
+                  "no model " + id,
+                  "gateway.models: no model named " + id + " in this airlock's space or globally"))
+          .forEach(found::add);
+    } else if (!form.llm().isEmpty() && AirlockVersion.MainLlm.of(form.llm(), levels) == null) {
       found.add(
           new Unresolved(
               "llms",
@@ -560,23 +584,37 @@ public class AirlockService {
             () -> new AirlockNotFoundException(airlockId + "/" + version, "unknown version"));
   }
 
-  /** The stored version with the LLM its {@code llm} names, as the controller resolves it. */
+  /**
+   * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
+   * controller resolves them.
+   */
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
     VersionFormDTO form = VersionFormDTO.from(row, json);
     AirlockVersionRepository.Built built = row.built();
+    Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
+    boolean gateway = form.isGateway();
     return new AirlockVersion(
         row.airlockId(),
         row.version(),
         row.description(),
         row.revision(),
-        properties.chatEndpoint(row.spaceId(), row.airlockId(), row.version()),
+        gateway
+            ? properties.gatewayEndpoint(row.spaceId(), row.airlockId(), row.version())
+            : properties.chatEndpoint(row.spaceId(), row.airlockId(), row.version()),
         row.createdBy(),
         row.createdByName(),
         row.createdAt(),
         row.updatedAt(),
         form,
-        AirlockVersion.MainLlm.of(form.llm(), llmLevels(global, space, airlock, form)),
+        gateway ? null : AirlockVersion.MainLlm.of(form.llm(), levels),
+        gateway
+            ? form.gateway().models().stream()
+                .map(id ->
+                    Optional.ofNullable(AirlockVersion.MainLlm.of(id, levels))
+                        .orElseGet(() -> new AirlockVersion.MainLlm(id, null, null, null, null)))
+                .toList()
+            : null,
         row.jar(),
         row.opened(),
         built == null ? null : built.from(),

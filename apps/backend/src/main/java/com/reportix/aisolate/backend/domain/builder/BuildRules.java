@@ -35,6 +35,10 @@ public final class BuildRules {
       // It has no code of its own either, but being built is what keeps it closed: a builder
       // builds from the version it follows.
       problems.add("opened: a built version cannot be opened for building");
+    } else if (VersionFormDTO.from(row, JSON).isGateway()) {
+      // It has no code either, but being a gateway is what keeps it closed: a builder chooses a
+      // model that answers, a prompt and tools, and a gateway has none of them.
+      problems.add("opened: a gateway cannot be opened for building");
     } else if (row.jar() == null) {
       problems.add("opened: a version without code cannot be opened for building");
     }

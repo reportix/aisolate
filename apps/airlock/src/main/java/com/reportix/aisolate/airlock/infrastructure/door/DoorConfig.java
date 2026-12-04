@@ -1,0 +1,280 @@
+package com.reportix.aisolate.airlock.infrastructure.door;
+
+import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
+import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
+import com.reportix.aisolate.airlock.domain.door.DoorCaller;
+import com.reportix.aisolate.airlock.domain.door.DoorCalls;
+import com.reportix.aisolate.airlock.domain.door.DoorLimit;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
+import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
+import io.modelcontextprotocol.common.McpTransportContext;
+import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpStatelessServerFeatures.SyncToolSpecification;
+import io.modelcontextprotocol.server.McpStatelessSyncServer;
+import io.modelcontextprotocol.spec.McpSchema;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.InstantSource;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import tools.jackson.core.io.JsonStringEncoder;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The MCP server behind each version's door: the SDK's stateless server of the handshake era, one
+ * per version this pod serves (one per pod in a cluster), built at the version's first admitted
+ * request. It runs its handlers on the request's thread ({@code immediateExecution}), where the
+ * person's token and the request's observation are, and leaves the arguments to the MCP server,
+ * which words its own refusals ({@code validateToolInputs} off).
+ */
+@Configuration
+@Slf4j
+public class DoorConfig {
+
+  /**
+   * The SDK's JSON for the door: decimals read as {@code BigDecimal}, so a tool's input schema is
+   * listed with the numbers its MCP server wrote. A call's arguments never pass through it: the
+   * handler relays the door's own reading of them.
+   */
+  static final McpJsonMapper JSON =
+      new JacksonMcpJsonMapper(
+          JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build());
+
+  @Bean
+  Doors doors(McpToolClient toolServer, DoorCalls calls) {
+    return new Doors(toolServer, calls);
+  }
+
+  /**
+   * The install's figure and how many pods of the version share it, as the controller renders them;
+   * the JVM's monotonic clock, which a test's replaces.
+   */
+  @Bean
+  DoorLimit doorLimit(AirlockProperties properties, ObjectProvider<InstantSource> clock) {
+    return new DoorLimit(
+        properties.tools().callsPerMinute(),
+        properties.tools().pods(),
+        clock.getIfUnique(DoorLimit::monotonic));
+  }
+
+  /** The door of every version this pod serves, each made at its first admitted request. */
+  public static final class Doors {
+
+    private final McpToolClient toolServer;
+    private final DoorCalls calls;
+    private final Map<String, Door> byVersion = new ConcurrentHashMap<>();
+
+    Doors(McpToolClient toolServer, DoorCalls calls) {
+      this.toolServer = toolServer;
+      this.calls = calls;
+    }
+
+    /** The version's door; building one does no I/O. */
+    public Door of(AirlockDefinition airlock) {
+      return byVersion.computeIfAbsent(
+          airlock.spaceId() + "/" + airlock.id() + "/" + airlock.version(),
+          key -> new Door(airlock, toolServer, calls));
+    }
+  }
+
+  /** One version's door: its MCP server, the transport the server answers through, its tools. */
+  public static final class Door {
+
+    private final AirlockDefinition airlock;
+    private final McpToolClient toolServer;
+    private final DoorCalls calls;
+    private final DoorTransport transport = new DoorTransport();
+    private final McpStatelessSyncServer server;
+    private volatile boolean toolsAdded;
+
+    /** The tools added to the server, set once with {@link #toolsAdded}. */
+    private volatile Set<String> served = Set.of();
+
+    Door(AirlockDefinition airlock, McpToolClient toolServer, DoorCalls calls) {
+      this.airlock = airlock;
+      this.toolServer = toolServer;
+      this.calls = calls;
+      this.server =
+          McpServer.sync(transport)
+              .serverInfo(airlock.spaceId() + "/" + airlock.id(), airlock.version())
+              .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
+              .immediateExecution(true)
+              .validateToolInputs(false)
+              .jsonMapper(JSON)
+              .build();
+    }
+
+    /**
+     * Adds the version's tools to its server once: those its MCP server lists, in the version's
+     * order, each with the name, description and input schema the server gives it. A version's tool
+     * the server does not list is left out and logged, and so is one whose name is outside MCP's
+     * grammar, which no call could name. Asked at every admitted request until a listing succeeds,
+     * so a server that was down at the first is listed at the next.
+     *
+     * @return null once the tools are added; else the pod's fixed sentence of why the MCP server
+     *     could not list them, no tool added and the next request trying again: rejected when the
+     *     MCP client says so, unreachable for any other failure, as the Python door says it. The
+     *     failure is logged by its type alone: the client's failures quote the request
+     */
+    public String addTools() {
+      if (toolsAdded) {
+        return null;
+      }
+      synchronized (this) {
+        if (toolsAdded) {
+          return null;
+        }
+        Map<String, McpToolClient.ToolSpec> listed;
+        try {
+          // On the request's thread: the listing goes as the admitted person
+          listed =
+              toolServer.listTools(airlock).stream()
+                  .collect(
+                      Collectors.toMap(
+                          McpToolClient.ToolSpec::name,
+                          Function.identity(),
+                          (first, next) -> first));
+        } catch (RuntimeException unlisted) {
+          log.warn(
+              "the door of {} could not list its tools: {}",
+              key(),
+              unlisted.getClass().getSimpleName());
+          // The client's own sentence, one of two; anything else it could carry is not passed on
+          return unlisted instanceof ToolCallFailedException failed
+                  && ToolCallFailedException.SERVER_REJECTED.equals(failed.getMessage())
+              ? ToolCallFailedException.SERVER_REJECTED
+              : ToolCallFailedException.SERVER_UNREACHABLE;
+        }
+        Set<String> added = new LinkedHashSet<>();
+        for (String name : airlock.tools()) {
+          McpToolClient.ToolSpec spec = listed.get(name);
+          if (!DoorRequest.isToolName(name)) {
+            // A call naming it is refused as no request: the door never lists what it would refuse.
+            // Escaped as a JSON string: a newline in it would start a line of its own on stdout
+            log.warn(
+                "{}: tool \"{}\" is no MCP tool name, so its door leaves it out",
+                key(),
+                new String(JsonStringEncoder.getInstance().quoteAsCharArray(name)));
+            continue;
+          }
+          if (spec == null) {
+            log.warn(
+                "{}: its MCP server does not list tool {}, so its door leaves it out", key(), name);
+            continue;
+          }
+          try {
+            server.addTool(specificationOf(spec));
+            added.add(name);
+          } catch (RuntimeException refused) {
+            // The SDK refuses a schema it cannot read; the rest of the version's tools stay
+            log.warn(
+                "{}: tool {} is left out of its door: {}",
+                key(),
+                name,
+                refused.getClass().getSimpleName());
+          }
+        }
+        served = Set.copyOf(added);
+        toolsAdded = true;
+        return null;
+      }
+    }
+
+    /**
+     * Whether the door serves this tool: one its version lists and its MCP server listed. Any other
+     * is unknown here, whether the version lists it or not, as the SDK would otherwise answer it in
+     * words of its own.
+     */
+    public boolean serves(String tool) {
+      return served.contains(tool);
+    }
+
+    /**
+     * The server's answer to one request, as the JSON the door writes. The caller travels in the
+     * transport context under {@link DoorCaller#KEY}.
+     *
+     * @param request the request as the door read it: the SDK is handed {@link #wire} of it, never
+     *     the body, as the Python door's {@code _wire}
+     */
+    public String answer(DoorCaller caller, DoorRequest request) {
+      McpSchema.JSONRPCResponse response = transport.request(contextOf(caller), wire(request));
+      try {
+        return JSON.writeValueAsString(response);
+      } catch (IOException unwritable) {
+        // The SDK's own result, of the door's own types: a bug, which the door answers 500
+        throw new UncheckedIOException(unwritable);
+      }
+    }
+
+    /**
+     * The request as the SDK reads it, built from the door's reading alone: an {@code initialize}
+     * offers its version and nothing else (an empty one, which the SDK answers with the latest,
+     * when it offers none as text); a call names its tool alone, its handler relaying the arguments
+     * the door read ({@link DoorCaller#arguments}); a list carries nothing. So a field the door
+     * never checks, a call's own {@code _meta} of any type or an {@code initialize}'s capabilities,
+     * is never read by the SDK, whose conversion of it could fail with the caller's text in its
+     * message.
+     */
+    static McpSchema.JSONRPCRequest wire(DoorRequest request) {
+      Object params =
+          switch (request.method()) {
+            case DoorRequest.INITIALIZE ->
+                Map.of(
+                    "protocolVersion",
+                    request.protocolVersion() == null ? "" : request.protocolVersion(),
+                    "capabilities",
+                    Map.of(),
+                    "clientInfo",
+                    Map.of("name", "", "version", ""));
+            case DoorRequest.TOOLS_CALL -> Map.of("name", request.tool());
+            default -> null;
+          };
+      return new McpSchema.JSONRPCRequest(
+          McpSchema.JSONRPC_VERSION, request.method(), request.id(), params);
+    }
+
+    /** A notification the server takes: nothing answers it. */
+    public void notification(DoorCaller caller, String method) {
+      transport.notification(
+          contextOf(caller),
+          new McpSchema.JSONRPCNotification(McpSchema.JSONRPC_VERSION, method, null));
+    }
+
+    private static McpTransportContext contextOf(DoorCaller caller) {
+      return McpTransportContext.create(Map.of(DoorCaller.KEY, caller));
+    }
+
+    /**
+     * The tool as its server lists it, its calls relayed by {@link DoorCalls}, which never throws:
+     * the SDK would answer an exception with its message.
+     */
+    private SyncToolSpecification specificationOf(McpToolClient.ToolSpec spec) {
+      McpSchema.Tool tool =
+          McpSchema.Tool.builder(spec.name(), JSON, spec.inputSchema())
+              .description(spec.description())
+              .build();
+      return new SyncToolSpecification(
+          tool,
+          (context, request) -> {
+            DoorCaller caller = (DoorCaller) context.get(DoorCaller.KEY);
+            return calls.call(caller, request.name(), caller.arguments());
+          });
+    }
+
+    private String key() {
+      return airlock.spaceId() + "/" + airlock.id() + "/" + airlock.version();
+    }
+  }
+}

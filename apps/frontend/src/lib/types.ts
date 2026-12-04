@@ -114,6 +114,11 @@ export type Airlock = {
   callers: string[];
   /** The machine clients (azp, exact) it admits on a token without an e-mail; maybe none. */
   clients: string[];
+  /**
+   * The OAuth clients (azp, exact) that may call its governed tools directly, through each
+   * version's door; none: the tools stay closed. Rows leave AIsolate through them.
+   */
+  tool_callers: string[];
   /** Whether it keeps conversations; a save that leaves it out switches them off. */
   conversations: Conversations;
   llms: Llm[];
@@ -189,6 +194,23 @@ export type VersionForm = {
   verifiers: string[];
   /** Its own, never with an API key; the airlock's, the space's and AIsolate's come with it. */
   llms: Llm[];
+  /**
+   * A gateway's: the models a caller may name, by id from what the airlock sees, and the machine
+   * clients that may name the person (AIsolate-On-Behalf-Of). null on a chat version.
+   */
+  gateway: { models: string[]; on_behalf_of: string[] } | null;
+};
+
+/**
+ * One of a gateway's models as it resolves, and where it is defined; everything but its id is null
+ * while no level defines it.
+ */
+export type GatewayModel = {
+  id: string;
+  provider: string | null;
+  url: string | null;
+  model: string | null;
+  from: Origin | null;
 };
 
 /** What a version save carries: the form, its models as rows ({@link LlmInput}). */
@@ -196,7 +218,8 @@ export type VersionInput = Omit<VersionForm, "llms"> & { llms: LlmInput[] };
 
 /**
  * One version of an airlock, what runs, on its own endpoint: its form, the LLM that answers and
- * the code `aisolate deploy` brought. `updated_at` is what an edit was read at.
+ * the code `aisolate deploy` brought. A gateway's endpoint is its OpenAI base URL; it names no LLM
+ * that answers, and offers its models. `updated_at` is what an edit was read at.
  */
 export type AirlockVersion = {
   airlock_id: string;
@@ -212,8 +235,10 @@ export type AirlockVersion = {
   created_at: string;
   updated_at: string;
   form: VersionForm;
-  /** The LLM its `llm` names, and where that is defined; null while it names none it sees. */
+  /** The LLM its `llm` names, and where that is defined; null while it names none it sees, and on a gateway. */
   main_llm: (Llm & { from: Origin }) | null;
+  /** A gateway's models in its order, each as it resolves; null on a chat version. */
+  gateway_models: GatewayModel[] | null;
   /** Its code (the wire's name for it); null until `aisolate deploy` brings it. */
   jar: Code | null;
   /** Whether a developer opened it for building: its space's builders build versions from it. */

@@ -291,15 +291,18 @@ class AuditTextOpenerTest {
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class).hasMessage(refusal);
   }
 
-  /** What opening must give: each part the case's line has, by its name. */
+  /**
+   * What opening must give: each part the case's line has, by its name. A gateway's lines have no
+   * tools.
+   */
   private static Map<String, JsonNode> parts(String caseId) {
     ObjectNode line = line(caseId);
     Map<String, JsonNode> parts = new LinkedHashMap<>();
-    for (String field : List.of("question", "answer", "grounding")) {
+    for (String field : List.of("question", "answer", "grounding", "request")) {
       if (line.hasNonNull(field)) parts.put(field, line.get(field));
     }
     int call = 0;
-    for (JsonNode tool : line.get("tools")) {
+    for (JsonNode tool : line.path("tools")) {
       String name = "tools[" + call++ + "].args";
       if (tool.hasNonNull("args")) parts.put(name, tool.get("args"));
     }

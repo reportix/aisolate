@@ -624,12 +624,12 @@ class GroundingTest {
     other.put("full_name", "Eric Lindholm");
 
     // Act
-    String first = ChatExchange.rowsHash(List.of(one));
-    String second = ChatExchange.rowsHash(List.of(other));
+    String first = RowsHash.of(List.of(one));
+    String second = RowsHash.of(List.of(other));
 
     // Assert: what an auditor re-running the query compares; a changed value changes it
     assertThat(first).isEqualTo(second).matches("[0-9a-f]{64}");
-    assertThat(ChatExchange.rowsHash(List.of(Map.of("gross_salary", 78001)))).isNotEqualTo(first);
+    assertThat(RowsHash.of(List.of(Map.of("gross_salary", 78001)))).isNotEqualTo(first);
   }
 
   @Test
@@ -645,7 +645,7 @@ class GroundingTest {
     row.put("big", new BigDecimal("1E+3"));
 
     // Act
-    String hash = ChatExchange.rowsHash(List.of(row));
+    String hash = RowsHash.of(List.of(row));
 
     // Assert: the Python script of docs/verification.md, run on these rows, prints the same
     assertThat(hash).isEqualTo("900634e46048bb5653237677339da64b0a436180fc1662664d9e21292ce5fb8e");

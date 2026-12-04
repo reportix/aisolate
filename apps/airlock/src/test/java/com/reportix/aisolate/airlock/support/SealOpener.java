@@ -34,7 +34,7 @@ public final class SealOpener {
 
   /**
    * Each part's plain JSON text by its name: {@code question}, {@code answer}, {@code grounding},
-   * {@code tools[0].args}, … A part the line does not have has no entry.
+   * {@code request}, {@code tools[0].args}, … A part the line does not have has no entry.
    *
    * @throws GeneralSecurityException when the wrapped key or any part does not open
    */
@@ -54,7 +54,7 @@ public final class SealOpener {
             text(sealed.path("key_id")));
     JsonNode parts = sealed.path("parts");
     Map<String, String> opened = new LinkedHashMap<>();
-    for (String name : List.of("question", "answer", "grounding")) {
+    for (String name : List.of("question", "answer", "grounding", "request")) {
       if (parts.has(name)) opened.put(name, open(parts.get(name), lineKey, aadOfLine + "|" + name));
     }
     int call = 0;

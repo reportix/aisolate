@@ -588,11 +588,12 @@ class ConfigurationLoaderTest {
                 "v1",
                 "Pay from the tools, policies from the HR documents.",
                 List.of("read_records", "aggregate_records"),
+                null,
                 null),
-            new DiscoveredAirlock.Version("v2", "Second", List.of(), null),
-            new DiscoveredAirlock.Version("v10", "", List.of(), null));
+            new DiscoveredAirlock.Version("v2", "Second", List.of(), null, null),
+            new DiscoveredAirlock.Version("v10", "", List.of(), null, null));
     assertThat(discovered.get(1).versions())
-        .containsExactly(new DiscoveredAirlock.Version("v1", "", List.of(), null));
+        .containsExactly(new DiscoveredAirlock.Version("v1", "", List.of(), null, null));
     assertThat(discovered)
         .extracting(DiscoveredAirlock::roles)
         .containsExactly(List.of("ceo", "hr", "employee"), List.of("ceo", "hr", "founder"));
@@ -673,6 +674,96 @@ class ConfigurationLoaderTest {
         .flatExtracting(DiscoveredAirlock::versions)
         .extracting(DiscoveredAirlock.Version::testers)
         .containsOnlyNulls();
+  }
+
+  /** The fixtures plus hr-assistant's v2, a gateway of {@code gateway}, one line of flow YAML. */
+  private static Map<String, String> withGateway(String gateway) throws IOException {
+    Map<String, String> files = read(FIXTURES);
+    files.put(
+        "gateway.yaml",
+        "{apiVersion: aisolate.dev/v1, kind: AirlockVersion, metadata: {name: hr-assistant-v2},"
+            + " spec: {airlock: hr-assistant, version: v2, gateway: "
+            + gateway
+            + "}}");
+    return files;
+  }
+
+  @Test
+  void givenGatewayBesideAChatVersion_whenDiscoveredAndReadBack_thenOnlyTheGatewayListsModels()
+      throws IOException {
+    // Arrange: hr-assistant's v1 is a chat version, its v2 a gateway
+    Configuration configuration =
+        ConfigurationLoader.parse(withGateway("{models: [nomic, granite], onBehalfOf: [knime]}"));
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+    String json = DiscoveredAirlock.toJson(discovered);
+
+    // Assert: the gateway's models in its order; a chat version listed as it was, without the key
+    assertThat(discovered.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::version, DiscoveredAirlock.Version::models)
+        .containsExactly(tuple("v1", null), tuple("v2", List.of("nomic", "granite")));
+    assertThat(DiscoveredAirlock.toJson(discovered.subList(1, 2))).doesNotContain("models");
+    assertThat(DiscoveredAirlock.fromJson(json)).isEqualTo(discovered);
+    assertThat(json).doesNotContain("knime").doesNotContain("granite4.1");
+  }
+
+  @Test
+  void givenGateway_whenCanonicalAndLoadedBack_thenTheSameGatewayAndRevision() throws IOException {
+    // Arrange: the controller serves a version's pods the canonical form, never the file
+    Configuration configuration =
+        ConfigurationLoader.parse(withGateway("{models: [nomic, granite]}"));
+    AirlockVersionDocument gateway = configuration.airlockVersions().get("hr-assistant-v2");
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(gateway);
+    Configuration reloaded =
+        ConfigurationLoader.parse(
+            Map.of(
+                "documents.yaml",
+                ConfigurationLoader.toYaml(
+                    Stream.of(
+                            Stream.of(configuration.global()),
+                            configuration.spaces().values().stream(),
+                            configuration.airlocks().values().stream(),
+                            configuration.airlockVersions().values().stream())
+                        .flatMap(documents -> documents)
+                        .toList())));
+
+    // Assert: no llm or prompt; its catalogue entries those it names, in id order
+    assertThat(canonical)
+        .contains("gateway:\n    models:\n    - nomic\n    - granite\n    onBehalfOf: []\n")
+        .doesNotContain("llm:")
+        .doesNotContain("prompt:");
+    assertThat(reloaded.airlockVersions().get("hr-assistant-v2")).isEqualTo(gateway);
+    assertThat(reloaded.revision()).isEqualTo(configuration.revision());
+    assertThat(reloaded.gatewayLlmsOf("hr-assistant-v2")).containsExactly(GRANITE, NOMIC);
+    assertThat(reloaded.gatewayLlmsOf("hr-assistant-v1")).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "gateway.yaml|airlock: hr-assistant|airlock: nowhere|gateway.yaml: AirlockVersion"
+            + " hr-assistant-v2: spec.airlock nowhere is no Airlock",
+        "airlocks.yaml|space: hr-acme|space: nowhere|airlocks.yaml: Airlock hr-assistant:"
+            + " spec.space nowhere is no Space"
+      })
+  void givenGatewayWithoutACatalogue_whenLoad_thenOnlyTheMissingDocumentIsReported(
+      String file, String from, String to, String problem) throws IOException {
+    // Arrange: without its airlock, or its airlock's space, there is no catalogue to look its
+    // models up in
+    Map<String, String> files = withGateway("{models: [nova]}");
+    files.computeIfPresent(file, (name, text) -> text.replaceFirst(Pattern.quote(from), to));
+
+    // Act
+    Throwable thrown = catchThrowable(() -> ConfigurationLoader.parse(files));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOfSatisfying(
+            ConfigurationException.class, e -> assertThat(e.problems()).containsExactly(problem));
   }
 
   @Test

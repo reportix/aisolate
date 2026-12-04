@@ -22,15 +22,22 @@ import { api } from "@/lib/api";
 import {
   type AuditDetail,
   type AuditLine,
+  type AuditSummary,
   type AuditTool,
   type ChainStatus,
+  type GatewayLine,
   type Opened,
   chainLine,
+  isDoorRefusal,
+  isGatewayLine,
+  isSurelyDoorRefusal,
   isSealed,
   outcomeLabel,
+  outcomeOf,
   tokens,
   utc,
 } from "@/lib/audit";
+import { number } from "@/lib/text";
 import { DefinitionRow, Mono, MonoChips } from "./Definition";
 
 const seconds = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
@@ -42,28 +49,112 @@ const UNREADABLE = "This line cannot be opened. Its readable part is shown; the 
 
 const WAITING = "Waiting for the key service: nothing is shown until it opens this person's key.";
 
+const GATEWAY_SEALED = {
+  gateway_request:
+    "Sealed with the asker's key. The request is read only within an approved opening.",
+  gateway_answer:
+    "Sealed with the asker's key. The answer is read only within an approved opening.",
+};
+
 /**
- * One audit event as the airlock recorded it: the question, the answer with its figures'
- * provenance, the tools it called, what it cost, and whether it is unchanged. A sealed line's
- * question, answer and tool arguments are for the person who asked: one section says so in their
- * place, unless a read within an opening opened them, when they show as a clear line's do; one that
- * cannot be opened says so instead. The ids and hashes that prove it sit in a closed Technical
- * details panel: an auditor opens it, a reader needs none.
+ * A gateway line's other line, found by its trace id: the line's summary, null when its trace holds
+ * none, "failed" when the list could not be read; undefined while it is looked for.
  */
-export function AuditEventView({
-  detail: { id, received_at, prev_hash, hash, event: stored, opened },
-  chain,
-}: {
+export type Pair = AuditSummary | null | "failed";
+
+type Props = {
   detail: AuditDetail;
   /** null while verify runs or when it failed: the chain section says so. */
   chain: ChainStatus | null;
-}) {
+  /** A gateway line's other line; undefined while it is looked for. */
+  pair?: Pair;
+  /** The opening the line was read within, which a link to its pair reads within too. */
+  within?: string | null;
+};
+
+/**
+ * One audit event as it was recorded: an airlock's exchange or refusal, or one of a gateway's two
+ * lines. A sealed line's text is for the person who asked: one section says so in its place, unless
+ * a read within an opening opened it, when it shows as a clear line's does; one that cannot be
+ * opened says so instead. The ids and hashes that prove it sit in a closed Technical details panel:
+ * an auditor opens it, a reader needs none.
+ */
+export function AuditEventView({ detail, chain, pair, within }: Props) {
+  const { event } = detail;
+  return isGatewayLine(event) ? (
+    <GatewayEventView detail={detail} line={event} chain={chain} pair={pair} within={within} />
+  ) : (
+    <AirlockEventView detail={detail} line={event} chain={chain} />
+  );
+}
+
+/**
+ * An airlock's line: the question, the answer with its figures' provenance, the tools it called,
+ * what it cost, and whether it is unchanged. A call at the door shows its call in place of the
+ * question and the answer, and its arguments as an exchange's text.
+ */
+function AirlockEventView({
+  detail: { opened, ...record },
+  line: stored,
+  chain,
+}: Props & { line: AuditLine }) {
   // The text shown is the stored line's own, or what an opening opened of it: never another.
   const e = opened?.status === "opened" ? withOpened(stored, opened) : stored;
   const sealed = isSealed(stored) && opened?.status !== "opened";
+  const toolCall = e.event === "tool_call";
+  // A door request has no question: refused, it says where, in place of the question a chat refusal shows.
+  const doorRefusal = isDoorRefusal(e);
+  const call = e.tools[0];
   return (
     <>
-      {sealed ? (
+      {toolCall ? (
+        <Section title="Tool call">
+          <dl className="divide-y divide-hairline">
+            <DefinitionRow label="Tool">
+              <Mono value={call?.name ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Data source">
+              <Mono value={call?.data_source ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows">{call?.rows ?? "—"}</DefinitionRow>
+            <DefinitionRow label="Rule version">
+              <Mono value={call?.rule_version ?? ""} />
+            </DefinitionRow>
+            {/* Its rules and fingerprint are in Technical details, per call, as an exchange's are */}
+            <DefinitionRow label="Statement hash">
+              <Mono value={call?.sql_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows hash">
+              <Mono value={call?.rows_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Error">
+              <Mono value={call?.error ?? ""} />
+            </DefinitionRow>
+            {/* A call's text is its arguments: shown as an opened exchange shows its question */}
+            {!sealed && (
+              <DefinitionRow label="Arguments">
+                <Mono value={call?.args ? JSON.stringify(call.args) : ""} none="none recorded" />
+              </DefinitionRow>
+            )}
+          </dl>
+          {sealed && (
+            <p className="px-4 py-3 text-sm text-ink-secondary">
+              {opened?.status === "unreadable" ? UNREADABLE : "Arguments: sealed"}
+            </p>
+          )}
+        </Section>
+      ) : doorRefusal ? (
+        <Section title="Request">
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
+            {isSurelyDoorRefusal(e)
+              ? "Refused at the tools' door"
+              : "Refused at the tools' door or at a gateway: a refusal of either names no question and no call"}
+          </p>
+          {opened?.status === "unreadable" && (
+            <p className="px-4 pb-3 text-sm leading-7 text-ink-secondary">{UNREADABLE}</p>
+          )}
+        </Section>
+      ) : sealed ? (
         <Section title="Question and answer">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
             {opened?.status === "unreadable" ? UNREADABLE : SEALED}
@@ -89,34 +180,41 @@ export function AuditEventView({
           </Section>
         </>
       )}
-      <Section
-        title="Tools"
-        description={
-          sealed
-            ? "Each call the model made. Its arguments are sealed."
-            : "Each call the model made, with the arguments it ran with."
-        }
-      >
-        <Table>
-          <thead>
-            <tr>
-              <Th>Tool</Th>
-              <Th>Data source</Th>
-              <Th>Rows</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
-            {e.tools.map((t, i) => (
-              <Tr key={i}>
-                <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
-                <Td>{t.data_source ?? "—"}</Td>
-                <Td>{t.rows ?? "—"}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
+      {!toolCall && (
+        <Section
+          title="Tools"
+          description={
+            // No model asks at the door, and a refused call never ran
+            doorRefusal
+              ? sealed
+                ? "What the request asked to call, if anything. The door refused it, so nothing ran; its arguments are sealed."
+                : "What the request asked to call, if anything, with the arguments it sent. The door refused it, so nothing ran."
+              : sealed
+                ? "Each call the model made. Its arguments are sealed."
+                : "Each call the model made, with the arguments it ran with."
+          }
+        >
+          <Table>
+            <thead>
+              <tr>
+                <Th>Tool</Th>
+                <Th>Data source</Th>
+                <Th>Rows</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
+              {e.tools.map((t, i) => (
+                <Tr key={i}>
+                  <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
+                  <Td>{t.data_source ?? "—"}</Td>
+                  <Td>{t.rows ?? "—"}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </Section>
+      )}
       <Section title="Details">
         <dl className="divide-y divide-hairline">
           <DefinitionRow label="Outcome">{outcomeLabel(e)}</DefinitionRow>
@@ -130,113 +228,264 @@ export function AuditEventView({
           <DefinitionRow label="User">
             <Mono value={e.user ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Model">
-            {e.model ? (
-              <Mono
-                value={`${e.model.provider}/${e.model.name}`}
-                from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
-              />
-            ) : (
-              <Quiet>none reached</Quiet>
-            )}
-          </DefinitionRow>
-          <DefinitionRow label="Tokens in / out">
-            {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
-          </DefinitionRow>
+          {!toolCall && (
+            <>
+              <DefinitionRow label="Model">
+                {e.model ? (
+                  <Mono
+                    value={`${e.model.provider}/${e.model.name}`}
+                    from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
+                  />
+                ) : (
+                  <Quiet>none reached</Quiet>
+                )}
+              </DefinitionRow>
+              <DefinitionRow label="Tokens in / out">
+                {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
+              </DefinitionRow>
+            </>
+          )}
           <DefinitionRow label="Duration">{`${seconds.format(e.duration_ms / 1000)} s`}</DefinitionRow>
-          <DefinitionRow label="Verdicts">
-            <MonoChips names={e.verifiers.map((v) => `${v.name}: ${v.verdict}`)} />
-          </DefinitionRow>
+          {toolCall ? (
+            <DefinitionRow label="Client">
+              <Mono value={e.client ?? ""} />
+            </DefinitionRow>
+          ) : (
+            <DefinitionRow label="Verdicts">
+              <MonoChips names={(e.verifiers ?? []).map((v) => `${v.name}: ${v.verdict}`)} />
+            </DefinitionRow>
+          )}
           <DefinitionRow label="Tamper check">
             <ChainState chain={chain} plain />
           </DefinitionRow>
         </dl>
       </Section>
-      <details className="group">
-        <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 text-base font-semibold tracking-snug [&::-webkit-details-marker]:hidden">
-          Technical details
-          <ChevronRightIcon
-            size={16}
-            className="shrink-0 text-ink-tertiary transition-transform duration-150 group-open:rotate-90"
-          />
-        </summary>
-        <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
-          {`What an auditor checks this record by. Each record of ${e.airlock} carries the hash of the one before it, so a change or a gap shows.`}
-        </p>
-        <dl className="mt-3 divide-y divide-hairline rounded-lg border border-hairline bg-paper">
-          <DefinitionRow label="Chain">
-            <ChainState chain={chain} />
+      {/* A call at the door names its client among the details above, and gathered no evidence */}
+      <TechnicalDetails record={record} line={e} chain={chain} client={!toolCall}>
+        {!toolCall && (
+          <DefinitionRow label="Evidence">
+            <MonoChips names={e.evidence ?? []} />
           </DefinitionRow>
-          <DefinitionRow label="Record">{`${id}, received ${utc(received_at)} UTC`}</DefinitionRow>
-          <DefinitionRow label="Hash">
-            <Mono value={hash} />
+        )}
+        <DefinitionRow label="Rows hashes">
+          {e.tools.some((t) => t.rows_hash) ? (
+            <span className="grid gap-1 break-all">
+              {e.tools.map(
+                (t, i) => t.rows_hash && <span key={i}>{`${t.name}: ${t.rows_hash}`}</span>,
+              )}
+            </span>
+          ) : (
+            <Quiet>none</Quiet>
+          )}
+        </DefinitionRow>
+        <DefinitionRow label="Rules">
+          {e.tools.some((t) => Array.isArray(t.rules)) ? (
+            <span className="grid gap-1 break-all">
+              {e.tools.map(
+                (t, i) =>
+                  Array.isArray(t.rules) && (
+                    <span
+                      key={i}
+                    >{`${t.name}: ${t.rules.length ? t.rules.join(", ") : "none"}`}</span>
+                  ),
+              )}
+            </span>
+          ) : (
+            <Quiet>none</Quiet>
+          )}
+        </DefinitionRow>
+        <DefinitionRow label="Obligations hashes">
+          {e.tools.some((t) => t.obligations_hash) ? (
+            <span className="grid gap-1 break-all">
+              {e.tools.map(
+                (t, i) =>
+                  t.obligations_hash && <span key={i}>{`${t.name}: ${t.obligations_hash}`}</span>,
+              )}
+            </span>
+          ) : (
+            <Quiet>none</Quiet>
+          )}
+        </DefinitionRow>
+      </TechnicalDetails>
+    </>
+  );
+}
+
+/**
+ * A gateway's line: its request, or the answer it relayed, as JSON (sealed, the sentence that says
+ * so); what the line keeps readable, the identity a listed client asserted among it; and its other
+ * line, found by its trace id. A request line without an answer line means the pod stopped mid-call.
+ */
+function GatewayEventView({
+  detail: { opened, ...record },
+  line: stored,
+  chain,
+  pair,
+  within,
+}: Props & { line: GatewayLine }) {
+  const e = opened?.status === "opened" ? gatewayWithOpened(stored, opened) : stored;
+  const sealed = isSealed(stored) && opened?.status !== "opened";
+  const request = e.event === "gateway_request";
+  const text = request ? e.request : e.answer;
+  return (
+    <>
+      <Section title={request ? "Request" : "Answer"}>
+        {sealed ? (
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
+            {opened?.status === "unreadable" ? UNREADABLE : GATEWAY_SEALED[e.event]}
+          </p>
+        ) : text ? (
+          <pre className="overflow-auto px-4 py-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words">
+            {JSON.stringify(text, null, 2)}
+          </pre>
+        ) : (
+          <p className="px-4 py-3">
+            <Quiet>{request ? "No request was recorded." : "Nothing was answered."}</Quiet>
+          </p>
+        )}
+      </Section>
+      <Section title="Details">
+        <dl className="divide-y divide-hairline">
+          {!request && (
+            <DefinitionRow label="Outcome">{outcomeOf(e.outcome ?? null)}</DefinitionRow>
+          )}
+          {!request && <DefinitionRow label="Status">{e.status ?? "—"}</DefinitionRow>}
+          <DefinitionRow label={request ? "Answer" : "Request"}>
+            <PairOf request={request} pair={pair} within={within} />
           </DefinitionRow>
-          <DefinitionRow label="Previous hash">
-            {/^0+$/.test(prev_hash) ? (
-              <Quiet>{`none: the first record of ${e.airlock}`}</Quiet>
-            ) : (
-              <Mono value={prev_hash} />
-            )}
+          <DefinitionRow label={request ? "Asked" : "Ended"}>{`${utc(e.ts)} UTC`}</DefinitionRow>
+          <DefinitionRow label="Airlock">
+            <Mono value={`${e.space}/${e.airlock}`} />
           </DefinitionRow>
-          <DefinitionRow label="Revision">
-            <Mono value={e.revision ?? ""} />
+          <DefinitionRow label="Version">
+            <Mono value={e.version ?? ""} />
           </DefinitionRow>
+          <DefinitionRow label="User">
+            <Mono value={e.user ?? ""} />
+          </DefinitionRow>
+          <DefinitionRow label="Asserted by">
+            <Mono value={e.asserted_by ?? ""} none="none: no client named the person" />
+          </DefinitionRow>
+          <DefinitionRow label="Model">
+            <Mono value={`${e.model.id} · ${e.model.provider}/${e.model.name}`} />
+          </DefinitionRow>
+          <DefinitionRow label="Streamed">{e.stream ? "yes" : "no"}</DefinitionRow>
+          {request ? (
+            <>
+              <DefinitionRow label="Messages">{e.message_count ?? "—"}</DefinitionRow>
+              <DefinitionRow label="Tools offered">{e.tool_count ?? "—"}</DefinitionRow>
+              <DefinitionRow label="Request size">{bytes(e.request_bytes)}</DefinitionRow>
+            </>
+          ) : (
+            <>
+              <DefinitionRow label="Tool calls asked">{e.tool_call_count ?? "—"}</DefinitionRow>
+              <DefinitionRow label="Tokens in / out">
+                {tokens(e.model.input_tokens ?? null, e.model.output_tokens ?? null)}
+              </DefinitionRow>
+              <DefinitionRow label="Answer size">{bytes(e.answer_bytes)}</DefinitionRow>
+              <DefinitionRow label="Duration">
+                {e.duration_ms == null ? "—" : `${seconds.format(e.duration_ms / 1000)} s`}
+              </DefinitionRow>
+            </>
+          )}
+          <DefinitionRow label="Tamper check">
+            <ChainState chain={chain} plain />
+          </DefinitionRow>
+        </dl>
+      </Section>
+      <TechnicalDetails record={record} line={e} chain={chain} />
+    </>
+  );
+}
+
+const bytes = (n: number | null | undefined) => (n == null ? "—" : `${number(n)} bytes`);
+
+/** The other line of a gateway's call, as a link to its event, or why there is none to show. */
+function PairOf({
+  request,
+  pair,
+  within,
+}: {
+  request: boolean;
+  pair: Pair | undefined;
+  within?: string | null;
+}) {
+  if (pair === undefined) return <Quiet>Looking for it…</Quiet>;
+  if (pair === "failed") return <Quiet>Could not be looked up.</Quiet>;
+  if (pair === null) return <Quiet>{request ? "No answer recorded" : "No request recorded"}</Quiet>;
+  return (
+    <Link
+      href={
+        within ? `/audit/${pair.id}?opening=${encodeURIComponent(within)}` : `/audit/${pair.id}`
+      }
+      className="text-ink hover:underline"
+    >
+      {request ? `Event ${pair.id} · ${outcomeOf(pair.outcome)}` : `Event ${pair.id}`}
+    </Link>
+  );
+}
+
+/** What any line keeps for an auditor: its link in the chain, its ids, its key; `children` add a kind's own. */
+function TechnicalDetails({
+  record: { id, received_at, prev_hash, hash },
+  line: e,
+  chain,
+  client = true,
+  children,
+}: {
+  record: Pick<AuditDetail, "id" | "received_at" | "prev_hash" | "hash">;
+  line: AuditLine | GatewayLine;
+  chain: ChainStatus | null;
+  /** Whether the client is a row here; false where the page names it among the details. */
+  client?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <details className="group">
+      <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 text-base font-semibold tracking-snug [&::-webkit-details-marker]:hidden">
+        Technical details
+        <ChevronRightIcon
+          size={16}
+          className="shrink-0 text-ink-tertiary transition-transform duration-150 group-open:rotate-90"
+        />
+      </summary>
+      <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
+        {`What an auditor checks this record by. Each record of ${e.airlock} carries the hash of the one before it, so a change or a gap shows.`}
+      </p>
+      <dl className="mt-3 divide-y divide-hairline rounded-lg border border-hairline bg-paper">
+        <DefinitionRow label="Chain">
+          <ChainState chain={chain} />
+        </DefinitionRow>
+        <DefinitionRow label="Record">{`${id}, received ${utc(received_at)} UTC`}</DefinitionRow>
+        <DefinitionRow label="Hash">
+          <Mono value={hash} />
+        </DefinitionRow>
+        <DefinitionRow label="Previous hash">
+          {/^0+$/.test(prev_hash) ? (
+            <Quiet>{`none: the first record of ${e.airlock}`}</Quiet>
+          ) : (
+            <Mono value={prev_hash} />
+          )}
+        </DefinitionRow>
+        <DefinitionRow label="Revision">
+          <Mono value={e.revision ?? ""} />
+        </DefinitionRow>
+        {client && (
           <DefinitionRow label="Client">
             <Mono value={e.client ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Trace">
-            <Mono value={e.trace_id ?? ""} />
+        )}
+        <DefinitionRow label="Trace">
+          <Mono value={e.trace_id ?? ""} />
+        </DefinitionRow>
+        {children}
+        {e.sealed && (
+          <DefinitionRow label="Sealing key">
+            <Mono value={e.sealed.key_id} />
           </DefinitionRow>
-          <DefinitionRow label="Evidence">
-            <MonoChips names={e.evidence} />
-          </DefinitionRow>
-          <DefinitionRow label="Rows hashes">
-            {e.tools.some((t) => t.rows_hash) ? (
-              <span className="grid gap-1 break-all">
-                {e.tools.map(
-                  (t, i) => t.rows_hash && <span key={i}>{`${t.name}: ${t.rows_hash}`}</span>,
-                )}
-              </span>
-            ) : (
-              <Quiet>none</Quiet>
-            )}
-          </DefinitionRow>
-          <DefinitionRow label="Rules">
-            {e.tools.some((t) => Array.isArray(t.rules)) ? (
-              <span className="grid gap-1 break-all">
-                {e.tools.map(
-                  (t, i) =>
-                    Array.isArray(t.rules) && (
-                      <span
-                        key={i}
-                      >{`${t.name}: ${t.rules.length ? t.rules.join(", ") : "none"}`}</span>
-                    ),
-                )}
-              </span>
-            ) : (
-              <Quiet>none</Quiet>
-            )}
-          </DefinitionRow>
-          <DefinitionRow label="Obligations hashes">
-            {e.tools.some((t) => t.obligations_hash) ? (
-              <span className="grid gap-1 break-all">
-                {e.tools.map(
-                  (t, i) =>
-                    t.obligations_hash && <span key={i}>{`${t.name}: ${t.obligations_hash}`}</span>,
-                )}
-              </span>
-            ) : (
-              <Quiet>none</Quiet>
-            )}
-          </DefinitionRow>
-          {e.sealed && (
-            <DefinitionRow label="Sealing key">
-              <Mono value={e.sealed.key_id} />
-            </DefinitionRow>
-          )}
-        </dl>
-      </details>
-    </>
+        )}
+      </dl>
+    </details>
   );
 }
 
@@ -248,10 +497,23 @@ function withOpened(e: AuditLine, opened: Extract<Opened, { status: "opened" }>)
   return {
     ...e,
     question: opened.question ?? null,
-    answer: opened.answer ?? null,
+    // An airlock's answer is text.
+    answer: typeof opened.answer === "string" ? opened.answer : null,
     grounding: opened.grounding ?? null,
     tools: e.tools.map((t, i) => ({ ...t, args: opened.tools?.[i] ?? null })),
   };
+}
+
+/**
+ * A sealed gateway line with the part an opening opened in place of the one it seals: the request
+ * of a request line, the assistant's message of an answer line, as the line holds them in clear.
+ */
+function gatewayWithOpened(
+  e: GatewayLine,
+  opened: Extract<Opened, { status: "opened" }>,
+): GatewayLine {
+  if (e.event === "gateway_request") return { ...e, request: opened.request ?? null };
+  return { ...e, answer: typeof opened.answer === "object" ? opened.answer : null };
 }
 
 /**

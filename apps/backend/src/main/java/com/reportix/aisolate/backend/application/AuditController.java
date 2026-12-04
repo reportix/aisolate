@@ -61,6 +61,7 @@ public class AuditController {
    * @param text {@code sealed}, or {@code clear} for a line stored before sealing or a development
    *     install's
    * @param keyId the person's key the text is sealed with; null when clear
+   * @param modelId the gateway's model id on a gateway's line; null on an exchange or a refusal
    * @param opened for a line the read's opening covers, its question; left out for any other
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -84,6 +85,7 @@ public class AuditController {
       Integer inputTokens,
       Integer outputTokens,
       Long durationMs,
+      String modelId,
       @JsonInclude(JsonInclude.Include.NON_NULL) OpenedSummary opened) {
 
     /** A line as listed, with what the read's opening opened of it: null for none. */
@@ -117,6 +119,7 @@ public class AuditController {
           c.inputTokens(),
           c.outputTokens(),
           c.durationMs(),
+          c.modelId(),
           opened == null ? null : new OpenedSummary(opened.status(), opened.question()));
     }
   }
@@ -216,9 +219,10 @@ public class AuditController {
   }
 
   /**
-   * Every line the list finds for the filters, the search and the period, as one file to download.
-   * With {@code opening}, the lines it covers hold their text, and the export is one read on its
-   * record.
+   * Every line the list finds for the filters, the search and the period, as one file to download:
+   * the JSON every line, up to {@link AuditService#exported}'s bound, the PDF and the XBRL report
+   * an airlock's lines alone. With {@code opening}, the lines it covers hold their text, and the
+   * export is one read on its record.
    */
   @GetMapping("/export")
   @PreAuthorize(Access.AUDIT_READER)
@@ -236,13 +240,15 @@ public class AuditController {
     Long openingId = openingId(opening);
     requireAudited(space);
     List<AuditRepository.Row> rows =
-        audit.all(space, access.auditedSpaces(), airlock, keyId, q, from, to);
+        format.equals("json")
+            ? audit.exported(space, access.auditedSpaces(), airlock, keyId, q, from, to)
+            : audit.reported(space, access.auditedSpaces(), airlock, keyId, q, from, to);
     Instant now = Instant.now();
     return file(
         jwt,
         format,
         rows,
-        opened(openingId, rows),
+        opened(openingId, format, rows),
         openingId,
         "aisolate-audit-" + LocalDate.ofInstant(now, ZoneOffset.UTC),
         space,
@@ -253,8 +259,12 @@ public class AuditController {
   }
 
   /**
-   * One event alone, as one file to download: the report of that exchange or refusal. With {@code
-   * opening}, its text when the opening covers it.
+   * One event alone, as one file to download: the report of that exchange or refusal, or a
+   * gateway's line as JSON, which the PDF and the XBRL report do not hold. With {@code opening},
+   * its text when the opening covers it.
+   *
+   * @throws AuditException 400 for a gateway's line asked as PDF or XBRL, which would be a report
+   *     of no event
    */
   @GetMapping("/events/{id}/export")
   @PreAuthorize(Access.AUDIT_READER)
@@ -268,12 +278,15 @@ public class AuditController {
     AuditRepository.Row row = audit.find(id);
     String space = row.columns().space();
     requireAudited(space);
+    if (!format.equals("json") && AuditExport.reported(List.of(row)).isEmpty()) {
+      throw new AuditException(HttpStatus.BAD_REQUEST, "export a gateway line as JSON");
+    }
     List<AuditRepository.Row> rows = List.of(row);
     return file(
         jwt,
         format,
         rows,
-        opened(openingId, rows),
+        opened(openingId, format, rows),
         openingId,
         "aisolate-audit-event-" + id,
         space,
@@ -284,11 +297,15 @@ public class AuditController {
   }
 
   /**
-   * What the opening opened of the export's lines, by id, in one read for them all, recorded before
-   * any file is built; empty without an opening.
+   * What the opening opened of the lines the file holds, by id, in one read for them all, recorded
+   * before any file is built; empty without an opening. The PDF and the XBRL report leave a
+   * gateway's lines out, so their read leaves them out too: the record names no gateway line the
+   * file leaves out. With none left, the read still refuses an opening that is not the caller's or
+   * not open, and records nothing.
    */
-  private Map<Long, Opened> opened(Long openingId, List<AuditRepository.Row> rows) {
-    return openingId == null ? Map.of() : reader.read(openingId, rows);
+  private Map<Long, Opened> opened(Long openingId, String format, List<AuditRepository.Row> rows) {
+    if (openingId == null) return Map.of();
+    return reader.read(openingId, format.equals("json") ? rows : AuditExport.reported(rows));
   }
 
   private static void requireFormat(String format) {

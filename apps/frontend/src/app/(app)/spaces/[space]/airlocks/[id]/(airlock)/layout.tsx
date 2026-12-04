@@ -10,7 +10,7 @@ import { SaveBanner } from "@/components/SaveBanner";
 import { api } from "@/lib/api";
 import { dataErrorMessage } from "@/lib/audit";
 import { mayChange } from "@/lib/roles";
-import { airlockFormOf, useSave } from "@/lib/scope";
+import { airlockFormOf, toolsOpenLine, useSave } from "@/lib/scope";
 import { clock } from "@/lib/time";
 import { AirlockContext } from "@/lib/useAirlock";
 import { useLoad } from "@/lib/useLoad";
@@ -73,6 +73,9 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
           )
         }
       />
+      {airlock.tool_callers.length > 0 && (
+        <p className="text-sm text-ink-secondary">{toolsOpenLine(airlock.tool_callers)}</p>
+      )}
       {banner && <SaveBanner message={banner} />}
       {dataError && <Banner message={dataErrorMessage(dataError, clock(dataError.ts))} />}
 
@@ -84,9 +87,10 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
             name: airlock.name,
             description: airlock.description,
             roles: airlock.roles,
+            tool_callers: airlock.tool_callers,
             conversations: airlock.conversations,
           }}
-          lists={["roles"]}
+          lists={["roles", "toolCallers"]}
           id="fixed"
           url={{ label: "Airlock URL", path: `/spaces/${space.id}/airlocks/` }}
           label="Save"

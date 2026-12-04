@@ -130,6 +130,11 @@
         "employee",
         "founder"
       ]
+    },
+    {
+      "username": "service-account-reporting",
+      "enabled": true,
+      "serviceAccountClientId": "reporting"
     }
   ],
   "clients": [
@@ -222,6 +227,26 @@
       ]
     },
     {
+      "clientId": "agents",
+      "name": "Acme's agents: an MCP client that reaches an airlock's tools through its door (a tool caller, not a caller of the chat)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email",
+        "aisolate"
+      ]
+    },
+    {
       "clientId": "expiring-app",
       "name": "Test client: AIsolate audience, 1-second access tokens",
       "enabled": true,
@@ -241,6 +266,29 @@
         "roles",
         "basic",
         "email",
+        "aisolate"
+      ]
+    },
+    {
+      "clientId": "reporting",
+      "name": "Test client: a reporting system that asks a gateway as itself or for a person it names (client credentials, no e-mail)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "reporting-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
         "aisolate"
       ]
     }

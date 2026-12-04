@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeyUnavailableExcept
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
@@ -26,8 +27,10 @@ import org.springframework.stereotype.Service;
  * gets a status code and a problem document. The admission itself is {@link
  * Principal#admissionFailure}: its space's roles and its own, its callers and its machine clients,
  * no role among them, and for a draft its testers after those; the tool server repeats it on its
- * own reading of the token. Discovery shows each token the airlocks that would admit it, with the
- * versions it may ask.
+ * own reading of the token. The door to a version's tools is admitted in the same order by {@link
+ * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers. Discovery
+ * shows each token the airlocks whose chat or door would admit it, with the versions it may use,
+ * and names a version's door only to a token the door would admit.
  */
 @Service
 @RequiredArgsConstructor
@@ -42,7 +45,8 @@ public class AirlockAdmissionService {
    * In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the
    * token's roles and client, then a draft's testers (403). The key is asked once the version is
    * known, since a 404 writes no line, and before the roles, since a refusal's line is sealed for
-   * its asker too.
+   * its asker too. A gateway is no version of the chat path: it answers on its OpenAI paths alone,
+   * so here it is 404 as an unknown version is, before anything is admitted, refused or written.
    *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
@@ -55,7 +59,7 @@ public class AirlockAdmissionService {
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
    *     nothing is admitted, a refusal included. Its buffer is full, or it seals and cannot have
    *     the asker's key
-   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
    * @throws ForbiddenException the airlock admits none of the token's roles or not the calling
    *     client, or the version is a draft and the token not one of its testers (403); one {@code
    *     refusal} line is written to the audit trail first
@@ -69,7 +73,28 @@ public class AirlockAdmissionService {
       String conversation,
       RequestFormat format) {
     return tracing.admission(span ->
-        admit(spaceId, airlockId, version, userToken, question, conversation, format, span));
+        admit(
+            spaceId,
+            airlockId,
+            version,
+            userToken,
+            Entrance.CHAT,
+            (began, airlock, user, reason, durationMs) ->
+                AuditEvent.refusal(
+                    began,
+                    tracing.traceId(),
+                    airlock.spaceId(),
+                    airlock.id(),
+                    airlock.version(),
+                    airlock.revision(),
+                    asker(user),
+                    user.azp(),
+                    conversation,
+                    format,
+                    question,
+                    reason,
+                    durationMs),
+            span));
   }
 
   /**
@@ -87,20 +112,131 @@ public class AirlockAdmissionService {
         spaceId, airlockId, version, userToken, question, conversation, RequestFormat.CHAT);
   }
 
+  /**
+   * The door to a version's tools, in the chat's order: the buffer (503), the airlock version,
+   * which must also name tool callers (404: an airlock that names none has no door), the asker's
+   * audit key (503), then the token by the door's rule (403, {@link
+   * Principal#toolCallerAdmissionFailure}): its client among the tool callers, not the callers, a
+   * role listed as at the chat, and a draft's testers. Whatever the request's method, a refusal
+   * writes one {@code refusal} line, with no question; a refused call names its tool and its
+   * arguments, sealed as a chat refusal's question.
+   *
+   * @param request the request as the door read it, for the line of a refusal; never read otherwise
+   * @throws AuditUnavailableException as {@link #admit}
+   * @throws AirlockNotFoundException no such airlock version in this space, its airlock names no
+   *     tool caller, or the version is a gateway, which runs no tool (404)
+   * @throws ForbiddenException the door does not admit the token (403), after its line
+   */
+  public Admitted admitToTools(
+      String spaceId, String airlockId, String version, Jwt userToken, DoorRequest request) {
+    return tracing.admission(span ->
+        admit(
+            spaceId,
+            airlockId,
+            version,
+            userToken,
+            Entrance.DOOR,
+            (began, airlock, user, reason, durationMs) ->
+                AuditEvent.doorRefusal(
+                    began,
+                    tracing.traceId(),
+                    airlock.spaceId(),
+                    airlock.id(),
+                    airlock.version(),
+                    airlock.revision(),
+                    asker(user),
+                    user.azp(),
+                    request.tool(),
+                    request.arguments(),
+                    reason,
+                    durationMs),
+            span));
+  }
+
+  /** The chat and the door, the one sequence: which versions open, whom they let in. */
+  private enum Entrance {
+    CHAT {
+      // A gateway answers on its OpenAI paths alone: neither a question nor a history read
+      // reaches it
+      @Override
+      boolean opens(AirlockDefinition airlock) {
+        return airlock.gateway() == null;
+      }
+
+      @Override
+      Optional<Principal.AdmissionFailure> failure(Principal user, AirlockDefinition airlock) {
+        return failureOf(airlock, user);
+      }
+
+      @Override
+      boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
+        return user.admissionFailure(airlock.roles(), airlock.callers(), airlock.clients(), testers)
+            .isEmpty();
+      }
+    },
+    DOOR {
+      // A gateway runs no tool and no MCP server, so its version has no door whatever its airlock
+      // names
+      @Override
+      boolean opens(AirlockDefinition airlock) {
+        return airlock.gateway() == null && !airlock.access().toolCallers().isEmpty();
+      }
+
+      @Override
+      Optional<Principal.AdmissionFailure> failure(Principal user, AirlockDefinition airlock) {
+        return user.toolCallerAdmissionFailure(
+            airlock.access().roles(),
+            airlock.access().toolCallers(),
+            airlock.access().clients(),
+            airlock.testers());
+      }
+
+      // No opens() here: an airlock without tool callers admits nobody at the door, so discovery
+      // names no door it does not have.
+      @Override
+      boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
+        return user.toolCallerAdmissionFailure(
+                airlock.roles(), airlock.toolCallers(), airlock.clients(), testers)
+            .isEmpty();
+      }
+    };
+
+    /** Whether the version has this entrance at all: one without is unknown here. */
+    abstract boolean opens(AirlockDefinition airlock);
+
+    abstract Optional<Principal.AdmissionFailure> failure(
+        Principal user, AirlockDefinition airlock);
+
+    /**
+     * The same admission on discovery's projection, so a listing never promises what the request
+     * would refuse.
+     *
+     * @param testers a draft's testers; null judges the airlock itself, as a version that is no
+     *     draft
+     */
+    abstract boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers);
+  }
+
+  /** The line of a refusal at one entrance, from what admission knows when it refuses. */
+  @FunctionalInterface
+  private interface RefusalLine {
+    AuditEvent of(
+        Instant began, AirlockDefinition airlock, Principal user, String reason, long durationMs);
+  }
+
   private Admitted admit(
       String spaceId,
       String airlockId,
       String version,
       Jwt userToken,
-      String question,
-      String conversation,
-      RequestFormat format,
+      Entrance entrance,
+      RefusalLine refusalLine,
       ExchangeTracing.Admission span) {
     if (!auditLog.accepting()) {
       throw new AuditUnavailableException();
     }
     Instant began = Instant.now();
-    AirlockDefinition airlock = served(spaceId, airlockId, version);
+    AirlockDefinition airlock = served(spaceId, airlockId, version, entrance);
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
     span.asked(airlock, user.azp());
     SealingKey key;
@@ -110,71 +246,79 @@ public class AirlockAdmissionService {
     } catch (AuditKeyUnavailableException unavailable) {
       throw new AuditUnavailableException();
     }
-    Optional<Principal.AdmissionFailure> failure = failure(airlock, user);
+    Optional<Principal.AdmissionFailure> failure = entrance.failure(user, airlock);
     if (failure.isPresent()) {
-      String reason = failure.get().name().toLowerCase(Locale.ROOT);
+      String reason = reasonOf(failure.get());
       span.refused(reason);
       auditLog.record(
-          AuditEvent.refusal(
-              began,
-              tracing.traceId(),
-              airlock.spaceId(),
-              airlock.id(),
-              airlock.version(),
-              airlock.revision(),
-              user.email() != null ? user.email() : user.sub(),
-              user.azp(),
-              conversation,
-              format,
-              question,
-              reason,
-              Duration.between(began, Instant.now()).toMillis()),
+          refusalLine.of(
+              began, airlock, user, reason, Duration.between(began, Instant.now()).toMillis()),
           key);
       throw forbidden(airlock, user, failure.get());
     }
     return new Admitted(airlock, key);
   }
 
+  /** The line's user: the e-mail as the token sends it, its sub when it sends none. */
+  private static String asker(Principal user) {
+    return user.email() != null ? user.email() : user.sub();
+  }
+
   /**
    * H4's checks 3 and 4 for a request of the person's history: the version (404), then the roles,
-   * callers and clients, and a draft's testers (403), exactly as a question is admitted. No audit
-   * key is asked, no line written and the audit buffer not looked at (decision 2): the audit trail
-   * records exchanges, and reading one's own history is none, so a trail that cannot keep a line
-   * does not keep a person from their history.
+   * callers and clients, and a draft's testers (403), exactly as a question is admitted: at the
+   * chat's entrance, never the door's, since a call at the door belongs to no conversation. No
+   * audit key is asked, no line written and the audit buffer not looked at (decision 2): the audit
+   * trail records exchanges, and reading one's own history is none, so a trail that cannot keep a
+   * line does not keep a person from their history. A gateway keeps no conversations: it is 404
+   * here as an unknown version is, before anything is admitted.
    *
    * @param userToken the validated bearer token of the person, as Spring Security decoded it
    * @return the version asked, its airlock's settings with it
-   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
    * @throws ForbiddenException the airlock does not admit the token, or the version is a draft and
    *     the token not one of its testers (403)
    */
   public AirlockDefinition admitToHistory(
       String spaceId, String airlockId, String version, Jwt userToken) {
-    AirlockDefinition airlock = served(spaceId, airlockId, version);
+    AirlockDefinition airlock = served(spaceId, airlockId, version, Entrance.CHAT);
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
-    Optional<Principal.AdmissionFailure> failure = failure(airlock, user);
+    Optional<Principal.AdmissionFailure> failure = Entrance.CHAT.failure(user, airlock);
     if (failure.isPresent()) {
       throw forbidden(airlock, user, failure.get());
     }
     return airlock;
   }
 
-  /** The version this pod serves under that label, in that space, else 404. */
-  private AirlockDefinition served(String spaceId, String airlockId, String version) {
+  /**
+   * The version this pod serves under that label, in that space, with that entrance, else 404: a
+   * version without the entrance is unknown here, a gateway at the chat and at the door among them.
+   */
+  private AirlockDefinition served(
+      String spaceId, String airlockId, String version, Entrance entrance) {
     return airlocks
         .findAirlock(airlockId, version)
         .filter(found -> found.spaceId().equals(spaceId))
+        .filter(entrance::opens)
         .orElseThrow(() -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
   }
 
-  /** {@link Principal#admissionFailure} over the version's access and a draft's testers. */
-  private static Optional<Principal.AdmissionFailure> failure(
-      AirlockDefinition airlock, Principal user) {
+  /**
+   * The airlock's own admission of a token, for a question, a history read and a gateway alike: its
+   * space's roles and its own, its callers, its machine clients and a draft's testers ({@link
+   * Principal#admissionFailure}). Empty when it admits the token.
+   */
+  static Optional<Principal.AdmissionFailure> failureOf(AirlockDefinition airlock, Principal user) {
     return user.admissionFailure(
         airlock.access().roles(),
         airlock.access().callers(),
         airlock.access().clients(),
         airlock.testers());
+  }
+
+  /** As a refusal's line names it: {@code role}, {@code client} or {@code tester}. */
+  static String reasonOf(Principal.AdmissionFailure failure) {
+    return failure.name().toLowerCase(Locale.ROOT);
   }
 
   /** The refusal's reason for the pod's log, which names the airlock and never the person. */
@@ -194,10 +338,15 @@ public class AirlockAdmissionService {
   }
 
   /**
-   * The airlocks this token may use, each with the versions it may ask, by label, and the endpoint
-   * a chat client posts to: a draft is listed to its testers alone. An airlock that refuses the
-   * token stays hidden, like an unknown one, and so does one whose every version is a draft the
-   * token does not test; one before its first deploy is listed with none.
+   * The airlocks this token may use, each with the versions it may use, by label: an airlock or a
+   * version is listed when its chat or its door admits the token, and a draft to its testers alone.
+   * Every listed chat version has the endpoint a chat client posts to, and the door's where the
+   * door admits the token, so a token learns of a door only when it may open it. A gateway is
+   * listed as a version of its airlock to whoever its airlock admits as at the chat, with its
+   * OpenAI base URL and its models, and no door: a token only the door admits does not see it. An
+   * airlock that refuses the token at both stays hidden, like an unknown one, and so does one whose
+   * every version is a draft the token does not test; one before its first deploy is listed with
+   * none.
    */
   public List<AirlockSummaryDTO> listAdmittedAirlocks(Map<String, Object> claims) {
     Principal user = Principal.of(claims, properties.rolesClaim());
@@ -209,17 +358,29 @@ public class AirlockAdmissionService {
         .toList();
   }
 
+  /** At either entrance. */
   private static boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
-    return user.admissionFailure(airlock.roles(), airlock.callers(), airlock.clients(), testers)
-        .isEmpty();
+    return Entrance.CHAT.admits(user, airlock, testers)
+        || Entrance.DOOR.admits(user, airlock, testers);
+  }
+
+  /**
+   * A chat version at either entrance; a gateway, which has no door, as its OpenAI paths admit: the
+   * chat's rule ({@link #failureOf}).
+   */
+  private static boolean admitsVersion(
+      Principal user, DiscoveredAirlock airlock, DiscoveredAirlock.Version version) {
+    return version.models() != null
+        ? Entrance.CHAT.admits(user, airlock, version.testers())
+        : admits(user, airlock, version.testers());
   }
 
   /** Empty when the airlock has versions and the token may ask none of them. */
   private Optional<AirlockSummaryDTO> summarize(DiscoveredAirlock airlock, Principal user) {
     List<AirlockSummaryDTO.Version> versions =
         airlock.versions().stream()
-            .filter(version -> admits(user, airlock, version.testers()))
-            .map(version -> summarize(airlock, version))
+            .filter(version -> admitsVersion(user, airlock, version))
+            .map(version -> summarize(airlock, version, user))
             .toList();
     if (versions.isEmpty() && !airlock.versions().isEmpty()) {
       return Optional.empty();
@@ -234,12 +395,33 @@ public class AirlockAdmissionService {
             versions));
   }
 
+  /**
+   * A gateway by its models, which the projection carries for it alone: a version listed without
+   * them, by a controller older than gateways among others, is a chat version. A chat version has
+   * the chat's endpoint whichever entrance admits the token, as every version had it before the
+   * door: a client reads one shape, and the chat's own admission still decides a question.
+   */
   private AirlockSummaryDTO.Version summarize(
-      DiscoveredAirlock airlock, DiscoveredAirlock.Version version) {
+      DiscoveredAirlock airlock, DiscoveredAirlock.Version version, Principal user) {
+    if (version.models() != null) {
+      return new AirlockSummaryDTO.Version(
+          version.version(),
+          version.description(),
+          AirlockSummaryDTO.Version.GATEWAY,
+          properties.gatewayEndpoint(airlock.space(), airlock.id(), version.version()),
+          null,
+          null,
+          version.models());
+    }
     return new AirlockSummaryDTO.Version(
         version.version(),
         version.description(),
+        AirlockSummaryDTO.Version.CHAT,
         properties.chatEndpoint(airlock.space(), airlock.id(), version.version()),
-        version.tools());
+        version.tools(),
+        Entrance.DOOR.admits(user, airlock, version.testers())
+            ? properties.toolsEndpoint(airlock.space(), airlock.id(), version.version())
+            : null,
+        null);
   }
 }

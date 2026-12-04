@@ -11,6 +11,7 @@ import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.ObservationView;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.handler.TracingObservationHandler;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.springframework.ai.model.observation.ModelObservationContext;
@@ -20,8 +21,11 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * exchange <space>/<airlock>}, then {@code admission}, one span per handler, Spring AI's model and
  * tool-call spans, {@code tool <name>} and one span per verifier. Each carries the version as
  * {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
- * aisolate.revision}. No span holds a prompt, an answer, a row or the user: the audit line, which
- * names the trace, says who asked.
+ * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
+ * instead, which admission and the model calls inside it treat as an exchange's root. A request
+ * through the door to a version's tools has the exchange's root, named {@code door
+ * <space>/<airlock>}, with {@code admission} under it. No span holds a prompt, an answer, a row or
+ * the user: the audit line, which names the trace, says who asked.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high
@@ -31,6 +35,11 @@ import org.springframework.ai.model.observation.ModelObservationContext;
 public final class ExchangeTracing {
 
   static final String EXCHANGE = "aisolate.trace.exchange";
+  static final String GATEWAY = "aisolate.trace.gateway";
+
+  /** The roots a request to a version opens: an exchange's, or a gateway's. */
+  private static final Set<String> ROOTS = Set.of(EXCHANGE, GATEWAY);
+
   static final String HANDLER_SPAN = "aisolate.trace.handler";
 
   public static final String SPACE = "aisolate.space";
@@ -55,9 +64,9 @@ public final class ExchangeTracing {
 
   /**
    * Spring AI's model-call meters, its token counter {@code gen_ai.client.token.usage} among them,
-   * by {@code airlock} and {@code version}: low-cardinality tags read from the exchange a call runs
-   * in, {@code none} outside one, since every series of a meter needs the same tags. Applied before
-   * the meters are taken, when the call's observation stops.
+   * by {@code airlock} and {@code version}: low-cardinality tags read from the exchange or the
+   * gateway request a call runs in, {@code none} outside one, since every series of a meter needs
+   * the same tags. Applied before the meters are taken, when the call's observation stops.
    */
   public static final ObservationFilter MODEL_CALLS_BY_AIRLOCK =
       context -> {
@@ -87,8 +96,41 @@ public final class ExchangeTracing {
   public <T, E extends Throwable> T exchange(
       String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
       throws E {
-    return Observation.createNotStarted(EXCHANGE, registry)
-        .contextualName("exchange " + spaceId + "/" + airlockId)
+    return root(EXCHANGE, "exchange", spaceId, airlockId, version, body);
+  }
+
+  /**
+   * The root span of one request to a gateway, current while {@code body} runs, tagged as an
+   * exchange's root is: admission describes it, and the model call inside it is counted by its
+   * airlock and version.
+   */
+  public <T, E extends Throwable> T gateway(
+      String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
+      throws E {
+    return root(GATEWAY, "gateway", spaceId, airlockId, version, body);
+  }
+
+  /**
+   * The root span of one request through the door to a version's tools: the same observation as an
+   * exchange's, named {@code door <space>/<airlock>}, so admission and a call's {@code tool <name>}
+   * nest under it as they do under a question, and the trace store tells the two apart by name.
+   */
+  public <T, E extends Throwable> T door(
+      String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
+      throws E {
+    return root(EXCHANGE, "door", spaceId, airlockId, version, body);
+  }
+
+  private <T, E extends Throwable> T root(
+      String name,
+      String spanName,
+      String spaceId,
+      String airlockId,
+      String version,
+      Observation.CheckedCallable<T, E> body)
+      throws E {
+    return Observation.createNotStarted(name, registry)
+        .contextualName(spanName + " " + spaceId + "/" + airlockId)
         .highCardinalityKeyValue(SPACE, spaceId)
         .highCardinalityKeyValue(AIRLOCK, airlockId)
         .highCardinalityKeyValue(VERSION, version)
@@ -123,7 +165,10 @@ public final class ExchangeTracing {
       tag(admission, ADMITTED, "true");
     }
 
-    /** {@code reason}: {@code role}, {@code client} or {@code tester}, as on the audit line. */
+    /**
+     * {@code reason}: {@code role}, {@code client} or {@code tester}, or a gateway's {@code
+     * on_behalf_of_*}, as on the audit line.
+     */
     public void refused(String reason) {
       tag(admission, ADMITTED, "false");
       tag(admission, REASON, reason);
@@ -133,9 +178,10 @@ public final class ExchangeTracing {
 
   /**
    * The exchange's outcome on its root, as the audit line names it, and how many of its figures are
-   * sourced, computed, unsourced and mismatched: counts, never a value.
+   * sourced, computed, unsourced and mismatched: counts, never a value. A door's request has no
+   * figures: null.
    */
-  void finished(String outcome, AuditEvent.Figures figures) {
+  public void finished(String outcome, AuditEvent.Figures figures) {
     Observation root = currentExchange();
     tag(root, OUTCOME, outcome);
     if (figures != null) {
@@ -161,11 +207,19 @@ public final class ExchangeTracing {
     span.observe(() -> body.accept(span));
   }
 
-  /** The {@code tool <name>} span around one tool call; the MCP call inside it carries it on. */
-  <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
+  /**
+   * The {@code tool <name>} span around one tool call, the model's or the door's; the MCP call
+   * inside it carries it on.
+   */
+  public <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
     Observation span = start("aisolate.trace.tool", "tool " + toolName, airlock);
     tag(span, TOOL, toolName);
     return span.observe(() -> body.apply(span));
+  }
+
+  /** How many rows a tool call returned, on its span: a count, never a row. */
+  public static void rows(Observation span, int rows) {
+    tag(span, ROWS, rows);
   }
 
   /**
@@ -203,10 +257,13 @@ public final class ExchangeTracing {
     return span;
   }
 
-  /** The root while it is current; nothing (a no-op) outside an exchange, as in unit tests. */
+  /**
+   * The root, an exchange's or a gateway's, while it is current; nothing (a no-op) outside one, as
+   * in unit tests.
+   */
   private Observation currentExchange() {
     Observation current = registry.getCurrentObservation();
-    return current != null && EXCHANGE.equals(current.getContext().getName())
+    return current != null && ROOTS.contains(current.getContext().getName())
         ? current
         : Observation.NOOP;
   }
@@ -215,7 +272,7 @@ public final class ExchangeTracing {
     for (ObservationView parent = context.getParentObservation();
         parent != null;
         parent = parent.getContextView().getParentObservation()) {
-      if (EXCHANGE.equals(parent.getContextView().getName())) {
+      if (ROOTS.contains(parent.getContextView().getName())) {
         return parent.getContextView();
       }
     }

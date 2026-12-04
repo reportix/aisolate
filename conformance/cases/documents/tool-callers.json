@@ -1,0 +1,21 @@
+{
+  "description": "Which OAuth clients may call an airlock's tools: its Airlock's spec.access.toolCallers, client ids matched exactly against a token's azp (ConfigurationLoader, Configuration.accessOf, Names.clientProblems; Python config.load, Access.tool_callers). Absent or empty, no client may: the door stays closed. base holds the documents by file name, each as its YAML text; the text of the file named by airlock ends inside its spec. A case's access is the text of the Airlock's access block as it stands in that document, its indentation included; the runner appends it to the airlock's text, writes every file and loads the directory. expect is one of two. tool_callers: the list the loader gives for Airlock hr (Java Configuration.accessOf(\"hr\").toolCallers(), Python the access of version hr/v1), [] when absent or empty, else as written and in its order; with it, clients when the case also pins the airlock's machine clients. error: the loader's one problem, exactly: a blank id, one with a space, one listed twice, and * (no wildcard: a door opened to any client would be opened to clients nobody named), each as clients is refused, under spec.access.toolCallers.",
+  "base": {
+    "Global-aisolate.yaml": "apiVersion: aisolate.dev/v1\nkind: Global\nmetadata:\n  name: aisolate\nspec:\n  llms:\n  - id: granite\n    provider: ollama\n    url: http://ollama.aisolate.svc:11434\n    model: granite4.1:8b\n",
+    "Space-acme.yaml": "apiVersion: aisolate.dev/v1\nkind: Space\nmetadata:\n  name: acme\nspec:\n  displayName: Acme\n  access:\n    roles:\n    - employee\n",
+    "Airlock-hr.yaml": "apiVersion: aisolate.dev/v1\nkind: Airlock\nmetadata:\n  name: hr\nspec:\n  space: acme\n  displayName: HR\n",
+    "AirlockVersion-hr-v1.yaml": "apiVersion: aisolate.dev/v1\nkind: AirlockVersion\nmetadata:\n  name: hr-v1\nspec:\n  airlock: hr\n  version: v1\n  llm: granite\n  prompt: Answer HR questions.\n"
+  },
+  "airlock": "Airlock-hr.yaml",
+  "cases": [
+    {"id": "absent", "description": "No toolCallers: no client may call the tools, and every Airlock written before the field reads so.", "access": "  access:\n    callers:\n    - acme-chat\n", "expect": {"tool_callers": []}},
+    {"id": "empty", "description": "An empty list is the same: none.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers: []\n", "expect": {"tool_callers": []}},
+    {"id": "two-kept-in-order", "description": "Two clients: the list as written, in its order.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers:\n    - agents\n    - reporting\n", "expect": {"tool_callers": ["agents", "reporting"]}},
+    {"id": "never-sorted", "description": "The order as written, not sorted.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers: [reporting, agents]\n", "expect": {"tool_callers": ["reporting", "agents"]}},
+    {"id": "star-is-no-wildcard", "description": "A star is no wildcard: it would open the tools to clients nobody named.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers:\n    - '*'\n", "expect": {"error": "Airlock-hr.yaml: Airlock hr: spec.access.toolCallers * is no wildcard: list each client id"}},
+    {"id": "blank", "description": "An empty entry.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers:\n    - \"\"\n", "expect": {"error": "Airlock-hr.yaml: Airlock hr: spec.access.toolCallers must not contain a blank client id"}},
+    {"id": "with-a-space", "description": "A client id with a space in it, which no azp would match.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers:\n    - a b\n", "expect": {"error": "Airlock-hr.yaml: Airlock hr: spec.access.toolCallers \"a b\" has a space in it"}},
+    {"id": "twice", "description": "The same client twice.", "access": "  access:\n    callers:\n    - acme-chat\n    toolCallers:\n    - agents\n    - agents\n", "expect": {"error": "Airlock-hr.yaml: Airlock hr: spec.access.toolCallers lists agents twice"}},
+    {"id": "also-a-machine-client", "description": "A client among the machine clients and the tool callers at once is kept in both: each list is read on its own.", "access": "  access:\n    callers:\n    - acme-chat\n    clients:\n    - agents\n    toolCallers:\n    - agents\n", "expect": {"tool_callers": ["agents"], "clients": ["agents"]}}
+  ]
+}

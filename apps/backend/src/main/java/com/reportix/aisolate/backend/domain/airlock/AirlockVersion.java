@@ -10,10 +10,15 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * One airlock version as the AIsolate UI shows it: the endpoint it serves on, the editable form,
- * the LLM that answers and, read-only, the code {@code aisolate deploy} brought, null before the
- * first deploy. {@code revision} counts the saves of this version.
+ * the LLM that answers, or a gateway's models, and, read-only, the code {@code aisolate deploy}
+ * brought, null before the first deploy. {@code revision} counts the saves of this version.
  *
- * @param mainLlm the LLM its {@code llm} names, null when that resolves to nothing
+ * @param endpoint a chat version's chat URL; a gateway's OpenAI base URL, to which an OpenAI client
+ *     appends {@code /chat/completions} and {@code /models}
+ * @param mainLlm the LLM its {@code llm} names, null when that resolves to nothing, and on a
+ *     gateway, which names none
+ * @param gatewayModels each model a gateway offers, in its order, as the controller resolves it;
+ *     one no level defines has its id alone. Null on a chat version.
  * @param opened a developer opened it for building; a switch beside the version, not a save of it
  * @param builtFrom the opened version it follows, when it was built in the AIsolate UI; null, as
  *     the three below, on a developer's version
@@ -34,6 +39,7 @@ public record AirlockVersion(
     OffsetDateTime updatedAt,
     VersionFormDTO form,
     MainLlm mainLlm,
+    List<MainLlm> gatewayModels,
     JarInspector.Contents jar,
     boolean opened,
     String builtFrom,

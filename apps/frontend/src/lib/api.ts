@@ -17,6 +17,7 @@ import {
   type DataError,
   type TextMode,
   type ExportFormat,
+  type GatewayLine,
   eventsQuery,
 } from "./audit";
 import { type Charts, type MetricsFilters, metricsQuery } from "./metrics";
@@ -229,6 +230,21 @@ export const api = {
         t,
         "GET",
         `/audit/events/${encodeURIComponent(id)}${filtersQuery({ opening })}`,
+      ),
+    /**
+     * The lines of a gateway line's trace, of its airlock and version: its two lines, or its request
+     * line alone when the pod stopped mid-call. The line names its trace.
+     */
+    trace: (t: string, e: GatewayLine) =>
+      call<AuditPage>(
+        t,
+        "GET",
+        `/audit/events?${new URLSearchParams({
+          trace_id: e.trace_id ?? "",
+          space: e.space,
+          airlock: e.airlock,
+          ...(e.version && { version: e.version }),
+        })}`,
       ),
     /** A page of exactly the opening's lines, newest first, those it covers with their text. */
     lines: (t: string, opening: Opening, cursor?: string | null) => {

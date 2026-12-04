@@ -18,7 +18,7 @@ One is partly built and one has a known limit; the table says which.
 | 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked, except in a development install, which seals nothing ([Sealed text](#sealed-text)) | Partly: the three hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
 | 5 | Entity protection | How exposed is each component? | Images are pinned by digest and hold no shell and no package manager; an airlock's pods run non-root, without capabilities and with a read-only root filesystem, under the restricted Pod Security Standard; an airlock's code is checked against its digest at every start; a sandbox runtime (gVisor, Kata) can be set for every pod ([Pod isolation](#pod-isolation), [Where an airlock's code comes from](#where-an-airlocks-code-comes-from)) | Built |
 | 6 | Secure management | Who can change what runs? | The documents come from a repository through the organisation's review, or from the AIsolate UI; no credential is in a document, and every store, reveal and delete of one is recorded ([Release](release.md), [Credentials](#credentials)) | Built |
-| 7 | Visibility | What happened? | One audit line per exchange and per refusal, append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
+| 7 | Visibility | What happened? | One audit line per exchange, per refusal and per call the door to an airlock's tools relays (`tool_call`), append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
 
 ## One request, step by step
 
@@ -68,9 +68,43 @@ sequenceDiagram
 | A user the airlock admits whose roles match no rule | 0 rows from every tool, never a 403. The airlock's context preparators still run and pass on what their code chooses: who may ask the airlock is the gate for everything it serves ([Context preparators](#context-preparators)) |
 | A user whose role only another airlock of the space lists | 403 on this airlock, and 0 rows from its MCP server: an airlock's own roles may ask that airlock alone |
 | Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
+| At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
+| At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
+| At the door: a version whose airlock names no tool callers, or a gateway, which runs no tool | 404, no line: the door does not exist |
 | Model names an unknown, hidden or masked column, or an unknown operator | Tool error "Invalid arguments", no SQL built |
 | Database or driver failure in the MCP server | Fixed tool error by kind (login refused, unreachable, failed) with its data source id, no SQL text or credential leaks |
 | The MCP server cannot be listed | `error` event; the exchange fails closed |
+
+### The door's path
+
+An agent that the airlock names in `access.toolCallers` does not ask a question: it reaches the tools through the
+door, `POST .../airlocks/hr/versions/v1/mcp` ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)).
+No model, handler, context preparator or verifier runs: the airlock pod admits the request, relays the call to its own
+MCP server and writes the call's line.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Agent as Agent (client agents, for Eric)
+    participant AP as airlock pod (hr)
+    participant MCP as MCP server (hr)
+    participant DB as Customer database
+    Agent->>AP: POST .../airlocks/hr/versions/v1/mcp, tools/call read_my_records, Bearer token
+    Note over AP: gate 1 token, gate 2 the roles and the tool callers, the tool the version lists, the person's limit
+    AP->>MCP: tools/call read_my_records, Bearer token, _meta airlock, revision, door true
+    Note over MCP: gate 4 token, gate 5 policy (tool callers in place of callers), rules into SQL
+    MCP->>DB: one parameterised SELECT, the data source's role
+    DB-->>MCP: 1 row
+    MCP-->>AP: evidence, with the rows
+    Note over AP: one tool_call line
+    AP-->>Agent: the evidence as text and as structured content
+```
+
+In this order, each step ending the request where it refuses: the token (401); the body (415, 413 and 400, no line);
+the audit buffer (503); the version, which must be this pod's and name tool callers (404); the person's audit key
+(503); admission (403, one `refusal` line); the method (`-32601`, no line); for a tool call or a list, the tools' listing (`-32603`, no line, when the MCP server cannot be reached or rejects the listing); for a call, its tool, which the version
+must list (`-32602`, one `refusal` line), and the person's limit (`-32000`, one `refusal` line); then the relay and
+the `tool_call` line.
 
 ## The gates
 
@@ -78,11 +112,22 @@ sequenceDiagram
 |---|---|---|---|
 | 1 | airlock pod, `SecurityConfig` of `libs/identity` | Issuer, JWKS signature, expiry, `aud = aisolate` | 401 with `WWW-Authenticate: Bearer resource_metadata=…` |
 | 2 | airlock pod, `AirlockAdmissionService` | a token role in the space's `access.roles` or the airlock's own, exact; `azp` in the airlock's `access.callers` (`*` admits any client registered at the identity provider). A token without an `email` whose `azp` is exactly one of the airlock's `access.clients` is admitted instead, the callers not consulted (`*` is no wildcard there). No `email` is needed for a person. Of a draft, the testers are checked after these ([Drafts](#drafts)) | 403 "forbidden"; the audit trail one `refusal` line with `reason` `role` or `client`, and `tester` for a draft |
+| 2, at the door | airlock pod, `AirlockAdmissionService` | The same, with the airlock's `access.toolCallers` in the place of its `callers`. A person needs a role the space or the airlock lists, looked at first, and an `azp` exactly in `toolCallers`: a client in `callers` alone gains no right to the airlock's rows. A token without an `email` whose `azp` is one of the airlock's `access.clients` is admitted only when that `azp` is also in `toolCallers`. Neither list has a wildcard. Of a draft, the testers are checked after these, so a draft's door answers its testers alone | 403 "forbidden"; one `refusal` line with `reason` `role` or `client`, and `tester` for a draft |
 | 3 | airlock pod, `ChatExchange` and `AgentLoopService` | Only the tools the airlock lists become callbacks; any other name resolves to a stub that answers instead of running; arguments must be a JSON object; at most three tool calls per exchange | Call dropped and the model told, or `error` event |
 | 4 | MCP server, `SecurityConfig` | The same token checks as gate 1, independently | 401 |
 | 5 | MCP server, `GovernedQueryService` with `RulesEvaluator` and `SqlCompiler` | The airlock named in `_meta` at the revision the server loaded; the same admission as gate 2 (the space's and the airlock's roles, the airlock's callers and machine clients; the roles also select the rules) and a draft's testers after that admission; the tool list re-checked; the tool's plugin and its data source; rules evaluated for the action; arguments validated against the catalog; obligations compiled into the SQL | Silent: evidence with `row_count 0`, never an error the model could read |
+| 5, at the door | MCP server, `GovernedQueryService` | The same checks as gate 5, with one difference: a call whose `_meta` holds `door` as the JSON value `true` is admitted by the airlock's `toolCallers` in the place of its `callers`. The mark selects which list the client must be in, never whether a role is needed, and the rules apply as for a question | Silent, as gate 5 |
 | 6 | airlock pod, `ChatExchange.ground` | Every evidence empty, or tools failed without evidence | Answer replaced by "I don't know" |
 | 7 | airlock pod, the `AnswerVerifier` handlers the airlock lists | Each verifier judges the finished answer against the evidence | A `verification` event with the verdicts; the answer is never blocked |
+
+**The mark cannot be set from outside.** `_meta.door` is written by the airlock pod, on the calls it relays from its
+own door, and by nothing else: the pod passes on nothing of a request's own `_meta`, only the arguments, so an agent
+cannot send the mark, and its tokens and its `arguments` never reach the MCP server in any other form. The MCP server
+is reachable from nowhere but its own airlock pod: its NetworkPolicy keeps one ingress rule, from that pod on 8081
+(and the scraper's on 9464), so a caller in the cluster cannot post a marked call to it either. The mark is the pod
+pair's own word, and code that runs inside the airlock pod already reaches the MCP server with the tokens it sees
+([Residual risks](#residual-risks)). The MCP servers change in this and nothing else: a call without the mark is
+admitted by `callers`, as before.
 
 ArchUnit rules keep the chain honest. The chat package cannot depend on Spring Security or on the identity
 code, so the agent loop has no way to reach the token; only the MCP client and the conversation client may read a
@@ -203,6 +248,11 @@ statement timeout).
 The MCP server's pool is read-only whatever the role allows. The tool returns an evidence document: entity, row
 count, columns, rows, rule version, matched rule names and a hash of the SQL shape. Rows travel to the model,
 never to the browser.
+
+**Through the door, rows leave AIsolate.** The rows a person may see go to the calling agent, and from there to
+whatever model that agent uses. An admin or a developer of the space decides it per airlock, in the airlock's form or by a deploy, as for its callers and clients, by naming the client in `access.toolCallers`: an
+airlock that names none has no door and keeps its rows inside. The rules still bound what is visible, at most 100 rows
+come back per call, and each call is on record with the hash of its rows ([Audit trail](#audit-trail)).
 
 ## Deny is silent
 
@@ -412,6 +462,71 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   making,** so a row of a removed conversation put back by someone who can write the database opens in a conversation
   made again under the same id.
 
+## Gateways
+
+A gateway ([Concepts](concepts.md#gateways)) is the one place where AIsolate gives a model to a system that is no
+airlock,
+so this section says what it promises and, as the design does, what it does not.
+
+**What a gateway promises.**
+
+- **Admission is the airlock's.** The bearer is the person's token, validated at gate 1 as for a chat, and the airlock's
+  `access` decides the same way: roles, callers, machine clients ([Identity](#identity)). The 401 on a gateway's paths,
+  the bare base URL included, is in OpenAI's error format with the `WWW-Authenticate` header kept, so OpenAI's own
+  client shows it.
+- **Every request that reaches a model is recorded first** (with `platform.audit.failClosed` on; off, the call goes
+  ahead and the drop is counted in `aisolate.audit.dropped`). The `gateway_request` line is in the pod's buffer before
+  the model is called, and with `platform.audit.failClosed` on a request whose line the buffer did not keep is refused
+  with 503 `audit unavailable`; a full buffer, or a person's key that cannot be had, is refused the same way, with no
+  line and no model reached. An answer line follows when the call ends. A request line without one means the pod stopped
+  mid-call, and readers say **No answer recorded**.
+- **Every refusal is recorded** (with `platform.audit.failClosed` on; off, a refusal whose line cannot be had or kept
+  is still refused, and the drop is counted in `aisolate.audit.dropped`). A request the gateway refuses (401 apart)
+  writes one `refusal` line, the readable
+  facts and the reason and no text, and reaches no model. Its `user`, `client` and key are the token's own, never an
+  asserted identity: no key is made for a subject whose request was refused.
+- **The text is sealed.** The request, as the caller sent it, and the answer, as delivered, are sealed with the person's
+  key, one part to a line, as any line's text ([Sealed text](#sealed-text)); the readable part says who asked which
+  model,
+  how large the request and the answer were, what it cost and how it ended. A gateway runs only with the backend, so
+  it writes no clear line, but in a development install, which writes every line in clear, a gateway's request and
+  answer whole, its stdout copy included ([Audit, A development install](audit.md#a-development-install)). A sealing
+  pod's stdout copy is the readable line with the SHA-256 of each sealed part's ciphertext in its place, so a SIEM ties
+  its entry to the stored line and confirms no guess, and the megabyte of ciphertext stays in the backend.
+- **The catalogue's credentials never reach the caller, and the caller's token never reaches the model's server.** A
+  gateway's pod holds only the models its block names, with their credentials, and its NetworkPolicy reaches those
+  models' hosts alone; the release checks those models alone. The model's key is sent as the bearer of the forwarded
+  request, the answer is relayed as it comes, and nothing is retried.
+- **Nothing is dropped.** A field the gateway does not admit, a content part that is not text and `user` are 400, never
+  silently left out, so what was checked, sealed and sent is one JSON value (the body is parsed with a duplicate key
+  refused). A field the model's provider cannot honour is refused for that model ([API](api.md#the-gateway-endpoints)).
+- **The limits hold.** A request past `platform.gateway.maxRequestBytes` is 413 with no model reached, an answer past
+  `maxAnswerBytes` is cut, and the model read timeout and the exchange's maximum duration end a call with 504. Up to
+  twice
+  the request limit the pod refuses with its line; beyond it the gateway's Ingress refuses first, with no line and no
+  model reached.
+- **No developer's code runs in a gateway pod.** A gateway has no handler, tool or code, and no MCP server.
+
+**An asserted identity.** A machine client the gateway lists in `gateway.onBehalfOf` may name the person in the header
+`AIsolate-On-Behalf-Of`. The lines then carry that subject as their `user`, are sealed with that person's key, and
+record
+the client in `asserted_by`. The header from any other caller is 403 (`on_behalf_of_unlisted`), and beside a person's
+own token it is 400 (`on_behalf_of_person`); a listed client without the header asks as itself when the airlock's
+`access.clients` admits it. The subject is 1 to 255 visible ASCII characters, as OpenID Connect bounds `sub`.
+
+**What a gateway does not promise.**
+
+- **No rules and no grounding.** The caller's tools, their results and its prompts are the caller's own. The gateway
+  applies no rule, compiles no SQL, checks no figure and runs no verifier. It knows who asked which model and records
+  all of it.
+- **It records, it does not judge.** Whatever a caller sends within the limits reaches the model.
+- **An asserted identity is as good as the system asserting it.** The person is named by a client the gateway trusts to
+  say so: the gateway has not seen that person's token. A compromised listed client can ask as anyone, and the lines
+  say `asserted_by` it. List only clients whose identity provider credentials you hold, and read `asserted_by` on the
+  trail.
+
+The gateway's residual risks are in [Residual risks](#residual-risks).
+
 ## Pod isolation
 
 AIsolate's guarantees are application code, and they hold while the code behaves. The pod pair is the layer
@@ -440,6 +555,7 @@ except through the ingress.
 |---|---|---|
 | ingress controller | airlock pod `:8080` | the airlock's chat path |
 | ingress controller | discovery pod `:8080` | discovery, `/.well-known/` and any chat path no airlock's rule matches (404), through the release Service |
+| gateway pod | the admin's peer for the host of each LLM URL of the models its `gateway.models` names, and no other model's host | the model API; a gateway has no MCP server and no data source, and its other rules (the identity provider, kube-dns, the trace collector, the backend's ingest port) are an airlock pod's |
 | airlock pod | its own MCP server `:8081` | `POST /mcp` with the token, the only ingress the MCP server's policy admits |
 | airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog, a Bedrock model's endpoint included | the model API; a Bedrock request is signed and passes through the egress proxy unchanged when its host is proxied ([Amazon Bedrock](bedrock.md#the-egress)) |
 | airlock pod, MCP server | the admin's peer for the host of every data source the airlock resolves | the data sources' roles |
@@ -453,6 +569,11 @@ except through the ingress.
 | backend (with the AIsolate UI) | the peer and port of `platform.tracing.egress`, when `platform.tracing.queryUrl` is set | the trace store's query API, `GET /api/traces/{id}` for Monitoring's trace page; the browser never calls it ([Observability](observability.md#in-the-aisolate-ui)) |
 | backend (with the AIsolate UI), with the `aws-kms` provider | the peer and port of `platform.audit.keys.awsKms.egress` or, when it names none, HTTPS on 443 to any public address; and the peer and port of `platform.audit.keys.awsKms.credentialsEgress`, when set | KMS, which makes and opens every person's keys ([Person keys](#person-keys)); the AWS credentials, from STS for IAM roles for service accounts or from EKS Pod Identity's agent at `169.254.170.23` port 80. The public rule excepts private and link-local addresses, and opens 443 to every public address from a process that also runs a Java deploy's code ([Residual risks](#residual-risks)): in production name KMS's VPC endpoint as the peer and, for IAM roles for service accounts, STS's in `credentialsEgress`; with EKS Pod Identity, `credentialsEgress`, which names one peer, stays the agent at `169.254.170.23/32` port 80 ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms)) |
 | anything else | airlock pods, MCP servers, discovery pods | denied |
+
+The door changes no policy. Its path, `…/versions/{version}/mcp`, is under the same prefix as the chat's, which the
+version's Ingress already routes to its airlock pod, and the airlock pod already reaches its MCP server and the
+backend's ingest as the table says. The MCP server stays unreachable from outside its pod pair, so no agent reaches it
+except through the door's gates.
 
 With the AIsolate UI installed, its pods share the namespace with their own policies inside the default-deny.
 A host on `platform.egress.proxy.domains` gets no direct rule: the pods reach it through the egress proxy
@@ -494,7 +615,9 @@ of what every airlock's context preparators read, and on an airlock only those w
 ## Audit trail
 
 Every chat request leaves one line, written by the airlock pod: one for each exchange that ran, answered or
-not, and one for each request the airlock refused with a 403. A line is one JSON object, so it can be searched
+not, and one for each request the airlock refused with a 403. A request at the door to an airlock's tools leaves one
+as well: a `tool_call` line for each call it relayed, and a `refusal` line for each it refused after its token was
+valid (a 403, an unlisted tool, a call past the limit). A line is one JSON object, so it can be searched
 and counted without parsing prose. It records who asked which airlock, what came of it and what it
 cost. It never holds a row, a passage, a token or a prompt: the tools called, the number of rows each returned and a hash
 of them, the evidence ids, the verifiers' verdicts, how many of the answer's figures are sourced. What it does
@@ -525,7 +648,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | Field | Holds |
 |---|---|
 | `ts` | When the exchange began, ISO-8601 in UTC to the millisecond |
-| `event` | `exchange` for a request that ran; `refusal` for one the airlock turned away with a 403 |
+| `event` | `exchange` for a request that ran; `refusal` for one the airlock refused, with a 403 at the chat or at the door, or at the door a call refused for its tool or the limit (a gateway's refusals are the same event, with a 400, 403, 404 or 413: [Gateways](#gateways)); `tool_call` for a call the door relayed to the version's tools. A gateway's other two events, `gateway_request` and `gateway_answer`, have lines of their own, with the fields of [Audit, Gateway lines](audit.md#gateway-lines) |
 | `trace_id` | The exchange's trace, its root span's trace id ([Observability](observability.md#traces)); `null` only where nothing traces, as in a test without a tracer |
 | `space`, `airlock`, `version` | The version the request addressed |
 | `revision` | The revision of the documents that version serves; see [Names, ids and revision](documents.md#names-ids-and-revision) |
@@ -535,9 +658,9 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `text` | `sealed` on a line a pod with the backend wrote; `clear` on one a headless pod or a development install's pod wrote, whose text is in place. A line stored before sealing existed has no `text`, and the backend reports it as `clear` |
 | `question` | Clear lines only: the message as it was sent. On a sealed line it is not there: it is in `sealed.parts` |
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
-| `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403) or `error` |
-| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
-| `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
+| `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403, or at the door a refused call) or `error`. A `tool_call` line's is `answered` when the MCP server returned a result, one with no rows included, and `error` when the call failed, its kind in the tool's `error` |
+| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none); at the door the same three, with the airlock's `toolCallers` in the place of its callers, and two more: `tool` (the call names a tool the version does not list) and `limit` (the person has made their pod's share of `platform.tools.callsPerMinute` in the last minute: the whole figure on one replica, else `max(1, ⌊figure ÷ replicas⌋)` per pod). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
+| `tools` | A `tool_call` line's holds its one call, an exchange's entry as below ([A call at the door](#a-call-at-the-door)); a refusal at the door's holds none or the one call it refused, with its `name` and `args` alone, the rest `null`. An exchange's: one entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
 | `figures` | The answer's figures by provenance, `sourced`, `computed`, `unsourced` and `mismatch`, a table counting once ([Verification](verification.md)): counts, never a value. `null` when nothing was answered |
@@ -554,9 +677,36 @@ A request with no valid token is answered 401 before the airlock reads it, so it
 provider's log is where a failed or expired login is. The audit trail never enters the model's context: the
 airlock writes it after the fact and reads it back nowhere.
 
+### A call at the door
+
+A `tool_call` line is the call's own record. It has no conversation, question, answer, reason, evidence, verifiers,
+figures, grounding or model; the airlock pod writes `ts`, `event`, `trace_id`, `space`, `airlock`, `version`,
+`revision`, `user`, `client`, `text`, `outcome`, `tools` and `duration_ms`, in that order, and `sealed` last on a sealed
+line. Its one entry in `tools` is an exchange's entry, `rules` and `obligations_hash` included: the rules the MCP
+server matched and the fingerprint of the restrictions it applied, as for a call the model made (both `null` when the
+call failed; on a refusal at the door, whose call no MCP server saw, too). `client` is the agent's `azp`, `user` the person's
+e-mail (their `sub` for a machine client). The arguments are the ones the MCP server ran, sealed as an exchange's tool
+arguments are; a call that failed has none (`args: null`, `sealed.parts.tools: [null]`), as an exchange's failed tool
+call has none. A lone surrogate in the arguments is relayed, recorded and sealed as `?` in both runtimes.
+
+```json
+{"ts":"2026-12-04T10:14:02.090Z","event":"tool_call","trace_id":"c2589454fa38716562deb301437e9ac7","space":"acme","airlock":"hr","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"agents","text":"clear","outcome":"answered","tools":[{"name":"read_my_records","args":{"entity":"hr.compensation"},"data_source":"hr","rows":1,"rule_version":"v1.7b2280eab4b5","rules":["own-record"],"obligations_hash":"e5a7c1d94b2f08a63d1c7e9b4f20a8d5c3b61e7f9a04d2c8b5e1f36a7d90c4b2","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"duration_ms":212}
+```
+
+The line above is a clear one, as a headless pod or a development install's writes it; on a sealing install with the
+backend the same line is sealed, with `sealed` last and no `args`.
+
+A refusal at the door is the existing `refusal` line with `conversation`, `question` and `answer` `null` and `tools`
+either `[]` (a request that is no call, such as the handshake of a client the airlock does not admit) or the one call
+it refused, with its `name` and `args` alone and the rest `null`. A refused `tools/call`, whatever refused it (`role`,
+`client`, `tester`, `tool` or `limit`), names its tool and seals its arguments, as a chat refusal seals its question.
+A request the door refuses before admission (401, 405, 400, 413, 415, 503, 404) leaves no line, nor does a method the door
+does not serve (`-32601`), nor a `tools/call` whose tool name is outside MCP's grammar (400 `-32602`).
+
 ### Sealed text
 
-A pod with the backend seals four parts of a line: `question`, `answer`, `grounding` and each tool call's `args`.
+A pod with the backend seals four parts of an exchange's line: `question`, `answer`, `grounding` and each tool call's
+`args`; a gateway's lines seal one: `request` on the request line, `answer` on the answer line.
 Everything else stays readable, a tool's `error`, the `reason` and the `outcome` included: the backend filters,
 chains and counts on the readable fields, and an auditor sees who asked which airlock and when, how it ended and
 which tools ran, without what was said.
@@ -568,7 +718,8 @@ which tools ran, without what was said.
   (`RSA-OAEP-256`), and the wrapped key goes on the line.
 - **The additional authenticated data** of a part is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>`, where `<part>` is `question`,
-  `answer`, `grounding` or `tools[<i>].args` (`i` counts from 0) and a missing trace id is empty. A part copied to
+  `answer`, `grounding`, `request` (a gateway's request line alone) or `tools[<i>].args` (`i` counts from 0) and a
+  missing trace id is empty. A part copied to
   another line, to another key or to another place on its own line does not open.
 - **The person is the token's `sub`.** On a sealing install the pod asks the backend for that person's public key at admission
   (`POST /v1/audit/keys`, [API](api.md#post-v1auditkeys)) and seals the line of the exchange with it, whatever the
@@ -585,7 +736,9 @@ which tools ran, without what was said.
 - **A development install seals nothing.** With `platform.audit.text: clear` ([Audit, A development
   install](audit.md#a-development-install)) none of the layers above holds: its pods ask for no key and write
   every line in clear, to stdout, to their buffer and to the backend, which takes a clear line (one that says
-  `"text": "clear"` and holds no `sealed`) and still takes a sealed one. The key directory and the openings stay
+  `"text": "clear"` and holds no `sealed`, and on a gateway's line its own text alone) and still takes a sealed one. A
+  gateway's pod is one of them: it asks for no key, the token's or a named person's, and writes its request, answer
+  and refusal lines in clear. The key directory and the openings stay
   unused, and the admin, the auditors and each space's developers read every question, answer, grounding and
   tool argument as the line holds them. The setting is the install's alone: no space, airlock or version changes
   it, and a value that is neither `sealed` nor `clear` stops what starts with it, so an absent or mistyped setting
@@ -683,6 +836,49 @@ line already names the version that answered, and a draft's refusal is one more 
 
 ## Residual risks
 
+- **A gateway's pod sees every request and answer in clear** while one passes, as an airlock pod does. The sealed part
+  protects the line the pod writes, not the exchange. No developer's code runs in a gateway pod, so only AIsolate's own
+  code sees it.
+- **A stolen token** lets its holder ask a gateway's models as that person until it expires, as it lets them ask an
+  airlock, and a listed client's stolen secret, or a token it got with it, lets its holder ask as any person, with
+  `asserted_by` naming the client.
+- **Tool results in a gateway's requests** can hold data from the caller's systems. They are sealed in the request line
+  (in clear on a development install) and an opening shows them to the requester; the gateway cannot tell what a caller's tool returned.
+- **Growth.** A conversation of ten requests stores its history ten times, since a gateway keeps no conversation and
+  the caller sends it whole: the audit trail's retention bounds it, and the two size limits bound each line as the
+  backend stores it, since the gateway measures a request and a plain answer in the longer of their two forms: the
+  canonical one the line carries, and the one with each decimal written in full, as a line in clear is stored (`1e999`
+  counts a thousand characters, not six).
+- **A relayed rejection may name the model provider's account or organisation.** A rejection of the model's server
+  goes back to the caller as it came, a 429 included, since the caller needs it to back off. A rate-limit message can
+  carry the provider account's organisation id: that is no credential, but the caller learns it. A 401 or 403 from the
+  model's server is never relayed: it is 502 `credentials_refused`.
+- **The install-wide egress proxy lets a pod reach any proxied host.** A gateway pod holds only its models' credentials
+  and its NetworkPolicy names only their hosts, but the egress proxy, which the pod reaches, lets it connect to any
+  host on
+  `platform.egress.proxy.domains`, whatever model it is offering.
+- **The documents are served whole.** A gateway pod's ConfigMap holds the `Global`, the `Space`, the `Airlock` and the
+  version, as for any version: URLs and Secret names, no credential. It holds the whole catalogue's entries, though the
+  pod is given the credentials of the models it offers alone.
+- **A gateway pod's buffer is large.** Its audit buffer is `platform.gateway.auditBufferBytes`, 256 MiB, on an
+  `emptyDir` sized at the buffer and, beyond it, half as much again or eight of the largest lines, whichever is more
+  ([A gateway pod](configuration.md#a-gateway-pod)), which counts toward the pod's ephemeral-storage limit.
+- **A version may change kind.** A version without code may become a gateway through its form, and back; the old
+  endpoint's callers then get 404. Every line carries the revision, so the trail stays unambiguous. A version with
+  code cannot become a gateway.
+
+- Bulk reading through the door. A person's token can take up to 100 rows per call and, by default, 30 calls a minute
+  from an airlock that names the client as a tool caller. The rules bound what is visible, the limit bounds the pace,
+  and every call is on record with the hash of its rows. The limit is per person (the token's `sub`) and per version,
+  its pods each admitting their share, so a person with several tokens of one `sub` shares one limit, and two
+  versions of an airlock have two.
+- What an outside agent says is its own. Through the door an agent gets rows, not an answer: AIsolate grounds nothing
+  an agent builds from them, and the rows go on to whatever model that agent uses.
+- A stolen token. Through a tool caller it reads rows as that person until it expires, within the rules of that
+  person's roles and the limit. Tool callers are named one by one, with no wildcard, for this reason.
+- The mark `_meta.door` is the airlock pod's word to its MCP server. Code that runs inside the airlock pod, which an
+  airlock's developer writes, already reaches the MCP server with the tokens it sees, and can send the mark too: it
+  changes which list the token's client must be in, not whether a role is needed or which rules apply.
 - Sealing protects the line the pod writes, not the exchange. An airlock's handlers see the question and the answer
   while the exchange runs, and a handler that logs, posts or stores what it sees defeats the seal: the airlock's
   developer answers for that code.
@@ -697,8 +893,8 @@ line already names the version that answered, and a draft's refusal is one more 
   names, data sources, row counts, rules, fingerprints and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
   used, how it was judged and what it cost, not its words, which only an opening reads.
-- A development install keeps every question, answer, grounding and tool argument in clear in the audit table, its
-  buffer and the pods' stdout, for every one of its readers: the admin, the auditors and each space's developers, and
+- A development install keeps every question, answer, grounding and tool argument, and every request a gateway
+  relays with its answer, in clear in the audit table, its buffer and the pods' stdout, for every one of its readers: the admin, the auditors and each space's developers, and
   whoever reads the database or a SIEM's copy. Never use it on an install that answers real people.
 - The fingerprint (`obligations_hash`) hashes values a reader may guess among few candidates: a row filter that binds
   an identity value (a person's e-mail, an employee number) hashes that value, so a reader who can name the few

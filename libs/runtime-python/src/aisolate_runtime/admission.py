@@ -1,4 +1,5 @@
-"""Admission, the one place it is decided (Java: ``Principal.admissionFailure``): gate 2, then a draft's testers."""
+"""Admission, the one place it is decided (Java: ``Principal.admissionFailure``, ``toolCallerAdmissionFailure``):
+gate 2 or the door's, then a draft's testers."""
 
 from __future__ import annotations
 
@@ -6,8 +7,8 @@ from collections.abc import Collection
 from typing import Literal
 
 Failure = Literal["role", "client", "tester"]
-"""Why admission refused, as the audit line's ``reason`` writes it. ``role`` and ``client`` are gate 2's,
-the airlock's own; ``tester`` is a draft's: its airlock admits the token, its testers do not list it."""
+"""Why admission refused, as the audit line's ``reason`` writes it. ``role`` and ``client`` are gate 2's or
+the door's, the airlock's own; ``tester`` is a draft's: its airlock admits the token, its testers do not list it."""
 
 _A_TO_Z = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -50,10 +51,39 @@ def failure(
 
     ``testers`` is None for a version that is no draft, and has no default: a caller that forgot the
     list would open every draft."""
-    refused = _airlock_failure(email, azp, roles, allowed_roles, callers, clients)
-    if refused is not None or testers is None:
-        return refused
-    return None if _is_one_of(email, testers) else "tester"
+    caller_listed = isinstance(azp, str) and ("*" in callers or azp in callers)
+    refused = None if _is_machine_client(email, azp, clients) else _person_failure(roles, allowed_roles, caller_listed)
+    return refused if refused is not None else _draft_failure(email, testers)
+
+
+def tool_caller_failure(
+    email: str | None,
+    azp: str | None,
+    roles: Collection[str],
+    allowed_roles: Collection[str],
+    tool_callers: Collection[str],
+    clients: Collection[str] = (),
+    *,
+    testers: Collection[str] | None,
+) -> Failure | None:
+    """None when admitted at the door to an airlock's tools, else why not (Java:
+    ``Principal.toolCallerAdmissionFailure``): gate 2 with ``tool_callers`` in the place of ``callers``, then a
+    draft's ``testers`` as at the chat (:func:`failure`).
+
+    A machine client, no ``email`` and ``azp`` one of ``clients``, is admitted only when ``azp`` is one of
+    ``tool_callers`` as well, else ``client``; ``roles`` not consulted. Any other token needs one of its ``roles``
+    in ``allowed_roles`` (``role``, looked at first) and ``azp`` one of ``tool_callers``, else ``client``. Both
+    client tests are exact: ``*`` is no wildcard among the tool callers, so an agent is named before it may call.
+    So a draft's door answers its testers alone.
+
+    ``testers`` is None for a version that is no draft, and has no default: a caller that forgot the list
+    would open every draft."""
+    tool_caller_listed = isinstance(azp, str) and azp in tool_callers
+    if _is_machine_client(email, azp, clients):
+        refused: Failure | None = None if tool_caller_listed else "client"
+    else:
+        refused = _person_failure(roles, allowed_roles, tool_caller_listed)
+    return refused if refused is not None else _draft_failure(email, testers)
 
 
 def admits(
@@ -69,21 +99,21 @@ def admits(
     return failure(email, azp, roles, allowed_roles, callers, clients, testers=testers) is None
 
 
-def _airlock_failure(
-    email: str | None,
-    azp: str | None,
-    roles: Collection[str],
-    allowed_roles: Collection[str],
-    callers: Collection[str],
-    clients: Collection[str],
-) -> Failure | None:
-    if not isinstance(email, str) and isinstance(azp, str) and azp in clients:
-        return None
+def _is_machine_client(email: str | None, azp: str | None, clients: Collection[str]) -> bool:
+    """A token without an e-mail from one of the airlock's machine clients: exact, no wildcard."""
+    return not isinstance(email, str) and isinstance(azp, str) and azp in clients
+
+
+def _person_failure(roles: Collection[str], allowed_roles: Collection[str], client_listed: bool) -> Failure | None:
+    """Any other token: one of its roles listed, looked at first, then its calling client."""
     if not any(role in allowed_roles for role in roles):
         return "role"
-    if not isinstance(azp, str) or ("*" not in callers and azp not in callers):
-        return "client"
-    return None
+    return None if client_listed else "client"
+
+
+def _draft_failure(email: str | None, testers: Collection[str] | None) -> Failure | None:
+    """Asked only of a token the airlock admits; None ``testers`` is a version that is no draft."""
+    return None if testers is None or _is_one_of(email, testers) else "tester"
 
 
 def _is_one_of(email: str | None, testers: Collection[str]) -> bool:

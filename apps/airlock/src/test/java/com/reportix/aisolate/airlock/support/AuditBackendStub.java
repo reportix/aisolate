@@ -12,8 +12,10 @@ import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,7 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The backend's ingest port as an airlock pod sees it, by the contract alone: {@code POST
  * /v1/audit/keys} answers a person's key, {@code POST /v1/audit/events} takes a line. It holds a
- * key pair of its own, so a test opens what the pod sealed with {@link #privateKey()}.
+ * key pair of its own, so a test opens what the pod sealed with {@link #privateKey()}; or, once
+ * told {@link #answerKeysPerPerson()}, one pair per person, as the backend keeps them, opened with
+ * {@link #privateKeyOf(String)}.
  */
 public final class AuditBackendStub implements AutoCloseable {
 
@@ -35,12 +39,17 @@ public final class AuditBackendStub implements AutoCloseable {
   /** Made once per JVM: an RSA-3072 pair takes a while. */
   private static final KeyPair PAIR = pair();
 
+  /** Each person's pair by their subject, made at their first request; kept for the JVM too. */
+  private static final Map<String, KeyPair> PERSONS = new ConcurrentHashMap<>();
+
   private final List<KeyRequest> keyRequests = new CopyOnWriteArrayList<>();
   private final List<String> received = new CopyOnWriteArrayList<>();
   private volatile int keysStatus = 200;
   private volatile String keysBody = keyAnswer(KEY_ID, publicKey(), AuditSeal.ALGORITHM);
   private volatile int keysFailFrom = Integer.MAX_VALUE;
+  private volatile int keysFailStatus = 503;
   private volatile int ingestStatus = 201;
+  private volatile boolean keysPerPerson;
   private HttpServer server;
   private int port;
   private boolean paused;
@@ -95,9 +104,29 @@ public final class AuditBackendStub implements AutoCloseable {
     return this;
   }
 
+  /**
+   * From now on the key endpoint answers each subject with a pair of that person's own, its key id
+   * naming them, so a line opens with its own person's key alone.
+   */
+  public AuditBackendStub answerKeysPerPerson() {
+    keysPerPerson = true;
+    return this;
+  }
+
+  /** The private key of the person a subject names, as DER PKCS#8, made if they have none yet. */
+  public static byte[] privateKeyOf(String subject) {
+    return PERSONS.computeIfAbsent(subject, person -> pair()).getPrivate().getEncoded();
+  }
+
   /** From the n-th request to the key endpoint on, counted from 1, it answers 503. */
   public AuditBackendStub failKeysFrom(int request) {
+    return failKeysFrom(request, 503);
+  }
+
+  /** From the n-th request to the key endpoint on, counted from 1, it answers this status. */
+  public AuditBackendStub failKeysFrom(int request, int status) {
     keysFailFrom = request;
+    keysFailStatus = status;
     return this;
   }
 
@@ -123,7 +152,9 @@ public final class AuditBackendStub implements AutoCloseable {
     keysStatus = 200;
     keysBody = keyAnswer(KEY_ID, publicKey(), AuditSeal.ALGORITHM);
     keysFailFrom = Integer.MAX_VALUE;
+    keysFailStatus = 503;
     ingestStatus = 201;
+    keysPerPerson = false;
   }
 
   /** Nothing listens on its port until {@link #resume()}: a closed port. */
@@ -158,13 +189,26 @@ public final class AuditBackendStub implements AutoCloseable {
 
   private void keys(HttpExchange exchange) throws IOException {
     byte[] body = exchange.getRequestBody().readAllBytes();
+    JsonNode asked = JSON.readTree(body);
     keyRequests.add(
         new KeyRequest(
             exchange.getRequestHeaders().getFirst("Authorization"),
             exchange.getRequestHeaders().getFirst("Content-Type"),
-            JSON.readTree(body)));
+            asked));
     boolean failing = keyRequests.size() >= keysFailFrom;
-    answer(exchange, failing ? 503 : keysStatus, failing ? "" : keysBody);
+    if (keysPerPerson && !failing) {
+      String subject = asked.path("subject").asString();
+      KeyPair person = PERSONS.computeIfAbsent(subject, named -> pair());
+      answer(
+          exchange,
+          200,
+          keyAnswer(
+              "pk_" + HexFormat.of().toHexDigits(subject.hashCode()) + "00000000",
+              person.getPublic().getEncoded(),
+              AuditSeal.ALGORITHM));
+      return;
+    }
+    answer(exchange, failing ? keysFailStatus : keysStatus, failing ? "" : keysBody);
   }
 
   private void events(HttpExchange exchange) throws IOException {

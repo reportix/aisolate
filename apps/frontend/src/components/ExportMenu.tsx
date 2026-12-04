@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, ChevronDownIcon } from "@aisolate/ui";
+import { Button, ChevronDownIcon, cx } from "@aisolate/ui";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { ExportFormat } from "@/lib/audit";
 
@@ -23,14 +23,51 @@ export function saveFile(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-type Props = { onExport: (format: ExportFormat) => void; busy: boolean };
+/** A word beside a format's item, saying what its file leaves out. */
+export type ExportHints = Partial<Record<ExportFormat, string>>;
+
+type Props = {
+  onExport: (format: ExportFormat) => void;
+  busy: boolean;
+  /** The formats that hold what is exported, all three unless given (exportFormatsOf). */
+  formats?: ExportFormat[];
+  hints?: ExportHints;
+};
+
+/** The menu's items, each a format and, under its name, its hint when it has one. */
+export function ExportItems({
+  formats,
+  hints,
+  onPick,
+}: {
+  formats?: ExportFormat[];
+  hints?: ExportHints;
+  onPick: (format: ExportFormat) => void;
+}) {
+  return FORMATS.filter(([format]) => !formats || formats.includes(format)).map(
+    ([format, label]) => (
+      <button
+        key={format}
+        type="button"
+        role="menuitem"
+        onClick={() => onPick(format)}
+        className="flex w-full rounded px-3 py-2 text-sm text-ink-secondary transition-colors duration-150 hover:bg-desk hover:text-ink"
+      >
+        <span className="grid text-left">
+          {label}
+          {hints?.[format] && <span className="text-xs text-ink-tertiary">{hints[format]}</span>}
+        </span>
+      </button>
+    ),
+  );
+}
 
 /**
- * "Export as" and its menu of the three formats, in the user menu's panel. Opening it focuses the
+ * "Export as" and its menu of the formats, in the user menu's panel. Opening it focuses the
  * first; the arrows move, Escape closes it back onto the button, and a click elsewhere or leaving
  * it closes it.
  */
-export function ExportMenu({ onExport, busy }: Props) {
+export function ExportMenu({ onExport, busy, formats, hints }: Props) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -90,22 +127,19 @@ export function ExportMenu({ onExport, busy }: Props) {
           id={menuId}
           role="menu"
           aria-label="Export as"
-          className="absolute top-full right-0 z-50 mt-1 w-32 rounded-lg border border-hairline bg-paper p-1 shadow-overlay"
+          className={cx(
+            "absolute top-full right-0 z-50 mt-1 rounded-lg border border-hairline bg-paper p-1 shadow-overlay",
+            hints ? "w-40" : "w-32",
+          )}
         >
-          {FORMATS.map(([format, label]) => (
-            <button
-              key={format}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onExport(format);
-              }}
-              className="flex w-full rounded px-3 py-2 text-sm text-ink-secondary transition-colors duration-150 hover:bg-desk hover:text-ink"
-            >
-              {label}
-            </button>
-          ))}
+          <ExportItems
+            formats={formats}
+            hints={hints}
+            onPick={(format) => {
+              close();
+              onExport(format);
+            }}
+          />
         </div>
       )}
     </div>

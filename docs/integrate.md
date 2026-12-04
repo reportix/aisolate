@@ -4,7 +4,13 @@ A workflow tool such as n8n or KNIME, or a script, asks an airlock the way a cha
 question and reads the answer. Nothing else is installed on either side. This page is the contract the ready-made
 integrations in the [`aisolate-integrations`](https://github.com/reportix/aisolate-integrations) repository rely
 on: an n8n community node (also an AI Agent tool) and an n8n workflow, a KNIME workflow and a KNIME extension whose
-AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask.
+AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask. Discovery lists
+gateways too, as versions with `kind: gateway` and `models` in place of `tools`: an integration that asks airlocks
+leaves those versions out, as the sample chat does, since a gateway has no chat path.
+
+A system that speaks OpenAI's chat completions API asks a **gateway** instead, with OpenAI's own client: [Point an
+OpenAI
+client at a gateway](#point-an-openai-client-at-a-gateway).
 
 ## The JSON answer
 
@@ -140,3 +146,145 @@ The templates sign in as a person to keep a demonstration short. A workflow that
   the PDF export and the XBRL `User` fact show the client id.
 - Keep the question text in the workflow, not in a column it receives from outside, so a source system cannot
   steer what the model is asked.
+
+## Point an OpenAI client at a gateway
+
+A gateway ([Concepts](concepts.md#gateways)) is a version that answers OpenAI's chat completions API for the models its
+airlock offers, so a system that already speaks that API needs a base URL and a key, and nothing else installed:
+
+- **The base URL** is the gateway's `endpoint` in discovery (`GET /v1/airlocks`, `kind: gateway`), or the base URL the
+  AIsolate UI shows on the version: `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`. The
+  client
+  appends `/chat/completions` and `/models`.
+- **The API key is the person's token**, signed in as on this page's [Sign in](#sign-in) (the same token as for a
+  chat, the
+  same admission: a role the space or the airlock lists, a caller the airlock admits). A token lives for minutes, so a
+  long-running system renews the key, as it renews any bearer token.
+- **The `model` is one of the gateway's models**, the ids discovery lists as `models` and `GET …/models` returns (`gpt`
+  below). Any other is 404 `model_not_found`.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=token,            # the person's access token from the identity provider
+)
+
+answer = client.chat.completions.create(
+    model="gpt",
+    messages=[{"role": "user", "content": "Summarise the notice period in two sentences."}],
+)
+print(answer.choices[0].message.content)
+```
+
+`stream=True`, tools (the client's own: the gateway runs none, the model's call comes back to the client to run) and
+`response_format` work as OpenAI defines them, within [what a gateway admits](api.md#the-gateway-endpoints); a field it
+does not admit is 400, never dropped, and a field the model's provider cannot honour is 400 for that model.
+
+**A system that asks for many people.** A product that asks with one identity of its own for every user cannot hand
+each person's token to the gateway, and no fixed key is taken either. Register it as a machine client at the identity
+provider, list it in the gateway's `spec.gateway.onBehalfOf` ([Documents](documents.md#a-gateways-document)), and have
+it get its own short-lived token by the client-credentials grant, renew it before it expires (OpenAI's client sends the
+key it was given, so a renewed token goes in a new client, or `client.with_options(api_key=…)`), and name the person on
+every request in the header `AIsolate-On-Behalf-Of`, with the person's subject (`sub`) as the identity provider issues
+it:
+
+```python
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=client_credentials_token,                 # the machine client's own token: no e-mail
+    default_headers={"AIsolate-On-Behalf-Of": person_sub},   # or extra_headers=… on one call
+)
+```
+
+The audit lines then name that person as `user`, are sealed with that person's key (in clear on a development install)
+and record the client as `asserted_by`. AIsolate has not seen that person's token, so the line is as good as the system that names the person
+([Security, Gateways](security.md#gateways)). The header from a client that is not listed is 403; beside a person's own
+token it is 400. A listed client that sends no header asks as itself, and needs a place in the airlock's
+`access.clients` for it.
+
+**Retries.** OpenAI's Python client retries by default (`max_retries` is 2) a 408, a 409, a 429 and any 5xx, the 503
+included. That is safe against a gateway for the status it matters most
+for: a 503 `audit unavailable` means the pod could not keep the request's audit line, so **it wrote no line and reached
+no model**, and the retry is the first attempt as far as the trail and the model are concerned. Every other retried
+status is a request that left lines: a 502 or a 504 is a `gateway_request` line and a `gateway_answer` line with the
+outcome `upstream_error`, `timeout` or, for a 502 `answer_too_large`, `cut`, and a retry leaves a second pair. A
+system that wants one pair of lines per call sets `max_retries=0` and decides itself which failures to repeat.
+
+A request is at most `platform.gateway.maxRequestBytes` (1 MiB by default): a longer history is 413, and the
+system sends less of it. The same token and key rules apply to `GET …/models`, which a client reads to list the
+models: it writes no audit line when admitted, and a `refusal` line when refused at admission.
+
+## An agent's own tools
+
+An agent that speaks MCP can use an airlock's tools itself, with no model of the airlock in between: it signs in,
+lists the version's tools and calls them, and the airlock's MCP server answers under the same rules as for a question.
+The model, the prompt and the handlers do not run. Each call is a call a person made through a client, so what comes
+back is bounded by that person's roles.
+
+The door is closed until the airlock opens it. Name the agent's OAuth client in the airlock's `access.toolCallers`
+(the **Tool callers** list on the airlock's page in the AIsolate UI, or [`toolCallers`](documents.md#the-project-file)
+in the project file): its `azp`, exactly, with no `*`. An airlock that names none has no door, and a request to it is
+404. A version is its own door: it answers for its own tools, so every version of an airlock that names tool callers
+has one, but a gateway, which runs no tool.
+
+The endpoint is the version's, beside its chat:
+
+```
+POST /v1/spaces/acme/airlocks/hr/versions/v1/mcp
+```
+
+An agent does not have to build it: `GET /v1/airlocks` gives every version it may use a `tools_endpoint`, present
+when the door admits the token for that version and left out otherwise ([API](api.md#the-door-to-an-airlocks-tools)). The door
+speaks MCP's streamable HTTP, stateless, at the protocol versions `2024-11-05`, `2025-03-26`, `2025-06-18` and
+`2025-11-25`: the official Python client (`mcp` 2.3.0) connects as it is, its default `auto` mode falling back to the
+handshake when the door refuses its first probe.
+
+```python
+import asyncio
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
+
+URL = "https://aisolate.example.com/v1/spaces/acme/airlocks/hr/versions/v1/mcp"
+
+async def main(token: str) -> None:
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
+        async with Client(streamable_http_client(URL, http_client=http)) as client:
+            listed = await client.list_tools()
+            print([tool.name for tool in listed.tools])
+            result = await client.call_tool("read_my_records", {"entity": "hr.compensation"})
+            print(result.content[0].text, result.structured_content)
+
+asyncio.run(main("<access token>"))
+```
+
+The token is an AIsolate access token (audience `aisolate`) issued to that client, got as in [Sign in](#sign-in) with the
+client `agents`: for a person, a role the space or the airlock lists and an `azp` in `toolCallers` (the `callers`
+are not consulted: the door has its own list). A machine client that asks as itself, with no e-mail, is admitted when
+its `azp` is in `clients` and also in `toolCallers`. A draft's door answers its testers alone.
+
+What comes back:
+
+- `tools/list`: the version's tools, in its `tools` order, each with the name, description and input schema its MCP
+  server lists. A tool the MCP server does not list is left out.
+- `tools/call`: the MCP server's answer, byte for byte, as `content[0].text`, its parse as `structuredContent`,
+  `isError` false. The rows are in it: unlike an answer to a question, a call hands the rows to the agent, at most
+  100 a call, the tool's own cap. An error the tool reports comes back with `isError` true and its sentence; a tool
+  server that cannot be reached or refuses the request, with the airlock's own sentence.
+
+A person may make a limited number of calls in a minute: `platform.tools.callsPerMinute`, 30 by default, counted on
+the token's `sub` and shared among the airlock's pods. A call past it gets the JSON-RPC error `-32000`, `Tool call
+limit reached: 30 calls per minute`, and can be retried when the oldest of the minute's calls is a minute old.
+
+The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#the-door-to-an-airlocks-tools) lists:
+401 for a token that is not valid, 403 for a person or a client the airlock does not admit, 404 for a version with no
+door, `-32602` for a tool the version does not list. Admission refusals and calls past the limit or to an unlisted tool
+leave one `refusal` line on the audit trail.
+
+Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is (in clear, as an
+exchange's, on a development install): the tool, its arguments, the data source, how many rows, the rules that
+matched, the fingerprint of the restrictions they applied, the statement's hash and the hash of the rows
+([Audit](audit.md#the-three-events), [Security](security.md#a-call-at-the-door)). The arguments are sealed, as an exchange's are; the rows are not kept, only their
+hash.

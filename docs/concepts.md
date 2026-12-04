@@ -9,30 +9,34 @@ pair that reaches nothing but its model, its data sources, its own MCP server an
 
 | Layer | Decides | Written by | Held by |
 |---|---|---|---|
-| Identity | who may ask an airlock at all | the identity provider's admin (the accounts and their roles); the space's and the airlock's `access.roles`; the airlock's `access.callers` (OAuth clients) and `access.clients` (machine clients) | the airlock pod, and its tool server again |
+| Identity | who may ask an airlock at all | the identity provider's admin (the accounts and their roles); the space's and the airlock's `access.roles`; the airlock's `access.callers` (OAuth clients), `access.clients` (machine clients) and `access.toolCallers` (the clients that may use its tools directly) | the airlock pod, and its tool server again |
 | Rules | which rows and columns of an entity a user reads, and which aggregates | the developer, as rule sets in the version's code | the MCP server, compiled into parameterised SQL |
 | Code | which tools, context preparators, memory handlers and verifiers exist | the developer, in the version's code and its `aisolate.yaml` | the version's two pods, which load only its code, pinned by digest |
 | Network | what a pod can reach | the admin (`platform.egress.hosts`); the controller, from the documents and that map | one default-deny NetworkPolicy per pod |
 
 Identity decides which airlocks a user sees, the rules decide which rows, the code decides which tools run. A
-user's roles admit them to an airlock and select the rules; the airlock lists the roles it admits.
+user's roles admit them to an airlock and select the rules; the airlock lists the roles it admits. An airlock that
+names tool callers also decides who may reach its tools without a question: those clients, for a person with such a
+role.
 
 ## Vocabulary
 
 | Term | Meaning |
 |---|---|
 | Space | One team's or product's container: its developers (members who edit it, by e-mail), the roles that may ask every airlock of it, and the LLMs and data sources its airlocks share beside the global ones. The admin creates it and names its developers on its form; either list may be empty. |
-| Airlock | A named assistant in a space; its id and its space's name its endpoint path. It lists who may ask its versions besides the space's roles: its own roles (maybe none), its callers and its machine clients (maybe none), and holds the LLMs and data sources its versions share. One `Airlock` resource naming its space (`spec.space`); it owns no pod. |
+| Airlock | A named assistant in a space; its id and its space's name its endpoint path. It lists who may ask its versions besides the space's roles: its own roles (maybe none), its callers and its machine clients; its tool callers (maybe none), who ask nothing but may call its versions' tools directly, through the door; and holds the LLMs and data sources its versions share. One `Airlock` resource naming its space (`spec.space`); it owns no pod. |
 | Version | What runs: a name (`v1`, `pilot`) and a description; Pre-LLM (context preparators, conversation memory); LLM (the main LLM by id, prompt, tools); Post-LLM (answer verifiers); LLMs of its own, without a key; and the code. It has no access and no data sources of its own: its space's and its airlock's roles, and its airlock's callers and machine clients admit; its code reads its airlock's, its space's and the global data sources. One `AirlockVersion` resource naming its airlock (`spec.airlock`), `<airlock>-<version>`, each with its own endpoint and its own pod pair. Messages write it `<space>/<airlock>/<version>`: `hr-space/hr-contracts/v1`. |
+| Gateway | A version with a `gateway` block instead of a prompt and tools: it answers OpenAI's chat completions API for systems that are no airlock, for the models its block names, with the person's token as the API key. It runs no tool and no handler, keeps no conversation and tells the model nothing; a request that reaches a model leaves two sealed audit lines (in clear on a development install), one that is refused leaves a `refusal` line. Its endpoint is the version's base URL `…/versions/<version>/openai/v1`. See [Gateways](#gateways) and [Integrate](integrate.md#point-an-openai-client-at-a-gateway). |
 | Code | One version's tools, handlers and rule sets, built from one project and brought only by `aisolate deploy`, pinned by its digest. Every class of the project belongs to that version. The AIsolate UI shows the code's tools and handlers read-only. |
 | Roles | The role names a space lists in `access.roles` and those an airlock lists in its own `access.roles`, either list maybe empty. A space's roles may ask every airlock of the space; an airlock's own roles may ask that airlock only. The token's roles claim must hold one of the two lists' roles, exactly; the identity provider decides who holds them. |
 | Developers | The e-mails a space lists as its members: they edit the space and its airlocks in the AIsolate UI. A developer is no asker: to ask an airlock, they need one of its roles like anyone. |
 | Builders | The e-mails a space lists as its builders: they build versions from those a developer opened, and see the Build page of the AIsolate UI and nothing else. A builder is no asker and no developer. |
 | Callers | The OAuth clients an airlock admits in `access.callers`, by the token's `azp`; `*` admits any client registered at the identity provider. A space lists no callers. |
-| Machine clients | The OAuth clients an airlock admits in `access.clients` without a user: a token with no `email` whose `azp` is exactly one of them is admitted, the callers not consulted; `*` is no wildcard. A workflow tool asks this way, as itself ([In production](integrate.md#in-production)). Its exchanges are audited with no user and its client id. A space lists none. |
+| Machine clients | The OAuth clients an airlock admits in `access.clients` without a user: a token with no `email` whose `azp` is exactly one of them is admitted, the callers not consulted; `*` is no wildcard. A workflow tool asks this way, as itself ([In production](integrate.md#in-production)). Its exchanges are audited with no user and its client id. A gateway can also let such a client name the person it asks for ([Gateways](#gateways)). A space lists none. |
+| Tool callers | The OAuth clients an airlock names in `access.toolCallers`, by the token's `azp`, exactly (no wildcard), that may use its tools directly, through the door at `…/versions/{version}/mcp`, with no model in between ([An agent's own tools](integrate.md#an-agents-own-tools)). Absent or empty: no door, and the airlock keeps its rows inside. A client in the callers has no right to the tools by it; a person still needs a role the space or the airlock lists, and a machine client must be in the machine clients too. Through the door the rows leave AIsolate, so naming a client is the decision of an admin or a developer of the space, per airlock, in its form or by a deploy ([Security](security.md#rules-become-sql)). A space lists none. |
 | Exchange | One request and its answer. |
 | Conversation | A person's exchanges with one airlock under one id, the client's own (`conversation` in the chat request; `default` when it names none). Each person's conversations are theirs alone, and each airlock's own, whichever of its versions answers, a draft included: the same id at another airlock, or from another person, is another conversation. An airlock that keeps conversations (`spec.conversations.keep`; off unless it says so) gives its conversation memory handlers the person's last 20 questions of that conversation, oldest first, each with its time. Questions are recalled, never answers. On an install with a backend, a person reads and deletes their own conversations in an airlock that keeps them, from any client: the airlock's history endpoints list them, read one with its questions and answers, and delete one or all ([API](api.md#the-persons-conversations)); the answers are kept for the person and never recalled. AIsolate's backend keeps questions and answers, sealed per person ([Conversations](security.md#conversations)); a pod without a backend keeps the questions alone, in its own memory, and answers its history endpoints 404 ([Configuration](configuration.md#airlock-pod)). |
-| Audit record | The one JSON line the airlock pod writes for every exchange and every refused request, kept by AIsolate's backend in an append-only, hash-chained table (and printed to stdout for a SIEM): who asked which airlock (a machine client by its client id), the outcome, the tools called with their row counts, the evidence ids, the verdicts, the model's tokens and the duration. The question, the answer and the tool arguments are sealed with the asker's key ([Sealed text](security.md#sealed-text)), and read only within an approved, recorded opening ([Audit, Openings](audit.md#openings)); a headless pod has no key and writes them in clear, and so does a development install's ([Audit, A development install](audit.md#a-development-install)), where the admin, the auditors and the space's developers read them without an opening. See [Audit](audit.md) and [Audit trail](security.md#audit-trail). |
+| Audit record | The one JSON line the airlock pod writes for every exchange, every refused request and every call made at the door to an airlock's tools (a gateway writes two for every request that reaches a model: [Gateways](#gateways)), kept by AIsolate's backend in an append-only, hash-chained table (and printed to stdout for a SIEM): who asked which airlock (a machine client by its client id), the outcome, the tools called with their row counts, the evidence ids, the verdicts, the model's tokens and the duration. The question, the answer and the tool arguments are sealed with the asker's key ([Sealed text](security.md#sealed-text)), and read only within an approved, recorded opening ([Audit, Openings](audit.md#openings)); a headless pod has no key and writes them in clear, and so does a development install's ([Audit, A development install](audit.md#a-development-install)), where the admin, the auditors and the space's developers read them without an opening. See [Audit](audit.md) and [Audit trail](security.md#audit-trail). |
 | Stage | Where in an exchange a handler or a tool runs: Pre-LLM, LLM or Post-LLM. See [Stages](#stages). |
 | LLM | A model a version may use, by id: `{id, provider, url, model}`, the provider `ollama`, `openai` (an OpenAI-compatible server, with an optional API key kept as a Secret) or `bedrock` (Amazon Bedrock, with an AWS access key kept as a Secret; [Amazon Bedrock](bedrock.md)). It has no type: the same entry chats or embeds as far as its model can. Defined globally by the admin, on the space, the airlock or the version ([Where LLMs and data sources are defined](#where-llms-and-data-sources-are-defined)). A version names its main LLM, the one that answers, by id (`llm: granite`); its code names any other (`aisolate.llm("nomic")`). |
 | Data source | A database the version's code reads, by id: a URL and a Secret with the user and password of its role. A tool plugin names the one its entities live in; a handler asks for one by id. Defined globally by the admin, on the space or the airlock, never on a version: a login belongs to an owner that outlives one version. |
@@ -112,12 +116,52 @@ result at once. Its audience is its airlock's: nothing in a built version names 
 [Build a version](build.md) is the builder's page; [Develop](develop.md#let-builders-build-from-a-version) is the
 developer's side.
 
+## Gateways
+
+An airlock answers a question in AIsolate's own answer format, over the data the person may see. A **gateway** is the
+other kind of version: a system that already speaks OpenAI's chat completions API (a script, an agent framework, a
+product with a "custom model" setting) reaches the models of the catalogue through it, with OpenAI's own client, and
+AIsolate records who asked which model. It is an `AirlockVersion` with a `gateway` block, listing the models it offers
+by their catalogue ids ([Documents](documents.md#a-gateways-document)). Who may call it is its airlock's `access`, as
+for any version, and the caller's token is its API key.
+
+| | A chat version | A gateway |
+|---|---|---|
+| What the caller sends | one message | OpenAI's `messages`, with its own tools and tool results |
+| What answers | the version's main LLM, its prompt and its tools | the model the request names, among the version's `gateway.models` |
+| Who holds the conversation | AIsolate, when the airlock keeps conversations | the caller, which sends its whole history each time |
+| Rules, grounding, verifiers | the rules in the MCP server, the answer format and the verifiers | none |
+| Code and MCP server | the version's, when it has code | none |
+| Audit | one line per exchange | two lines per request, `gateway_request` and `gateway_answer`, each with one sealed part (in clear on a development install, as every line there) |
+
+A version is one or the other: a version with a `gateway` block and a prompt, tools, handlers or code is refused. A
+gateway needs the backend, which keeps its audit lines whole: in a headless install it is `Invalid` and runs nothing.
+
+**The person comes from the token.** The bearer is the person's token from the users' identity provider, and
+admission is the airlock's: the person is the token's `sub`, and the lines are sealed with that person's key. A
+machine client the gateway lists in `gateway.onBehalfOf` may instead name the person in the header
+`AIsolate-On-Behalf-Of`, for a system that asks for many people under an identity of its own: it gets its own
+short-lived token by the client-credentials grant, renews it, and names each person in the header. Its lines then name
+that person and record the client in `asserted_by`. The audit trail says who asked, not who proved it: see [Security,
+Gateways](security.md#gateways).
+
+**What a gateway does not promise.** It is not an airlock.
+
+- **No rules and no grounding.** The caller's tools, their results and its prompts are the caller's own. The gateway
+  knows who asked which model and records all of it, and checks no figure and applies no rule.
+- **It records, it does not judge.** Whatever a caller sends within the limits reaches the model.
+- **An asserted identity is as good as the system asserting it.** A listed client that names a person has not shown
+  that person's token; the line says `asserted_by`, and the trail is only as trustworthy as that client.
+
+The residual risks are in [Security, Residual risks](security.md#residual-risks).
+
 ## Components
 
 | Component | Runs as | Does |
 |---|---|---|
 | Customer's chat | The organisation's app; `apps/chat` is the sample | Signs the user in with PKCE, discovers the airlocks, posts questions with the user's token, renders the answer and its evidence. |
 | Airlock pod | `aisolate/airlock`, one per version | The version's endpoint. Validates the token, admits the user who holds a role the space or the airlock lists and the client the airlock lists, or a machine client the airlock lists, runs the version's handlers and the agent loop, streams the answer. Serves its version only. |
+| Gateway pod | `aisolate/airlock`, one per gateway version | The version's OpenAI base URL: validates the token, admits as an airlock does, is given only the models its block names (its NetworkPolicy names only their hosts), relays the answer as it arrives (a Bedrock answer is translated) and writes the audit lines. No MCP server, no data source, no conversation. |
 | MCP server | `aisolate/tool-server`, one per version | Publishes the version's tools. Validates the token again, evaluates the rules, compiles them into one SELECT on the tool's data source, returns evidence. Reachable from its own airlock pod only. |
 | Controller | `aisolate/controller`, one per install | Watches `Space`, `Airlock` and `AirlockVersion` and renders the pod pair, Services, routes, policies, the documents' ConfigMap and the token Secrets of every valid version. Reports status. |
 | Backend | `aisolate/backend`, with the AIsolate UI only | The UI's API and the CLI's endpoint. Keeps spaces, airlocks, versions and their code in its own PostgreSQL, applies them to the cluster after every write, keeps credentials in Secrets. |

@@ -1,8 +1,9 @@
-"""The airlock's API on 8080 (``ChatController``, ``ConversationHistoryController``, ``AirlockAdmissionService``,
-``GlobalExceptionHandler``, ``SecurityConfig``): the chat endpoint as SSE or one JSON document, the errors in Java's
-order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403; a person's own conversations beside it
-(H4), in its order: token 401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's
-answer as H6 relays it; the RFC 9728 document."""
+"""The airlock's API on 8080 (``ChatController``, ``DoorController``, ``ConversationHistoryController``,
+``AirlockAdmissionService``, ``GlobalExceptionHandler``, ``SecurityConfig``): the chat endpoint as SSE or one JSON
+document, the errors in Java's order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403; the door to
+the version's tools (``door.py``), in the same order; a person's own conversations beside it (H4), in its order: token
+401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's answer as H6 relays it; the
+RFC 9728 document."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -25,7 +27,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from aisolate_airlock import audit, jsonw, prompts, question_rule, tracing
+from aisolate_airlock import audit, door, jsonw, prompts, question_rule, tracing
 from aisolate_airlock.audit_keys import AuditKeyUnavailable
 from aisolate_airlock.conversations import DEFAULT_ID, ID, Conversations
 from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
@@ -35,6 +37,7 @@ log = logging.getLogger("aisolate_airlock.app")
 
 CHAT_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
 _SERVER_SPAN = "http post " + CHAT_ROUTE
+_DOOR_SERVER_SPAN = "http post " + door.DOOR_ROUTE
 HISTORY_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/conversations"
 """The person's conversations in an airlock version (H4)."""
 CONVERSATION_ROUTE = HISTORY_ROUTE + "/{id}"
@@ -137,12 +140,51 @@ class ForbiddenException(_Refused):
     pass
 
 
+@dataclass(frozen=True)
+class _Entrance:
+    """The chat and the door, the one admission (``AirlockAdmissionService.Entrance``): the route a refusal's log line
+    names, whether the version has this entrance at all (one without is unknown here), whom it lets in, and the line of
+    a refusal from what admission knows when it refuses: when it began, the line's user, the token's person, the reason
+    and the time it took."""
+
+    route: str
+    opens: bool
+    failure: Callable
+    refusal: Callable
+
+
+def _spans(route: str, server_name: str, name: str, p: dict):
+    """A request's spans: a trace of its own, as a caller's traceparent is never read, its root the server's and, under
+    it, the exchange's (``aisolate.trace.exchange``), named for the chat or the door. Answers that span and the end of
+    both, which a status of 500 or more marks failed."""
+    server_span = tracing.tracer.start_span(server_name, context=context.Context(),
+                                            attributes={"http.route": route, "http.request.method": "POST"})
+    exchange_span = tracing.tracer.start_span(
+        f"{name} {p['spaceId']}/{p['airlockId']}", context=trace.set_span_in_context(server_span),
+        attributes={tracing.SPACE: p["spaceId"], tracing.AIRLOCK: p["airlockId"], tracing.VERSION: p["version"]})
+
+    def end(status: int, error: BaseException | None = None) -> None:
+        if error is not None:
+            tracing.failed(exchange_span, error)
+        exchange_span.end()
+        server_span.set_attribute("http.response.status_code", status)
+        if status >= 500:
+            server_span.set_status(trace.Status(trace.StatusCode.ERROR))
+        server_span.end()
+
+    return exchange_span, end
+
+
 def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.AuditLog, settings: Settings,
-               pools=None, llms=None, conversations: Conversations | None = None) -> Starlette:
+               pools=None, llms=None, conversations: Conversations | None = None,
+               limit: door.DoorLimit | None = None) -> Starlette:
     """``verifier`` is ``aisolate_runtime.identity.TokenVerifier`` (or a fake with ``async verify``); ``conversations``
-    where a person's conversation is kept, the pod's own memory unless given."""
+    where a person's conversation is kept, the pod's own memory unless given; ``limit`` the calls a person may make
+    through the door, the default figure (30 a minute, on one pod) unless given. The door's MCP server runs while the
+    lifespan of what it returns does."""
     if conversations is None:
         conversations = Conversations(None, None)
+    tools_door = door.Door(airlock, agent.tool_server, audit_log, limit or door.DoorLimit(30, 1))
 
     async def principal_of(request: Request):
         try:
@@ -163,14 +205,15 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         return await asyncio.get_running_loop().run_in_executor(
             audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
 
-    def served(space_id: str, airlock_id: str, version: str, path: str) -> None:
-        """The version this pod serves under that label, in that space, else 404."""
-        if (airlock_id, version, space_id) != (airlock.id, airlock.version, airlock.space):
+    def served(space_id: str, airlock_id: str, version: str, path: str, opens: bool = True) -> None:
+        """The version this pod serves under that label, in that space, with the entrance asked for (``opens``), else
+        404: a version without the entrance is unknown here."""
+        if (airlock_id, version, space_id) != (airlock.id, airlock.version, airlock.space) or not opens:
             raise AirlockNotFoundException(problem(404, "unknown airlock", path))
 
     def failure(user) -> str | None:
-        """Admission (``Principal.admissionFailure``): the roles, callers and clients, then a draft's testers; None
-        when admitted, else why not."""
+        """The chat's admission (``Principal.admissionFailure``): the roles, callers and clients, then a draft's
+        testers; None when admitted, else why not."""
         return user.admission_failure(airlock.roles, airlock.callers, airlock.clients, testers=airlock.testers)
 
     def forbidden(user, reason: str, method: str, route: str, path: str) -> ForbiddenException:
@@ -184,22 +227,19 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         log.warning("403 %s %s: %s/%s does not admit %s", method, route, airlock.space, airlock.id, who)
         return ForbiddenException(problem(403, "forbidden", path))
 
-    async def admit(space_id: str, airlock_id: str, version: str, user, question: str, conversation: str | None,
-                    path: str, exchange_span, *, route: str = CHAT_ROUTE,
-                    request_format: audit.RequestFormat = audit.CHAT) -> SealingKey | None:
-        """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
-        and client, then a draft's testers (403). The key is asked once the version is known, since a 404 writes no
-        line, and before the roles, since a refusal's line is sealed for its asker too. Answers the key the exchange's
-        line is sealed with: None when the pod does not seal, or could not have the key and does not fail closed.
-
-        ``route`` is the one the request matched, which a 403 names in the pod's log; ``request_format`` how the
-        request came, which a refusal's line names as an exchange's does."""
+    async def admit(space_id: str, airlock_id: str, version: str, user, path: str, exchange_span,
+                    entrance: _Entrance) -> SealingKey | None:
+        """In this order: the buffer (503), the airlock version, which must have this entrance (404), the asker's audit
+        key (503), the token's roles and client, then a draft's testers (403). The key is asked once the version is
+        known, since a 404 writes no line, and before the roles, since a refusal's line is sealed for its asker too.
+        Answers the key the exchange's line is sealed with: None when the pod does not seal, or could not have the key
+        and does not fail closed."""
         with tracing.span("admission") as span:
             if not audit_log.accepting():
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
             began = datetime.now(UTC)
             started = time.monotonic()
-            served(space_id, airlock_id, version, path)
+            served(space_id, airlock_id, version, path, entrance.opens)
             for target in (exchange_span, span):
                 for key, value in tracing.describe(airlock).items():
                     tracing.tag(target, key, value)
@@ -210,26 +250,41 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 sealing_key = await sealing_key_of(user.sub)
             except AuditKeyUnavailable:
                 raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
-            reason = failure(user)
+            reason = entrance.failure(user)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)
                 tracing.tag(span, "aisolate.reason", reason)
                 tracing.tag(exchange_span, "aisolate.outcome", "refused")
                 # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
                 asked_by = user.email if user.email is not None else user.sub
-                audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
-                                               airlock.revision, asked_by, user.azp, conversation, question,
-                                               reason, int((time.monotonic() - started) * 1000),
-                                               request_format=request_format), sealing_key)
-                raise forbidden(user, reason, "POST", route, path)
+                audit_log.record(entrance.refusal(began, asked_by, user, reason,
+                                                  int((time.monotonic() - started) * 1000)), sealing_key)
+                raise forbidden(user, reason, "POST", entrance.route, path)
             return sealing_key
+
+    async def admit_question(space_id: str, airlock_id: str, version: str, user, question: str,
+                             conversation: str | None, path: str, exchange_span, *, route: str = CHAT_ROUTE,
+                             request_format: audit.RequestFormat = audit.CHAT) -> SealingKey | None:
+        """A question, whatever its route and format (``AirlockAdmissionService.admit``): :func:`admit` at the chat's
+        entrance, its refusal's line naming ``question`` and ``conversation`` as an exchange's does.
+
+        ``route`` is the one the request matched, which a 403 names in the pod's log; ``request_format`` how the
+        request came, which a refusal's line names as an exchange's does."""
+        return await admit(space_id, airlock_id, version, user, path, exchange_span, _Entrance(
+            route,
+            True,
+            failure,
+            lambda began, asked_by, user, reason, ms: audit.refusal(
+                began, tracing.trace_id(), airlock.space, airlock.id, airlock.version, airlock.revision, asked_by,
+                user.azp, conversation, question, reason, ms, request_format=request_format)))
 
     def admit_to_history(space_id: str, airlock_id: str, version: str, user, method: str, route: str,
                          path: str) -> None:
         """H4's checks 3 and 4: the version (404), then the roles, callers and clients, and a draft's testers (403),
-        exactly as a question is admitted. No audit key is asked, no line written and the audit buffer not looked at
-        (decision 2): the audit trail records exchanges, and reading one's own history is none, so a trail that
-        cannot keep a line does not keep a person from their history."""
+        exactly as a question is admitted: at the chat's entrance, never the door's, since a call at the door belongs to
+        no conversation. No audit key is asked, no line written and the audit buffer not looked at (decision 2): the
+        audit trail records exchanges, and reading one's own history is none, so a trail that cannot keep a line does
+        not keep a person from their history."""
         served(space_id, airlock_id, version, path)
         reason = failure(user)
         if reason is not None:
@@ -251,27 +306,12 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         p = request.path_params
         token = bearer(request.headers.get("authorization"))
         as_json = request.headers.get("accept", "").strip() == "application/json"
-        # Every request starts a trace of its own: a caller's traceparent is never read.
-        server_span = tracing.tracer.start_span(_SERVER_SPAN, context=context.Context(),
-                                                attributes={"http.route": CHAT_ROUTE, "http.request.method": "POST"})
-        exchange_span = tracing.tracer.start_span(
-            f"exchange {p['spaceId']}/{p['airlockId']}", context=trace.set_span_in_context(server_span),
-            attributes={tracing.SPACE: p["spaceId"], tracing.AIRLOCK: p["airlockId"], tracing.VERSION: p["version"]})
-
-        def end(status: int, error: BaseException | None = None) -> None:
-            if error is not None:
-                tracing.failed(exchange_span, error)
-            exchange_span.end()
-            server_span.set_attribute("http.response.status_code", status)
-            if status >= 500:
-                server_span.set_status(trace.Status(trace.StatusCode.ERROR))
-            server_span.end()
-
+        exchange_span, end = _spans(CHAT_ROUTE, _SERVER_SPAN, "exchange", p)
         attached = context.attach(trace.set_span_in_context(exchange_span))
         try:
             try:
-                sealing_key = await admit(p["spaceId"], p["airlockId"], p["version"], user, message, requested, path,
-                                          exchange_span)
+                sealing_key = await admit_question(p["spaceId"], p["airlockId"], p["version"], user, message,
+                                                   requested, path, exchange_span)
             except _Refused as refused:
                 end(refused.response.status_code, refused)
                 return refused.response
@@ -297,6 +337,64 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 return Response(jsonw.dumps_utf8(answer), media_type="application/json")
             return _stream(agent, airlock, message, manager, user.azp, token, conversation, exchange_span, end,
                            sealing_key)
+        finally:
+            context.detach(attached)
+
+    async def mcp(request: Request) -> Response:
+        """The door (``DoorController``), in this order: the token (401); the method (405), the body's type (415), its
+        size (413), the protocol header (400) and the body itself (400): no line; then admission, as the chat's with the
+        tool callers (503, 404, 503, 403 and one line); then the door itself."""
+        began, started = datetime.now(UTC), time.monotonic()
+        path = request.url.path
+        user = await principal_of(request)
+        if user is None:
+            return unauthorized(settings.public_url)
+        if request.method != "POST":
+            return door.method_not_allowed()
+        if not door.takes(request.headers.get("content-type")):
+            return door.unsupported_media_type()
+        body = await door.read_at_most(request, door.MAX_BODY_BYTES)
+        if body is None:
+            return door.too_large()
+        protocol = request.headers.get("mcp-protocol-version")
+        # A 2026-07-28 client's probe names its era here: refused, it falls back to the handshake
+        if protocol is not None and protocol not in door.PROTOCOL_VERSIONS:
+            return door.json_rpc(400, None, (-32600, f"Unsupported protocol version: {protocol}"))
+        try:
+            message = door.DoorRequest.parse(body)
+        except door.Malformed as malformed:
+            # A request that is no request has no id to answer
+            return door.json_rpc(malformed.status, None, malformed.error)
+        p = request.path_params
+        door_span, end = _spans(door.DOOR_ROUTE, _DOOR_SERVER_SPAN, "door", p)
+        door_entrance = _Entrance(
+            door.DOOR_ROUTE,
+            bool(airlock.tool_callers),
+            lambda user: user.tool_caller_admission_failure(airlock.roles, airlock.tool_callers, airlock.clients,
+                                                            testers=airlock.testers),
+            lambda began, asked_by, user, reason, ms: audit.door_refusal(
+                began, tracing.trace_id(), airlock.space, airlock.id, airlock.version, airlock.revision, asked_by,
+                user.azp, message.tool, message.arguments, reason, ms))
+        attached = context.attach(trace.set_span_in_context(door_span))
+        try:
+            try:
+                sealing_key = await admit(p["spaceId"], p["airlockId"], p["version"], user, path, door_span,
+                                          door_entrance)
+            except _Refused as refused:
+                end(refused.response.status_code, refused)
+                return refused.response
+            caller = door.DoorCaller(user, bearer(request.headers.get("authorization")), sealing_key, began, started,
+                                     message.tool, message.arguments, door_span)
+            try:
+                response = await tools_door.answer(caller, message, request)
+            except Exception as broken:  # noqa: BLE001 - a door that broke its contract: a bug
+                # The bug shows here, by its class alone, as at the chat: its message could quote what the call held
+                log.error("the door of %s/%s/%s failed: %s", airlock.space, airlock.id, airlock.version,
+                          type(broken).__name__)
+                end(500, broken)
+                return problem(500, None, path)
+            end(response.status_code)
+            return response
         finally:
             context.detach(attached)
 
@@ -374,10 +472,14 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
     methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
     app = Starlette(
         routes=[Route(CHAT_ROUTE, chat, methods=["POST"]),
+                # Every method but OPTIONS, which CORS answers: the door says 405 to the others itself, as the Java pod,
+                # where the catch-all would say 404
+                Route(door.DOOR_ROUTE, mcp, methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"]),
                 Route(HISTORY_ROUTE, history, methods=["GET", "DELETE"]),
                 Route(CONVERSATION_ROUTE, history, methods=["GET", "DELETE"]),
                 Route("/.well-known/oauth-protected-resource", protected_resource, methods=["GET"]),
                 Route("/{path:path}", anything_else, methods=methods)],
+        lifespan=lambda app: tools_door.run(),
         middleware=[Middleware(_RevisionHeader, revision=airlock.revision),
                     # DELETE: the sample chat deletes a person's conversation from its own origin
                     Middleware(CORSMiddleware, allow_origin_regex=_origins(settings.cors_origins),
@@ -386,7 +488,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
     # The one admission every question goes through, whatever its route and format, as AirlockAdmissionService is
     # Java's; reachable here as that bean is, so a test admits a request of any format without a route for it
-    app.state.admit = admit
+    app.state.admit = admit_question
     return app
 
 

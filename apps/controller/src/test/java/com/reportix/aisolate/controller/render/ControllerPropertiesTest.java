@@ -293,6 +293,187 @@ class ControllerPropertiesTest {
                 .formatted(written));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "absent, as a chart from before gateways writes it|''|1048576|1048576|268435456",
+        "every value|gateway: {maxRequestBytes: 2048, maxAnswerBytes: 4096, auditBufferBytes: 1000}"
+            + "|2048|4096|1000",
+        "one value, the others absent|gateway: {maxAnswerBytes: 4096}|1048576|4096|268435456"
+      })
+  void givenGatewaySettings_whenBound_thenEachValueBindsOrTakesItsDefault(
+      String written,
+      String block,
+      long maxRequestBytes,
+      long maxAnswerBytes,
+      long auditBufferBytes)
+      throws IOException {
+    // Arrange: the chart's platform.gateway, under the controller's settings
+    String yaml =
+        """
+        aisolate:
+          controller:
+            namespace: aisolate
+            %s
+        """
+            .formatted(block);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert: an install whose settings lack the block keeps working
+    assertThat(settings.gateway())
+        .isEqualTo(
+            new ControllerProperties.Gateway(maxRequestBytes, maxAnswerBytes, auditBufferBytes));
+  }
+
+  /**
+   * The buffer's emptyDir holds the buffer and, beyond it, what admitted calls still write once it
+   * is full, failing closed: half the buffer, or eight of the largest lines the backend takes (four
+   * calls, each its request and answer line), whichever is more.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    // The defaults: half the buffer is the more, 384 MiB as before
+    "1048576, 1048576, 268435456, 402653184",
+    // The chart's floor for the buffer: eight lines of 1,463,660 bytes beyond it, not half of 1 MiB
+    "1048576, 1048576, 1048576, 12757856",
+    // The larger limit decides the line, the answer's as the request's: 8 × 5,657,964 beyond it
+    "4194304, 1048576, 1048576, 46312288",
+    "1048576, 4194304, 1048576, 46312288",
+    // Small limits: a line is never below the backend's 1 MiB
+    "2048, 4096, 1000, 8389608",
+  })
+  void givenAGatewaysLimits_whenItsBuffersVolumeIsSized_thenTheBufferAndRoomForAdmittedCallsBeyond(
+      long maxRequestBytes, long maxAnswerBytes, long auditBufferBytes, long sizeLimit) {
+    // Arrange
+    ControllerProperties.Gateway gateway =
+        new ControllerProperties.Gateway(maxRequestBytes, maxAnswerBytes, auditBufferBytes);
+
+    // Act
+    long sized = gateway.auditBufferSizeLimit();
+
+    // Assert
+    assertThat(sized).isEqualTo(sizeLimit);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "maxRequestBytes, 0",
+    "maxAnswerBytes, -1",
+    "auditBufferBytes, 0",
+  })
+  void givenAGatewayValueBelowOne_whenBound_thenTheBindingFailsNamingIt(String key, long value) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            gateway: {%s: %d}
+        """
+            .formatted(key, value);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start on a limit no pod could keep
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage("platform.gateway.%s must be at least 1, not %d".formatted(key, value));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"12, 12", "1, 1", ", 30"})
+  void givenSettingsYaml_whenBound_thenTheToolCallLimitBindsAndDefaultsToThirty(
+      Integer written, int bound) throws IOException {
+    // Arrange: the chart's platform.tools.callsPerMinute, or a settings.yaml from a chart that
+    // predates it
+    String yaml =
+        written == null
+            ? """
+            aisolate:
+              controller:
+                namespace: aisolate
+            """
+            : """
+            aisolate:
+              controller:
+                tools: {callsPerMinute: %d}
+            """
+                .formatted(written);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.tools().callsPerMinute()).isEqualTo(bound);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void givenAToolCallLimitBelowOne_whenBound_thenTheBindingFails(int written) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            tools: {callsPerMinute: %d}
+        """
+            .formatted(written);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start rather than render pods that would refuse to start
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage("platform.tools.callsPerMinute is at least 1, not " + written);
+  }
+
+  @Test
+  void givenAToolCallLimitBelowTheReplicas_whenBound_thenTheBindingFailsNamingBoth() {
+    // Arrange: 3 pods would each admit one call, 3 a minute together where the install says 2
+    String yaml =
+        """
+        aisolate:
+          controller:
+            airlockPods: {replicas: 3}
+            tools: {callsPerMinute: 2}
+        """;
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage(
+            "platform.tools.callsPerMinute is at least platform.airlock.replicas, 3, not 2");
+  }
+
+  @Test
+  void givenAToolCallLimitEqualToTheReplicas_whenBound_thenBothAreTaken() throws IOException {
+    // Arrange: one call a minute for each pod
+    String yaml =
+        """
+        aisolate:
+          controller:
+            airlockPods: {replicas: 3}
+            tools: {callsPerMinute: 3}
+        """;
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.tools().callsPerMinute()).isEqualTo(3);
+    assertThat(settings.airlockPods().replicas()).isEqualTo(3);
+  }
+
   @ParameterizedTest
   @CsvSource({"false, true", "true, false"})
   void givenATagOnlyImage_whenImagesBuilt_thenRefusedNamingItUnlessTagsAreAllowed(

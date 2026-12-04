@@ -199,7 +199,7 @@ class BedrockLlmTest {
             .path("schema")
             .asString();
     assertThat(schema)
-        .isEqualTo(BedrockChat.closedSchema(SCHEMA))
+        .isEqualTo(BedrockClient.closedSchema(SCHEMA))
         .isEqualTo(
             "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},"
                 + "\"cell\":{\"type\":\"object\",\"properties\":{\"row\":{\"type\":\"string\"}},"

@@ -53,6 +53,7 @@ spec:
     roles: [ceo, employee]                       # its own roles, which may ask it alone; need not be the space's; may be empty; case matters
     callers: ["*"]                               # at least one; "*": any client the identity provider issued an aisolate token to
     # clients: [etl]                             # machine clients: a token without an e-mail whose azp is one of these, exact, no "*"; absent when none
+    # toolCallers: [agents]                      # clients that may use the tools directly, at the door .../mcp: azp exact, no "*"; absent or empty: no door
   conversations: {keep: true}                    # off unless said: each person's earlier questions are recalled; retentionDays, the idle days, the install's when left out
   llms: []                                       # none of its own; its versions share them
   dataSources: []
@@ -174,13 +175,13 @@ spec:
 | In the project file | Rule |
 |---|---|
 | One `AirlockVersion`, at most one `Airlock` | A project is one `AirlockVersion` and at most its `Airlock`. A `Space` in the file is refused (the space is `AISOLATE_SPACE`'s, defined in the AIsolate UI), and so are a second `Airlock` and one whose `metadata.name` is not the version's `spec.airlock`. |
-| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `conversations`, `llms`, `dataSources`; a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, and machine clients one without `access.clients`. Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
+| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `access.toolCallers`, `conversations`, `llms`, `dataSources`; a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, machine clients one without `access.clients`, and tool callers one without `access.toolCallers` (an empty list written closes the door). Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
 | `spec.airlock` | Required: an airlock of the space `AISOLATE_SPACE` names, or the file's `Airlock`. Without that document, an airlock the space does not have is refused (404): add its `Airlock` to the file, or create it in the AIsolate UI. An airlock id another space holds is refused (409). |
 | `spec.version`, `metadata.name` | The version's name ([Version name](#names-ids-and-revision)) and `<airlock>-<version>`. A name the airlock has no version of creates one; an existing name updates that version in place. The templates write `v1`; a project that names another version runs beside it. |
 | `spec.description` | Optional; shown with the version in the AIsolate UI and in discovery. |
 | `spec.llm` | Required: the id of the LLM that answers, defined by the file's `llms`, the airlock, the space or AIsolate (global), nearest first. One that resolves to nothing is refused, 400 `llm: no model named gpt in this airlock's space or globally`. Ids that code names (`aisolate.llm("gpt-embedding")`) are not checked at deploy. |
 | `spec.llms` | Optional, on the version and on the file's `Airlock`: `{id, provider, url, model}`, no type; the same id as an inherited LLM replaces it. `provider` is `ollama` (`url` the server, `http://ollama.aisolate.svc:11434`), `openai`, any OpenAI-compatible server with its API version in the `url` (`https://api.openai.com/v1`, Ollama's own `http://…:11434/v1`), or `bedrock`, Amazon Bedrock (`url` the runtime endpoint of one Region, `https://bedrock-runtime.eu-central-1.amazonaws.com`, whose host names the Region; `model` a model id or an inference profile id, `eu.amazon.nova-micro-v1:0`; [Amazon Bedrock](bedrock.md)); `model` is the name the server knows. A project's entry takes no key and names no Secret: an `openai` model's API key and a Bedrock model's two keys are typed once in the AIsolate UI, on the airlock, the space or the install ([Credentials](security.md#credentials)); a version's model takes none, so a version defines no Bedrock model. A Bedrock model on the file's `Airlock` keeps the Secret the airlock already holds for the model of that id, its keys set in the AIsolate UI, and is refused without one (`spec.llms[0].secretRef is required`). |
-| `spec.access` | Not part of a version: who may ask is the space's `access.roles`, the airlock's own `access.roles`, its `access.callers` and its machine clients `access.clients`, set on the file's `Airlock` or in the AIsolate UI. One on the version is refused as an unknown field. |
+| `spec.access` | Not part of a version: who may ask is the space's `access.roles`, the airlock's own `access.roles`, its `access.callers` and its machine clients `access.clients`, and who may call its tools directly is its `access.toolCallers`, all set on the file's `Airlock` or in the AIsolate UI. One on the version is refused as an unknown field. |
 | `spec.conversations` | On the file's `Airlock`, not on a version: `keep` and `retentionDays`, and no other field. Off unless `keep` is `true`: an airlock that keeps conversations gives its `conversationMemory` handlers the last 20 questions of the person's conversation, and the question of every exchange that was answered, "I don't know" included, is kept for the next one ([Concepts](concepts.md#vocabulary)). Its answer document is kept beside it, sealed as the question is, for the person's history alone: no handler is ever handed an answer ([API, The person's conversations](api.md#the-persons-conversations)). An answer longer than `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` (262,144 bytes by default), or one the pod could not write, is not kept, though its question is ([Configuration](configuration.md#backend)). An airlock already on `keep: true` starts keeping answers once its install runs a release that keeps them, with no change to its document; the exchanges it kept before have none. `retentionDays`, at least 1, is the days a conversation may sit idle before it is removed; left out, the install's (30 by default), and the install's maximum (90 by default) applies when retention runs, whatever is written here ([Configuration](configuration.md#backend)). A deploy whose file leaves `conversations` out keeps the airlock's setting, as for every field the file leaves out. To stop keeping, write `keep: false`: from that deploy on the backend opens and records nothing for any version of the airlock, the person's history is no longer served (its requests answer 404), and what was kept is removed at the next retention run, at the backend's start and every six hours, if the airlock still keeps none then; switched on again before that run, it recalls what was kept ([Security, Conversations](security.md#conversations)). |
 | `spec.dataSources` | Not part of a version: a data source needs a login, which belongs to the airlock, the space or the install, set in the AIsolate UI or on the file's `Airlock`. One on the version is refused as an unknown field. |
 | A version created in the AIsolate UI | It has a name, a description and the default prompt, and no code, so it runs nothing. The deploy fills its code, stages, prompt, `llm` and `llms` from the project. |
@@ -215,6 +216,58 @@ The e-mails are none blank, none with a space, each with an `@`, none repeated (
 alone are one). A document that holds U+0085, U+2028 or U+2029, line breaks that YAML 1.1 reads and Java's writer leaves
 as they are, is refused by the Python loader; the backend refuses those characters in what a builder writes, the prompt,
 the description and the testers.
+
+## A gateway's document
+
+A version that answers OpenAI's chat completions API for the models of its airlock's catalogue is a **gateway**
+([Concepts](concepts.md#gateways)). It carries a `gateway` block instead of an LLM, a prompt, tools and handlers:
+
+```yaml
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: models-v1}                      # <airlock>-<version>
+spec:
+  airlock: models
+  version: v1
+  description: The models of Acme's AI platform, for the tools that speak OpenAI's API.
+  gateway:
+    models: [gpt, nova]                          # catalogue ids, at least one, in the order the model list answers in
+    onBehalfOf: [reporting]                      # machine clients that may name the person; none when absent
+```
+
+| Field | Meaning |
+|---|---|
+| `spec.gateway.models` | Required, at least one: the ids of LLMs the version's airlock sees (its own, its space's and the global ones, as for any version), each once. A request names one of them as its `model`. Any provider may be among them, a `bedrock` model included ([Amazon Bedrock](bedrock.md#a-bedrock-model-through-a-gateway)) |
+| `spec.gateway.onBehalfOf` | Optional: client ids, matched exactly against the token's `azp`, with no `*`, that may name the person they ask for in the header `AIsolate-On-Behalf-Of` ([API](api.md#the-gateway-endpoints)). A client that is not listed and sends the header is refused |
+
+The rules the loader checks, in both runtimes (one conformance case, `conformance/cases/documents/gateway.json`), and
+the one the controller adds:
+
+- **A version is a chat version or a gateway.** A `gateway` block beside `llm`, `prompt`, `tools`, a handler list
+  (`preLLM`, `postLLM`) or `jar` is refused, naming the field. A gateway has no code, so it has no MCP server, and no
+  tool or handler.
+- **A gateway is never a draft.** `spec.draft` beside `spec.gateway` is refused: a tester is an e-mail, and a person
+  whom a client names has none.
+- **A `gateway` key with nothing under it** is a gateway written without its models, refused as such; it is never read
+  as a chat version.
+- **Each model resolves.** An id that no level of the airlock's catalogue defines is refused (`spec.gateway.models gpt
+  is no model of it,
+  of Airlock models, of Space acme or of AIsolate`), as an id listed twice is.
+- **It needs the backend** (the controller's rule, [What the controller checks](release.md#what-the-controller-checks)).
+  The backend keeps a gateway's audit lines whole, so in an install without it (`headless`) the version is `Invalid` and
+  runs nothing: `a gateway needs AIsolate's backend, which keeps its audit lines whole; this install has none`.
+- **Who may call is the airlock's.** The version names no role, caller or client of its own, except
+  `gateway.onBehalfOf`.
+
+In the AIsolate UI the new-version page asks whether the version is a **Chat version** or a **Gateway**; a gateway's
+form holds its name, its description, its models, chosen from the airlock's catalogue, and its `onBehalfOf` clients. The
+form is the API's `gateway: {models, on_behalf_of}` ([API](api.md#endpoints)). A version without code may change kind
+through its form, and the callers of its old endpoint then get 404; a version with code cannot become a gateway, and a
+gateway is never opened for building ([Build a version](build.md)). `aisolate deploy` creates chat versions only.
+
+The controller renders a gateway's pod with the catalogue entries `gateway.models` names and no other model's
+credentials, and its NetworkPolicy reaches those models' hosts alone ([Configuration](configuration.md#a-gateway-pod),
+[Security, Gateways](security.md#gateways)).
 
 ## .env
 
@@ -293,12 +346,15 @@ The loader refuses a set of documents and names the file, the document and the f
 - a `Space` that lists a blank, spaced or repeated role, or `*`; a space may list none;
 - an `Airlock` without `spec.space`, or whose `spec.space` is no `Space`; without `access.callers`, at least
   one; that lists a blank, spaced or repeated role, or `*`; its own roles may be none, and need not be the
-  space's; whose `access.clients` lists a blank, repeated or spaced client id, or `*`; it may list none;
+  space's; whose `access.clients` or `access.toolCallers` lists a blank, repeated or spaced client id, or `*` (`* is no wildcard: list each client id`); either may list none;
 - an `AirlockVersion` without `spec.airlock`, or whose `spec.airlock` is no `Airlock`; without `spec.version`,
   or with one that breaks the [version name](#names-ids-and-revision) rule; whose `metadata.name` is not
   `<airlock>-<version>`; without `prompt`; without `llm`, or whose `llm` resolves to nothing (`hr-contracts-v1:
   llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an `access`
   or a `dataSources` of its own, unknown fields there;
+- an `AirlockVersion` with a `spec.gateway` that lists no model, lists one twice or one no level of its catalogue
+  defines, that lists a blank, spaced, repeated or `*` client in `onBehalfOf`, or that sits beside `llm`, `prompt`,
+  `tools`, handlers, `jar` or `draft` ([A gateway's document](#a-gateways-document));
 - an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or no
   `@`, or one twice;
 - a second `Global`, or one not named `aisolate`;
@@ -311,7 +367,7 @@ The loader refuses a set of documents and names the file, the document and the f
   document lists twice;
 - a version that lists tools or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool in
   `tools` that is not one of `jar.tools`;
-- a blank or repeated name in a list of roles, callers, machine clients, tools or handlers;
+- a blank or repeated name in a list of roles, callers, machine clients, tool callers, tools or handlers;
 - a URL that carries a credential (a user or password in `user[:password]@`, or a `user`, `username`,
   `password`, `token`, `key` or similar parameter), or that names no host.
 

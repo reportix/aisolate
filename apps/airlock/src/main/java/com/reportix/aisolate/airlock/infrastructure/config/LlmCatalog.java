@@ -14,9 +14,11 @@ import java.util.function.UnaryOperator;
  * AISOLATE_LLM}, the main one's id, and {@code AISOLATE_LLM_<i>_ID}, {@code _PROVIDER}, {@code
  * _URL}, {@code _MODEL}, an {@code openai} one's optional {@code _API_KEY} and a {@code bedrock}
  * one's {@code _ACCESS_KEY_ID} and {@code _SECRET_ACCESS_KEY}, read until the first missing {@code
- * _ID}. The controller resolved the levels; the pod never does.
+ * _ID}. The controller resolved the levels; the pod never does. A gateway's pod is given its models
+ * alone and no {@code AISOLATE_LLM}.
  *
- * @param main the id of the LLM that answers the exchange, one of {@code entries}
+ * @param main the id of the LLM that answers the exchange, one of {@code entries}; null when the
+ *     catalogue was read without one
  */
 public record LlmCatalog(String main, List<Entry> entries) {
 
@@ -73,11 +75,16 @@ public record LlmCatalog(String main, List<Entry> entries) {
    * its first question, and a second entry with one id would silently replace the first.
    *
    * @param env the pod's environment by variable name, null for an unset one
+   * @param mainRequired whether {@code AISOLATE_LLM} must name the main one: false for a gateway's
+   *     pod alone. Without it a blank one is none, and one it names is still one of the entries.
    */
-  public static LlmCatalog read(UnaryOperator<String> env) {
+  public static LlmCatalog read(UnaryOperator<String> env, boolean mainRequired) {
     String main = env.apply("AISOLATE_LLM");
     if (blank(main)) {
-      throw new IllegalStateException("AISOLATE_LLM is blank");
+      if (mainRequired) {
+        throw new IllegalStateException("AISOLATE_LLM is blank");
+      }
+      main = null;
     }
     List<Entry> entries = new ArrayList<>();
     Set<String> ids = new HashSet<>();
@@ -116,7 +123,7 @@ public record LlmCatalog(String main, List<Entry> entries) {
       }
       entries.add(entry);
     }
-    if (!ids.contains(main)) {
+    if (main != null && !ids.contains(main)) {
       throw new IllegalStateException(
           "AISOLATE_LLM " + main + " is none of the AISOLATE_LLM_<i>_ID");
     }

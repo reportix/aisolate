@@ -57,9 +57,9 @@ public final class TraceTree {
       Map<String, Object> tags) {}
 
   /**
-   * @param kind {@code exchange}, {@code admission}, {@code handler}, {@code verifier}, {@code
-   *     embedding}, {@code model}, {@code tool}, {@code mcp}, {@code query}, {@code sql}, {@code
-   *     http} or {@code other}
+   * @param kind {@code exchange}, {@code door}, {@code admission}, {@code handler}, {@code
+   *     verifier}, {@code embedding}, {@code model}, {@code tool}, {@code mcp}, {@code query},
+   *     {@code sql}, {@code http} or {@code other}
    * @param startUs microseconds after the trace's first span started
    * @param errorType the exception's class when the runtime recorded one
    */
@@ -117,6 +117,8 @@ public final class TraceTree {
     if (tags.containsKey("aisolate.verdict")) return "verifier";
     if (tags.containsKey("aisolate.handler")) return "handler";
     if (name.startsWith("exchange ")) return "exchange";
+    // A client's request at an airlock's door, the root as an exchange is at the chat
+    if (name.startsWith("door ")) return "door";
     if (name.equals("admission")) return "admission";
     if (name.startsWith("embedding")) return "embedding";
     if (name.startsWith("chat ")) return "model";

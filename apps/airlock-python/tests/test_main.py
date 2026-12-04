@@ -1,10 +1,15 @@
 import dataclasses
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from aisolate import Stage
 from aisolate_runtime import config
+from conftest import read_case
 
-from aisolate_airlock.__main__ import seconds, size, version_of
+from aisolate_airlock.__main__ import door_limit, seconds, size, version_of
 from aisolate_airlock.exchange import Airlock
 
 
@@ -108,3 +113,58 @@ def test_given_unserved_version_when_mapped_then_refused_naming_it(airlock, labe
     # Act / Assert
     with pytest.raises(ValueError, match=f"^AISOLATE_AIRLOCK {airlock} with AISOLATE_VERSION {label} is no served version$"):
         version_of(configuration, airlock, label)
+
+
+def test_given_a_gateway_version_when_the_pod_starts_then_it_exits_1(tmp_path: Path) -> None:
+    # Arrange: the shared case's gateway as the version this pod serves, and none of the pod's other variables
+    cases = read_case("documents", "gateway.json")
+    [gateway] = [case for case in cases["cases"] if case["id"] == "two-models-and-a-client"]
+    for name, text in cases["base"].items():
+        (tmp_path / name).write_text(text + gateway["fragment"] if name == cases["version"] else text)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AISOLATE_", "MANAGEMENT_", "SPRING_"))}
+    env |= {"AISOLATE_CONFIG_DIR": str(tmp_path), "AISOLATE_AIRLOCK": "llm-gateway", "AISOLATE_VERSION": "v1"}
+
+    # Act
+    ran = subprocess.run([sys.executable, "-m", "aisolate_airlock"], env=env, capture_output=True, text=True,
+                         timeout=120)
+
+    # Assert: refused by name, as any other start problem, never served as a chat version without a model
+    assert ran.returncode == 1
+    assert ("ERROR aisolate_airlock: the airlock cannot start: AISOLATE_VERSION names a gateway, which runs on the "
+            "Java airlock's image") in ran.stdout
+
+
+@pytest.mark.parametrize("tool_callers", [(), ("agents", "knime")], ids=["none", "two"])
+def test_given_served_version_when_mapped_then_the_airlock_carries_its_tool_callers(tool_callers):
+    # Arrange: knime is one of the airlock's machine clients too; each list is read on its own
+    access = config.Access(("employee",), ("acme-chat",), ("knime",), tool_callers)
+    configuration = config.Configuration("7b2280eab4b5", {"hr-v1": dataclasses.replace(_served(), access=access)})
+
+    # Act
+    airlock = version_of(configuration, "hr", "v1")
+
+    # Assert
+    assert (airlock.tool_callers, airlock.clients) == (tool_callers, ("knime",))
+
+
+@pytest.mark.parametrize(("env", "named", "share"), [
+    pytest.param({}, 30, 30, id="the defaults, as Java's"),
+    pytest.param({"AISOLATE_TOOLS_CALLS_PER_MINUTE": "12", "AISOLATE_TOOLS_PODS": "4"}, 12, 3, id="rendered"),
+    pytest.param({"AISOLATE_TOOLS_CALLS_PER_MINUTE": "", "AISOLATE_TOOLS_PODS": ""}, 30, 30, id="empty"),
+])
+def test_given_the_tools_settings_when_read_then_the_door_limits_each_person_to_the_pods_share(env, named, share):
+    # Arrange: platform.tools.callsPerMinute, and the Deployment's replicas
+
+    # Act
+    limit = door_limit(env)
+
+    # Assert: the refusal names the install's figure, each pod admits its share of it
+    assert (limit.calls_per_minute, limit.share) == (named, share)
+
+
+@pytest.mark.parametrize("env", [{"AISOLATE_TOOLS_CALLS_PER_MINUTE": "0"}, {"AISOLATE_TOOLS_PODS": "0"},
+                                 {"AISOLATE_TOOLS_CALLS_PER_MINUTE": "thirty"}], ids=["no call", "no pod", "no number"])
+def test_given_tools_settings_no_install_renders_when_read_then_the_start_is_refused(env):
+    # Arrange, Act, Assert: main makes the error its one log line and exits 1
+    with pytest.raises(ValueError):
+        door_limit(env)

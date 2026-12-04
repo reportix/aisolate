@@ -43,8 +43,18 @@ public final class AuditTextOpener {
   /** Begins every part's additional authenticated data. */
   private static final String SCHEME = "aisolate-audit-seal/v1";
 
-  /** The parts that are fields of the line; each tool call's arguments are the others. */
-  private static final List<String> TEXT_FIELDS = List.of("question", "answer", "grounding");
+  /**
+   * The parts that are fields of the line, in the order a pod seals them; each tool call's
+   * arguments are the others.
+   */
+  private static final List<String> TEXT_FIELDS =
+      List.of("question", "answer", "grounding", "request");
+
+  /** The text fields of an airlock's line, which it writes even when null. */
+  private static final List<String> AIRLOCK_FIELDS = List.of("question", "answer", "grounding");
+
+  /** The event of a call at the door, whose line has no field of TEXT_FIELDS at all. */
+  private static final String TOOL_CALL = "tool_call";
 
   // both digests named: the transformation's name alone leaves MGF1 on SHA-1
   private static final OAEPParameterSpec OAEP_SHA_256 =
@@ -77,9 +87,10 @@ public final class AuditTextOpener {
 
   /**
    * Each part's plain value by its name: {@code question}, {@code answer}, {@code grounding},
-   * {@code tools[0].args}, {@code tools[1].args}, …; a part the line does not have is absent, a
-   * call without arguments has no entry. The line is read as given, the pod's bytes or the table's
-   * canonical body: only the values bound into the seal matter, not the order of the keys.
+   * {@code request}, {@code tools[0].args}, {@code tools[1].args}, …; a part the line does not have
+   * is absent, a call without arguments has no entry. The line is read as given, the pod's bytes or
+   * the table's canonical body: only the values bound into the seal matter, not the order of the
+   * keys.
    *
    * @throws GeneralSecurityException when the wrapped key or any part does not open, or the line is
    *     not shaped as a sealed line is: no part is answered then
@@ -125,10 +136,13 @@ public final class AuditTextOpener {
 
   /**
    * The line before sealing: the readable fields as stored, {@code "text": "clear"} where {@code
-   * text} was, followed by {@code question}, {@code answer} and {@code grounding}, each a call's
-   * {@code args} after its {@code name}, and no {@code sealed}. A part {@code parts} lacks is there
-   * as null, as a pod writes a field it has no value for. The key order is otherwise the given
-   * line's, so a stored line's stays sorted but for the parts.
+   * text} was, followed by the text fields of its kind, each a call's {@code args} after its {@code
+   * name}, and no {@code sealed}. An airlock's exchange or refusal line has {@code question},
+   * {@code answer} and {@code grounding}, and a part {@code parts} lacks is there as null, as a pod
+   * writes a field it has no value for; a {@code tool_call} line has none of the three, as a pod
+   * writes it with none; a gateway's request line has {@code request} and its answer line {@code
+   * answer}, the one field each writes. The key order is otherwise the given line's, so a stored
+   * line's stays sorted but for the parts.
    *
    * @throws IllegalArgumentException a line whose {@code text} is not {@code sealed} or that has no
    *     {@code sealed} object: its text is in the line, and the parts would write null over it
@@ -142,8 +156,8 @@ public final class AuditTextOpener {
     ObjectNode clear = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : sealedLine.properties()) {
       switch (field.getKey()) {
-        case "sealed", "question", "answer", "grounding" -> {}
-        case "text" -> putText(clear, parts);
+        case "sealed", "question", "answer", "grounding", "request" -> {}
+        case "text" -> putText(clear, textFieldsOf(sealedLine), parts);
         case "tools" -> clear.set("tools", clearCalls(field.getValue(), parts));
         default -> clear.set(field.getKey(), field.getValue().deepCopy());
       }
@@ -231,9 +245,23 @@ public final class AuditTextOpener {
     throw new GeneralSecurityException("sealed: " + field + " is no base64");
   }
 
-  private static void putText(ObjectNode clear, Map<String, JsonNode> parts) {
+  private static void putText(ObjectNode clear, List<String> fields, Map<String, JsonNode> parts) {
     clear.put("text", "clear");
-    TEXT_FIELDS.forEach(name -> clear.set(name, valueOf(parts, name)));
+    fields.forEach(name -> clear.set(name, valueOf(parts, name)));
+  }
+
+  /**
+   * The text fields a line of its event writes: a gateway's request line its request, its answer
+   * line its answer, a call at the door none (its one text is the call's arguments); any other line
+   * an airlock's three.
+   */
+  private static List<String> textFieldsOf(JsonNode line) {
+    return switch (line.path("event").asString("")) {
+      case "gateway_request" -> List.of("request");
+      case "gateway_answer" -> List.of("answer");
+      case TOOL_CALL -> List.of();
+      default -> AIRLOCK_FIELDS;
+    };
   }
 
   /** Each call with its arguments after its name; a tools that is no array is kept as it is. */

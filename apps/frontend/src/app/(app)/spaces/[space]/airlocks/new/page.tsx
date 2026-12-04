@@ -26,7 +26,7 @@ export default function NewAirlockPage() {
       {banner && <Banner message={banner} />}
       <IdentityForm
         initial={{ id: "", name: "", description: "" }}
-        lists={["roles"]}
+        lists={["roles", "toolCallers"]}
         id="new"
         url={{ label: "Airlock URL", path: `/spaces/${spaceId}/airlocks/` }}
         label="Save airlock"

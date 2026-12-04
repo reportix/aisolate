@@ -62,7 +62,8 @@ import lombok.RequiredArgsConstructor;
  * NetworkPolicy: the airlock pod (and its Ingress rule) and the MCP server only that pod reaches,
  * all named {@code <space>-<airlock>-<version>-...}. A version's revision covers the Global, its
  * Space, its Airlock and itself, so a sibling's change restarts none of its pods, a change to its
- * space restarts every version of the space and a change to the Global every version. Pure:
+ * space restarts every version of the space and a change to the Global every version. A gateway is
+ * its airlock pod alone, given the models it serves and no other model or data source. Pure:
  * documents and settings in, objects out; the golden test pins the output.
  */
 @RequiredArgsConstructor
@@ -152,8 +153,8 @@ public final class Renderer {
             airlock,
             served.airlockVersions().get(version),
             served,
-            served.llmsOf(version),
-            served.dataSourcesOf(version),
+            selectLlms(served, version),
+            selectDataSources(served, version),
             owners.of("AirlockVersion", version));
     // Applied in this order: a narrower policy is in force before the pods it narrows start.
     List<HasMetadata> objects = new ArrayList<>();
@@ -191,6 +192,28 @@ public final class Renderer {
                 release.spaceOf(airlock.name()),
                 airlock,
                 release.airlockVersions().get(version))));
+  }
+
+  /**
+   * The models one version's airlock pod is given, in id order, their index in its env: a gateway's
+   * own, so no other model's entry, credentials or host reach its pod; every one a chat version
+   * sees, which its code may read. The release checks these and no other.
+   */
+  public static List<Llm> selectLlms(Configuration release, String version) {
+    return release.airlockVersions().get(version).isGateway()
+        ? release.gatewayLlmsOf(version)
+        : release.llmsOf(version);
+  }
+
+  /**
+   * The data sources one version's pods are given, in id order: none for a gateway, which runs no
+   * handler or tool to read one, so its pod holds no login and reaches no database. The release
+   * checks these and no other.
+   */
+  public static List<DataSource> selectDataSources(Configuration release, String version) {
+    return release.airlockVersions().get(version).isGateway()
+        ? List.of()
+        : release.dataSourcesOf(version);
   }
 
   /**
@@ -291,7 +314,8 @@ public final class Renderer {
 
   /**
    * One version as its pods see it: its space and airlock, its documents, its LLMs and data sources
-   * as resolved (in id order: their env index), its owner.
+   * as its pods are given them ({@link #selectLlms}, {@link #selectDataSources}; in id order: their
+   * env index), its owner.
    */
   private record Target(
       SpaceDocument space,
@@ -310,6 +334,11 @@ public final class Renderer {
     /** The code deployed to it; null before its first deploy. */
     AirlockVersionDocument.Jar jar() {
       return version.spec().jar();
+    }
+
+    /** It serves OpenAI's chat completions for its models instead of exchanges. */
+    boolean gateway() {
+      return version.isGateway();
     }
 
     /** Python code runs on the Python images; a version without code on the Java ones. */
@@ -335,6 +364,14 @@ public final class Renderer {
      */
     boolean runsMcpServer() {
       return version.hasCode() && !version.tools().isEmpty();
+    }
+
+    /**
+     * A door to the version's tools: its airlock names tool callers, as its pods read them, and it
+     * is no gateway, which runs no tool.
+     */
+    boolean opensDoor() {
+      return !gateway() && !served.accessOf(airlock.name()).toolCallers().isEmpty();
     }
   }
 
@@ -446,6 +483,9 @@ public final class Renderer {
     if (t.runsMcpServer()) {
       env.add(buildEnv("AISOLATE_TOOL_SERVER_URL", "http://" + t.mcpServer() + ":8081/mcp"));
     }
+    if (t.opensDoor()) {
+      env.addAll(buildDoorEnv());
+    }
     env.add(buildEnv("AISOLATE_PUBLIC_URL", settings.ingress().publicUrl()));
     env.add(buildEnv("AISOLATE_CORS_ALLOWED_ORIGINS", settings.corsAllowedOrigins()));
     env.addAll(buildLlmEnv(t));
@@ -454,7 +494,8 @@ public final class Renderer {
     env.addAll(buildProxyEnv(t.python()));
     env.addAll(buildTracingEnv());
     env.addAll(buildAuditEnv());
-    env.addAll(buildConversationsEnv());
+    // A gateway keeps no conversations: its callers send their whole history each time.
+    env.addAll(t.gateway() ? buildGatewayEnv() : buildConversationsEnv());
     List<VolumeMount> mounts =
         surround(
             buildMount("config", CONFIG_DIR, true),
@@ -472,7 +513,12 @@ public final class Renderer {
               .withSecretName(auditSecretName(t.space().name(), t.airlock().name(), t.label()))
               .endSecret()
               .build());
-      volumes.add(buildEmptyDir("audit-buffer", AUDIT_BUFFER_SIZE_LIMIT));
+      volumes.add(
+          buildEmptyDir(
+              "audit-buffer",
+              t.gateway()
+                  ? String.valueOf(settings.gateway().auditBufferSizeLimit())
+                  : AUDIT_BUFFER_SIZE_LIMIT));
     }
     Container container =
         buildContainer(
@@ -497,11 +543,20 @@ public final class Renderer {
   private HasMetadata buildIngress(Target t) {
     ObjectMeta meta = buildMeta(t.airlockPod(), buildAirlockSelector(t), t.revision(), t.owner());
     // An exchange streams for minutes: no buffering, a read timeout above the exchange budget.
-    meta.setAnnotations(
+    Map<String, String> annotations =
         new TreeMap<>(
             Map.of(
                 "nginx.ingress.kubernetes.io/proxy-read-timeout", "600",
-                "nginx.ingress.kubernetes.io/proxy-buffering", "off")));
+                "nginx.ingress.kubernetes.io/proxy-buffering", "off"));
+    if (t.gateway()) {
+      // The ingress controller's own limit (1m by default) would refuse a large request with its
+      // 413 before the pod could write a refusal line. Up to twice the pod's limit the pod refuses
+      // it, with its line; beyond that the ingress does, with no line and no model reached.
+      annotations.put(
+          "nginx.ingress.kubernetes.io/proxy-body-size",
+          String.valueOf(2 * settings.gateway().maxRequestBytes()));
+    }
+    meta.setAnnotations(annotations);
     return new IngressBuilder()
         .withMetadata(meta)
         .withNewSpec()
@@ -698,13 +753,16 @@ public final class Renderer {
   }
 
   /**
-   * The LLM that answers by id, and every LLM the version sees, indexed in id order: the airlock
-   * pod reads its catalog here, never from the documents. A model's keys stay in its Secret: an
-   * {@code openai} one's API key, a {@code bedrock} one's access key id and secret.
+   * The LLM that answers by id, and every LLM the pod is given, indexed in id order: the airlock
+   * pod reads its catalog here, never from the documents. A gateway has no LLM that answers, its
+   * callers name one of its models. A model's keys stay in its Secret: an {@code openai} one's API
+   * key, a {@code bedrock} one's access key id and secret.
    */
   private static List<EnvVar> buildLlmEnv(Target t) {
     List<EnvVar> env = new ArrayList<>();
-    env.add(buildEnv("AISOLATE_LLM", t.version().spec().llm()));
+    if (!t.gateway()) {
+      env.add(buildEnv("AISOLATE_LLM", t.version().spec().llm()));
+    }
     for (int i = 0; i < t.llms().size(); i++) {
       Llm llm = t.llms().get(i);
       String prefix = "AISOLATE_LLM_" + i + "_";
@@ -855,6 +913,26 @@ public final class Renderer {
   }
 
   /**
+   * The install's tool call limit and how many airlock pods of the version share it. A pod keeps no
+   * count with its siblings, so each admits its share, {@code max(1, ⌊callsPerMinute / pods⌋)}, and
+   * the version's pods together never pass the install's figure: the controller refuses a limit
+   * below the replicas, where each pod's one call would add up to more.
+   *
+   * <p>Only the airlock pods of a version whose airlock names tool callers get them: a pod without
+   * tool callers serves no door (404) and needs neither. The airlock Deployments are {@code
+   * Recreate}, so a template change stops every pod of a version before its replacements start;
+   * kept out of the other templates, a new limit restarts no version without a door, and new
+   * replicas only scale it. An airlock gaining or losing tool callers restarts its pods anyway, as
+   * its documents' revision changes.
+   */
+  private List<EnvVar> buildDoorEnv() {
+    return List.of(
+        buildEnv(
+            "AISOLATE_TOOLS_CALLS_PER_MINUTE", String.valueOf(settings.tools().callsPerMinute())),
+        buildEnv("AISOLATE_TOOLS_PODS", String.valueOf(settings.airlockPods().replicas())));
+  }
+
+  /**
    * Without an ingest the pod prints its lines to stdout alone, in clear, and is told no mode. With
    * one, the install's mode beside it, sealed included, so a pod never falls back on a default of
    * its own.
@@ -879,6 +957,19 @@ public final class Renderer {
   private List<EnvVar> buildConversationsEnv() {
     if (!settings.conversationsEnabled()) return List.of();
     return List.of(buildEnv("AISOLATE_CONVERSATIONS_URL", settings.conversations().url()));
+  }
+
+  /**
+   * A gateway's limits, plain numbers of bytes: the largest request it takes, the largest answer it
+   * relays, and its buffer of unsent lines, larger than an airlock's since a line holds a whole
+   * request or answer.
+   */
+  private List<EnvVar> buildGatewayEnv() {
+    ControllerProperties.Gateway gateway = settings.gateway();
+    return List.of(
+        buildEnv("AISOLATE_GATEWAY_MAX_REQUEST_BYTES", String.valueOf(gateway.maxRequestBytes())),
+        buildEnv("AISOLATE_GATEWAY_MAX_ANSWER_BYTES", String.valueOf(gateway.maxAnswerBytes())),
+        buildEnv("AISOLATE_AUDIT_BUFFER_MAX", String.valueOf(gateway.auditBufferBytes())));
   }
 
   private List<EnvVar> buildIdentityEnv() {

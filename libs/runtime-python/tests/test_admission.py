@@ -7,22 +7,37 @@ from aisolate_runtime import admission
 from aisolate_runtime.identity import Principal, Unauthorized, bearer, roles
 
 AIRLOCK = case_file("admission/airlock.json")
+CHAT_CASES = [c for c in AIRLOCK["cases"] if c.get("door") is not True]
+DOOR_CASES = [c for c in AIRLOCK["cases"] if c.get("door") is True]
 
 
-def _access(airlock: str) -> tuple[list[str], list[str], list[str]]:
+def _access(airlock: str) -> tuple[list[str], list[str], list[str], list[str]]:
     own = AIRLOCK["airlocks"][airlock]
     roles = list(dict.fromkeys(AIRLOCK["space"]["roles"] + own["roles"]))
-    return roles, own["callers"], own.get("clients", [])
+    return roles, own["callers"], own.get("clients", []), own.get("toolCallers", [])
 
 
-@pytest.mark.parametrize("case", AIRLOCK["cases"], ids=[c["id"] for c in AIRLOCK["cases"]])
+@pytest.mark.parametrize("case", CHAT_CASES, ids=[c["id"] for c in CHAT_CASES])
 def test_given_conformance_claims_when_admission_decided_then_as_java(case: dict[str, Any]) -> None:
     # Arrange: a case without testers is a version that is no draft, never a draft with none
-    roles, callers, clients = _access(case["airlock"])
+    roles, callers, clients, _ = _access(case["airlock"])
     principal = Principal.of(case["claims"], "realm_access.roles")
 
     # Act
     failure = principal.admission_failure(roles, callers, clients, testers=case.get("testers"))
+
+    # Assert
+    assert failure is None if case["expect"]["admitted"] else failure == case["expect"]["reason"]
+
+
+@pytest.mark.parametrize("case", DOOR_CASES, ids=[c["id"] for c in DOOR_CASES])
+def test_given_conformance_claims_when_admitted_at_the_door_then_as_java(case: dict[str, Any]) -> None:
+    # Arrange: a case without testers is a version that is no draft, never a draft with none
+    roles, _, clients, tool_callers = _access(case["airlock"])
+    principal = Principal.of(case["claims"], "realm_access.roles")
+
+    # Act
+    failure = principal.tool_caller_admission_failure(roles, tool_callers, clients, testers=case.get("testers"))
 
     # Assert
     assert failure is None if case["expect"]["admitted"] else failure == case["expect"]["reason"]
@@ -39,8 +54,14 @@ _EMPLOYEE = {"sub": "u-2", "email": "eric@example.com", "azp": "acme-chat", "rea
         lambda: admission.admits("eric@example.com", "acme-chat", ["employee"], ["employee"], ["*"]),
         lambda: Principal.of(_EMPLOYEE).admission_failure(["employee"], ["*"]),
         lambda: Principal.of(_EMPLOYEE).admission_failure(["employee"], ["*"], (), None),
+        lambda: admission.tool_caller_failure("eric@example.com", "agents", ["employee"], ["employee"], ["agents"]),
+        lambda: admission.tool_caller_failure(
+            "eric@example.com", "agents", ["employee"], ["employee"], ["agents"], (), None),
+        lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"]),
+        lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"], (), None),
     ],
-    ids=["failure", "failure-positional", "admits", "principal", "principal-positional"],
+    ids=["failure", "failure-positional", "admits", "principal", "principal-positional", "tool-caller-failure",
+         "tool-caller-failure-positional", "tool-caller-principal", "tool-caller-principal-positional"],
 )
 def test_given_testers_left_out_when_admission_asked_then_the_call_fails_at_once(ask: Any) -> None:
     # Arrange: a caller that forgot the list would open every draft, so none may leave it out

@@ -1,5 +1,6 @@
 """What an audit line says of its text: sealed under the asker's key, or clear (``AuditSeal``, ``SealingKey``). The
-text is the question, the answer, the grounding and each tool call's arguments; every other field stays readable.
+text is the question, the answer, the grounding, the request a gateway received and each tool call's arguments; every
+other field stays readable.
 
 A sealed line has one random AES-256-GCM key, which seals each part under a nonce of its own and is itself wrapped
 with the person's RSA key. A part's additional authenticated data names its line and its place on it, so sealed text
@@ -40,7 +41,7 @@ _EXPONENT = 65537
 # between "|": one of another shape could pass for other fields.
 _KEY_ID = re.compile(r"pk_[0-9a-f]{16}")
 # The parts that are fields of the line, in the order they are sealed and written.
-_TEXT_FIELDS = ("question", "answer", "grounding")
+_TEXT_FIELDS = ("question", "answer", "grounding", "request")
 # The readable fields the additional authenticated data names, which a line must have as text: a missing one would be
 # bound as the empty name.
 _NAMES = ("space", "airlock", "version", "ts")
@@ -97,13 +98,14 @@ def clear(line: dict) -> dict:
 
 def seal(line: dict, key: SealingKey, random: Callable[[int], bytes] = os.urandom) -> dict:
     """``AuditSeal.seal``: the sealed line. ``"text": "sealed"`` where :func:`clear` puts its ``text``, no
-    ``question``, ``answer`` or ``grounding``, no ``args`` in a tool entry, and ``sealed`` last, so the readable fields
-    stay together at the front. ``sealed.parts`` holds a part for each of the three the line has (null is not having
-    it) and ``tools``, one entry per tool call, null where the call recorded no arguments.
+    ``question``, ``answer``, ``grounding`` or ``request``, no ``args`` in a tool entry, and ``sealed`` last, so the
+    readable fields stay together at the front. ``sealed.parts`` holds a part for each of the four the line has (null is
+    not having it) and ``tools``, one entry per tool call, null where the call recorded no arguments: empty on a line
+    without ``tools``.
 
     ``line`` is the line as the airlock builds it, the grounding stripped, without ``text``; it is left as it is.
     ``random`` answers that many fresh random bytes: it is asked for the line key (32) first, then for one nonce (12)
-    per part the line has, in the order question, answer, grounding, tools[0].args, tools[1].args, …
+    per part the line has, in the order question, answer, grounding, request, tools[0].args, tools[1].args, …
 
     ``ValueError``, before any randomness is asked, for a key :func:`sealing_key` would refuse, a line :func:`clear`
     would refuse, and one whose space, airlock, version or ts is missing or no text (the additional authenticated data
@@ -155,8 +157,9 @@ def _require_usable(key: SealingKey) -> None:
 
 def _text_follows(line: dict) -> str:
     """The field ``text`` goes after: ``conversation``, which follows ``client``, so the readable names of who asked
-    stay together; ``client`` on a line without one, as a line written before the field.
-    Without ``client`` there is no place for it, and a line that already has one was marked before."""
+    stay together; ``client`` on a line without one: a line written before the field, or a gateway's, whose lines have
+    no ``conversation``. Without ``client`` there is no place for it, and a line that already has one was marked
+    before."""
     if "client" not in line:
         raise ValueError("the line has no client, which text follows")
     if "text" in line:

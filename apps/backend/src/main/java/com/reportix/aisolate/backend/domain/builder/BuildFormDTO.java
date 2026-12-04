@@ -172,7 +172,16 @@ public record BuildFormDTO(
    */
   public VersionFormDTO toDefinition() {
     return new VersionFormDTO(
-            version, description, List.of(), List.of(), llm, prompt, tools, List.of(), List.of())
+            version,
+            description,
+            List.of(),
+            List.of(),
+            llm,
+            prompt,
+            tools,
+            List.of(),
+            List.of(),
+            null)
         .withDefaultPrompt();
   }
 

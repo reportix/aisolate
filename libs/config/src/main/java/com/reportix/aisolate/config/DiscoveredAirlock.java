@@ -9,9 +9,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * One airlock as discovery lists it, the projection the discovery pods mount for every space
- * ({@code aisolate-discovery}): no prompt, model, data source or Secret name. Its roles are names
- * the identity provider defines, not people, so they travel as they are; the only people it names
- * are a draft's testers, by e-mail. No version's pod mounts it.
+ * ({@code aisolate-discovery}): no prompt, model name or URL, data source or Secret name; a
+ * gateway's models by their catalogue ids alone, which a caller names in its requests. Its roles
+ * are names the identity provider defines, not people, so they travel as they are; the only people
+ * it names are a draft's testers, by e-mail. No version's pod mounts it.
  *
  * @param space the id of its space
  * @param description its description, {@code ""} without one
@@ -20,6 +21,9 @@ import tools.jackson.databind.json.JsonMapper;
  * @param roles its space's roles and its own, each once
  * @param callers its callers by {@code azp}, {@code *} for any
  * @param clients its machine clients by {@code azp}, exact; none when absent
+ * @param toolCallers the clients that may call its versions' tools through the door, by {@code
+ *     azp}, exact; none when absent, and then left out, so an airlock without a door is projected
+ *     as before doors, and a projection an earlier controller wrote reads as none
  * @param versions in version order; none before its first deploy
  */
 public record DiscoveredAirlock(
@@ -31,6 +35,7 @@ public record DiscoveredAirlock(
     List<String> roles,
     List<String> callers,
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> clients,
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> toolCallers,
     List<Version> versions) {
 
   /**
@@ -38,6 +43,8 @@ public record DiscoveredAirlock(
    * @param tools the tools its model may call
    * @param testers a draft's testers, none for a draft nobody can ask; null for a version that is
    *     no draft, and then left out, so such a version is listed as it was
+   * @param models a gateway's models, in its order; null for a chat version, and then left out, so
+   *     such a version is listed as it was
    */
   public record Version(
       String version,
@@ -45,10 +52,12 @@ public record DiscoveredAirlock(
       List<String> tools,
       // NON_NULL, not the NON_EMPTY of clients: a draft without testers must not read back as a
       // version that is no draft.
-      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> testers) {}
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> testers,
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> models) {}
 
   public DiscoveredAirlock {
     clients = clients == null ? List.of() : List.copyOf(clients);
+    toolCallers = toolCallers == null ? List.of() : List.copyOf(toolCallers);
   }
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -67,6 +76,7 @@ public record DiscoveredAirlock(
               access.roles(),
               access.callers(),
               access.clients(),
+              access.toolCallers(),
               release.versionsOf(airlock.name()).stream()
                   .sorted(
                       Comparator.comparing(
@@ -76,7 +86,8 @@ public record DiscoveredAirlock(
                           v.spec().version(),
                           Objects.requireNonNullElse(v.spec().description(), ""),
                           v.tools(),
-                          v.spec().draftTesters()))
+                          v.spec().draftTesters(),
+                          v.isGateway() ? v.spec().gateway().models() : null))
                   .toList());
         })
         .toList();

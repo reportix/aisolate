@@ -18,6 +18,7 @@ from aisolate_airlock import audit
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
 from aisolate_airlock.conversations import Conversations
+from aisolate_airlock.door import DoorLimit
 from aisolate_airlock.exchange import AgentLoop, Airlock, resolve_handlers
 from aisolate_airlock import llm
 from aisolate_airlock.mcp_client import ToolServer
@@ -53,13 +54,27 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
     v = configuration.version(airlock_id, label)
     if v is None:
         raise ValueError(f"AISOLATE_AIRLOCK {airlock_id} with AISOLATE_VERSION {label} is no served version")
+    if v.gateway is not None:
+        # The gateway's endpoint is built once, in the Java airlock; mapped here it would be a chat version without a
+        # model, and the start would fail without saying why
+        raise ValueError("AISOLATE_VERSION names a gateway, which runs on the Java airlock's image")
     return Airlock(space=v.space, id=v.airlock, version=v.label, revision=configuration.revision,
                    model=v.main_llm.provider, roles=tuple(v.access.roles), callers=tuple(v.access.callers),
                    tools=tuple(v.tools), data_sources=tuple(d.id for d in v.data_sources), system_prompt=v.prompt,
                    context_preparators=tuple(v.handlers[Stage.CONTEXT_PREPARATOR]),
                    memories=tuple(v.handlers[Stage.CONVERSATION_MEMORY]),
                    verifiers=tuple(v.handlers[Stage.ANSWER_VERIFIER]), description=v.description or "",
-                   clients=tuple(v.access.clients), keeps_conversations=v.keeps_conversations, testers=v.testers)
+                   clients=tuple(v.access.clients), keeps_conversations=v.keeps_conversations, testers=v.testers,
+                   tool_callers=tuple(v.access.tool_callers))
+
+
+def door_limit(env=os.environ) -> DoorLimit:
+    """The calls a person may make through the door: ``AISOLATE_TOOLS_CALLS_PER_MINUTE``, the install's
+    ``platform.tools.callsPerMinute`` (default 30), over ``AISOLATE_TOOLS_PODS``, the version's pods that share it
+    (default 1), as the Java pod binds ``aisolate.tools.*``. ``ValueError`` for a value that is no whole number, or
+    below one."""
+    return DoorLimit(int(env.get("AISOLATE_TOOLS_CALLS_PER_MINUTE") or "30"),
+                     int(env.get("AISOLATE_TOOLS_PODS") or "1"))
 
 
 def audit_trail(env, out=None) -> audit.AuditLog:
@@ -96,6 +111,7 @@ def main(env=os.environ) -> None:
         telemetry.setup("aisolate-airlock")
         read_timeout = seconds(env.get("AISOLATE_MODEL_READ_TIMEOUT") or "90s")
         main_llm, llms = llm.catalog(env, read_timeout)
+        limit = door_limit(env)
         audit_log = audit_trail(env)
         audit_log.sink.start()
     except Exception as failed:  # noqa: BLE001 - no partial configuration is ever served
@@ -107,7 +123,7 @@ def main(env=os.environ) -> None:
                      Settings(env.get("AISOLATE_PUBLIC_URL") or "http://localhost:8080",
                               env.get("AISOLATE_ISSUER_URI") or "",
                               env.get("AISOLATE_CORS_ALLOWED_ORIGINS") or "*"),
-                     pools=pools, llms=llms, conversations=conversations)
+                     pools=pools, llms=llms, conversations=conversations, limit=limit)
     try:
         server.run(app, 8080, telemetry.management_app(lambda: True))
     finally:

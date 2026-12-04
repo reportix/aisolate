@@ -22,13 +22,12 @@ dependencies {
         // The OpenAI SDK's swagger annotations: nothing here reads them
         exclude(group = "io.swagger.core.v3", module = "swagger-annotations")
     }
-    // Bedrock: the Converse model alone, called synchronously over the Apache client with static keys.
-    // The SDK's Netty client serves only the async client, which the airlock never streams through
-    // (BedrockClient's stand-in), and STS only roles and web identity, which the catalogue's keys do
-    // not use. BedrockClient builds the Apache 4 client, so the SDK's Apache 5 one would ship unused;
-    // moving to it is deferred.
+    // Bedrock: the Converse model over the Apache client with static keys, and a gateway's ConverseStream,
+    // which needs the async client and so the SDK's Netty client (Netty itself is already here through
+    // Reactor Netty). STS serves only roles and web identity, which the catalogue's keys do not use.
+    // BedrockClient builds the Apache 4 client, so the SDK's Apache 5 one would ship unused; moving to it
+    // is deferred.
     implementation("org.springframework.ai:spring-ai-bedrock-converse") {
-        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
         exclude(group = "software.amazon.awssdk", module = "sts")
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
     }
@@ -63,6 +62,13 @@ tasks.withType<Test>().configureEach {
     inputs.property("bedrockLive", bedrockLive)
     outputs.upToDateWhen { bedrockLive.get().isBlank() }
     outputs.cacheIf("AISOLATE_BEDROCK_LIVE is unset or blank") { bedrockLive.get().isBlank() }
+    // GatewayLiveTest asks the models AISOLATE_GATEWAY_LIVE names through a gateway, and skips without it: the same
+    // rule. Neither AISOLATE_GATEWAY_LIVE_OPENAI_KEY nor the profile is an input, for the same reason, and the key
+    // must not be one besides: an input's value is kept in Gradle's task history and its build cache keys.
+    val gatewayLive = providers.environmentVariable("AISOLATE_GATEWAY_LIVE").orElse("")
+    inputs.property("gatewayLive", gatewayLive)
+    outputs.upToDateWhen { gatewayLive.get().isBlank() }
+    outputs.cacheIf("AISOLATE_GATEWAY_LIVE is unset or blank") { gatewayLive.get().isBlank() }
 }
 
 // The templates' handlers read the compose stack's Acme database as hr and clients, and the local Ollama's

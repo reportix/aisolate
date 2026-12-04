@@ -31,6 +31,7 @@ public final class TestAirlocks {
         "You are the Acme HR assistant.",
         handlers,
         false,
+        null,
         null);
   }
 

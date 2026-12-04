@@ -23,6 +23,18 @@ public final class FakeToolClient implements McpToolClient {
   /** One tools/call as the tool server would see it: the arguments and the {@code _meta} pins. */
   public record Call(String tool, Map<String, Object> args, String airlock, String revision) {}
 
+  /**
+   * One call relayed from the door, as the tool server would see it: the arguments, the pin and the
+   * security context the call was made in, whose token the real client sends as the bearer.
+   */
+  public record Relay(
+      String tool,
+      Map<String, Object> args,
+      String airlock,
+      String version,
+      String revision,
+      Authentication caller) {}
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   /** The fingerprint of the restrictions every result of {@link #evidence} says it applied. */
@@ -33,6 +45,7 @@ public final class FakeToolClient implements McpToolClient {
   private final Map<String, Function<Map<String, Object>, String>> handlers =
       new ConcurrentHashMap<>();
   private final List<Call> calls = new CopyOnWriteArrayList<>();
+  private final List<Relay> relays = new CopyOnWriteArrayList<>();
   private volatile boolean unreachable;
 
   /**
@@ -67,6 +80,10 @@ public final class FakeToolClient implements McpToolClient {
     return callerAuthentications;
   }
 
+  public List<Relay> relays() {
+    return relays;
+  }
+
   @Override
   public List<ToolSpec> listTools(AirlockDefinition airlock) {
     callerAuthentications.add(SecurityContextHolder.getContext().getAuthentication());
@@ -85,6 +102,29 @@ public final class FakeToolClient implements McpToolClient {
       throw new ToolCallFailedException("unknown tool " + name);
     }
     return handler.apply(arguments);
+  }
+
+  /**
+   * The handler's evidence as a result; a {@link ToolCallFailedException} it throws is the tool
+   * server's error result, returned as the real client returns it. Anything else it throws escapes,
+   * as a transport failure or a broken client would.
+   */
+  @Override
+  public Relayed relay(String name, Map<String, Object> arguments, AirlockDefinition airlock) {
+    Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+    callerAuthentications.add(caller);
+    relays.add(
+        new Relay(name, arguments, airlock.id(), airlock.version(), airlock.revision(), caller));
+    Function<Map<String, Object>, String> handler = handlers.get(name);
+    if (handler == null) {
+      return new Relayed("Unknown tool: " + name, true, ToolCallFailedException.FAILED, null);
+    }
+    try {
+      return new Relayed(handler.apply(arguments), false, null, null);
+    } catch (ToolCallFailedException errorResult) {
+      return new Relayed(
+          errorResult.getMessage(), true, errorResult.getError(), errorResult.getDataSource());
+    }
   }
 
   /** Evidence JSON as a tool server produces it. */

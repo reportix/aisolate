@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
@@ -18,10 +19,12 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -78,6 +81,9 @@ class McpSyncToolClientTest {
   /** The {@code traceparent} of every tools/call that carried one. */
   private final List<String> traceparents = new CopyOnWriteArrayList<>();
 
+  /** Every tools/call as the stub received it, its body's text. */
+  private final List<String> callBodies = new CopyOnWriteArrayList<>();
+
   @BeforeEach
   void startStubToolServer() throws IOException {
     toolServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -97,6 +103,8 @@ class McpSyncToolClientTest {
                         null,
                         new AirlockProperties.ToolServer(origin),
                         List.of(),
+                        null,
+                        null,
                         null,
                         null),
                     JSON);
@@ -312,6 +320,112 @@ class McpSyncToolClientTest {
     assertThat(failure.getDataSource()).isEqualTo(dataSource);
   }
 
+  @Test
+  void givenJwtOnCallingThread_whenRelayed_thenTheBearerAndThePinWithTheDoorsMarkTravel() {
+    // Arrange
+    jwtOnThisThread("t1-token");
+
+    // Act
+    McpToolClient.Relayed relayed =
+        client.relay("read_records", Map.of("entity", "hr.compensation"), AIRLOCK);
+
+    // Assert: the server admits a call marked as the door's by its tool callers, so the mark
+    // travels beside the version's pin, all four from the admitted version
+    assertThat(relayed).isEqualTo(new McpToolClient.Relayed("Bearer t1-token", false, null, null));
+    assertThat(authorizationHeaders).containsOnly("Bearer t1-token").hasSize(requests.get());
+    assertThat(metas).hasSize(1);
+    assertThat(JSON.readTree(metas.getFirst()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"airlock\":\"acme-hr\",\"version\":\"v1\",\"revision\":\"7\",\"door\":true}"));
+  }
+
+  @Test
+  void givenAChatsToolCall_whenToolCalled_thenItCarriesNoDoorMark() {
+    // Arrange: only the door's relay is judged by the tool callers
+    jwtOnThisThread("t1-token");
+
+    // Act
+    client.callTool("read_records", Map.of(), AIRLOCK);
+
+    // Assert
+    assertThat(JSON.readTree(metas.getFirst()).has("door")).isFalse();
+  }
+
+  @Test
+  void givenArgumentsBeyondADoubleAndBeyondAscii_whenRelayed_thenTheServerReceivesThemAsSent() {
+    // Arrange: the door reads a call's decimals as BigDecimal, and relays them as such
+    jwtOnThisThread("t1-token");
+    Map<String, Object> arguments = new LinkedHashMap<>();
+    arguments.put("min", new BigDecimal("12345678901234567890.123456789"));
+    arguments.put("subject", "\u0625\u0631\u064a\u0643 \ud83d\ude00");
+
+    // Act
+    client.relay("read_records", arguments, AIRLOCK);
+
+    // Assert
+    assertThat(callBodies).hasSize(1);
+    assertThat(callBodies.getFirst())
+        .contains(
+            "\"arguments\":{\"min\":12345678901234567890.123456789,"
+                + "\"subject\":\"\u0625\u0631\u064a\u0643 \ud83d\ude00\"}");
+  }
+
+  @ParameterizedTest
+  @MethodSource("errorResults")
+  void givenErrorResultWithMeta_whenRelayed_thenItIsReturnedWithItsCategoryAndDataSource(
+      String meta, String error, String dataSource) {
+    // Arrange
+    jwtOnThisThread("t1-token");
+    callResult =
+        """
+        {"content":[{"type":"text","text":"The data source refused the login"}],"isError":true%s}\
+        """
+            .formatted(meta == null ? "" : ",\"_meta\":" + meta);
+
+    // Act
+    McpToolClient.Relayed relayed = client.relay("read_records", Map.of(), AIRLOCK);
+
+    // Assert: a tool's error is an answer the door passes on, not a failure of the relay
+    assertThat(relayed)
+        .isEqualTo(
+            new McpToolClient.Relayed(
+                "The data source refused the login", true, error, dataSource));
+  }
+
+  @ParameterizedTest
+  @MethodSource("failingToolServers")
+  void givenToolServerFails_whenRelayed_thenTheMessageIsFixedAndQuotesNothingItWasGiven(
+      int status, String body, String message, List<String> secrets) {
+    // Arrange
+    jwtOnThisThread("t1-token");
+    rejectWith(status, body);
+
+    // Act
+    ToolCallFailedException failure =
+        catchThrowableOfType(
+            ToolCallFailedException.class, () -> client.relay("read_records", Map.of(), AIRLOCK));
+
+    // Assert: the caller of the door is told this sentence, so it may quote neither
+    assertThat(failure).hasMessage(message);
+    secrets.forEach(secret -> assertThat(failure.toString()).doesNotContain(secret));
+  }
+
+  @Test
+  void givenNoJwtOnCallingThread_whenRelayed_thenNothingIsSent() {
+    // Arrange
+    SecurityContextHolder.clearContext();
+
+    // Act
+    IllegalStateException failure =
+        catchThrowableOfType(
+            IllegalStateException.class, () -> client.relay("read_records", Map.of(), AIRLOCK));
+
+    // Assert
+    assertThat(failure).hasMessage("MCP call without an authenticated user on this thread");
+    assertThat(requests.get()).isZero();
+  }
+
   /** Puts a JWT authentication carrying this token value into the calling thread's context. */
   private static void jwtOnThisThread(String tokenValue) {
     Jwt jwt =
@@ -337,10 +451,15 @@ class McpSyncToolClientTest {
     }
     authorizationHeaders.add(authorization);
     JsonNode request;
+    String text;
     try (InputStream body = exchange.getRequestBody()) {
-      request = JSON.readTree(new String(body.readAllBytes(), StandardCharsets.UTF_8));
+      text = new String(body.readAllBytes(), StandardCharsets.UTF_8);
+      request = JSON.readTree(text);
     }
     String method = request.path("method").asString();
+    if ("tools/call".equals(method)) {
+      callBodies.add(text);
+    }
     if ("tools/call".equals(method) || "tools/list".equals(method)) {
       metas.add(request.path("params").path("_meta").toString());
     }

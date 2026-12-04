@@ -11,7 +11,10 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -66,6 +69,27 @@ public class GlobalExceptionHandler {
             ? "conversation is not 8 to 64 letters, digits, - or _"
             : "message is blank or too long";
     return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+  }
+
+  /**
+   * A method the path does not take: the chat's and the door's take POST alone, which {@code Allow}
+   * says. The door is stateless, so a client's GET for a stream or DELETE of a session is this.
+   */
+  @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+  ResponseEntity<ProblemDetail> methodNotAllowed(HttpRequestMethodNotSupportedException refused) {
+    return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+        .headers(refused.getHeaders())
+        .body(ProblemDetail.forStatus(HttpStatus.METHOD_NOT_ALLOWED));
+  }
+
+  /** The chat's and the door's bodies are JSON; {@code Accept} names what is taken. */
+  @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+  ResponseEntity<ProblemDetail> unsupportedMediaType(HttpMediaTypeNotSupportedException refused) {
+    return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+        .headers(refused.getHeaders())
+        .body(
+            ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "the body is not application/json"));
   }
 
   /** Only a synchronous answer gets here: a stream says the same in its {@code error} event. */

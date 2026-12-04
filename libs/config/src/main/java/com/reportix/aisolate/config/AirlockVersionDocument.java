@@ -1,5 +1,6 @@
 package com.reportix.aisolate.config;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.math.BigInteger;
 import java.util.Comparator;
 import java.util.List;
@@ -12,7 +13,9 @@ import java.util.List;
  * who may ask, to its testers. Its name is {@code <airlock>-<version>}, unique across the install:
  * the backend refuses a version whose name another airlock's version already carries ({@code
  * hr-assistant} with {@code eu-v1} against {@code hr-assistant-eu} with {@code v1}). Handlers and
- * tools are listed by class simple name and tool name, and are its code's.
+ * tools are listed by class simple name and tool name, and are its code's. A version with a {@link
+ * Gateway} block is a gateway instead: callers send it their own messages for the models it names,
+ * and it runs no prompt, tool, handler or code of its own.
  */
 public record AirlockVersionDocument(Metadata metadata, Spec spec) {
 
@@ -58,6 +61,8 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
    * @param jar the code deployed to it; null for a version without code
    * @param draft its testers while it is a draft; null for a version that is none, and then left
    *     out of the document, so such a version's documents, and their revision, stay as they were
+   * @param gateway the models a gateway serves; null for a chat version, and then left out of the
+   *     document, so a chat version's documents, and their revision, stay as they were
    */
   public record Spec(
       String airlock,
@@ -70,7 +75,8 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       PostLlm postLLM,
       List<Llm> llms,
       Jar jar,
-      Draft draft) {
+      Draft draft,
+      Gateway gateway) {
     public Spec {
       tools = tools == null ? List.of() : List.copyOf(tools);
       llms = llms == null ? List.of() : List.copyOf(llms);
@@ -108,6 +114,22 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       // the loader could no longer tell a draft written without its testers from one meant to
       // have none.
       testers = testers == null ? null : List.copyOf(testers);
+    }
+  }
+
+  /**
+   * What makes a version a gateway: callers send it OpenAI's chat completions for the models it
+   * names, and the person it answers comes from the token. Who may call stays its airlock's.
+   *
+   * @param models ids from the catalogue its airlock sees ({@link Configuration#llmsOf}), at least
+   *     one, as written and in their order, the order its model list answers in
+   * @param onBehalfOf the machine clients, by {@code azp}, that may name the person they ask for;
+   *     none when absent
+   */
+  public record Gateway(List<String> models, List<String> onBehalfOf) {
+    public Gateway {
+      models = models == null ? List.of() : List.copyOf(models);
+      onBehalfOf = onBehalfOf == null ? List.of() : List.copyOf(onBehalfOf);
     }
   }
 
@@ -169,6 +191,15 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
 
   public boolean hasCode() {
     return spec.jar() != null;
+  }
+
+  /**
+   * Whether it is a gateway rather than a chat version. Ignored by Jackson, which would otherwise
+   * read the getter as a {@code gateway} property of the document beside {@code spec.gateway}.
+   */
+  @JsonIgnore
+  public boolean isGateway() {
+    return spec.gateway() != null;
   }
 
   public List<String> contextPreparatorHandlers() {

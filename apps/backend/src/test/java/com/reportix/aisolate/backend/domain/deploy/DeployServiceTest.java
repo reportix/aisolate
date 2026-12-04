@@ -171,6 +171,7 @@ class DeployServiceTest {
                 null,
                 List.of(new Llm("qwen", "ollama", "http://ollama:11434", "qwen3.6:27b")),
                 null,
+                null,
                 null));
 
     // Act
@@ -247,6 +248,7 @@ class DeployServiceTest {
                 null,
                 List.of(),
                 null,
+                null,
                 null));
 
     // Act
@@ -256,7 +258,10 @@ class DeployServiceTest {
     assertThat(notices).isEqualTo(expected);
   }
 
-  /** The airlock as stored: one role, any caller, one data source with its Secret. */
+  /**
+   * The airlock as stored: one role, any caller, one agent that may call its tools, one data source
+   * with its Secret.
+   */
   private static final Airlock STORED =
       new Airlock(
           "hr",
@@ -274,6 +279,7 @@ class DeployServiceTest {
               List.of("employee"),
               List.of("*"),
               null,
+              List.of("hr-agent"),
               List.of(),
               List.of(
                   new DataSourceFormDTO(
@@ -303,6 +309,23 @@ class DeployServiceTest {
                         null,
                         password.isEmpty() ? null : "reader",
                         password.isEmpty() ? null : password)));
+
+    // Act
+    boolean changes = DeployService.changes(STORED, form);
+
+    // Assert
+    assertThat(changes).isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"hr-agent,false", "'',true", "hr-agent;ledger-agent,true", "ledger-agent,true"})
+  void givenToolCallersFromTheFile_whenChanges_thenTrueWhenTheListDiffers(
+      String toolCallers, boolean expected) {
+    // Arrange: the deploy reports the airlock updated exactly when it saves it
+    AirlockFormDTO form =
+        STORED
+            .form()
+            .withToolCallers(toolCallers.isEmpty() ? List.of() : List.of(toolCallers.split(";")));
 
     // Act
     boolean changes = DeployService.changes(STORED, form);

@@ -70,6 +70,19 @@ class Principal:
         """``testers``: a draft's, None for a version that is no draft; never left out (``admission.failure``)."""
         return admission.failure(self.email, self.azp, self.roles, allowed_roles, callers, clients, testers=testers)
 
+    def tool_caller_admission_failure(
+        self,
+        allowed_roles: Collection[str],
+        tool_callers: Collection[str],
+        clients: Collection[str] = (),
+        *,
+        testers: Collection[str] | None,
+    ) -> admission.Failure | None:
+        """At the door to an airlock's tools; ``testers`` never left out (``admission.tool_caller_failure``)."""
+        return admission.tool_caller_failure(
+            self.email, self.azp, self.roles, allowed_roles, tool_callers, clients, testers=testers
+        )
+
 
 def roles(claims: Mapping[str, Any], roles_claim: str) -> list[str]:
     """The dot path through objects; a list keeps its string items, a string is one role, else none."""

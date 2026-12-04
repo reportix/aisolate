@@ -96,6 +96,133 @@ class VersionFormDTOTest {
         .containsExactly("SalaryVerifier");
     assertThat(stored.has("data_sources")).isFalse();
     assertThat(VersionFormDTO.from(row(definition), JSON)).isEqualTo(form);
+    // A chat version: null on the wire, and no key in what is stored, as before gateways
+    assertThat(stored.has("gateway")).isFalse();
+    assertThat(JSON.valueToTree(form).get("gateway").isNull()).isTrue();
+    assertThat(form.isGateway()).isFalse();
+  }
+
+  /** A gateway as the AIsolate UI's form sends it: its models and the clients that name people. */
+  private static final String GATEWAY =
+      """
+      {"version":"models","description":"The models our systems call.",
+       "gateway":{"models":["granite","nova"],"on_behalf_of":["reporting"]}}
+      """;
+
+  /** {@link #GATEWAY} with one field set to a JSON value, or removed when the value is null. */
+  private static VersionFormDTO gatewayWith(String pointer, String value) {
+    ObjectNode node = (ObjectNode) JSON.readTree(GATEWAY);
+    ObjectNode parent = (ObjectNode) node.at(pointer.substring(0, pointer.lastIndexOf('/')));
+    String field = pointer.substring(pointer.lastIndexOf('/') + 1);
+    if (value == null) {
+      parent.remove(field);
+    } else {
+      parent.set(field, JSON.readTree(value));
+    }
+    return JSON.treeToValue(node, VersionFormDTO.class);
+  }
+
+  @Test
+  void givenGateway_whenStoredAndReadBack_thenItsBlockOnTheWireAndTheFormItWasSavedAs() {
+    // Arrange
+    VersionFormDTO form = form(GATEWAY);
+
+    // Act
+    List<String> errors = form.validate();
+    String definition = form.toDefinitionJson(JSON);
+    JsonNode wire = JSON.valueToTree(form);
+
+    // Assert: snake_case, as every field of the form
+    assertThat(errors).isEmpty();
+    assertThat(form.isGateway()).isTrue();
+    assertThat(wire.path("gateway").path("models").valueStream().map(JsonNode::asString))
+        .containsExactly("granite", "nova");
+    assertThat(wire.path("gateway").path("on_behalf_of").valueStream().map(JsonNode::asString))
+        .containsExactly("reporting");
+    assertThat(JSON.readTree(definition).path("gateway")).isEqualTo(wire.path("gateway"));
+    // The name and the description are the row's own columns
+    assertThat(VersionFormDTO.from(row(definition), JSON))
+        .isEqualTo(form.withVersion("v1").withDescription("First version."));
+  }
+
+  @Test
+  void givenGatewayWithoutPrompt_whenWithDefaultPrompt_thenItStaysWithoutOne() {
+    // Arrange: a gateway sends the callers' own messages, so no prompt is told the model
+    VersionFormDTO form = form(GATEWAY);
+
+    // Act
+    VersionFormDTO saved = form.withDefaultPrompt();
+
+    // Assert
+    assertThat(saved).isSameAs(form);
+    assertThat(saved.prompt()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "/llm|\"granite\"|llm: a gateway names no model that answers; it offers gateway.models",
+        "/prompt|\"Answer.\"|prompt: a gateway tells the model nothing; its callers send their own"
+            + " messages",
+        "/tools|[\"read_records\"]|tools: a gateway runs no tool; its callers send their own",
+        "/context_preparators|[\"HandbookPreparator\"]|context_preparators: a gateway runs no"
+            + " handler; it relays what its callers send and what the model answers",
+        "/memory_handlers|[\"SessionMemory\"]|memory_handlers: a gateway runs no handler; it relays"
+            + " what its callers send and what the model answers",
+        "/verifiers|[\"SalaryVerifier\"]|verifiers: a gateway runs no handler; it relays what its"
+            + " callers send and what the model answers"
+      })
+  void givenGatewayWithAFieldOfAChatVersion_whenValidate_thenExactlyItsOneLine(
+      String pointer, String value, String expected) {
+    // Arrange: a version is a chat version or a gateway
+    VersionFormDTO form = gatewayWith(pointer, value);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).containsExactly(expected);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      nullValues = "NULL",
+      value = {
+        "/gateway/models|[]|gateway.models: name at least one model of the catalogue",
+        "/gateway/models|NULL|gateway.models: name at least one model of the catalogue",
+        "/gateway/models|[\"granite\",\"granite\"]|gateway.models: lists granite twice",
+        "/gateway/models|[\" \"]|gateway.models: must not contain a blank model id",
+        // The airlock's machine clients' rule: matched exactly, so no wildcard
+        "/gateway/on_behalf_of|[\"*\"]|gateway.on_behalf_of: * is no wildcard: list each client id",
+        "/gateway/on_behalf_of|[\"reporting\",\"reporting\"]|gateway.on_behalf_of: lists reporting"
+            + " twice",
+        "/gateway/on_behalf_of|[\"\"]|gateway.on_behalf_of: must not contain a blank client id"
+      })
+  void givenBrokenGatewayBlock_whenValidate_thenExactlyItsError(
+      String pointer, String value, String expected) {
+    // Arrange
+    VersionFormDTO form = gatewayWith(pointer, value);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).containsExactly(expected);
+  }
+
+  @Test
+  void givenGatewayWithoutClients_whenValidate_thenNoneMayNameAPersonAndNothingIsRefused() {
+    // Arrange
+    VersionFormDTO form = gatewayWith("/gateway/on_behalf_of", null);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).isEmpty();
+    assertThat(form.gateway().onBehalfOf()).isEmpty();
   }
 
   @ParameterizedTest
@@ -212,6 +339,7 @@ class VersionFormDTOTest {
             "",
             List.of("employee"),
             List.of("*"),
+            null,
             null,
             llms,
             List.of(),
@@ -343,6 +471,104 @@ class VersionFormDTOTest {
     assertThat(errors).isEqualTo(expected == null ? List.of() : List.of(expected));
   }
 
+  static Stream<Arguments> givenGateway_whenValidateVersion_thenExactlyItsErrors() {
+    String granite = "\"gateway\":{\"models\":[\"granite\"]}";
+    String own =
+        granite
+            + ",\"llms\":[{\"id\":\"granite\",\"provider\":\"ollama\","
+            + "\"url\":\"http://ollama:11434\",\"model\":\"g\"}]";
+    JarInspector.Contents code =
+        new JarInspector.Contents(
+            "sha256:ab",
+            10,
+            List.of(new JarInspector.Tool("read_records", "", "hr-tools", null)),
+            List.of(),
+            List.of(),
+            "java");
+    // Each model it offers on each level, or on none, as the main model of a chat version
+    return Stream.of(
+        arguments(
+            named("granite globally", global(List.of(GRANITE))),
+            List.of(),
+            List.of(),
+            granite,
+            null,
+            List.of()),
+        arguments(
+            named("granite on the space", global(List.of())),
+            List.of(GRANITE_ROW),
+            List.of(),
+            granite,
+            null,
+            List.of()),
+        arguments(
+            named("granite on the airlock", global(List.of())),
+            List.of(),
+            List.of(GRANITE_ROW),
+            granite,
+            null,
+            List.of()),
+        arguments(
+            named("granite on the gateway", global(List.of())),
+            List.of(),
+            List.of(),
+            own,
+            null,
+            List.of()),
+        arguments(
+            named("gemma and granite, gemma nowhere", global(List.of(GRANITE))),
+            List.of(),
+            List.of(),
+            "\"gateway\":{\"models\":[\"gemma\",\"granite\"]}",
+            null,
+            List.of("gateway.models: no model named gemma in this airlock's space or globally")),
+        // The form's line alone: the model it names is not looked up besides
+        arguments(
+            named("a model that answers, defined nowhere", global(List.of(GRANITE))),
+            List.of(),
+            List.of(),
+            granite + ",\"llm\":\"gemma\"",
+            null,
+            List.of("llm: a gateway names no model that answers; it offers gateway.models")),
+        // The form's line alone: the tool is not looked up in code either
+        arguments(
+            named("a tool, without code", global(List.of(GRANITE))),
+            List.of(),
+            List.of(),
+            granite + ",\"tools\":[\"read_records\"]",
+            null,
+            List.of("tools: a gateway runs no tool; its callers send their own")),
+        arguments(
+            named("code, on the version made a gateway", global(List.of(GRANITE))),
+            List.of(),
+            List.of(),
+            granite,
+            code,
+            List.of(
+                "gateway: this version has code, and a gateway takes none; create the gateway as"
+                    + " a version of its own")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenGateway_whenValidateVersion_thenExactlyItsErrors(
+      GlobalDocument global,
+      List<LlmFormDTO> spaceLlms,
+      List<LlmFormDTO> airlockLlms,
+      String fields,
+      JarInspector.Contents code,
+      List<String> expected) {
+    // Arrange
+    VersionFormDTO form = form("{\"version\":\"models\"," + fields + "}");
+
+    // Act
+    List<String> errors =
+        AirlockService.validateVersion(global, space(spaceLlms), airlock(airlockLlms), form, code);
+
+    // Assert
+    assertThat(errors).isEqualTo(expected);
+  }
+
   @Test
   void givenVersionNamedPast63Characters_whenValidateVersion_thenRefusedOnItsField() {
     // Arrange: 22 characters of space, 26 of airlock: the longest the create allows, so a short
@@ -363,6 +589,7 @@ class VersionFormDTOTest {
                 "",
                 List.of(),
                 List.of("*"),
+                null,
                 null,
                 null,
                 null,

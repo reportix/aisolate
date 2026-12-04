@@ -153,7 +153,8 @@ class SpaceReconcilerTest {
                     v1.postLLM(),
                     v1.llms(),
                     v1.jar(),
-                    new AirlockVersionDocument.Draft(List.of("eric@example.com")))))
+                    new AirlockVersionDocument.Draft(List.of("eric@example.com")),
+                    null)))
         .create();
     reconciler.reconcile(get("hr-acme"), context());
     List<String> listedBefore = versionsListed("hr-assistant");

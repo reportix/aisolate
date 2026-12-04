@@ -11,6 +11,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.domain.chat.audit.ToolCallLine;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AuditText;
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -45,13 +45,15 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * {@code conformance/cases/audit/}: the audit line as the airlock writes it, shared with the Python
- * airlock. In this package because {@link ExchangeAudit} and {@link ChatExchange#rowsHash} are the
- * chat package's own.
+ * airlock. In this package because {@link ExchangeAudit} is the chat package's own.
  */
 class AuditConformanceTest {
 
   /** As the pod's own mapper writes the line: nothing configured. */
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** Where the schema says what a tool entry requires. */
+  private static final String TOOL = "/properties/tools/items";
 
   /** As the airlock reads a tool result: exact decimals. */
   private static final JsonMapper EXACT =
@@ -59,55 +61,53 @@ class AuditConformanceTest {
 
   @RegisterExtension final AuditCapture audit = new AuditCapture();
 
-  /** A pod without an ingest writes them, as each example shows. */
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
+  /** One line of each kind and shape: a pod without an ingest writes them, as each shows. */
+  static Stream<String> examples() {
+    return Stream.of(
         "exchange.json",
         "refusal.json",
         "refusal-tester.json",
+        "refusal-door.json",
         "error.json",
         "tool-error.json",
-        "openai.json"
-      })
+        "tool-call.json",
+        "tool-call-error.json",
+        "openai.json");
+  }
+
+  @ParameterizedTest
+  @MethodSource("examples")
   void givenExampleLine_whenItsEventIsRecorded_thenTheSameLineInSchemaOrder(String example)
       throws Exception {
     // Arrange: what the line says of its text is AuditLog's, not the event's
     String expected = Files.readString(path(example), StandardCharsets.UTF_8).strip();
-    AuditEvent event = event(expected);
+    AuditLog log = new AuditLog(JSON, new SimpleMeterRegistry());
 
     // Act
-    new AuditLog(JSON, new SimpleMeterRegistry()).record(event, null);
+    record(log, expected, null);
 
-    // Assert: a clear line's keys are the schema's properties without sealed, those it has
+    // Assert: a clear line's keys are those the schema requires of its kind and text, and those
+    // it may leave off that it has, in the order of its properties, and so are a tool entry's
     assertThat(audit.lines()).containsExactly(expected);
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("clear");
     assertThat(names(line))
-        .isEqualTo(had(without(names(schema.path("properties")), "sealed"), line));
-    assertThat(names(line)).containsAll(required(schema, "clear"));
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
-        .forEach(entry -> assertThat(names(entry)).isEqualTo(names(tool.path("properties"))));
+        .forEach(entry ->
+            assertThat(names(entry))
+                .isEqualTo(inOrder(names(tool.path("properties")), required(schema, line, TOOL))));
   }
 
   /** The same events on a pod with an ingest, sealed with the key of the vectors. */
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "exchange.json",
-        "refusal.json",
-        "refusal-tester.json",
-        "error.json",
-        "tool-error.json",
-        "openai.json"
-      })
+  @MethodSource("examples")
   void givenExampleLine_whenItsEventIsRecordedSealed_thenTheSchemasSealedKeysInOrder(
       String example, @TempDir Path dir) throws Exception {
     // Arrange: its sink never sends and its keys are never asked: the key is given
-    String clear = Files.readString(path(example), StandardCharsets.UTF_8).strip();
-    AuditEvent event = event(clear);
+    String exampleLine = Files.readString(path(example), StandardCharsets.UTF_8).strip();
     Path token = Files.writeString(dir.resolve("token"), "the-ingest-token");
     SimpleMeterRegistry meters = new SimpleMeterRegistry();
     AuditLog sealing =
@@ -135,28 +135,29 @@ class AuditConformanceTest {
             Base64.getDecoder().decode(vectors.path("public_key").asString()));
 
     // Act
-    sealing.record(event, key);
+    record(sealing, exampleLine, key);
 
-    // Assert: a sealed line's keys are the properties without question, answer and grounding,
-    // those it has
+    // Assert: a sealed line's keys are those the schema requires of its kind and text, and those
+    // it may leave off that it has, in the order of its properties, and so are a tool entry's,
+    // never with its args
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(names(line))
-        .isEqualTo(
-            had(
-                without(names(schema.path("properties")), "question", "answer", "grounding"),
-                line));
-    assertThat(names(line)).containsAll(required(schema, "sealed"));
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
     // and the example's readable fields as they are, format and caller_system_text among them
     // where it has them
-    JsonNode readable = JSON.readTree(clear);
-    without(names(readable), "text", "question", "answer", "grounding", "tools")
+    JsonNode readable = JSON.readTree(exampleLine);
+    List<String> sealedAway = List.of("text", "question", "answer", "grounding", "tools");
+    names(readable).stream()
+        .filter(name -> !sealedAway.contains(name))
         .forEach(name -> assertThat(line.get(name)).as(name).isEqualTo(readable.get(name)));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
-            assertThat(names(entry)).isEqualTo(without(names(tool.path("properties")), "args")));
+            assertThat(names(entry))
+                .isEqualTo(inOrder(names(tool.path("properties")), required(schema, line, TOOL)))
+                .doesNotContain("args"));
     JsonNode sealed = schema.path("properties").path("sealed");
     assertThat(names(line.path("sealed"))).isEqualTo(names(sealed.path("properties")));
     assertThat(names(sealed.path("properties").path("parts").path("properties")))
@@ -211,7 +212,7 @@ class AuditConformanceTest {
         EXACT.treeToValue(rows.path("rows"), new TypeReference<List<Map<String, Object>>>() {});
 
     // Act
-    String hash = ChatExchange.rowsHash(parsed);
+    String hash = RowsHash.of(parsed);
 
     // Assert
     assertThat(hash).isEqualTo(rows.path("rows_hash").asString());
@@ -278,6 +279,7 @@ class AuditConformanceTest {
         "prompt",
         new AirlockDefinition.HandlerSelection(null, null, null, null),
         false,
+        null,
         null);
   }
 
@@ -290,41 +292,134 @@ class AuditConformanceTest {
     return cases.stream();
   }
 
-  /** The example's event: the line without {@code text}, which AuditLog adds. */
-  private static AuditEvent event(String example) {
+  /**
+   * Records the example's line, built as its writer builds it: the line without {@code text}, which
+   * AuditLog adds; a {@code tool_call} line as a {@link ToolCallLine}, its failed call by {@link
+   * ToolCallLine.Tool#failed}; a refusal without a question, the door's, by {@link
+   * AuditEvent#doorRefusal}; any other as an {@link AuditEvent} of the line's fields.
+   */
+  private static void record(AuditLog log, String example, SealingKey key) {
     ObjectNode line = (ObjectNode) JSON.readTree(example);
     line.remove("text");
-    return JSON.treeToValue(line, AuditEvent.class);
+    String event = line.path("event").asString();
+    if (event.equals("tool_call")) {
+      log.record(toolCall(line), key);
+    } else if (event.equals("refusal") && line.path("question").isNull()) {
+      log.record(doorRefusal(line), key);
+    } else {
+      log.record(JSON.treeToValue(line, AuditEvent.class), key);
+    }
+  }
+
+  private static ToolCallLine toolCall(JsonNode line) {
+    JsonNode call = line.path("tools").path(0);
+    ToolCallLine.Tool tool =
+        call.path("error").isNull()
+            ? JSON.treeToValue(call, ToolCallLine.Tool.class)
+            : ToolCallLine.Tool.failed(
+                call.path("name").asString(),
+                text(call.path("data_source")),
+                call.path("error").asString());
+    return new ToolCallLine(
+        Instant.parse(line.path("ts").asString()),
+        text(line.path("trace_id")),
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("revision").asString(),
+        line.path("user").asString(),
+        text(line.path("client")),
+        JSON.treeToValue(line.path("outcome"), AuditEvent.Outcome.class),
+        List.of(tool),
+        line.path("duration_ms").asLong());
+  }
+
+  /** The call it refused, when there was one, by its name and arguments alone. */
+  private static AuditEvent doorRefusal(JsonNode line) {
+    JsonNode call = line.path("tools").path(0);
+    return AuditEvent.doorRefusal(
+        Instant.parse(line.path("ts").asString()),
+        text(line.path("trace_id")),
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("revision").asString(),
+        line.path("user").asString(),
+        text(line.path("client")),
+        call.isMissingNode() ? null : call.path("name").asString(),
+        call.path("args").isObject()
+            ? JSON.treeToValue(call.path("args"), new TypeReference<Map<String, Object>>() {})
+            : null,
+        line.path("reason").asString(),
+        line.path("duration_ms").asLong());
   }
 
   private static List<String> names(JsonNode object) {
     return new ArrayList<>(object.propertyNames());
   }
 
-  private static List<String> without(List<String> names, String... left) {
-    List<String> kept = new ArrayList<>(names);
-    kept.removeAll(List.of(left));
-    return kept;
+  /** Those of the names in the order of the schema's. */
+  private static List<String> inOrder(List<String> order, Set<String> names) {
+    return order.stream().filter(names::contains).toList();
   }
 
   /**
-   * The names the line has, in their order among {@code names}: a key the schema does not require
-   * is left off a line that has nothing to say in it, and keeps its place on one that does.
+   * The keys the line holds: those the schema requires of its kind and text, and each key no part
+   * of the schema ever requires (format and caller_system_text) where the line has it, since a line
+   * has those only when they are set.
    */
-  private static List<String> had(List<String> names, JsonNode line) {
-    return names.stream().filter(line::has).toList();
+  private static Set<String> held(JsonNode schema, JsonNode line) {
+    Set<String> held = required(schema, line, "");
+    Set<String> everRequired = new HashSet<>();
+    schema.path("required").forEach(name -> everRequired.add(name.asString()));
+    schema
+        .path("allOf")
+        .forEach(rule ->
+            rule.path("then").path("required").forEach(name -> everRequired.add(name.asString())));
+    names(schema.path("properties")).stream()
+        .filter(name -> line.has(name) && !everRequired.contains(name))
+        .forEach(held::add);
+    return held;
   }
 
-  /** The keys the schema requires of a line whose {@code text} is this. */
-  private static Set<String> required(JsonNode schema, String text) {
+  /**
+   * The keys the schema requires of the line ({@code at} empty) or of each of its tool entries
+   * ({@link #TOOL}): its own, and those of every rule whose {@code if} the line meets.
+   */
+  private static Set<String> required(JsonNode schema, JsonNode line, String at) {
     Set<String> required = new HashSet<>();
-    schema.path("required").forEach(name -> required.add(name.asString()));
+    schema.at(at + "/required").forEach(name -> required.add(name.asString()));
     for (JsonNode rule : schema.path("allOf")) {
-      if (rule.path("if").path("properties").path("text").path("const").asString().equals(text)) {
-        rule.path("then").path("required").forEach(name -> required.add(name.asString()));
+      if (meets(line, rule.path("if"))) {
+        rule.path("then").at(at + "/required").forEach(name -> required.add(name.asString()));
       }
     }
     return required;
+  }
+
+  /**
+   * As JSON Schema reads an {@code if} the schema writes: every name it requires is there, and each
+   * property it pins by {@code const} or {@code enum} is, where the line has it.
+   */
+  private static boolean meets(JsonNode line, JsonNode condition) {
+    for (JsonNode name : condition.path("required")) {
+      if (!line.has(name.asString())) return false;
+    }
+    for (Map.Entry<String, JsonNode> pinned : condition.path("properties").properties()) {
+      JsonNode value = line.get(pinned.getKey());
+      JsonNode is = pinned.getValue();
+      if (value == null) continue;
+      if (is.has("const")) {
+        if (!is.get("const").equals(value)) return false;
+      } else if (is.has("enum")) {
+        boolean among = false;
+        for (JsonNode allowed : is.get("enum")) among |= allowed.equals(value);
+        if (!among) return false;
+      } else {
+        throw new IllegalStateException("this runner reads an if's const and enum alone");
+      }
+    }
+    return true;
   }
 
   private static String text(JsonNode node) {

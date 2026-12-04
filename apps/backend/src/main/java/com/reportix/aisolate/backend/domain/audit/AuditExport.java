@@ -33,9 +33,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The audit export's PDF and XBRL (docs/api.md): the lines {@link AuditService#all} found, as a
- * plain report to read and as the AIsolate Audit XBRL report. A sealed line's question, answer and
- * tool arguments are in either only when the export's opening opened it; every other sealed line
- * says it is sealed, as without an opening.
+ * plain report to read and as the AIsolate Audit XBRL report. Both report an airlock's exchanges
+ * and refusals, which the taxonomy and the layout are made for: a gateway's lines are left out of
+ * them, with an opening or without, and the JSON export holds them as stored. A sealed line's
+ * question, answer and tool arguments are in either only when the export's opening opened it; every
+ * other sealed line says it is sealed, as without an opening.
  */
 @Service
 public class AuditExport {
@@ -80,7 +82,7 @@ public class AuditExport {
   public byte[] xbrl(
       List<AuditRepository.Row> rows, Map<Long, Opened> opened, String from, String to) {
     List<com.reportix.aisolate.auditreport.AuditLine> lines = new ArrayList<>();
-    for (AuditRepository.Row row : rows) {
+    for (AuditRepository.Row row : reported(rows)) {
       Opened covered = opened.get(row.id());
       try {
         // An opened line is reported from what it was before sealing, so its question and answer
@@ -123,11 +125,13 @@ public class AuditExport {
   }
 
   /**
-   * The lines as they come, one block each: plain text on A4, a new page when one is full.
+   * An airlock's lines as they come, one block each: plain text on A4, a new page when one is full.
+   * {@code Events} counts the blocks.
    *
    * @param opened what the export's opening opened, by line id; empty without an opening
    */
   public byte[] pdf(List<AuditRepository.Row> rows, Map<Long, Opened> opened, Heading heading) {
+    List<AuditRepository.Row> shown = reported(rows);
     try (Pdf pdf = new Pdf()) {
       pdf.title("AIsolate audit report");
       if (!blank(heading.space())) pdf.field("Space", heading.space());
@@ -135,8 +139,8 @@ public class AuditExport {
       pdf.field("Period", period(heading.from(), heading.to()));
       if (heading.opening() != null) pdf.field("Opening", String.valueOf(heading.opening()));
       pdf.field("Generated", UTC.format(heading.generated()) + " by " + heading.by());
-      pdf.field("Events", String.valueOf(rows.size()));
-      for (AuditRepository.Row row : rows) {
+      pdf.field("Events", String.valueOf(shown.size()));
+      for (AuditRepository.Row row : shown) {
         AuditLine.Columns c = row.columns();
         Opened covered = opened.get(row.id());
         boolean open = covered != null && covered.isOpened();
@@ -144,14 +148,19 @@ public class AuditExport {
         JsonNode line = open ? covered.clearLine() : JSON.readTree(row.body());
         pdf.block(
             UTC.format(c.ts()) + "    " + c.space() + " / " + c.airlock() + " / " + c.version());
+        // Most lines are exchanges: a refusal or a call at the door says what it is
+        if (!"exchange".equals(c.event())) pdf.field("Event", c.event());
         // A machine client asks without an e-mail: its client id says who.
         pdf.field("User", c.user() != null ? c.user() : c.client());
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
-          // the line does
-          pdf.field("Question", text(line.path("question")));
-          pdf.field("Answer", text(line.path("answer")));
+          // the line does. A request at the door, a call it relayed or one it refused, asked no
+          // question and got no answer: its call's arguments, under Tools, are its text
+          if (!"tool_call".equals(c.event()) && !doorRefusal(c, line)) {
+            pdf.field("Question", text(line.path("question")));
+            pdf.field("Answer", text(line.path("answer")));
+          }
         } else if (covered != null) {
           // Covered, and it did not open: that alone, never a part of its text
           pdf.field("Text", "cannot be opened");
@@ -183,6 +192,14 @@ public class AuditExport {
     }
   }
 
+  /**
+   * The lines the PDF and the XBRL report hold: all but a gateway's. An export within an opening
+   * reads these alone for either, so its record names no gateway line the file leaves out.
+   */
+  public static List<AuditRepository.Row> reported(List<AuditRepository.Row> rows) {
+    return rows.stream().filter(row -> !AuditLine.isGateway(row.columns().event())).toList();
+  }
+
   private static boolean blank(String s) {
     return s == null || s.isBlank();
   }
@@ -198,6 +215,14 @@ public class AuditExport {
     return value.length() == 10 ? value : UTC.format(Instant.parse(value));
   }
 
+  /**
+   * A refusal at the door: a refusal whose line has no question, as the AIsolate UI tells one. A
+   * chat refusal keeps its question, sealed or in clear.
+   */
+  private static boolean doorRefusal(AuditLine.Columns c, JsonNode line) {
+    return "refusal".equals(c.event()) && !line.path("question").isString();
+  }
+
   /** The value when it is text; null for none. */
   private static String text(JsonNode value) {
     return value.isString() ? value.asString() : null;
@@ -205,13 +230,18 @@ public class AuditExport {
 
   /**
    * "read_records (2 rows), read_my_records (unreachable)"; with the arguments, {@code read_records
-   * {"id":3} (2 rows)} for a call that has them. Null without a tool call.
+   * {"id":3} (2 rows)} for a call that has them. A refusal's call, which neither read a row nor
+   * failed, never ran: {@code (refused)}. Null without a tool call.
    */
   private static String tools(JsonNode line, boolean withArguments) {
+    boolean refused = "refusal".equals(line.path("event").asString(""));
     List<String> calls = new ArrayList<>();
     for (JsonNode tool : line.path("tools")) {
       JsonNode rows = tool.path("rows");
       JsonNode args = tool.path("args");
+      JsonNode error = tool.path("error");
+      // No error named: a call that failed without a kind, or on a refusal's line one never run
+      String outcome = error.isString() ? error.asString() : refused ? "refused" : "failed";
       calls.add(
           tool.path("name").asString("?")
               // the arguments' JSON as opened, in its order, written as a stored line is
@@ -220,7 +250,7 @@ public class AuditExport {
                   : "")
               + (rows.isIntegralNumber()
                   ? " (" + rows.asLong() + (rows.asLong() == 1 ? " row)" : " rows)")
-                  : " (" + tool.path("error").asString("failed") + ")"));
+                  : " (" + outcome + ")"));
     }
     return calls.isEmpty() ? null : String.join(", ", calls);
   }

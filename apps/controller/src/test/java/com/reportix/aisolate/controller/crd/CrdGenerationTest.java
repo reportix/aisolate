@@ -69,6 +69,7 @@ class CrdGenerationTest {
                     "access.roles",
                     "access.callers",
                     "access.clients",
+                    "access.toolCallers",
                     "conversations",
                     "conversations.keep",
                     "conversations.retentionDays"),
@@ -81,8 +82,12 @@ class CrdGenerationTest {
                 "plural: \"airlockversions\"",
                 "self.metadata.name == self.spec.airlock + '-' + self.spec.version",
                 "self.spec.version.matches('^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$')",
-                "size(self.spec.llm) > 0",
-                "size(self.spec.prompt) > 0",
+                "has(self.spec.gateway) || (has(self.spec.llm) && size(self.spec.llm) > 0)",
+                "has(self.spec.gateway) || (has(self.spec.prompt) && size(self.spec.prompt) > 0)",
+                "!has(self.spec.gateway) || (has(self.spec.gateway.models) &&"
+                    + " size(self.spec.gateway.models) > 0)",
+                "!has(self.spec.gateway) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
+                    + " !has(self.spec.jar) && !has(self.spec.draft))",
                 "!has(self.spec.draft) || has(self.spec.draft.testers)",
                 "jsonPath: \".spec.airlock\"",
                 "jsonPath: \".spec.version\"",
@@ -110,7 +115,10 @@ class CrdGenerationTest {
                     "jar.tools",
                     "jar.language",
                     "draft",
-                    "draft.testers"),
+                    "draft.testers",
+                    "gateway",
+                    "gateway.models",
+                    "gateway.onBehalfOf"),
                 llms)));
   }
 
@@ -136,14 +144,15 @@ class CrdGenerationTest {
 
     // Assert: what the API server refuses at admission, and the status tools read
     String crd = Files.readString(generated);
-    assertThat(crd)
+    String text = unfolded(crd);
+    assertThat(text)
         .contains("group: \"aisolate.dev\"")
         .contains("name: \"v1\"")
         .contains("status: {}")
         .contains("jsonPath: \".status.phase\"")
         .contains("lastTransitionTime:")
         .contains(present);
-    assertThat(absent).allSatisfy(text -> assertThat(crd).doesNotContain(text));
+    assertThat(absent).allSatisfy(absentText -> assertThat(text).doesNotContain(absentText));
     // Exactly: a stray field, an old one or a new one, fails here
     assertThat(listSpecFields(crd)).containsExactlyInAnyOrderElementsOf(fields);
   }
@@ -165,6 +174,14 @@ class CrdGenerationTest {
           .as("crds/%s: run ./gradlew :apps:controller:syncCrds", name)
           .hasSameTextualContentAs(dir.resolve(name));
     }
+  }
+
+  /**
+   * The YAML with the folding of a long quoted string undone, so a rule is found as written: the
+   * writer ends a line with a backslash and escapes the space that starts the next.
+   */
+  private static String unfolded(String yaml) {
+    return yaml.replaceAll("\\\\\n\\s*", "").replace("\\ ", " ");
   }
 
   /** Every property of the spec schema by its dotted path, a list's item fields under its name. */

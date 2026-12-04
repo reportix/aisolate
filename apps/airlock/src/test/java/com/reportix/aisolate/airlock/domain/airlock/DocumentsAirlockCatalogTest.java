@@ -102,7 +102,8 @@ class DocumentsAirlockCatalogTest {
                 null,
                 null,
                 null,
-                new AirlockVersionDocument.Draft(null)));
+                new AirlockVersionDocument.Draft(null),
+                null));
 
     // Act
     Throwable thrown = catchThrowable(() -> AirlockDefinition.from(CONFIGURATION, broken));

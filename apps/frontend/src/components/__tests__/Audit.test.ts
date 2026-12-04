@@ -4,18 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   broken,
   detail,
+  gatewayAnswer,
+  gatewayAnswerDetail,
+  gatewayAnswerSummary,
+  gatewayRequest,
+  gatewayRequestDetail,
+  gatewayRequestSummary,
   intact,
   openedDetail,
+  openedGatewayAnswer,
+  openedGatewayRequest,
   sealedDetail,
   summary,
 } from "@/lib/__tests__/audit.fixture";
 import { spaceOf } from "@/lib/__tests__/airlock.fixture";
-import type { AuditDetail } from "@/lib/audit";
+import type { AuditDetail, AuditLine } from "@/lib/audit";
 import { mayRequestFor } from "@/lib/roles";
 import type { Space } from "@/lib/types";
 import {
   AuditEventView,
   type HeldRead,
+  type Pair,
   RequestOpening,
   readEvent,
   sealedAfter,
@@ -25,8 +34,8 @@ import { AuditTable } from "../AuditTable";
 
 const table = (events = [summary], opening?: number) =>
   renderToStaticMarkup(createElement(AuditTable, { events, opening }));
-const view = (chain = intact, d = detail) =>
-  renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain }));
+const view = (chain = intact, d: AuditDetail = detail, pair?: Pair) =>
+  renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain, pair }));
 // The markup escapes an apostrophe; a sentence is compared as the reader reads it.
 const read = (html: string) => html.replaceAll("&#x27;", "'");
 
@@ -509,6 +518,627 @@ describe("AuditEventView", () => {
     // Assert
     expect(html).toContain("Nothing was answered: refused · no listed role.");
     expect(html).toContain("No tool was called.");
+  });
+
+  describe("a tool call through the door", () => {
+    // A tool_call line's own keys: no question, answer, evidence, verifiers, model or figures.
+    const toolEntry = {
+      name: "read_my_records",
+      args: null,
+      data_source: "hr" as string | null,
+      rows: 3 as number | null,
+      rule_version: "1.7b2280eab4b5" as string | null,
+      rules: ["own-record"] as string[] | null,
+      obligations_hash: "faadcc93".padEnd(64, "0") as string | null,
+      sql_hash: "3f9a1c0d2b7e" as string | null,
+      rows_hash: "5c1e9b0a" as string | null,
+      error: null as "failed" | null,
+    };
+    // An airlock's line, so a test may spread its event as one
+    const lineOf = (
+      over: Partial<AuditLine> = {},
+      tool = toolEntry,
+    ): AuditDetail & { event: AuditLine } => ({
+      id: 1044,
+      received_at: "2026-10-18T09:16:03.120Z",
+      prev_hash: detail.hash,
+      hash: "8e5f".padEnd(64, "3"),
+      event: {
+        ts: "2026-10-18T09:16:00.000Z",
+        event: "tool_call",
+        trace_id: "1bf92f3577b34da6a3ce929d0e0e4737",
+        space: "acme",
+        airlock: "hr",
+        version: "v1",
+        revision: "7b2280eab4b5",
+        user: null,
+        client: "agents",
+        text: "sealed",
+        outcome: "answered",
+        reason: null,
+        tools: [tool],
+        duration_ms: 42,
+        sealed: {
+          v: 1,
+          key_id: "pk_00000000000000a1",
+          wrapped_key: "d3JhcHBlZA==",
+          parts: { tools: [{ n: "bm9uY2U=", c: "Y2lwaGVy" }] },
+        },
+        ...over,
+      },
+    });
+    const call = lineOf();
+
+    it("givenAToolCall_whenRendered_thenAToolCallSectionAndNoQuestionOrAnswer", () => {
+      // Arrange / Act
+      const html = read(view(intact, call));
+
+      // Assert
+      expect(html).toContain(">Tool call</h2>");
+      for (const label of [
+        "Tool",
+        "Data source",
+        "Rows",
+        "Rule version",
+        "Statement hash",
+        "Rows hash",
+        "Error",
+      ]) {
+        expect(html).toContain(`>${label}</dt>`);
+      }
+      expect(html).toContain("3f9a1c0d2b7e");
+      expect(html).toContain("own-record");
+      expect(html).toContain("Arguments: sealed");
+      expect(html).toContain(">Duration</dt>");
+      expect(html).toContain(">Client</dt>");
+      expect(html).toContain("Tool call: answered");
+      expect(html).not.toContain(">Question</h2>");
+      expect(html).not.toContain(">Answer</h2>");
+      expect(html).not.toContain("Question and answer");
+      expect(html).not.toContain(">Tools</h2>");
+    });
+
+    it("givenAToolCallReadWithinItsOpening_whenRendered_thenItsArgumentsInPlaceOfTheSealedNote", () => {
+      // Arrange: an opening opened the call's one part, its arguments
+      const opened: AuditDetail = {
+        ...call,
+        opened: { status: "opened", tools: [{ entity: "hr.compensation", year: 2026 }] },
+      };
+
+      // Act
+      const html = read(view(intact, opened));
+
+      // Assert
+      expect(html).toContain(">Arguments</dt>");
+      // the arguments' JSON, as the markup escapes its quotes
+      expect(html).toContain(
+        "{&quot;entity&quot;:&quot;hr.compensation&quot;,&quot;year&quot;:2026}",
+      );
+      expect(html).not.toContain("Arguments: sealed");
+      expect(html).not.toContain(">Question</h2>");
+    });
+
+    it("givenAFailedToolCallReadWithinItsOpening_whenRendered_thenNoArgumentsRecorded", () => {
+      // Arrange: a call that failed records no arguments, so its opening has none to give
+      const failed: AuditDetail = { ...call, opened: { status: "opened", tools: [null] } };
+
+      // Act
+      const html = read(view(intact, failed));
+
+      // Assert
+      expect(html).toMatch(/>Arguments<\/dt><dd[^>]*><span[^>]*>none recorded</);
+      expect(html).not.toContain("Arguments: sealed");
+    });
+
+    it("givenAToolCallItsOpeningCouldNotOpen_whenRendered_thenItSaysSoAndNoArguments", () => {
+      // Arrange
+      const unreadable: AuditDetail = { ...call, opened: { status: "unreadable" } };
+
+      // Act
+      const html = read(view(intact, unreadable));
+
+      // Assert
+      expect(html).toContain(UNREADABLE);
+      expect(html).not.toContain(">Arguments</dt>");
+      expect(html).not.toContain("Arguments: sealed");
+    });
+
+    it("givenASealedToolCall_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyAndItsUtcDay", () => {
+      // Arrange / Act
+      const html = offer(call, ["aisolate-auditor"]);
+
+      // Assert
+      expect(html).toContain(
+        'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+      );
+    });
+
+    it.each<[string, AuditDetail]>([
+      ["ToolCall", call],
+      [
+        "DoorRefusal",
+        lineOf({
+          event: "refusal",
+          outcome: "refused",
+          reason: "limit",
+          question: null,
+          tools: [
+            {
+              ...toolEntry,
+              data_source: null,
+              rows: null,
+              rule_version: null,
+              rules: null,
+              obligations_hash: null,
+              sql_hash: null,
+              rows_hash: null,
+            },
+          ],
+        }),
+      ],
+    ])(
+      "givenASealed%sOfTheirSpace_whenADeveloperReadsIt_thenRequestOpeningAsForAnyLine",
+      (_, line) => {
+        // Arrange: the line's space, as a developer's overview holds it
+        const acme = spaceOf({ id: "acme", caller_role: "developer" });
+
+        // Act
+        const html = offer(line, ["default-roles-acme"], acme);
+
+        // Assert: a door line asks for an opening by its key, airlock and day, as an exchange does
+        expect(html).toContain(
+          'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+        );
+      },
+    );
+
+    it("givenADeveloperOfAnotherSpace_whenReadingASealedToolCall_thenNoRequestOpening", () => {
+      // Arrange / Act: their overview holds their own spaces alone, so this line's finds none
+      const html = offer(call, ["default-roles-acme"], null);
+
+      // Assert
+      expect(html).toBe("");
+    });
+
+    it("givenAToolCall_whenRendered_thenItsRulesAndFingerprintOnceInThePerCallRows", () => {
+      // Arrange / Act
+      const html = view(intact, call);
+      const [page, technical] = html.split("<details");
+
+      // Assert: the call's section names neither; Technical details does, as for a call the model made
+      expect(page).not.toContain(">Rules</dt>");
+      expect(html.split(">Rules</dt>")).toHaveLength(2);
+      expect(technical.split(">Rules</dt>")[1].split("</dd>")[0]).toContain(
+        "read_my_records: own-record",
+      );
+      expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(
+        `read_my_records: ${"faadcc93".padEnd(64, "0")}`,
+      );
+    });
+
+    it("givenADoorRefusal_whenRendered_thenItSaysItWasRefusedAtTheToolsDoor", () => {
+      // Arrange
+      const refusal = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal" as const,
+          outcome: "refused" as const,
+          reason: "tool",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).not.toContain(">Question</h2>");
+      expect(html).toContain("Refused · Tool not listed");
+    });
+
+    it("givenADoorRefusalReadWithinItsOpening_whenRendered_thenTheRefusedCallWithItsArguments", () => {
+      // Arrange: a call refused for its tool, whose arguments an opening opened
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_all_records", data_source: null, rows: null }],
+        },
+        opened: { status: "opened", tools: [{ entity: "hr.compensation" }] },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).toContain("read_all_records(entity: hr.compensation)");
+    });
+
+    it("givenASealedDoorRefusalThatNamedACall_whenRendered_thenItsToolsSayTheCallNeverRan", () => {
+      // Arrange: a call refused for its tool, its arguments sealed
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_all_records", data_source: null, rows: null }],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert: no model was asked and nothing ran: the section says what the request named
+      expect(html).toContain(
+        "What the request asked to call, if anything. The door refused it, so nothing ran; its arguments are sealed.",
+      );
+      expect(html).not.toContain("the model made");
+      expect(html).not.toContain("ran with");
+    });
+
+    it("givenADoorRefusalReadWithinItsOpening_whenRendered_thenItsToolsSayTheArgumentsWereSentNotRun", () => {
+      // Arrange: an opening opened the refused call's arguments
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "limit",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_my_records", data_source: null, rows: null }],
+        },
+        opened: { status: "opened", tools: [{ entity: "hr.compensation" }] },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain(
+        "What the request asked to call, if anything, with the arguments it sent. The door refused it, so nothing ran.",
+      );
+      expect(html).not.toContain("the model made");
+      expect(html).not.toContain("ran with");
+    });
+
+    it("givenAnExchange_whenRendered_thenItsToolsAreTheCallsTheModelMade", () => {
+      // Arrange / Act: a chat's exchange keeps its own words
+      const html = read(view(intact, detail));
+
+      // Assert
+      expect(html).toContain("Each call the model made, with the arguments it ran with.");
+    });
+
+    it("givenADoorRefusalItsOpeningCouldNotOpen_whenRendered_thenItSaysSo", () => {
+      // Arrange
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+        },
+        opened: { status: "unreadable" },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).toContain(UNREADABLE);
+    });
+
+    it("givenAToolCallThatErrored_whenRendered_thenThePageRendersAndEachMissingValueShowsNone", () => {
+      // Arrange
+      const failed = lineOf(
+        { outcome: "error" },
+        {
+          ...toolEntry,
+          data_source: null,
+          rows: null,
+          rule_version: null,
+          rules: null,
+          obligations_hash: null,
+          sql_hash: null,
+          rows_hash: null,
+          error: "failed",
+        },
+      );
+
+      // Act
+      const html = read(view(intact, failed));
+
+      // Assert
+      expect(html).toContain("Tool call: error");
+      expect(html).toContain(">failed<");
+      expect(html).toContain(">Rows</dt><dd");
+      expect(html).toContain("—");
+      expect(html).toMatch(/>Statement hash<\/dt><dd[^>]*><span[^>]*>none</);
+      expect(html).toMatch(/>Rule version<\/dt><dd[^>]*><span[^>]*>none</);
+    });
+
+    it("givenAGatewaysRefusalForAReasonOnlyAGatewayGives_whenRendered_thenNotTheDoorsSentence", () => {
+      // Arrange: a gateway's refusal has no question and no call, as an admission refusal at the
+      // door has none, but this reason is a gateway's alone
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "model",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).not.toContain("tools' door");
+      expect(html).toContain("Refused · unknown model");
+    });
+
+    it("givenARefusalByAdmissionWithNoQuestionAndNoCall_whenRendered_thenTheDoorOrAGateway", () => {
+      // Arrange: the door's admission and a gateway's write the same line for a role refused
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "role",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert: the page says what the line tells, never which of the two it was
+      expect(html).toContain("Refused at the tools' door or at a gateway");
+    });
+
+    it("givenASealedChatRefusal_whenRendered_thenItShowsItsSealedQuestionNotTheDoorSentence", () => {
+      // Arrange: a chat refusal keeps its question sealed, so it has none in the clear
+      const refusal: AuditDetail = {
+        ...sealedDetail,
+        event: {
+          ...sealedDetail.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "role",
+          tools: [],
+          sealed: {
+            ...sealedDetail.event.sealed!,
+            parts: { question: { n: "bm9uY2U=", c: "Y2lwaGVy" }, tools: [] },
+          },
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain(SEALED);
+      expect(html).not.toContain("Refused at the tools' door");
+    });
+
+    it.each([
+      ["answered", "Tool call: answered"],
+      ["error", "Tool call: error"],
+    ] as const)(
+      "givenAToolCallLineThatIs%s_whenListed_thenItsOutcomeCellReads_%s",
+      (outcome, said) => {
+        // Arrange / Act
+        const html = table([{ ...summary, event: "tool_call", outcome }]);
+
+        // Assert
+        expect(html).toContain(`>${said}</td>`);
+      },
+    );
+  });
+});
+
+describe("a gateway's lines in the list", () => {
+  it("givenAGatewaysTwoLines_whenListed_thenEachReadsRequestOrAnswerWithItsModel", () => {
+    // Arrange / Act
+    const html = table([gatewayAnswerSummary, gatewayRequestSummary]);
+
+    // Assert
+    expect(html).toContain(">Answer · qwen · Answered</td>");
+    expect(html).toContain(">Request · qwen</td>");
+    expect(html).toContain('href="/audit/2002"');
+    expect(html).toContain('href="/audit/2001"');
+    expect(html).toContain("214 / 38");
+  });
+
+  it("givenAGatewaysLinesReadWithinAnOpening_whenListed_thenTheirQuestionCellsHoldNone", () => {
+    // Arrange: the list's summary serves a covered gateway line's status alone, as it has no question
+    const opened = { status: "opened" as const };
+    const rows = [
+      { ...gatewayAnswerSummary, opened },
+      { ...gatewayRequestSummary, opened },
+    ];
+
+    // Act
+    const html = table(rows, 12);
+
+    // Assert
+    expect(html).toContain(">Question<");
+    expect(html.match(/text-ink-tertiary[^>]*>—<\/td>/g)).toHaveLength(2);
+    expect(html).toContain('href="/audit/2001?opening=12"');
+  });
+});
+
+describe("a gateway line's page", () => {
+  const GATEWAY_REQUEST_SEALED =
+    "Sealed with the asker's key. The request is read only within an approved opening.";
+  const GATEWAY_ANSWER_SEALED =
+    "Sealed with the asker's key. The answer is read only within an approved opening.";
+  const answerFound: Pair = gatewayAnswerSummary;
+
+  it("givenASealedRequestLine_whenRendered_thenItsReadablePartTheSealedSentenceAndItsAnswer", () => {
+    // Arrange / Act
+    const html = read(view(intact, gatewayRequestDetail, answerFound));
+
+    // Assert
+    expect(html).toContain(">Request</h2>");
+    expect(html).toContain(GATEWAY_REQUEST_SEALED);
+    expect(html).toMatch(/>Asserted by<\/dt><dd[^>]*>(<span[^>]*>)+reporting</);
+    expect(html).toContain("qwen · ollama/qwen3.6:27b-q4_K_M");
+    expect(html).toMatch(/>Messages<\/dt><dd[^>]*>2</);
+    expect(html).toContain("485 bytes");
+    expect(html).toContain('href="/audit/2002"');
+    expect(html).toContain("Event 2002 · Answered");
+    expect(html).not.toContain(">Tools</h2>");
+    expect(html).not.toContain("Question and answer");
+  });
+
+  it("givenARequestLineWhoseTraceHoldsNoAnswer_whenRendered_thenNoAnswerRecorded", () => {
+    // Arrange / Act
+    const html = view(intact, gatewayRequestDetail, null);
+
+    // Assert
+    expect(html).toMatch(/>Answer<\/dt><dd[^>]*>(<span[^>]*>)*No answer recorded</);
+  });
+
+  it.each<[string, Pair | undefined, string]>([
+    ["StillBeingLookedFor", undefined, "Looking for it…"],
+    ["NotLookedUp", "failed", "Could not be looked up."],
+  ])("givenAPair_%s_whenRendered_thenSaysSoAndNotNoAnswer", (_, pair, said) => {
+    // Arrange / Act
+    const html = view(intact, gatewayRequestDetail, pair);
+
+    // Assert
+    expect(html).toContain(said);
+    expect(html).not.toContain("No answer recorded");
+  });
+
+  it("givenASealedAnswerLine_whenRendered_thenItsOutcomeStatusTokensAndItsRequest", () => {
+    // Arrange / Act
+    const html = read(view(intact, gatewayAnswerDetail, gatewayRequestSummary));
+
+    // Assert
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(GATEWAY_ANSWER_SEALED);
+    expect(html).toMatch(/>Outcome<\/dt><dd[^>]*>Answered</);
+    expect(html).toMatch(/>Status<\/dt><dd[^>]*>200</);
+    expect(html).toContain("214 / 38");
+    expect(html).toContain("1.7 s");
+    expect(html).toContain('href="/audit/2001"');
+  });
+
+  it("givenARequestLineWithinItsOpening_whenRendered_thenTheRequestAsTheClientSentIt", () => {
+    // Arrange / Act
+    const html = read(view(intact, openedGatewayRequest, answerFound));
+
+    // Assert
+    expect(html).toContain(">Request</h2>");
+    expect(html).toContain("Which meeting room is free on Friday afternoon?");
+    expect(html).toContain("&quot;tool_choice&quot;: &quot;auto&quot;");
+    expect(html).not.toContain(GATEWAY_REQUEST_SEALED);
+  });
+
+  it("givenAnAnswerLineWithinItsOpening_whenRendered_thenTheAssistantsMessageAsDelivered", () => {
+    // Arrange / Act: the opened answer is an object, which React cannot print as text
+    const html = read(view(intact, openedGatewayAnswer, gatewayRequestSummary));
+
+    // Assert
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(gatewayAnswer.content);
+    expect(html).toContain("find_free_rooms");
+    expect(html).not.toContain(GATEWAY_ANSWER_SEALED);
+  });
+
+  it("givenAGatewayLineItsOpeningCannotOpen_whenRendered_thenTheUnreadableSentence", () => {
+    // Arrange
+    const unreadable: AuditDetail = { ...gatewayRequestDetail, opened: { status: "unreadable" } };
+
+    // Act
+    const html = read(view(intact, unreadable, answerFound));
+
+    // Assert
+    expect(html).toContain(UNREADABLE);
+    expect(html).not.toContain(gatewayRequest.messages[1].content);
+  });
+
+  it("givenALineStoredInClear_whenRendered_thenItsRequestInPlace", () => {
+    // Arrange: a development install keeps its lines in clear
+    const clear: AuditDetail = {
+      ...gatewayRequestDetail,
+      event: {
+        ...gatewayRequestDetail.event,
+        text: "clear",
+        sealed: undefined,
+        request: gatewayRequest,
+      },
+    };
+
+    // Act
+    const html = read(view(intact, clear, answerFound));
+
+    // Assert
+    expect(html).toContain("Which meeting room is free on Friday afternoon?");
+    expect(html).not.toContain("Sealing key");
+    expect(html).not.toContain(GATEWAY_REQUEST_SEALED);
+    expect(html).not.toContain("Request opening");
+  });
+
+  it("givenAnAnswerLineStoredInClear_whenRendered_thenTheAssistantsMessageInPlace", () => {
+    // Arrange: a development install's gateway writes its answer line in clear too
+    const clear: AuditDetail = {
+      ...gatewayAnswerDetail,
+      event: {
+        ...gatewayAnswerDetail.event,
+        text: "clear",
+        sealed: undefined,
+        answer: gatewayAnswer,
+      },
+    };
+
+    // Act
+    const html = read(view(intact, clear, gatewayRequestSummary));
+
+    // Assert: the message as delivered, its tool call among it, and nothing said of a seal
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(gatewayAnswer.content);
+    expect(html).toContain("find_free_rooms");
+    expect(html).not.toContain(GATEWAY_ANSWER_SEALED);
+    expect(html).not.toContain("Sealing key");
+  });
+
+  it("givenAGatewayLine_whenRendered_thenItsTechnicalDetailsHoldItsHashTraceAndKey", () => {
+    // Arrange / Act
+    const [, technical] = view(intact, gatewayAnswerDetail, gatewayRequestSummary).split(
+      "<details",
+    );
+
+    // Assert
+    expect(technical).toContain(gatewayAnswerDetail.hash);
+    expect(technical).toContain("9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c");
+    expect(technical).toContain("pk_00000000000000a1");
+    // A gateway runs no governed query: no tool entry, so no rows hash, rules or fingerprint
+    expect(technical).not.toContain("Rows hashes");
+    expect(technical).not.toContain(">Rules<");
+    expect(technical).not.toContain("Obligations hashes");
   });
 });
 

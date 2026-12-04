@@ -51,19 +51,31 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
    * own roles (the token's roles claim, exact; {@code *} is no wildcard, none at all allowed),
    * through the OAuth clients that may call by {@code azp}, {@code *} for any, and the machine
    * clients admitted by {@code azp} alone on a token without an e-mail, exact and none by default.
+   * The tool callers are the OAuth clients that may call its versions' tools directly, without a
+   * question, by {@code azp}, exact and none by default.
+   *
+   * <p>{@code clients} and {@code toolCallers} are left out of a document when empty, so an airlock
+   * written without them renders, and hashes to a revision, as it did before them: no running
+   * version restarts for a field it does not use.
    */
   public record Access(
       List<String> roles,
       List<String> callers,
-      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> clients) {
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> clients,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> toolCallers) {
     public Access {
       roles = roles == null ? List.of() : List.copyOf(roles);
       callers = callers == null ? List.of() : List.copyOf(callers);
       clients = clients == null ? List.of() : List.copyOf(clients);
+      toolCallers = toolCallers == null ? List.of() : List.copyOf(toolCallers);
+    }
+
+    public Access(List<String> roles, List<String> callers, List<String> clients) {
+      this(roles, callers, clients, List.of());
     }
 
     public Access(List<String> roles, List<String> callers) {
-      this(roles, callers, List.of());
+      this(roles, callers, List.of(), List.of());
     }
   }
 

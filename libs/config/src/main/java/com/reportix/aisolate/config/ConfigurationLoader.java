@@ -13,9 +13,11 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -250,6 +252,11 @@ public final class ConfigurationLoader {
       if ("AirlockVersion".equals(kind) && body.path("spec").path("draft").isNull()) {
         ((ObjectNode) body.get("spec")).putObject("draft");
       }
+      // The key makes the gateway likewise: with nothing under it, it is a gateway written without
+      // its models, refused as such, never read past as a chat version.
+      if ("AirlockVersion".equals(kind) && body.path("spec").path("gateway").isNull()) {
+        ((ObjectNode) body.get("spec")).putObject("gateway");
+      }
       try {
         switch (kind) {
           case "Global" ->
@@ -336,10 +343,17 @@ public final class ConfigurationLoader {
         }
         AirlockDocument airlock = validateIdentity(version, where);
         validateVersion(version, where);
-        validateCode(version, where);
         SpaceDocument space =
             airlock == null || airlock.spec() == null ? null : spaces.get(airlock.spec().space());
-        if (space != null && space.spec() != null && !blank(version.spec().llm())) {
+        boolean catalogue = space != null && space.spec() != null;
+        // A gateway runs no code and has no main LLM: its own rule replaces the code's and the main
+        // LLM's.
+        if (version.isGateway()) {
+          validateGateway(version, catalogue ? airlock : null, space, where);
+          continue;
+        }
+        validateCode(version, where);
+        if (catalogue && !blank(version.spec().llm())) {
           validateMainLlm(version, airlock, space, where);
         }
       }
@@ -352,7 +366,9 @@ public final class ConfigurationLoader {
 
     /**
      * Who may ask besides holders of the space's roles: any roles of its own, at least one calling
-     * client, and any machine clients.
+     * client, and any machine clients; and the clients that may call its tools. The tool callers
+     * are matched exactly, as the machine clients are: a {@code *} would open the tools to clients
+     * nobody named.
      */
     private void validateAirlockAccess(AirlockDocument.Access access, String where) {
       List<String> callers = access == null ? List.of() : access.callers();
@@ -363,6 +379,8 @@ public final class ConfigurationLoader {
       validateNames("client", callers, where + ": spec.access.callers");
       Names.clientProblems(access == null ? List.of() : access.clients())
           .forEach(problem -> problems.add(where + ": spec.access.clients " + problem));
+      Names.clientProblems(access == null ? List.of() : access.toolCallers())
+          .forEach(problem -> problems.add(where + ": spec.access.toolCallers " + problem));
     }
 
     /** Kept for no day is not kept: keep says whether, so the days are at least one. */
@@ -397,7 +415,10 @@ public final class ConfigurationLoader {
       return airlock;
     }
 
-    /** What an exchange runs, in its order: a version always names its llm and its prompt. */
+    /**
+     * What an exchange runs, in its order: a chat version always names its llm and its prompt, a
+     * gateway neither ({@link #validateGateway}).
+     */
     private void validateVersion(AirlockVersionDocument version, String where) {
       AirlockVersionDocument.Spec spec = version.spec();
       validateNames(
@@ -406,10 +427,10 @@ public final class ConfigurationLoader {
           where + ": spec.preLLM.contextPreparator.handlers");
       validateNames(
           "name", version.memoryHandlers(), where + ": spec.preLLM.conversationMemory.handlers");
-      if (blank(spec.llm())) {
+      if (!version.isGateway() && blank(spec.llm())) {
         problems.add(where + ": spec.llm is required");
       }
-      if (blank(spec.prompt())) {
+      if (!version.isGateway() && blank(spec.prompt())) {
         problems.add(where + ": spec.prompt is required");
       }
       validateNames("name", spec.tools(), where + ": spec.tools");
@@ -433,6 +454,76 @@ public final class ConfigurationLoader {
       }
       Names.emailProblems(draft.testers())
           .forEach(problem -> problems.add(where + ": spec.draft.testers " + problem));
+    }
+
+    /**
+     * A gateway sends the caller's messages to the models it names, which its airlock sees. A
+     * version is a chat version or a gateway, so each field of a chat version beside the block is
+     * told; an empty list is no field, the backend writes one on every version. A gateway is never
+     * a draft: a tester is an e-mail, which an identity a client names does not have.
+     *
+     * @param airlock its airlock, null when the catalogue cannot be resolved: an unknown airlock or
+     *     space is told already, and its models are then not looked up
+     */
+    private void validateGateway(
+        AirlockVersionDocument version,
+        AirlockDocument airlock,
+        SpaceDocument space,
+        String where) {
+      AirlockVersionDocument.Spec spec = version.spec();
+      Map<String, Boolean> chatFields = new LinkedHashMap<>();
+      chatFields.put("llm", spec.llm() != null);
+      chatFields.put("prompt", spec.prompt() != null);
+      chatFields.put("tools", !spec.tools().isEmpty());
+      chatFields.put(
+          "preLLM",
+          !version.contextPreparatorHandlers().isEmpty() || !version.memoryHandlers().isEmpty());
+      chatFields.put("postLLM", !version.verifierHandlers().isEmpty());
+      chatFields.put("jar", spec.jar() != null);
+      chatFields.forEach((field, present) -> {
+        if (present) {
+          problems.add(
+              where
+                  + ": spec.gateway with spec."
+                  + field
+                  + ": a version is a chat version or a gateway");
+        }
+      });
+      if (spec.draft() != null) {
+        problems.add(where + ": spec.gateway with spec.draft: a gateway is never a draft");
+      }
+      List<String> models = spec.gateway().models();
+      if (models.isEmpty()) {
+        problems.add(where + ": spec.gateway.models needs at least one model");
+      }
+      Set<String> catalogue =
+          airlock == null
+              ? null
+              : new Configuration(null, global(), spaces, airlocks, airlockVersions)
+                  .llmsOf(version.name()).stream().map(Llm::id).collect(Collectors.toSet());
+      Set<String> seen = new HashSet<>();
+      Set<String> repeated = new LinkedHashSet<>();
+      for (String model : models) {
+        if (!seen.add(model)) {
+          repeated.add(model);
+        } else if (!Names.LLM_ID.matcher(model).matches()) {
+          problems.add(where + ": spec.gateway.models " + model + ": " + Names.LLM_ID_RULE);
+        } else if (catalogue != null && !catalogue.contains(model)) {
+          problems.add(
+              where
+                  + ": spec.gateway.models "
+                  + model
+                  + " is no model of it, of Airlock "
+                  + airlock.name()
+                  + ", of Space "
+                  + space.name()
+                  + " or of AIsolate");
+        }
+      }
+      repeated.forEach(
+          model -> problems.add(where + ": spec.gateway.models " + model + " is listed twice"));
+      Names.clientProblems(spec.gateway().onBehalfOf())
+          .forEach(problem -> problems.add(where + ": spec.gateway.onBehalfOf " + problem));
     }
 
     /** Tools and handlers are the code's: none without a jar, only the jar's tools with one. */

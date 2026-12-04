@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { AuditLine } from "../audit";
 import {
   type Step,
+  type TraceDetail,
   detailsOf,
   duration,
   filtersSearch,
+  gatewayIoOf,
+  gatewayLinesOf,
   ioOf,
   rowsOf,
   spansMessage,
@@ -12,7 +15,13 @@ import {
   traceFiltersOf,
   tracesQuery,
 } from "../trace";
-import { sealedDetail } from "./audit.fixture";
+import {
+  gatewayAnswer,
+  gatewayAnswerDetail,
+  gatewayRequest,
+  gatewayRequestDetail,
+  sealedDetail,
+} from "./audit.fixture";
 
 const step = (
   id: string,
@@ -196,6 +205,83 @@ describe("the exchange step of a sealed line says sealed", () => {
   });
 });
 
+describe("a request at the door is shown as its call, never as a question and an answer", () => {
+  // A tool_call line: one call, no question, answer, model or figures
+  const toolCall: AuditLine = {
+    ...sealedDetail.event,
+    event: "tool_call",
+    outcome: "answered",
+    reason: null,
+    question: undefined,
+    answer: undefined,
+    figures: undefined,
+    // Its one sealed part, the call's arguments
+    sealed: { ...sealedDetail.event.sealed!, parts: { tools: [{ n: "bm9uY2U=", c: "Y2lwaGVy" }] } },
+    tools: [
+      {
+        name: "read_my_records",
+        data_source: "hr",
+        rows: 3,
+        rule_version: "1.7b2280eab4b5",
+        rules: ["own-record"],
+        sql_hash: "3f9a1c0d2b7e",
+        rows_hash: "5c1e9b0a",
+        error: null,
+      },
+    ],
+  };
+
+  it("givenASealedToolCall_whenItsIoIsShown_thenItsCallWithItsArgumentsSealed", () => {
+    // Arrange / Act
+    const io = ioOf(toolCall);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ tool: "read_my_records", arguments: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", rows: 3 });
+    expect(io.note).toBe("From the audit record. Its call's arguments are sealed.");
+  });
+
+  it("givenAToolCallInTheClear_whenItsIoIsShown_thenItsCallWithItsArguments", () => {
+    // Arrange: a line stored before sealing, or opened
+    const clear: AuditLine = {
+      ...toolCall,
+      text: "clear",
+      sealed: undefined,
+      tools: [{ ...toolCall.tools[0], args: { entity: "hr.compensation" } }],
+    };
+
+    // Act
+    const io = ioOf(clear);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({
+      tool: "read_my_records",
+      arguments: { entity: "hr.compensation" },
+    });
+    expect(io.note).toBe("From the audit record; the trace itself holds no arguments or rows.");
+  });
+
+  it("givenASealedDoorRefusal_whenItsIoIsShown_thenTheRefusedCallAndNoQuestion", () => {
+    // Arrange: a call refused for its tool, which never ran
+    const refusal: AuditLine = {
+      ...toolCall,
+      event: "refusal",
+      outcome: "refused",
+      reason: "tool",
+      question: null,
+      tools: [{ ...toolCall.tools[0], name: "read_all_records", rows: null, data_source: null }],
+    };
+
+    // Act
+    const io = ioOf(refusal);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ tool: "read_all_records", arguments: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "refused", reason: "tool" });
+    expect(io.note).not.toContain("question");
+  });
+});
+
 describe("spansMessage", () => {
   it.each([
     ["held", null],
@@ -218,6 +304,9 @@ describe("stepsLabel", () => {
     [{ event: "exchange", model_calls: 4, tool_calls: 3 }, "4 model calls · 3 tools"],
     [{ event: "exchange", model_calls: 1, tool_calls: 1 }, "1 model call · 1 tool"],
     [{ event: "refusal", model_calls: null, tool_calls: null }, "admission only"],
+    // A gateway call is one model call, retried never; its tools are the caller's own.
+    [{ event: "gateway_answer", model_calls: null, tool_calls: null }, "gateway · 1 model call"],
+    [{ event: "gateway_request", model_calls: null, tool_calls: null }, "gateway · no answer"],
   ] as const)("givenTheCounts_%o_whenLabelled_then_%s", (t, label) => {
     // Arrange / Act
     const said = stepsLabel(t);
@@ -290,5 +379,124 @@ describe("the tracing filters keep no question", () => {
     expect(read).toEqual({ space: "acme", period: "7d" });
     expect(search).toBe("?space=acme&period=7d");
     expect(query).toBe("?space=acme&from=2026-10-12T10%3A00%3A00.000Z");
+  });
+});
+
+describe("a gateway call's two lines from its trace", () => {
+  const traced = (
+    event: TraceDetail["event"],
+    answer: TraceDetail["answer_event"],
+  ): TraceDetail => ({
+    trace_id: "9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c",
+    event_id: 2001,
+    event,
+    answer_event_id: answer ? 2002 : null,
+    answer_event: answer,
+    spans_status: "held",
+    steps: [],
+  });
+
+  it("givenARequestLineWithItsAnswerLine_whenRead_thenEachInItsPlace", () => {
+    // Arrange / Act
+    const call = gatewayLinesOf(traced(gatewayRequestDetail.event, gatewayAnswerDetail.event));
+
+    // Assert
+    expect(call).toEqual({
+      request: gatewayRequestDetail.event,
+      requestId: 2001,
+      answer: gatewayAnswerDetail.event,
+      answerId: 2002,
+    });
+  });
+
+  it("givenAnAnswerLineAlone_whenRead_thenItIsTheAnswerAndNoRequest", () => {
+    // Arrange / Act: the backend gives the answer line as the trace's event
+    const call = gatewayLinesOf(traced(gatewayAnswerDetail.event, null));
+
+    // Assert
+    expect(call).toEqual({
+      request: null,
+      requestId: null,
+      answer: gatewayAnswerDetail.event,
+      answerId: 2001,
+    });
+  });
+
+  it("givenAnExchange_whenRead_thenNoGatewayCall", () => {
+    // Arrange / Act / Assert
+    expect(gatewayLinesOf(traced(sealedDetail.event, null))).toBeNull();
+  });
+});
+
+describe("a gateway call's inputs and outputs", () => {
+  it("givenASealedRequestAndItsSealedAnswer_whenShown_thenSealedAndTheAnswersOutcomeAndStatus", () => {
+    // Arrange / Act
+    const io = ioOf(gatewayRequestDetail.event, gatewayAnswerDetail.event);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ text: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", status: 200 });
+    expect(io.note).toBe("From the audit record. Its request and answer are sealed.");
+  });
+
+  it("givenAnAnswerLineWithoutItsRequestLine_whenShown_thenNoRequestAndTheAnswersOutcome", () => {
+    // Arrange / Act
+    const io = gatewayIoOf(null, gatewayAnswerDetail.event);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ request: "not recorded" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", status: 200 });
+  });
+
+  it("givenARequestWithoutAnAnswerLine_whenShown_thenNoAnswer", () => {
+    // Arrange / Act
+    const io = ioOf(gatewayRequestDetail.event, null);
+
+    // Assert
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "no_answer" });
+  });
+
+  it("givenLinesStoredInClear_whenShown_thenTheRequestAndTheAnswerAsRecorded", () => {
+    // Arrange: a development install keeps its lines in clear
+    const request = {
+      ...gatewayRequestDetail.event,
+      text: "clear" as const,
+      request: gatewayRequest,
+    };
+    const answer = { ...gatewayAnswerDetail.event, text: "clear" as const, answer: gatewayAnswer };
+
+    // Act
+    const io = ioOf(request, answer);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ request: gatewayRequest });
+    expect(JSON.parse(io.outputs)).toEqual({
+      answer: gatewayAnswer,
+      outcome: "answered",
+      status: 200,
+    });
+    expect(io.note).toBe("From the audit record; the trace itself holds no request or answer.");
+  });
+
+  it("givenAToolStepUnderAGatewayLine_whenDetailed_thenNoRecordedCallAndNoFailure", () => {
+    // Arrange: a gateway line records no tool calls of its own
+    const rows = rowsOf([step("t", "tool find_free_rooms", "tool", 0)]);
+
+    // Act
+    const details = detailsOf(rows, 0, gatewayRequestDetail.event);
+
+    // Assert
+    expect(details.args).toBeNull();
+    expect(details.facts).toContainEqual(["Tool", "find_free_rooms"]);
+  });
+});
+
+describe("a door request's root step", () => {
+  it("givenADoorStep_whenRowsBuilt_thenItIsLabelledDoor", () => {
+    // Arrange / Act
+    const rows = rowsOf([step("d", "door acme/hr/v1", "door", 0)]);
+
+    // Assert
+    expect(rows.map((r) => r.label)).toEqual(["Door"]);
   });
 });

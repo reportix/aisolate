@@ -64,7 +64,9 @@ public record Effective(VersionFormDTO form, JarInspector.Contents jar) {
                 theirs.verifiers(),
                 // For the handlers. The model that answers is never one of them: a builder is
                 // offered none of their ids, and a version naming one is Invalid (BuildRules).
-                theirs.llms()),
+                theirs.llms(),
+                // A built version is never a gateway: a gateway cannot be opened (BuildRules).
+                null),
             followed.jar()));
   }
 }

@@ -26,12 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code sub}, which the backend reads from the token itself: no parameter names anyone.
  *
  * <p>In this order, the first that fails answers: a valid token (Spring Security's 401); {@code
- * limit} and {@code cursor} (400, the limit first); the version, in that space (404); admission, as
- * a question's, without its audit line (403); the airlock keeps conversations and the pod has the
- * backend's URL (404); the id of a request that names one (404). Only then is the backend asked
- * (H5), and its answer relayed (H6). No handler runs and the model is not asked. Every answer,
- * refusals included, carries {@code no-store}: the pod's own here, Spring Security's on its 401 and
- * on the 403 and 404 of admission.
+ * limit} and {@code cursor} (400, the limit first); the version, in that space and no gateway,
+ * which keeps no conversations (404); admission, as a question's, without its audit line (403); the
+ * airlock keeps conversations and the pod has the backend's URL (404); the id of a request that
+ * names one (404). Only then is the backend asked (H5), and its answer relayed (H6). No handler
+ * runs and the model is not asked. Every answer, refusals included, carries {@code no-store}: the
+ * pod's own here, Spring Security's on its 401 and on the 403 and 404 of admission.
  */
 @RestController
 @RequiredArgsConstructor

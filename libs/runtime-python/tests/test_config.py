@@ -100,6 +100,8 @@ def test_given_other_revision_when_loaded_then_mismatch_refused(tmp_path: Path) 
         (VERSION_FILE, lambda t: t.replace("  prompt: |\n    You are the Acme HR assistant. All amounts are in EUR.\n", ""), "AirlockVersion hr-assistant-v1: spec.prompt is required"),
         # A data source needs a login: a version holds none
         (VERSION_FILE, lambda t: t.replace("  llms: []\n", "  dataSources: []\n"), "spec.dataSources: unknown field"),
+        # Java's name rule, a chat version's as a gateway's: a handler listed twice would run twice
+        (VERSION_FILE, lambda t: t.replace("      - SalaryVerifier\n", "      - SalaryVerifier\n      - SalaryVerifier\n"), "spec.postLLM.answerVerifier.handlers lists SalaryVerifier twice"),
         (AIRLOCK_FILE, lambda t: t.replace("  space: hr-acme\n", "  space: nowhere\n", 1), "spec.space nowhere is no Space"),
         # What runs is the version's
         (AIRLOCK_FILE, lambda t: t.replace("  space: hr-acme\n", "  space: hr-acme\n  llm: granite\n", 1), "Airlock hr-assistant: spec.llm: unknown field"),
@@ -477,6 +479,25 @@ def test_given_conversations_of_another_type_when_loaded_then_refused(tmp_path: 
 def test_given_roles_when_checked_then_problems_mirror_names_role_problems(roles, expected):
     # Arrange / Act
     problems = config._role_problems(roles)
+
+    # Assert
+    assert problems == expected
+
+
+@pytest.mark.parametrize(("names", "expected"), [
+    (("read_records", "write_note", "eric@example.com"), []),
+    (("read_records", None, "", "  "), ["must not contain a blank tool"]),
+    (("  ", "read_records", "  "), ["must not contain a blank tool"]),
+    (("read records", "write_note", "send\tmail", "read records"),
+     ['"read records" has a space in it', '"send\tmail" has a space in it', "lists read records twice"]),
+    (("b", "a", "b", "c", "a", "b"), ["lists b twice", "lists a twice"]),
+    # Java's blank and space, not Python's: a no-break space is neither, an em space is blank
+    (("read\u00a0records",), []),
+    (("\u2003",), ["must not contain a blank tool"]),
+], ids=["distinct", "blank", "the same blank twice", "whitespace", "repeated", "no-break space", "em space"])
+def test_given_names_when_checked_then_problems_mirror_names_problems(names, expected):
+    # Arrange / Act
+    problems = config._name_problems("tool", names)
 
     # Assert
     assert problems == expected

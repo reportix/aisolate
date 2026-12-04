@@ -31,7 +31,8 @@ public class AuditRepository {
   private static final String COLUMNS =
       "id, received_at, ts, space, airlock, version, revision, event, trace_id, user_email,"
           + " client, outcome, reason, key_id, text_mode, figures_sourced, figures_computed,"
-          + " figures_unsourced, figures_mismatch, input_tokens, output_tokens, duration_ms";
+          + " figures_unsourced, figures_mismatch, input_tokens, output_tokens, duration_ms,"
+          + " model_id";
 
   private final JdbcClient db;
 
@@ -47,6 +48,10 @@ public class AuditRepository {
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
    * @param keyId only the lines sealed with this person's key: an opening's
+   * @param oneRowPerTrace a gateway call's request line left out once its answer line is stored
+   *     within the period, so the call is listed once
+   * @param gatewayLines whether a gateway's lines are among those listed: the PDF and the XBRL
+   *     report leave them out, here, before any body is read
    */
   public record Filter(
       String space,
@@ -59,7 +64,9 @@ public class AuditRepository {
       String keyId,
       String search,
       Instant from,
-      Instant to) {}
+      Instant to,
+      boolean oneRowPerTrace,
+      boolean gatewayLines) {}
 
   /** What the Audit page's one search box looks in: the readable columns, the text being sealed. */
   private static final List<String> SEARCHED =
@@ -102,8 +109,9 @@ public class AuditRepository {
             "INSERT INTO audit_events (ts, space, airlock, version, revision, event, trace_id,"
                 + " user_email, client, outcome, reason, key_id, text_mode, figures_sourced,"
                 + " figures_computed, figures_unsourced, figures_mismatch, input_tokens,"
-                + " output_tokens, duration_ms, body, digest, prev_hash, hash) VALUES (?, ?, ?, ?,"
-                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+                + " output_tokens, duration_ms, model_id, body, digest, prev_hash, hash) VALUES (?,"
+                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                + " RETURNING id")
         .params(
             Timestamp.from(c.ts()),
             c.space(),
@@ -125,6 +133,7 @@ public class AuditRepository {
             c.inputTokens(),
             c.outputTokens(),
             c.durationMs(),
+            c.modelId(),
             line.body(),
             line.digest(),
             prevHash,
@@ -135,8 +144,36 @@ public class AuditRepository {
 
   /** Newest first, below {@code before} when given; no body. */
   public List<Row> list(Filter f, Long before, int limit) {
-    StringBuilder where = new StringBuilder(" WHERE true");
     List<Object> params = new ArrayList<>();
+    String where = where(f, before, params);
+    params.add(limit);
+    return db.sql(
+            "SELECT "
+                + COLUMNS
+                + ", prev_hash, hash, NULL AS body FROM audit_events"
+                + where
+                + " ORDER BY id DESC LIMIT ?")
+        .params(params)
+        .query(AuditRepository::readRow)
+        .list();
+  }
+
+  /**
+   * The stored size of every line the filter finds, in bytes: the length PostgreSQL keeps beside
+   * each body, so no body is read.
+   */
+  public long size(Filter f) {
+    List<Object> params = new ArrayList<>();
+    String where = where(f, null, params);
+    return db.sql("SELECT coalesce(sum(octet_length(body)), 0) FROM audit_events" + where)
+        .params(params)
+        .query(Long.class)
+        .single();
+  }
+
+  /** The WHERE clause of the filter, below {@code before} when given; its values added in order. */
+  private static String where(Filter f, Long before, List<Object> params) {
+    StringBuilder where = new StringBuilder(" WHERE true");
     add(where, params, "space = ?", f.space());
     add(
         where,
@@ -160,16 +197,30 @@ public class AuditRepository {
     add(where, params, "ts >= ?", f.from() == null ? null : Timestamp.from(f.from()));
     add(where, params, "ts < ?", f.to() == null ? null : Timestamp.from(f.to()));
     add(where, params, "id < ?", before);
-    params.add(limit);
-    return db.sql(
-            "SELECT "
-                + COLUMNS
-                + ", prev_hash, hash, NULL AS body FROM audit_events"
-                + where
-                + " ORDER BY id DESC LIMIT ?")
-        .params(params)
-        .query(AuditRepository::readRow)
-        .list();
+    if (!f.gatewayLines()) {
+      where.append(
+          " AND event NOT IN ('"
+              + AuditLine.GATEWAY_REQUEST
+              + "', '"
+              + AuditLine.GATEWAY_ANSWER
+              + "')");
+    }
+    if (f.oneRowPerTrace()) {
+      // Its answer line, of the same version, as the pod that wrote both lines tells it, and
+      // within the period: an answer after its end is not listed, so its request line stands for
+      // the call. An answer line is never before its request line, so the period's start holds it.
+      where.append(
+          " AND NOT (event = '"
+              + AuditLine.GATEWAY_REQUEST
+              + "' AND EXISTS (SELECT 1 FROM audit_events answer WHERE answer.event = '"
+              + AuditLine.GATEWAY_ANSWER
+              + "' AND answer.trace_id = audit_events.trace_id AND answer.space ="
+              + " audit_events.space AND answer.airlock = audit_events.airlock AND answer.version"
+              + " = audit_events.version");
+      add(where, params, "answer.ts < ?", f.to() == null ? null : Timestamp.from(f.to()));
+      where.append("))");
+    }
+    return where.toString();
   }
 
   /**
@@ -261,21 +312,52 @@ public class AuditRepository {
 
   /** The bodies of these lines, by id. */
   public Map<Long, String> bodies(List<Long> ids) {
+    return bodies("body", ids);
+  }
+
+  /**
+   * The readable part of these lines, by id: each body without its {@code sealed}, which PostgreSQL
+   * takes off, so a sealed part of a megabyte never reaches the backend. Not as stored: keys
+   * reordered, as a JSON value of PostgreSQL's, for reading alone.
+   */
+  public Map<Long, String> readable(List<Long> ids) {
+    return bodies("(body::jsonb - 'sealed')::text", ids);
+  }
+
+  private Map<Long, String> bodies(String body, List<Long> ids) {
     Map<Long, String> bodies = new HashMap<>();
-    db.sql("SELECT id, body FROM audit_events WHERE id = ANY(?)")
+    db.sql("SELECT id, " + body + " AS body FROM audit_events WHERE id = ANY(?)")
         .param(ids.toArray(Long[]::new))
         .query((RowCallbackHandler) rs -> bodies.put(rs.getLong("id"), rs.getString("body")));
     return bodies;
   }
 
-  /** The airlock's chain from {@code after} on, oldest first, a page of it. */
-  public List<Row> chain(String space, String airlock, long after, int limit) {
+  /**
+   * The airlock's chain from {@code after} on, oldest first, a page of it: at most {@code limit}
+   * lines and, past the first, {@code maxBytes} of them, their stored sizes read before any body.
+   */
+  public List<Row> chain(String space, String airlock, long after, int limit, long maxBytes) {
+    List<long[]> sizes =
+        db.sql(
+                "SELECT id, octet_length(body) FROM audit_events WHERE space = ? AND airlock = ?"
+                    + " AND id > ? ORDER BY id LIMIT ?")
+            .params(space, airlock, after, limit)
+            .query((rs, n) -> new long[] {rs.getLong(1), rs.getLong(2)})
+            .list();
+    long last = after;
+    long bytes = 0;
+    for (long[] line : sizes) {
+      if (last != after && bytes + line[1] > maxBytes) break;
+      bytes += line[1];
+      last = line[0];
+    }
+    if (last == after) return List.of();
     return db.sql(
             "SELECT "
                 + COLUMNS
                 + ", prev_hash, hash, body FROM audit_events WHERE space = ? AND airlock = ?"
-                + " AND id > ? ORDER BY id LIMIT ?")
-        .params(space, airlock, after, limit)
+                + " AND id > ? AND id <= ? ORDER BY id")
+        .params(space, airlock, after, last)
         .query(AuditRepository::readRow)
         .list();
   }
@@ -342,7 +424,8 @@ public class AuditRepository {
             rs.getObject("figures_mismatch", Integer.class),
             rs.getObject("input_tokens", Integer.class),
             rs.getObject("output_tokens", Integer.class),
-            rs.getObject("duration_ms", Long.class)),
+            rs.getObject("duration_ms", Long.class),
+            rs.getString("model_id")),
         rs.getString("prev_hash"),
         rs.getString("hash"),
         rs.getString("body"));

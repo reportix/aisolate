@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
@@ -185,6 +187,155 @@ class AuditLogTest {
     assertThat(line.path("tools")).isEmpty();
     assertThat(line.path("evidence")).isEmpty();
     assertThat(line.path("verifiers")).isEmpty();
+  }
+
+  @Test
+  void givenToolCallLine_whenRecorded_thenOneLineWithItsKeysInWireOrder() {
+    // Arrange: a call the door relayed; no conversation, no question, no answer
+    ToolCallLine call = toolCall();
+
+    // Act
+    new AuditLog(JSON, meters).record(call, null);
+
+    // Assert: the event after ts, text after client, and the entry an exchange's, rules and
+    // fingerprint included
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(new ArrayList<>(line.propertyNames()))
+        .containsExactly(
+            "ts",
+            "event",
+            "trace_id",
+            "space",
+            "airlock",
+            "version",
+            "revision",
+            "user",
+            "client",
+            "text",
+            "outcome",
+            "tools",
+            "duration_ms");
+    assertThat(line.path("event").asString()).isEqualTo("tool_call");
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(line.path("outcome").asString()).isEqualTo("answered");
+    assertThat(line.path("tools")).hasSize(1);
+    JsonNode tool = line.path("tools").get(0);
+    assertThat(new ArrayList<>(tool.propertyNames()))
+        .containsExactly(
+            "name",
+            "args",
+            "data_source",
+            "rows",
+            "rule_version",
+            "rules",
+            "obligations_hash",
+            "sql_hash",
+            "rows_hash",
+            "error");
+    assertThat(tool.path("args").path("entity").asString()).isEqualTo(ARGUMENT);
+    assertThat(tool.path("rules").get(0).asString()).isEqualTo("own-record");
+    assertThat(tool.path("obligations_hash").asString()).isEqualTo(FINGERPRINT);
+  }
+
+  @Test
+  void givenToolCallLine_whenRecorded_thenCountedOnceAsADoorCallAndAsNothingElse() {
+    // Arrange
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(toolCall(), null);
+
+    // Assert: by the version's tool and the outcome; it is no exchange, so no exchange meter moves
+    assertThat(
+            meters
+                .get(AuditLog.DOOR_CALLS)
+                .tags(
+                    "airlock",
+                    "hr",
+                    "version",
+                    "v1",
+                    "tool",
+                    "read_my_records",
+                    "outcome",
+                    "answered")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).hasSize(1);
+    assertThat(meters.find("aisolate.exchanges").counters()).isEmpty();
+    assertThat(meters.find("aisolate.tool.calls").counters()).isEmpty();
+    assertThat(meters.find("aisolate.exchange.duration").timers()).isEmpty();
+  }
+
+  @Test
+  void
+      givenASealingLog_whenAToolCallLineIsRecordedWithoutAKey_thenNothingIsWrittenAndTheDropIsCounted()
+          throws Exception {
+    // Arrange: admission could not have the key and the pod does not fail closed
+    AuditLog log = sealing(false);
+
+    // Act
+    log.record(toolCall(), null);
+
+    // Assert: never the clear line instead; the call still counts
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counter().count()).isEqualTo(1);
+  }
+
+  @Test
+  void givenASealingLog_whenAToolCallLineIsRecordedWithAKey_thenItsArgumentsAreSealedAlone()
+      throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+
+    // Act
+    log.record(toolCall(), KEY);
+
+    // Assert: the same line on stdout and in the buffer; the arguments its one part, which opens
+    assertThat(audit.lines()).hasSize(1);
+    String stdout = audit.lines().getFirst();
+    assertThat(buffered()).containsExactly(stdout);
+    assertThat(stdout).doesNotContain(ARGUMENT);
+    JsonNode line = JSON.readTree(stdout);
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("tools").get(0).has("args")).isFalse();
+    Map<String, String> opened = SealOpener.open(line, AuditBackendStub.privateKey());
+    assertThat(opened).containsOnlyKeys("tools[0].args");
+    assertThat(JSON.readTree(opened.get("tools[0].args")).path("entity").asString())
+        .isEqualTo(ARGUMENT);
+  }
+
+  @Test
+  void givenADoorRefusal_whenRecorded_thenCountedAsARefusalByItsReason() {
+    // Arrange: a call past the person's limit, refused at the door
+    AuditEvent refusal = doorRefusal();
+
+    // Act
+    new AuditLog(JSON, meters).record(refusal, null);
+
+    // Assert: as any refusal, and as no door call: nothing was relayed
+    assertThat(
+            meters
+                .get("aisolate.refusals")
+                .tags("airlock", "hr", "version", "v1", "reason", "limit")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .get("aisolate.exchanges")
+                .tags("airlock", "hr", "version", "v1", "outcome", "refused")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("question").isNull()).isTrue();
+    assertThat(line.path("conversation").isNull()).isTrue();
+    assertThat(line.path("tools").get(0).path("name").asString()).isEqualTo("read_records");
   }
 
   private static final String QUESTION = "What does the walrus clause say?";
@@ -537,6 +688,37 @@ class AuditLogTest {
     assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
   }
 
+  @Test
+  void
+      givenAnIngestAndClearText_whenTheDoorsLinesAreRecorded_thenBothClearEverywhereAndNoKeyIsAsked()
+          throws Exception {
+    // Arrange: a development install's pod, whose door relayed one call and refused another. Its
+    // keys are none: asking them would throw, so a key asked is a failure here, not a quiet null
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
+
+    // Act
+    SealingKey key = log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+    log.record(toolCall(), key);
+    log.record(doorRefusal(), key);
+
+    // Assert: the door's lines take the one writer's decision, so each is clear where an
+    // exchange's is, the same on stdout and in the buffer the backend is sent from, none dropped
+    assertThat(key).isNull();
+    assertThat(audit.lines()).hasSize(2);
+    assertThat(buffered()).containsExactlyElementsOf(audit.lines());
+    assertThat(audit.events())
+        .extracting(line -> line.path("event").asString())
+        .containsExactly("tool_call", "refusal");
+    for (JsonNode line : audit.events()) {
+      assertThat(line.path("text").asString()).isEqualTo("clear");
+      assertThat(line.has("sealed")).isFalse();
+      assertThat(line.path("tools").get(0).path("args").path("entity").asString())
+          .isEqualTo(ARGUMENT);
+    }
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
   static Stream<Arguments> keysThatDoNotMatchTheMode() {
     return Stream.of(
         arguments(named("an ingest, sealed, no keys", true), AuditText.SEALED, false),
@@ -562,6 +744,222 @@ class AuditLogTest {
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void givenAPod_whenAskedWhetherItSeals_thenWhetherItHasAnIngest(boolean ingest) throws Exception {
+    // Arrange
+    AuditLog log = ingest ? sealing(true) : new AuditLog(JSON, meters);
+
+    // Act
+    boolean seals = log.seals();
+
+    // Assert
+    assertThat(seals).isEqualTo(ingest);
+  }
+
+  @Test
+  void givenASealingLog_whenARequestLineIsRecorded_thenTrueWithTheLineInTheBuffer()
+      throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+
+    // Act
+    boolean kept = log.record(GatewayLineTest.request(), KEY);
+
+    // Assert: the gateway calls its model on this answer alone
+    assertThat(kept).isTrue();
+    assertThat(buffered()).hasSize(1);
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
+  @Test
+  void givenADevelopmentInstall_whenAGatewaysTwoLinesAreRecordedWithoutAKey_thenBothInClear()
+      throws Exception {
+    // Arrange: a development install's pod, an ingest and clear text, whose admission asked for no
+    // key
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
+
+    // Act
+    boolean kept = log.record(GatewayLineTest.request(), null);
+    log.record(GatewayLineTest.answer(), null);
+
+    // Assert: the gateway calls its model on the request line kept; both lines, each the same on
+    // stdout and in the buffer the backend is sent from, carry their text in clear
+    assertThat(kept).isTrue();
+    assertThat(audit.lines()).hasSize(2);
+    assertThat(buffered()).containsExactlyInAnyOrderElementsOf(audit.lines());
+    JsonNode request = audit.events().get(0);
+    JsonNode answer = audit.events().get(1);
+    assertThat(request.path("text").asString()).isEqualTo("clear");
+    assertThat(answer.path("text").asString()).isEqualTo("clear");
+    assertThat(request.has("sealed")).isFalse();
+    assertThat(answer.has("sealed")).isFalse();
+    assertThat(request.path("request")).isEqualTo(GatewayLineTest.request().request());
+    assertThat(answer.path("answer")).isEqualTo(GatewayLineTest.assistantMessage());
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenAPodWithoutAnIngest_whenAskedWhetherItHasOne_thenNoWhateverItsText(AuditText text) {
+    // Arrange: a headless pod, which a gateway answers nobody from, told either text
+    AuditLog log = new AuditLog(JSON, meters, AuditSink.OFF, true, AuditKeys.OFF, true, text);
+
+    // Act
+    boolean hasIngest = log.hasIngest();
+
+    // Assert
+    assertThat(hasIngest).isFalse();
+  }
+
+  @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenAPodWithAnIngest_whenAskedWhetherItHasOne_thenYesWhateverItsText(AuditText text)
+      throws Exception {
+    // Arrange
+    AuditKeys keys = text == AuditText.SEALED ? keys() : AuditKeys.OFF;
+    AuditLog log = new AuditLog(JSON, meters, sink(true), true, keys, true, text);
+
+    // Act
+    boolean hasIngest = log.hasIngest();
+
+    // Assert
+    assertThat(hasIngest).isTrue();
+  }
+
+  static Stream<Arguments> gatewayLinesNotWritten() {
+    return Stream.of(
+        arguments(
+            named("a sealing pod without the person's key", true),
+            (Supplier<SealingKey>) () -> null),
+        arguments(
+            named("a sealing pod whose key seal refuses", true),
+            (Supplier<SealingKey>) AuditLogTest::refusedKey),
+        arguments(named("a pod without an ingest", false), (Supplier<SealingKey>) () -> KEY));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("gatewayLinesNotWritten")
+  void givenAGatewayLineThatCannotBeSealed_whenRecorded_thenFalseNeverInClearAndTheDropCounted(
+      boolean seals, Supplier<SealingKey> key) throws Exception {
+    // Arrange
+    AuditLog log = seals ? sealing(true) : new AuditLog(JSON, meters);
+
+    // Act: neither throws
+    boolean kept = log.record(GatewayLineTest.request(), key.get());
+    log.record(GatewayLineTest.answer(), key.get());
+
+    // Assert: nothing written anywhere, the clear line least of all; both drops counted, and the
+    // answer line still counts its request
+    assertThat(kept).isFalse();
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(2);
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+    assertThat(podLog.list)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .hasSize(2)
+        .allSatisfy(message ->
+            assertThat(message)
+                .doesNotContain(
+                    GatewayLineTest.PROMPT,
+                    GatewayLineTest.CALLERS_TOOL,
+                    GatewayLineTest.ANSWER,
+                    GatewayLineTest.ARGUMENT,
+                    "elena@example.com"));
+    assertThat(podLog.list).allSatisfy(logged -> assertThat(logged.getThrowableProxy()).isNull());
+  }
+
+  @Test
+  void givenAFullBufferThatDoesNotFailClosed_whenARequestLineIsRecorded_thenFalseYetOnStdout()
+      throws Exception {
+    // Arrange: a buffer of no room, which takes nothing more when the pod does not fail closed
+    AuditLog log = sealingInto(dir.resolve("buffer"), 0, false);
+
+    // Act
+    boolean kept = log.record(GatewayLineTest.request(), KEY);
+
+    // Assert: not kept and counted; the call goes ahead, so the SIEM still has its copy
+    assertThat(kept).isFalse();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(audit.events()).hasSize(1);
+    assertThat(audit.events().getFirst().path("event").asString()).isEqualTo("gateway_request");
+  }
+
+  @Test
+  void givenABufferThatCannotWriteFailingClosed_whenARequestLineIsRecorded_thenFalseAndNoCopy()
+      throws Exception {
+    // Arrange: the buffer's directory is gone, so the disk refuses the line
+    AuditLog log = sealingInto(dir.resolve("gone"), 1024 * 1024, true);
+
+    // Act
+    boolean kept = log.record(GatewayLineTest.request(), KEY);
+
+    // Assert: the request is refused and reaches no model, so no request line may say it did
+    assertThat(kept).isFalse();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenABufferThatCannotWriteFailingClosed_whenAnAnswerLineIsRecorded_thenNotKeptYetOnStdout()
+      throws Exception {
+    // Arrange: the buffer's directory is gone, so the disk refuses the line
+    AuditLog log = sealingInto(dir.resolve("gone"), 1024 * 1024, true);
+
+    // Act
+    log.record(GatewayLineTest.answer(), KEY);
+
+    // Assert: its request did reach the model, so the stdout copy, the only one left, is written
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(audit.events()).hasSize(1);
+    JsonNode printed = audit.events().getFirst();
+    assertThat(printed.path("event").asString()).isEqualTo("gateway_answer");
+    assertThat(printed.path("sealed").path("parts").path("answer").has("sha256")).isTrue();
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(GatewayLine.Outcome.class)
+  void givenAnAnswerLine_whenRecorded_thenItsRequestCountsByAirlockVersionModelAndOutcome(
+      GatewayLine.Outcome outcome) throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+    GatewayLine.Answer answer =
+        GatewayLineTest.answer(
+            GatewayLineTest.ASKED.plusSeconds(2),
+            outcome,
+            outcome == GatewayLine.Outcome.ABORTED ? null : 200,
+            null,
+            new GatewayLine.AnsweredModel("qwen", "qwen3.6:27b-q4_K_M", "ollama", null, null));
+
+    // Act
+    log.record(GatewayLineTest.request(), KEY);
+    log.record(answer, KEY);
+
+    // Assert: once, from the answer line, by the gateway's model id; no exchange of an airlock
+    assertThat(
+            meters
+                .get("aisolate.gateway.requests")
+                .tags(
+                    "airlock",
+                    "models",
+                    "version",
+                    "v1",
+                    "model",
+                    "qwen",
+                    "outcome",
+                    outcome.name().toLowerCase(Locale.ROOT))
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+    assertThat(exchangesCounted()).isZero();
+  }
+
   /** A pod with an ingest: its sink never sends (nothing started), so the buffer keeps the line. */
   private AuditLog sealing(boolean failClosed) throws IOException {
     return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed, AuditText.SEALED);
@@ -578,6 +976,21 @@ class AuditLogTest {
         Duration.ofSeconds(1),
         Duration.ofSeconds(1),
         meters);
+  }
+
+  /** A pod with an ingest whose buffer is that directory, bounded so. */
+  private AuditLog sealingInto(Path buffer, long maxBytes, boolean failClosed) throws IOException {
+    AuditSink sink =
+        new AuditSink(
+            URI.create("http://127.0.0.1:9/v1/audit/events"),
+            token(),
+            buffer,
+            maxBytes,
+            failClosed,
+            Duration.ofSeconds(1),
+            Duration.ofSeconds(1),
+            meters);
+    return new AuditLog(JSON, meters, sink, true, keys(), failClosed, AuditText.SEALED);
   }
 
   private AuditKeys keys() throws IOException {
@@ -600,10 +1013,18 @@ class AuditLogTest {
 
   private List<String> buffered() throws IOException {
     List<String> lines = new ArrayList<>();
+    // A pod without an ingest has no buffer
+    if (!Files.isDirectory(dir.resolve("buffer"))) return lines;
     try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
       for (Path file : files.sorted().toList()) lines.add(Files.readString(file));
     }
     return lines;
+  }
+
+  private double gatewayRequestsCounted() {
+    return meters.find("aisolate.gateway.requests").counters().stream()
+        .mapToDouble(Counter::count)
+        .sum();
   }
 
   private double exchangesCounted() {
@@ -620,6 +1041,50 @@ class AuditLogTest {
 
   private static AuditEvent exchange() {
     return exchange("acme");
+  }
+
+  /** A call relayed from the door that read one row, with one tool argument. */
+  private static ToolCallLine toolCall() {
+    return new ToolCallLine(
+        Instant.parse("2026-12-04T10:12:44.318Z"),
+        "4736b1a101e8a3463825f937d0aa8cd1",
+        "acme",
+        "hr",
+        "v1",
+        "7b2280eab4b5",
+        "eric@example.com",
+        "acme-agent",
+        AuditEvent.Outcome.ANSWERED,
+        List.of(
+            new ToolCallLine.Tool(
+                "read_my_records",
+                Map.of("entity", ARGUMENT),
+                "hr",
+                1,
+                "v1.7b2280eab4b5",
+                List.of("own-record"),
+                FINGERPRINT,
+                "3f9a1c0d2b7e",
+                "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+                null)),
+        412);
+  }
+
+  /** A call past the person's limit, refused at the door, its arguments sent. */
+  private static AuditEvent doorRefusal() {
+    return AuditEvent.doorRefusal(
+        Instant.parse("2026-12-04T10:15:31.507Z"),
+        "2a39a441390f5387542bcdc7971dc1e0",
+        "acme",
+        "hr",
+        "v1",
+        "7b2280eab4b5",
+        "eric@example.com",
+        "acme-agent",
+        "read_records",
+        Map.of("entity", ARGUMENT),
+        "limit",
+        2);
   }
 
   private static AuditEvent exchange(String space) {

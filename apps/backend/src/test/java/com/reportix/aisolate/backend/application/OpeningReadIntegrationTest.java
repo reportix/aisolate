@@ -300,6 +300,8 @@ class OpeningReadIntegrationTest {
         .containsExactly("status", "question", "answer", "grounding", "tools");
     assertThat(opened.path("status").asString()).isEqualTo("opened");
     assertThat(opened.path("question")).isEqualTo(clear.path("question"));
+    // an airlock's answer is still a JSON string on the wire
+    assertThat(opened.path("answer").isString()).isTrue();
     assertThat(opened.path("answer")).isEqualTo(clear.path("answer"));
     assertThat(opened.path("grounding")).isEqualTo(clear.path("grounding"));
     assertThat(opened.path("tools")).hasSize(1);
@@ -310,6 +312,64 @@ class OpeningReadIntegrationTest {
     assertThat(read.path("hash").asString())
         .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
     assertThat(without.body()).doesNotContain("\"opened\"");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"tool-call", "refusal-door"})
+  void givenAnOpeningOfTheDoorsDay_whenTheRequesterReadsADoorLine_thenItsCallsArgumentsAlone(
+      String caseId) {
+    // Arrange: a call at the door and a call the door refused, each on the vectors' day of the door
+    long opening = approved("2026-12-04", "2026-12-04", "acme", null);
+    long id = lines.get(caseId);
+
+    // Act
+    HttpResponse<String> response = readLine("auditor", id, opening);
+
+    // Assert: no question or answer, which a door request has none of; the call's arguments as
+    // the pod had them before sealing
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opened = JSON.readTree(response.body()).path("opened");
+    assertThat(opened.propertyNames()).containsExactly("status", "tools");
+    assertThat(opened.path("status").asString()).isEqualTo("opened");
+    assertThat(opened.path("tools")).hasSize(1);
+    assertThat(opened.path("tools").get(0))
+        .isEqualTo(clear(caseId).path("tools").get(0).path("args"));
+    assertThat(only(events(opening), "read").path("lines").asInt()).isEqualTo(1);
+  }
+
+  @Test
+  void givenAnOpeningOfAGatewaysDay_whenItsTwoLinesAreRead_thenTheRequestAndTheAnswer() {
+    // Arrange: the gateway's airlock alone, on the day of its two lines
+    long opening = approved("2026-12-04", "2026-12-04", "acme", "models");
+    long request = lines.get("gateway-request");
+    long answer = lines.get("gateway-answer");
+
+    // Act
+    HttpResponse<String> requestRead = readLine("auditor", request, opening);
+    HttpResponse<String> answerRead = readLine("auditor", answer, opening);
+
+    // Assert: each line's one part as the pod had it before sealing, and no call, a gateway's
+    // lines having none of their own
+    assertThat(requestRead.statusCode()).as(requestRead.body()).isEqualTo(200);
+    assertThat(answerRead.statusCode()).as(answerRead.body()).isEqualTo(200);
+    JsonNode openedRequest = JSON.readTree(requestRead.body()).path("opened");
+    assertThat(openedRequest.propertyNames()).containsExactly("status", "request", "tools");
+    assertThat(openedRequest.path("status").asString()).isEqualTo("opened");
+    assertThat(openedRequest.path("request")).isEqualTo(clear("gateway-request").path("request"));
+    assertThat(openedRequest.path("tools")).isEmpty();
+    JsonNode openedAnswer = JSON.readTree(answerRead.body()).path("opened");
+    assertThat(openedAnswer.propertyNames()).containsExactly("status", "answer", "tools");
+    assertThat(openedAnswer.path("status").asString()).isEqualTo("opened");
+    // the assistant message, the object the line holds in clear
+    assertThat(openedAnswer.path("answer").isObject()).isTrue();
+    assertThat(openedAnswer.path("answer")).isEqualTo(clear("gateway-answer").path("answer"));
+    assertThat(openedAnswer.path("tools")).isEmpty();
+    // each read on the record, of its line alone
+    assertThat(
+            events(opening).stream()
+                .filter(e -> kindOf(e).equals("read"))
+                .map(e -> e.path("event").path("first_id").asLong()))
+        .containsExactly(answer, request);
   }
 
   @Test
@@ -477,6 +537,55 @@ class OpeningReadIntegrationTest {
     }
     assertThat(kinds(events(opening))).containsExactly("approved", "requested");
     verify(directory, never()).unwrap(any());
+  }
+
+  // A line at the door is a line like any other: a developer's request finds it by its key in
+  // their space, and their opening serves its call's arguments as an auditor's does
+  @Test
+  void givenADevelopersOpeningOfTheirSpacesDoorLines_whenTheyReadEach_thenItsCallsArgumentsAlone() {
+    // Arrange: a space of this test's own, jasmine its developer, holding the person's call at
+    // its door and a call its door refused, and her request for that day approved
+    String doors = "openings-door";
+    String day = "2026-10-29";
+    assertThat(
+            backend
+                .send("andrew", "POST", "/v1/spaces", space(doors, "jasmine@example.com"))
+                .statusCode())
+        .isEqualTo(201);
+    Map<String, Long> doorLines = new LinkedHashMap<>();
+    int minute = 0;
+    for (String caseId : List.of("tool-call", "refusal-door")) {
+      String ts = String.format("%sT09:%02d:00Z", day, minute++);
+      doorLines.put(
+          caseId,
+          ingested(
+              SealedLines.resealed(caseId, Map.of("space", doors, "airlock", "lab", "ts", ts))));
+    }
+    long opening = developersOpening(doors, day);
+
+    // Act
+    Map<String, HttpResponse<String>> reads = new LinkedHashMap<>();
+    doorLines.forEach((caseId, line) -> reads.put(caseId, readLine("jasmine", line, opening)));
+
+    // Assert: each opens to its one call's arguments, as the pod had them before sealing, and
+    // each read is on the record as hers
+    reads.forEach((caseId, response) -> {
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+      JsonNode opened = JSON.readTree(response.body()).path("opened");
+      assertThat(opened.propertyNames()).as(caseId).containsExactly("status", "tools");
+      assertThat(opened.path("status").asString()).as(caseId).isEqualTo("opened");
+      assertThat(opened.path("tools")).as(caseId).hasSize(1);
+      assertThat(opened.path("tools").get(0))
+          .as(caseId)
+          .isEqualTo(clear(caseId).path("tools").get(0).path("args"));
+    });
+    List<JsonNode> recorded =
+        events(opening).stream().filter(entry -> "read".equals(kindOf(entry))).toList();
+    assertThat(recorded)
+        .hasSize(2)
+        .allSatisfy(read ->
+            assertThat(read.path("event").path("actor").asString())
+                .isEqualTo("jasmine@example.com"));
   }
 
   static Stream<Arguments> readsWithoutASub() {
@@ -856,6 +965,43 @@ class OpeningReadIntegrationTest {
     recorded.stream()
         .filter(e -> kindOf(e).equals("read"))
         .forEach(read -> assertThat(read.path("event").path("lines").asInt()).isEqualTo(4));
+  }
+
+  @Test
+  void givenAnOpeningOfAGatewaysDay_whenExportedInEachFormat_thenTheJsonExportAloneReadsItsLines()
+      throws Exception {
+    // Arrange: the gateway's two lines, which the PDF and the XBRL report leave out; the export
+    // names the opening's airlock, as a door's lines of that day in hr are no gateway's
+    long opening = approved("2026-12-04", "2026-12-04", "acme", "models");
+    String query =
+        EXPORT
+            + "?space=acme&airlock=models&key_id="
+            + KEY
+            + "&from=2026-12-04&to=2026-12-04&opening="
+            + opening;
+    long request = lines.get("gateway-request");
+    long answer = lines.get("gateway-answer");
+
+    // Act
+    Map<String, HttpResponse<byte[]>> files = exports(query);
+
+    // Assert
+    files.forEach((format, file) ->
+        assertThat(file.statusCode()).as(format + ": " + utf8(file)).isEqualTo(200));
+    assertThat(pdfText(files.get("pdf").body())).contains("Opening " + opening, "Events 0");
+    assertThat(facts(files.get("xbrl").body(), "Outcome")).isEmpty();
+    Map<Long, JsonNode> json = byId(JSON.readTree(files.get("json").body()));
+    assertThat(opened(json)).containsExactlyInAnyOrder(request, answer);
+    assertThat(json.get(request).path("opened").path("request"))
+        .isEqualTo(clear("gateway-request").path("request"));
+    // One read, the JSON export's, of both lines: the PDF and the XBRL report held neither, and
+    // the record names no line a file left out
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("read", "key_unwrapped", "approved", "requested");
+    JsonNode read = only(recorded, "read");
+    assertThat(read.path("lines").asInt()).isEqualTo(2);
+    assertThat(read.path("first_id").asLong()).isEqualTo(Math.min(request, answer));
+    assertThat(read.path("last_id").asLong()).isEqualTo(Math.max(request, answer));
   }
 
   @Test

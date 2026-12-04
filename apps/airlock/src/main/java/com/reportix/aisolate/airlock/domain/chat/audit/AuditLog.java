@@ -31,11 +31,21 @@ import tools.jackson.databind.node.ObjectNode;
  * development install's pod with one, to stdout, its buffer and the backend alike. Which of these
  * it is comes from its own configuration alone, never from a caller.
  *
- * <p>The pod's metrics are counted from the same events, written or dropped, so the two never
- * disagree: {@code aisolate.exchanges} by outcome (refusals included), {@code aisolate.refusals} by
- * reason, {@code aisolate.tool.calls} by tool and the {@code aisolate.exchange.duration} timer,
- * each by airlock and version. Every label comes from a closed set: the served version's names, its
- * tools, the enums. {@code aisolate.audit.dropped} counts the lines not kept.
+ * <p>A gateway's lines ({@link GatewayLine}) go to the backend or are not written at all: a pod
+ * without an ingest drops them and counts the drop. A sealing pod seals them, and their stdout copy
+ * is {@link AuditSeal#digested}, the sealed line with each part's SHA-256 in place of its text,
+ * since a line of a megabyte does not survive a log pipeline; the buffer, and so the backend, holds
+ * the whole line. A development install's pod writes them in clear, as it writes every line: the
+ * same line to stdout, its buffer and the backend, with no key.
+ *
+ * <p>The pod's metrics are counted from the same lines, written or dropped, so the two never
+ * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's and a gateway's
+ * too), {@code aisolate.refusals} by reason, {@code aisolate.tool.calls} by tool and the {@code
+ * aisolate.exchange.duration} timer, each by airlock and version; a call the door relayed counts in
+ * {@code aisolate.door.calls} alone, by airlock, version, tool and outcome; {@value
+ * #GATEWAY_REQUESTS} by airlock, version, the gateway's model id and outcome, from each answer
+ * line. Every label comes from a closed set: the served version's names, its tools, its models, the
+ * enums. {@code aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -44,6 +54,12 @@ public class AuditLog {
 
   /** The lines not kept: dropped here, or refused for good by the backend ({@link AuditSink}). */
   public static final String DROPPED = "aisolate.audit.dropped";
+
+  /** A gateway's requests, counted from their answer lines. */
+  public static final String GATEWAY_REQUESTS = "aisolate.gateway.requests";
+
+  /** The calls the door relayed to the version's tools, one per {@code tool_call} line. */
+  public static final String DOOR_CALLS = "aisolate.door.calls";
 
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
@@ -108,6 +124,14 @@ public class AuditLog {
     return seals;
   }
 
+  /**
+   * Whether this pod hands its lines to a backend: false in a headless install, where a gateway
+   * answers nobody, since its lines go to the backend or nowhere.
+   */
+  public boolean hasIngest() {
+    return sink.enabled();
+  }
+
   /** Whether a new question may be admitted: false while the sink fails closed on a full buffer. */
   public boolean accepting() {
     return sink.accepting();
@@ -148,28 +172,130 @@ public class AuditLog {
    * @param key the key admission took for the asker; ignored by a pod that does not seal
    */
   public void record(AuditEvent event, SealingKey key) {
-    try {
-      if (seals && key == null) {
-        drop(event, "no audit key for its asker");
-      } else {
-        ObjectNode built = jsonMapper.valueToTree(event);
-        stripRowValues(built.path("grounding"));
-        ObjectNode line = seals ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
-        String text = jsonMapper.writeValueAsString(line);
-        if (stdout) TRAIL.info(text);
-        if (!sink.offer(text)) drop(event, "the buffer is full");
-      }
-    } catch (RuntimeException unwritable) {
-      // The type alone: a message could quote what was said
-      drop(event, "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
-    }
+    write(event, event.space(), event.airlock(), key);
     count(event);
   }
 
+  /**
+   * A call the door relayed: sealed or clear, written or dropped and counted, exactly as {@link
+   * #record(AuditEvent, SealingKey)} writes an exchange's line; counted once in {@code
+   * aisolate.door.calls}. Never throws.
+   */
+  public void record(ToolCallLine line, SealingKey key) {
+    write(line, line.space(), line.airlock(), key);
+    count(line);
+  }
+
+  /**
+   * The one writer of every kind of an airlock's line, an exchange's, a refusal's and a door's
+   * call, so no kind is sealed, written or dropped otherwise: each is sealed or clear by {@link
+   * #seals} alone, so a door's line is clear exactly where an exchange's is, and never on a sealing
+   * pod. A gateway's two lines have their own writer, below, for their digested stdout copy.
+   */
+  private void write(Record line, String space, String airlock, SealingKey key) {
+    try {
+      if (seals && key == null) {
+        drop(space, airlock, "no audit key for its asker");
+      } else {
+        ObjectNode built = jsonMapper.valueToTree(line);
+        stripRowValues(built.path("grounding"));
+        ObjectNode written = seals ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
+        String text = jsonMapper.writeValueAsString(written);
+        if (stdout) TRAIL.info(text);
+        if (!sink.offer(text)) drop(space, airlock, "the buffer is full");
+      }
+    } catch (RuntimeException unwritable) {
+      // The type alone: a message could quote what was said
+      drop(
+          space,
+          airlock,
+          "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
+    }
+  }
+
+  /**
+   * A gateway's request line, written before its model is called. A sealing pod seals it with the
+   * person's key into the buffer, and prints its {@link AuditSeal#digested} copy on stdout; a
+   * development install's pod writes it in clear, the same line to both. Without an ingest, in a
+   * sealing pod without the key, or when it cannot be written, nothing is written and
+   * aisolate.audit.dropped counts it. A line the buffer did not keep is printed only when the pod
+   * does not fail closed: failing closed, its request is refused and reaches no model, and no
+   * request line may say otherwise.
+   *
+   * <p>Never throws: the caller decides on the answer alone.
+   *
+   * @param key the person's key, which the line is sealed for; ignored by a pod that does not seal
+   * @return true when the line is in the buffer, which the gateway needs before it calls the model
+   */
+  public boolean record(GatewayLine.Request line, SealingKey key) {
+    return write(line, key, !failClosed);
+  }
+
+  /**
+   * A gateway's answer line, written when its call ends: as {@link #record(GatewayLine.Request,
+   * SealingKey)}, but printed whether or not the buffer kept it, since its request did reach the
+   * model. Counted in {@value #GATEWAY_REQUESTS}, written or dropped.
+   *
+   * <p>Never throws: the call is over, and a line that cannot be written must not undo it.
+   */
+  public void record(GatewayLine.Answer line, SealingKey key) {
+    write(line, key, true);
+    meters
+        .counter(
+            GATEWAY_REQUESTS,
+            "airlock",
+            line.airlock(),
+            "version",
+            line.version(),
+            "model",
+            line.model().id(),
+            "outcome",
+            line.outcome().json())
+        .increment();
+  }
+
+  /** The two gateway lines' one way into the trail; true when the buffer kept the line. */
+  private boolean write(GatewayLine line, SealingKey key, boolean printWhenNotKept) {
+    try {
+      if (!sink.enabled()) {
+        drop(line.space(), line.airlock(), "a gateway's line goes to the backend or nowhere");
+        return false;
+      }
+      if (seals && key == null) {
+        drop(line.space(), line.airlock(), "no audit key for its person");
+        return false;
+      }
+      ObjectNode built = jsonMapper.valueToTree(line);
+      String stored;
+      String printed;
+      if (seals) {
+        ObjectNode sealed = AuditSeal.seal(built, key, FRESH);
+        stored = jsonMapper.writeValueAsString(sealed);
+        // Made before anything is written, so a copy that cannot be made leaves nothing behind
+        printed = stdout ? jsonMapper.writeValueAsString(AuditSeal.digested(sealed)) : null;
+      } else {
+        // A development install's, as its exchanges' lines are: one clear line everywhere
+        stored = jsonMapper.writeValueAsString(AuditSeal.clear(built));
+        printed = stdout ? stored : null;
+      }
+      boolean kept = sink.offer(stored);
+      if (!kept) drop(line.space(), line.airlock(), "the buffer did not keep it");
+      if (printed != null && (kept || printWhenNotKept)) TRAIL.info(printed);
+      return kept;
+    } catch (RuntimeException unwritable) {
+      // The type alone: a message could quote what was asked
+      drop(
+          line.space(),
+          line.airlock(),
+          "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
+      return false;
+    }
+  }
+
   /** The pod's own log, not the trail: names the request, never what was said. */
-  private void drop(AuditEvent event, String why) {
+  private void drop(String space, String airlock, String why) {
     meters.counter(DROPPED).increment();
-    log.error("audit line for {}/{} dropped: {}", event.space(), event.airlock(), why);
+    log.error("audit line for {}/{} dropped: {}", space, airlock, why);
   }
 
   /** What a cell held stays with the rows: the grounding keeps where each figure came from. */
@@ -218,5 +344,21 @@ public class AuditLog {
         .publishPercentileHistogram()
         .register(meters)
         .record(Duration.ofMillis(event.durationMs()));
+  }
+
+  /** By the version's tool: the door relays no call to a tool the version does not serve. */
+  private void count(ToolCallLine line) {
+    meters
+        .counter(
+            DOOR_CALLS,
+            "airlock",
+            line.airlock(),
+            "version",
+            line.version(),
+            "tool",
+            line.tools().getFirst().name(),
+            "outcome",
+            line.outcome().json())
+        .increment();
   }
 }

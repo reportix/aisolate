@@ -43,7 +43,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * version), so unknown fields and dangling references are refused in its own words, an LLM provider
  * the airlock pod has no client for included; a main LLM that resolves to nothing is refused as the
  * AIsolate UI's form refuses it. Only the stored rows reach the pods: the project's documents
- * become rows, never files of their own.
+ * become rows, never files of their own. A deploy brings code, so its AirlockVersion is never a
+ * gateway: one is created in the AIsolate UI or through the API.
  */
 public final class DocumentForms {
 
@@ -108,7 +109,7 @@ public final class DocumentForms {
    * @param documentsYaml the project file as one YAML stream; null or blank for none
    * @throws InvalidFormException an unset variable, a key written twice, a document of another kind
    *     or API group, not exactly one AirlockVersion, more than one Airlock or one of another
-   *     airlock, no airlock, or a field that is not the developer's to set
+   *     airlock, no airlock, a field that is not the developer's to set, or a gateway block
    */
   public static Project scan(String documentsYaml, Map<String, String> variables) {
     ProjectDocuments.Split split;
@@ -163,6 +164,13 @@ public final class DocumentForms {
     refuseSecretRefs(spec, where, refused);
     if (spec.has("jar")) {
       refused.add(where + "spec.jar is the deploy's to set");
+    }
+    // The key alone makes a gateway, its block empty or null, as the loader reads it.
+    if (spec.has("gateway")) {
+      refused.add(
+          where
+              + "spec.gateway: a gateway takes no code; create it in the AIsolate UI or through the"
+              + " API");
     }
     ObjectNode airlockDocument = airlocks.isEmpty() ? null : airlocks.getFirst();
     if (airlockDocument != null) {
@@ -222,12 +230,13 @@ public final class DocumentForms {
   /**
    * The project's Airlock as the AIsolate UI's form saves it, parsed strictly with the stored
    * Space: each field the document writes replaces the stored airlock's, a field it leaves out
-   * keeps it, so roles added in the UI survive a document without roles, and so does what the
-   * airlock keeps of conversations: written, the document's replaces the stored one whole. A new
-   * airlock starts with its id as its name and the default callers, keeping no conversations. Each
-   * data source lands with the credentials the split took out; the Secret names are the server's. A
-   * Bedrock model keeps the Secret the stored airlock's model of its id names, as the save keeps
-   * any model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
+   * keeps it, so roles added in the UI survive a document without roles, tool callers one without
+   * {@code toolCallers} (an empty list written closes the door), and so does what the airlock keeps
+   * of conversations: written, the document's replaces the stored one whole. A new airlock starts
+   * with its id as its name and the default callers, keeping no conversations. Each data source
+   * lands with the credentials the split took out; the Secret names are the server's. A Bedrock
+   * model keeps the Secret the stored airlock's model of its id names, as the save keeps any
+   * model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
    * provider or its URL changed; without one the loader refuses it, as the keys are typed in the
    * AIsolate UI alone.
    *
@@ -259,7 +268,7 @@ public final class DocumentForms {
     AirlockFormDTO base =
         stored == null
             ? new AirlockFormDTO(
-                project.airlock(), project.airlock(), "", null, null, null, null, null, null)
+                project.airlock(), project.airlock(), "", null, null, null, null, null, null, null)
             : stored.form();
     JsonNode writtenAccess = written.path("access");
     return new AirlockFormDTO(
@@ -269,6 +278,9 @@ public final class DocumentForms {
         writtenAccess.has("roles") ? parsed.spec().access().roles() : base.roles(),
         writtenAccess.has("callers") ? parsed.spec().access().callers() : base.callers(),
         writtenAccess.has("clients") ? parsed.spec().access().clients() : base.clients(),
+        writtenAccess.has("toolCallers")
+            ? parsed.spec().access().toolCallers()
+            : base.toolCallers(),
         written.has("llms") ? rows(parsed.spec().llms()) : base.llms(),
         written.has("dataSources")
             ? rows(project.airlock(), parsed.spec().dataSources(), project.credentials())
@@ -357,7 +369,10 @@ public final class DocumentForms {
     }
   }
 
-  /** The version as the form saves it: its models keyless, as a project never holds a key. */
+  /**
+   * The version as the form saves it: its models keyless, as a project never holds a key. A chat
+   * version: the scan refuses a gateway.
+   */
   public static VersionFormDTO toForm(AirlockVersionDocument version) {
     AirlockVersionDocument.Spec spec = version.spec();
     return new VersionFormDTO(
@@ -369,7 +384,8 @@ public final class DocumentForms {
         spec.prompt(),
         spec.tools(),
         version.verifierHandlers(),
-        rows(spec.llms()));
+        rows(spec.llms()),
+        null);
   }
 
   /** A document's models as form rows: no key, which a project never holds. */

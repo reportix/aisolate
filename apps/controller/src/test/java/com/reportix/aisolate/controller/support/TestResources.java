@@ -90,7 +90,8 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         jar,
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withTools(
@@ -106,7 +107,8 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         s.jar(),
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withVersionLlms(
@@ -122,7 +124,8 @@ public final class TestResources {
         s.postLLM(),
         llms,
         s.jar(),
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withDraft(
@@ -138,7 +141,29 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         s.jar(),
-        draft);
+        draft,
+        s.gateway());
+  }
+
+  /**
+   * A gateway of {@code airlock} labelled {@code version}, serving {@code models}: none of a chat
+   * version's fields, which the loader refuses beside the block.
+   */
+  public static AirlockVersionDocument.Spec gateway(
+      String airlock, String version, List<String> models) {
+    return new AirlockVersionDocument.Spec(
+        airlock,
+        version,
+        "OpenAI's chat completions for the reporting system.",
+        null,
+        null,
+        null,
+        List.of(),
+        null,
+        List.of(),
+        null,
+        null,
+        new AirlockVersionDocument.Gateway(models, List.of()));
   }
 
   public static AirlockDocument.Spec withLlms(AirlockDocument.Spec s, List<Llm> llms) {
