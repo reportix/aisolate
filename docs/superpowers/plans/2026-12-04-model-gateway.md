@@ -926,3 +926,20 @@ live and end to end Tasks 15 and 18. Section 15: Tasks 1, 5, 6, 17. Section 16: 
 The plan was written on Opus 5.5. Implementers run on Opus 5.5, Tasks 14, 16 and 17 (marked mechanical) on Sonnet 5.5;
 every reviewer on Opus 5.5; nothing on Haiku. A refused or rate-limited model is waited for and retried, never
 replaced.
+
+## As built
+
+**Task 8, Ollama's rows** (read 2026-12-04 at tag `v0.17.5`: `openai/openai.go`, `middleware/openai.go`,
+`api/types.go`). `ChatMiddleware` binds the body into `openai.ChatCompletionRequest` with Go's decoder, which drops
+what the struct has no field for, and `FromChatRequest` converts it to the `api.ChatRequest` the model is asked with.
+`ChatCompletionRequest` has no `max_completion_tokens` and no `tool_choice`, as measured. Its `Tools` are `[]api.Tool`,
+whose `api.ToolFunction` holds `name`, `description` and `parameters` alone: a tool's `strict: true` is refused for
+`ollama` (`false`, OpenAI's default, asks for nothing). `openai.Message` holds `role`, `content`, `reasoning`,
+`tool_calls`, `name` and `tool_call_id`, but `FromChatRequest` reads `name` only on a `tool` message, as its tool's name,
+and `api.Message` (`role`, `content`, `thinking`, `images`, `tool_calls`, `tool_name`, `tool_call_id`) has no place for
+it: `name` on a system, developer, user or assistant message is refused for `ollama`. Also seen, not refused (no rule
+of this plan covers them): `JsonSchema` holds `schema` alone, so `response_format.json_schema`'s `name`, `description`
+and `strict` do not reach the model (the schema itself constrains the answer); text parts become one message each.
+Ollama's `openai.ToolCall` writes `index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's
+`toParam()` writes it back, so a client's tool round trip through an Ollama server sends `tool_calls[i].index`, which a
+tool call's shape (Decision 12) does not admit.
