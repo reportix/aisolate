@@ -280,6 +280,41 @@ class OpeningReadIntegrationTest {
   }
 
   @Test
+  void givenAnOpeningOfAGatewaysDay_whenItsTwoLinesAreRead_thenTheRequestAndTheAnswer() {
+    // Arrange: the gateway's airlock alone, on the day of its two lines
+    long opening = approved("2026-12-04", "2026-12-04", "acme", "models");
+    long request = lines.get("gateway-request");
+    long answer = lines.get("gateway-answer");
+
+    // Act
+    HttpResponse<String> requestRead = readLine("auditor", request, opening);
+    HttpResponse<String> answerRead = readLine("auditor", answer, opening);
+
+    // Assert: each line's one part as the pod had it before sealing, and no call, a gateway's
+    // lines having none of their own
+    assertThat(requestRead.statusCode()).as(requestRead.body()).isEqualTo(200);
+    assertThat(answerRead.statusCode()).as(answerRead.body()).isEqualTo(200);
+    JsonNode openedRequest = JSON.readTree(requestRead.body()).path("opened");
+    assertThat(openedRequest.propertyNames()).containsExactly("status", "request", "tools");
+    assertThat(openedRequest.path("status").asString()).isEqualTo("opened");
+    assertThat(openedRequest.path("request")).isEqualTo(clear("gateway-request").path("request"));
+    assertThat(openedRequest.path("tools")).isEmpty();
+    JsonNode openedAnswer = JSON.readTree(answerRead.body()).path("opened");
+    assertThat(openedAnswer.propertyNames()).containsExactly("status", "answer", "tools");
+    assertThat(openedAnswer.path("status").asString()).isEqualTo("opened");
+    // the assistant message, written as JSON, as any answer that is not a string
+    assertThat(JSON.readTree(openedAnswer.path("answer").asString()))
+        .isEqualTo(clear("gateway-answer").path("answer"));
+    assertThat(openedAnswer.path("tools")).isEmpty();
+    // each read on the record, of its line alone
+    assertThat(
+            events(opening).stream()
+                .filter(e -> kindOf(e).equals("read"))
+                .map(e -> e.path("event").path("first_id").asLong()))
+        .containsExactly(answer, request);
+  }
+
+  @Test
   void givenAnotherPersonsLine_whenReadUnderTheOpening_thenItComesBackSealed() {
     // Arrange: the exchange as another person's pod would have sealed it, under their key
     ObjectNode line = (ObjectNode) SealedLines.JSON.readTree(SealedLines.sealed("exchange"));

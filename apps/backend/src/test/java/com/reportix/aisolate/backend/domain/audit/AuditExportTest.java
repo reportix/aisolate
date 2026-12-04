@@ -245,7 +245,7 @@ class AuditExportTest {
         Base64.getDecoder()
             .decode(SealedLines.vectors().path("key").path("private_key").asString());
     Map<String, JsonNode> parts = AuditTextOpener.open(line, AuditTextOpener.privateKey(pkcs8));
-    return new Opened("opened", null, null, null, null, AuditTextOpener.clear(line, parts));
+    return new Opened("opened", null, null, null, null, null, AuditTextOpener.clear(line, parts));
   }
 
   /** The PDF's text, its whitespace one space: a value the PDF wraps reads as one line. */

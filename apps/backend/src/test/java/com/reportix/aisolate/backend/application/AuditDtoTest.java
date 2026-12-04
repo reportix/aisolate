@@ -28,13 +28,15 @@ class AuditDtoTest {
   private static final String ANSWER = "Your gross salary is 78,000 EUR.";
   private static final String GROUNDING = "a sentence of the grounding";
   private static final String ARGUMENT = "hr.compensation";
+  private static final String REQUEST = "a message of a gateway's request";
 
   static Stream<Arguments> rendered() {
     ObjectNode grounding = JSON.createObjectNode().put("text", GROUNDING);
     ObjectNode arguments = JSON.createObjectNode().put("entity", ARGUMENT);
+    ObjectNode request = JSON.createObjectNode().put("content", REQUEST);
     ObjectNode clearLine = JSON.createObjectNode().put("question", QUESTION).put("answer", ANSWER);
     Opened opened =
-        new Opened("opened", QUESTION, ANSWER, grounding, List.of(arguments), clearLine);
+        new Opened("opened", QUESTION, ANSWER, grounding, request, List.of(arguments), clearLine);
     AuditRepository.Row row =
         new AuditRepository.Row(
             3,
@@ -91,6 +93,7 @@ class AuditDtoTest {
         .doesNotContain(QUESTION)
         .doesNotContain(ANSWER)
         .doesNotContain(GROUNDING)
+        .doesNotContain(REQUEST)
         .doesNotContain(ARGUMENT);
   }
 }

@@ -18,8 +18,11 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * @param status {@code opened} or {@code unreadable}
  * @param question the question; null when unreadable
- * @param answer the answer; null when unreadable or when the line has none
+ * @param answer the answer; null when unreadable or when the line has none. A gateway answer line's
+ *     is the assistant message, written as JSON
  * @param grounding the grounding; null when unreadable or when the line has none
+ * @param request a gateway request line's request, as its caller sent it; null when unreadable and
+ *     on any other line
  * @param tools each tool call's arguments, in the line's order, a call without arguments null; null
  *     when unreadable
  * @param clearLine the line before sealing, for an export that reports from it; never served, never
@@ -32,13 +35,15 @@ public record Opened(
     String question,
     String answer,
     JsonNode grounding,
+    JsonNode request,
     List<JsonNode> tools,
     @JsonIgnore ObjectNode clearLine) {
 
   private static final String OPENED = "opened";
 
   /** A covered line that did not open: nothing of it is answered. */
-  public static final Opened UNREADABLE = new Opened("unreadable", null, null, null, null, null);
+  public static final Opened UNREADABLE =
+      new Opened("unreadable", null, null, null, null, null, null);
 
   /**
    * The line's text from the parts the opener gave.
@@ -56,6 +61,7 @@ public record Opened(
         text(parts.get("question")),
         text(parts.get("answer")),
         parts.get("grounding"),
+        parts.get("request"),
         List.copyOf(tools),
         clearLine);
   }
@@ -66,16 +72,19 @@ public record Opened(
   }
 
   /**
-   * The status alone: a record's text would hold the question, the answer, the arguments and the
-   * whole line before sealing, and whatever logs a value logs its text (Spring at TRACE logs a body
-   * so).
+   * The status alone: a record's text would hold the question, the answer, the request, the
+   * arguments and the whole line before sealing, and whatever logs a value logs its text (Spring at
+   * TRACE logs a body so).
    */
   @Override
   public String toString() {
     return "Opened[status=" + status + "]";
   }
 
-  /** A part's text: a pod seals the question and the answer as strings, or null for none. */
+  /**
+   * A part's text: an airlock's pod seals the question and the answer as strings, or null for none;
+   * a gateway's answer is the assistant message, an object.
+   */
   private static String text(JsonNode part) {
     if (part == null || part.isNull()) return null;
     // anything else a pod sealed is still its value, written as JSON rather than dropped
