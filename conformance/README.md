@@ -210,11 +210,14 @@ fingerprint of their own, which is intended. Pinned: a decimal's scale (`decimal
 U+1F600, where Java's `String.compareTo`, which orders UTF-16 units, puts U+1F600 first; Python's string order is
 the byte order), a predicate two rules grant counted once (`repeated-predicate`), a boolean told from a whole number
 (`boolean-value`: `true` and `1` are two texts, though Python's `True == 1` and a set of the two holds one), that the
-rules' names are not hashed (`reordered`) and that the order the obligations come in does not count
-(`unsorted-columns-and-predicates`). Python's `json.dumps` writes `\u001f` in lower case; the Python runtime must
-produce Java's text. A `\uXXXX` in the file's JSON is the file's own escape (`astral-after-bmp` spells U+FFFF and
-U+1F600 so, as `￿` and `😀`) except in `control-character`'s `canonical`, which spells `\\u001F`:
-there it is the text's.
+rules' names are not hashed (`reordered`), that the order the obligations come in does not count
+(`unsorted-columns-and-predicates`), and a lone surrogate, which a token's JSON may escape (`lone-surrogate`: the
+canonical text holds it as it is, and the hash is taken of the text with `?` in its place, what both runtimes' UTF-8
+encoders write for a character UTF-8 cannot hold, Java's `getBytes` as Python's `encode` with `errors="replace"`).
+Python's `json.dumps` writes `\u001f` in lower case; the Python runtime must produce Java's text. A `\uXXXX` in the
+file's JSON is the file's own escape (`astral-after-bmp` spells U+FFFF and U+1F600 so, as `\uFFFF` and
+`\uD83D\uDE00`, and `lone-surrogate` U+D800 as `\uD800`) except in `control-character`'s `canonical`, which spells
+`\\u001F`: there it is the text's.
 
 The tool result carries the fingerprint after `labels` (`rules/compensation.json`). A denied query's empty result
 carries `""`, and so does a result a tool built itself, unless it copies one from a governed query's result.

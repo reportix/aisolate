@@ -70,7 +70,7 @@ def test_given_obligations_when_fingerprinted_then_the_cases_text_and_hash(case:
                      id="uuid"),
         pytest.param(datetime.date(2024, 1, 31), '"2024-01-31"', id="date"),
         pytest.param('"\\\b\t\n\f\r\x00\x0b', '"\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u000B"', id="escapes"),
-        pytest.param("a/b\x7f ", '"a/b\x7f "', id="what Jackson leaves as it is"),
+        pytest.param("a/b\x7f\u2028", '"a/b\x7f\u2028"', id="what Jackson leaves as it is"),
     ],
 )
 def test_given_a_value_no_case_carries_when_fingerprinted_then_written_as_java_writes_it(

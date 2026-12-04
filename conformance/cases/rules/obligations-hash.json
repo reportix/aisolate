@@ -173,6 +173,25 @@
       "obligations_hash" : "a281b6132c758aaecf2f2dbfbd68ac456ab71128fefbf069dde466c9c73d5968"
     }
   }, {
+    "id" : "lone-surrogate",
+    "description" : "a bound string holding a lone surrogate (U+D800), which a token's JSON may escape: the canonical text holds it as it is, and UTF-8 cannot, so the hash is taken of the text with ? in its place, the replacement both runtimes' encoders write (Java's String.getBytes, Python's encode with errors replace)",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "nickname",
+        "value" : "a\uD800b"
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-nickname" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"nickname\",\"value\":\"a\uD800b\"}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "3b1989dc3cc64734a21dec959f368d91b8d89a460d39545cd615dd6002c12f91"
+    }
+  }, {
     "id" : "repeated-predicate",
     "description" : "two rules granting the same predicate: it is listed once, so the fingerprint is own-row's",
     "rule_version" : "0123456789ab",
