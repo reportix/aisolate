@@ -377,9 +377,10 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   admission refuses it, so hostile code there could use that token at the backend, which does not judge admission,
   and read or delete that person's conversations of the airlock. A version built in the AIsolate UI runs the code of
   the version it follows, in a pod of its own with its own ingest token, so that code is there too.
-- **A question and an answer are unsealed between the pod and the backend.** The append carries them in clear, and a history
-  request's answer carries them back, and the backend seals
-  them; the network policies protect them there, not the sealing. The audit line crosses already sealed.
+- **A question and an answer are unsealed between the pod and the backend.** The append carries them in clear and
+  the backend seals them as they arrive; a history request's answer carries them back in clear, the backend having
+  opened them to send. The network policies protect them there, not the sealing. The audit line crosses already
+  sealed.
 - **A memory key that no longer opens is replaced, for good.** When the key service says a person's memory key does
   not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes
   the row and makes a new key at the person's next question (the open, or the append after it), and the
