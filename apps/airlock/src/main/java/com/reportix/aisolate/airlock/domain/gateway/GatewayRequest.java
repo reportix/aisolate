@@ -7,6 +7,7 @@ import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.UNSUPP
 
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSeal;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -67,6 +68,22 @@ public record GatewayRequest(
    * need.
    */
   public static final int MAX_DEPTH = 128;
+
+  /**
+   * The longest a number may be once written in full, without an exponent: Jackson's own bound on a
+   * number's written length, which every reader of the trail parses under. A decimal is kept as it
+   * came, so {@code 1e-1200} is a few characters here, but a reader that writes it in full ({@code
+   * 0.000…1}, as the backend stores a line in clear) would write 1,202 characters that no reader
+   * could read back, and {@code 1e9999} ten thousand.
+   */
+  public static final int MAX_NUMBER_LENGTH = StreamReadConstraints.DEFAULT_MAX_NUM_LEN;
+
+  /**
+   * Jackson writes no decimal in full whose scale passes this either way ({@code
+   * GeneratorBase.MAX_BIG_DECIMAL_SCALE}), a zero among them, which it would otherwise write as
+   * {@code 0}.
+   */
+  private static final int MAX_PLAIN_SCALE = 9999;
 
   /**
    * A duplicate key refused, since it could be read one way here and another way by the model's
@@ -243,7 +260,45 @@ public record GatewayRequest(
       // sent could not be what was read
       throw new GatewayRefusal(INVALID, null, "the body holds a string that is not Unicode");
     }
+    if (!readableInFull(parsed)) {
+      throw new GatewayRefusal(
+          INVALID,
+          null,
+          "the body holds a number longer than "
+              + MAX_NUMBER_LENGTH
+              + " characters written in full");
+    }
     return (ObjectNode) parsed;
+  }
+
+  /** Whether every number of the value, written in full, is within {@link #MAX_NUMBER_LENGTH}. */
+  private static boolean readableInFull(JsonNode node) {
+    if (node.isBigDecimal()) {
+      BigDecimal value = node.decimalValue();
+      return Math.abs((long) value.scale()) <= MAX_PLAIN_SCALE
+          && plainLength(value) <= MAX_NUMBER_LENGTH;
+    }
+    for (JsonNode child : node) {
+      if (!readableInFull(child)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The length of {@link BigDecimal#toPlainString}, counted rather than written: {@code
+   * 1e-999999999} would be a gigabyte of zeros. The parser's own bound keeps an integer, which has
+   * no exponent, within it already.
+   */
+  private static long plainLength(BigDecimal value) {
+    long sign = value.signum() < 0 ? 1 : 0;
+    long digits = value.precision();
+    long scale = value.scale();
+    if (scale <= 0) {
+      // The digits and as many zeros as the scale is below zero; a zero is "0" whatever its scale
+      return value.signum() == 0 ? 1 : sign + digits - scale;
+    }
+    // A point among the digits, or "0." and the zeros before them
+    return digits > scale ? sign + digits + 1 : sign + 2 + scale;
   }
 
   private static boolean unicode(JsonNode node) {

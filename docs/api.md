@@ -487,7 +487,10 @@ Any other field is 400 `field`, never dropped, and so is a content part that is 
 and `user`, which a gateway refuses because the person comes from the token. A field set to `null` counts as absent for
 the provider rules below. The body is parsed as one JSON object: a body that is no object, holds a key twice or is not
 UTF-8 is 400 `invalid`, since a duplicate could be read one way here and another way by the model's server, and so is
-one nested deeper than 128 levels, the body itself the first: its request line holds it a level deeper. The model's
+one nested deeper than 128 levels, the body itself the first: its request line holds it a level deeper. So is one
+holding a number longer than 1,000 characters once written in full, without its exponent (`1e-1200` and `1e9999` are
+short as sent): 1,000 is the bound Jackson puts on a number's written length, and a reader of the trail that writes the
+number in full, as the backend does with a line in clear, could not read it back. The model's
 server is sent the parsed request, re-serialised, with `model` replaced by the catalogue's model name; the request
 line seals the body as received.
 

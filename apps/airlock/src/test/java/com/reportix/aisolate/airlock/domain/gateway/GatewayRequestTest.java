@@ -786,6 +786,61 @@ class GatewayRequestTest {
     assertThat(refusal.getMessage()).contains(String.valueOf(GatewayRequest.MAX_DEPTH));
   }
 
+  /** A request whose one tool's parameters, the caller's own JSON, hold this number as written. */
+  static String withNumber(String number) {
+    return request(
+        "gpt",
+        HELLO
+            + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+            + "{'type':'number','maximum':"
+            + number
+            + "}}}]");
+  }
+
+  /**
+   * Numbers of a thousand characters once written in full, without an exponent, as a reader of the
+   * trail may write them: a sign, digits, a point and the zeros an exponent stands for counted.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"1e999", "-1e998", "1e-998", "-1e-997", "123.456e996", "0e1200", "0.5"})
+  void givenANumberOfAThousandCharactersWrittenInFull_whenParsed_thenAdmitted(String number) {
+    // Act
+    GatewayRequest request = parse(withNumber(number));
+
+    // Assert
+    assertThat(request.toolCount()).isEqualTo(1);
+  }
+
+  /**
+   * Short with an exponent, longer in full than any reader of the trail reads back: refused as
+   * invalid, with its refusal line, before the request line. A zero is written {@code 0} whatever
+   * its exponent, but no writer writes one in full past an exponent of 9999.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "1e1000",
+        "-1e999",
+        "1e-999",
+        "-1e-998",
+        "1e9999",
+        "1e-1200",
+        "1e-999999999",
+        "0e10000"
+      })
+  void givenANumberLongerThanAThousandCharactersWrittenInFull_whenParsed_thenRefusedAsInvalid(
+      String number) {
+    // Act
+    GatewayRefusal refusal = refusal(withNumber(number));
+
+    // Assert
+    assertThat(refusal.status()).isEqualTo(400);
+    assertThat(refusal.reason()).isEqualTo("invalid");
+    assertThat(refusal.param()).isNull();
+    assertThat(refusal.getMessage())
+        .isEqualTo("the body holds a number longer than 1000 characters written in full");
+  }
+
   static String contentWith(String text) {
     return request("gpt", "'messages':[{'role':'user','content':'" + text + "'}]");
   }
