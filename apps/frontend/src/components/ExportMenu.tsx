@@ -12,6 +12,17 @@ const FORMATS: [ExportFormat, string][] = [
 
 const ITEM = '[role="menuitem"]';
 
+/** An export's file, downloaded under the name the backend gave it. */
+export function saveFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  // Revoked on the next task: Firefox and Safari can cancel a download whose URL goes at once.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 type Props = { onExport: (format: ExportFormat) => void; busy: boolean };
 
 /**

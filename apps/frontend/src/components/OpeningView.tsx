@@ -4,7 +4,14 @@ import { Button, Chip, Section } from "@aisolate/ui";
 import { type ReactNode, useState } from "react";
 import { utc } from "@/lib/audit";
 import { noteProblems } from "@/lib/build";
-import { type Opening, type OpeningAction, STATES, concerns, openingActions } from "@/lib/openings";
+import {
+  type Opening,
+  type OpeningAction,
+  STATES,
+  concerns,
+  openingActions,
+  scopeLabel,
+} from "@/lib/openings";
 import { Confirm } from "./Confirm";
 import { DefinitionRow, Mono } from "./Definition";
 import { NoteField } from "./NoteField";
@@ -35,6 +42,8 @@ type Props = {
   onDeny: (note: string) => void;
   onWithdraw: () => void;
   onClose: () => void;
+  /** A step's panel opens: what the backend refused of the last step's note is said no more. */
+  onBegin: () => void;
 };
 
 /**
@@ -52,6 +61,7 @@ export function OpeningView({
   onDeny,
   onWithdraw,
   onClose,
+  onBegin,
 }: Props) {
   const [step, setStep] = useState<Step | null>(null);
   const [note, setNote] = useState("");
@@ -64,7 +74,10 @@ export function OpeningView({
     withdraw: onWithdraw,
     close: onClose,
   };
+  // Each note starts empty and without the refusal of another: a refused denial, cancelled, would
+  // otherwise show its refusal under the approval's note.
   const begin = (s: Step) => {
+    onBegin();
     setNote("");
     setStep(s);
   };
@@ -84,7 +97,7 @@ export function OpeningView({
             </span>
           </DefinitionRow>
           <DefinitionRow label="Period">{`${o.from} to ${o.to}`}</DefinitionRow>
-          <DefinitionRow label="Scope">{scopeOf(o)}</DefinitionRow>
+          <DefinitionRow label="Scope">{scopeLabel(o)}</DefinitionRow>
           <DefinitionRow label="Reason">
             <span className="whitespace-pre-wrap wrap-anywhere">{o.reason}</span>
           </DefinitionRow>
@@ -154,10 +167,6 @@ export function OpeningView({
     </div>
   );
 }
-
-/** "Every space", "Space acme" or "Airlock acme/hr", as the request form offers them. */
-const scopeOf = (o: Pick<Opening, "space" | "airlock">) =>
-  o.space ? (o.airlock ? `Airlock ${o.space}/${o.airlock}` : `Space ${o.space}`) : "Every space";
 
 /**
  * Until when its requester reads, to the second in UTC: an approved opening's expiry, a closed

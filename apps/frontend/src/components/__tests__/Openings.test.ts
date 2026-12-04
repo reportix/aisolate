@@ -1,9 +1,13 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
 import { approved, requested } from "@/lib/__tests__/openings.fixture";
+import type { AuditSummary } from "@/lib/audit";
 import type { Opening, OpeningEventBody, OpeningRecordEntry, OpeningsChain } from "@/lib/openings";
+import { AuditTable } from "../AuditTable";
 import { OpeningRequestForm, requestFromAddress } from "../OpeningForm";
+import { OpeningLines } from "../OpeningLines";
 import { OpeningRecord } from "../OpeningRecord";
 import { OpeningTable } from "../OpeningTable";
 import { OpeningStep, OpeningView } from "../OpeningView";
@@ -112,6 +116,7 @@ const view = (opening: Opening, approver: boolean, over: Partial<ViewProps> = {}
       onDeny: noop,
       onWithdraw: noop,
       onClose: noop,
+      onBegin: noop,
       ...over,
     }),
   );
@@ -223,6 +228,27 @@ describe("deny is refused without a note", () => {
     expect(html).toContain("(optional)");
   });
 
+  it.each<[string, "Approve" | "Deny"]>([
+    ["Approve", "Approve"],
+    ["Deny", "Deny"],
+  ])(
+    "givenANoteTheBackendRefused_whenTheStep%sBegins_thenThePageDropsTheRefusalFirst",
+    (_, label) => {
+      // Arrange: a denial's note was refused, and its panel cancelled
+      const onBegin = vi.fn();
+      view(requested, true, {
+        noteErrors: ["note: holds U+0000, a character AIsolate does not take: remove it"],
+        onBegin,
+      });
+
+      // Act
+      click(label);
+
+      // Assert: the next note starts without what was said of the last one
+      expect(onBegin).toHaveBeenCalledOnce();
+    },
+  );
+
   it("givenANoteTheBackendRefused_whenShown_thenWhyUnderIt", () => {
     // Arrange / Act
     const html = step("deny", "A week.\u0000", {
@@ -327,6 +353,58 @@ describe("an opening shows its request and its decision", () => {
     expect(row(html, "Note")).toBe("none");
     expect(row(html, "Open until")).toBe("not open yet");
     expect(html).not.toMatch(/null|undefined/);
+  });
+});
+
+describe("an approved opening lists its lines with their questions for its requester", () => {
+  const lines = (opening: Opening, approver: boolean) =>
+    read(renderToStaticMarkup(createElement(OpeningLines, { opening, approver })));
+  const LINE: AuditSummary = {
+    ...summary,
+    id: 1043,
+    ts: sealedDetail.event.ts,
+    text: "sealed",
+    key_id: "pk_00000000000000a1",
+    opened: { status: "opened", question: "What is my gross salary?" },
+  };
+  const UNOPENED: AuditSummary = { ...LINE, id: 1044, opened: { status: "unreadable" } };
+
+  it("givenItsRequester_whenTheOpeningIsShown_thenItsLinesSectionAndExportAsForThemAll", () => {
+    // Arrange / Act
+    const html = lines(approved, false);
+
+    // Assert
+    expect(html).toContain(">Lines</h2>");
+    expect(html).toMatch(/<button[^>]*aria-haspopup="menu"[^>]*>Export as</);
+  });
+
+  it("givenItsLines_whenListed_thenEachWithItsQuestionAndItsPageWithinTheOpening", () => {
+    // Arrange / Act
+    const html = renderToStaticMarkup(
+      createElement(AuditTable, { events: [LINE, UNOPENED], opening: 12 }),
+    );
+
+    // Assert
+    expect(html).toContain(">Question</th>");
+    expect(html).toContain(">What is my gross salary?</td>");
+    expect(html).toContain('href="/audit/1043?opening=12"');
+    expect(html).toContain('href="/audit/1044?opening=12"');
+    expect(html).toContain("cannot be opened");
+    expect(html).toContain(">Tokens</th>");
+  });
+
+  it.each<[string, Opening, boolean]>([
+    ["AnApprover", { ...approved, mine: false }, true],
+    ["AnotherAuditor", { ...approved, mine: false }, false],
+    ["ItsRequesterBeforeTheApproval", { ...requested, mine: true }, false],
+    ["ItsRequesterOnceClosed", { ...approved, state: "closed" }, false],
+    ["ItsRequesterOnceExpired", { ...approved, state: "expired" }, false],
+  ])("given%s_whenTheOpeningIsShown_thenNoLines", (_, opening, approver) => {
+    // Arrange / Act
+    const html = lines(opening, approver);
+
+    // Assert: nothing, so nothing that would ask for them is mounted
+    expect(html).toBe("");
   });
 });
 

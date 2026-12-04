@@ -1,4 +1,5 @@
 import type { ChainStatus } from "./audit";
+import { MOST_NOTE_CHARS, chars } from "./build";
 import { number } from "./text";
 
 // The shapes of the backend's openings endpoints (docs/api.md): an auditor requests to read one
@@ -129,6 +130,16 @@ export function openingActions(o: Opening, approver: boolean): OpeningAction[] {
 export const concerns = (o: Pick<Opening, "user" | "client">) =>
   o.user ?? (o.client ? `client ${o.client}` : "an unnamed person");
 
+type Scoped = Pick<Opening, "space" | "airlock">;
+
+/** "Every space", "acme" or "acme/hr", as the audit list names a space and an airlock: a list's. */
+export const scopeShort = (o: Scoped) =>
+  o.space ? (o.airlock ? `${o.space}/${o.airlock}` : o.space) : "Every space";
+
+/** "Every space", "Space acme" or "Airlock acme/hr", as the request form offers them. */
+export const scopeLabel = (o: Scoped) =>
+  o.space ? (o.airlock ? `Airlock ${o.space}/${o.airlock}` : `Space ${o.space}`) : "Every space";
+
 const UNREADABLE: Record<string, string> = {
   key_changed: "the person's key is wrapped under another master key",
   provider_changed: "the person's key is wrapped by another provider",
@@ -145,20 +156,23 @@ const noted = (note: string | null) => {
   return `: ${said}${/[.!?]$/.test(said) ? "" : "."}`;
 };
 
-const KINDS: ReadonlySet<unknown> = new Set<OpeningEventBody["event"]>([
-  "requested",
-  "approved",
-  "denied",
-  "withdrawn",
-  "lapsed",
-  "closed",
-  "expired",
-  "key_unwrapped",
-  "read",
-  "unreadable",
-]);
+/** Every kind, by its type: a kind OpeningEventBody gains does not compile until it is here. */
+const KINDS: Record<OpeningEventBody["event"], true> = {
+  requested: true,
+  approved: true,
+  denied: true,
+  withdrawn: true,
+  lapsed: true,
+  closed: true,
+  expired: true,
+  key_unwrapped: true,
+  read: true,
+  unreadable: true,
+};
 
-const isEvent = (e: OpeningRecordEntry["event"]): e is OpeningEventBody => KINDS.has(e?.event);
+// Its own keys alone: a body claiming "toString" is no event.
+const isEvent = (e: OpeningRecordEntry["event"]): e is OpeningEventBody =>
+  typeof e?.event === "string" && Object.hasOwn(KINDS, e.event);
 
 /**
  * One sentence per event; a field the event leaves empty is not said. A body of no known kind, a
@@ -237,7 +251,12 @@ export function requestProblems(f: OpeningForm): string[] {
   if (to) problems.push(to);
   // Both written as yyyy-MM-dd: their text sorts as their days do.
   if (!from && !to && f.to < f.from) problems.push("to: not before from");
+  // Counted as the backend counts a note: in characters, not in UTF-16 units.
+  const reason = chars(f.reason);
   if (blank(f.reason)) problems.push("reason: required");
+  else if (reason > MOST_NOTE_CHARS) {
+    problems.push(`reason: at most ${MOST_NOTE_CHARS} characters, not ${reason}`);
+  }
   return problems;
 }
 

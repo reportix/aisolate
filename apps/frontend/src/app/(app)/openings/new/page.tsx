@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { OpeningRequestForm, REQUEST_FIELDS, requestFromAddress } from "@/components/OpeningForm";
 import { PageHeader } from "@/components/PageHeader";
@@ -15,10 +15,10 @@ import { useSave } from "@/lib/scope";
  */
 export default function NewOpeningPage() {
   const router = useRouter();
-  // The shell renders a page only once signed in, in the browser, so the address is there to read.
-  const [initial] = useState(() =>
-    requestFromAddress(typeof window === "undefined" ? "" : window.location.search),
-  );
+  // The router's, not the window's: an audit event's Request opening renders this page before the
+  // address bar shows its query.
+  const query = useSearchParams();
+  const [initial] = useState(() => requestFromAddress(query.toString()));
   const [banner, setBanner] = useState<string | null>(null);
   const { errors, busy, save } = useSave(setBanner);
   const split = splitErrors(errors, REQUEST_FIELDS);

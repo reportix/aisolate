@@ -1,5 +1,6 @@
 import {
   AlertIcon,
+  ApiError,
   CheckIcon,
   ChevronRightIcon,
   EmptyRow,
@@ -9,14 +10,21 @@ import {
   Td,
   Th,
   Tr,
+  Unauthorized,
+  Unreachable,
+  buttonClass,
   callLabel,
   cx,
 } from "@aisolate/ui";
+import Link from "next/link";
 import type { ReactNode } from "react";
+import { api } from "@/lib/api";
 import {
   type AuditDetail,
+  type AuditLine,
   type AuditTool,
   type ChainStatus,
+  type Opened,
   chainLine,
   isSealed,
   outcomeLabel,
@@ -30,27 +38,36 @@ const seconds = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 const SEALED =
   "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
 
+const UNREADABLE = "This line cannot be opened. Its readable part is shown; the record notes it.";
+
+const WAITING = "Waiting for the key service: nothing is shown until it opens this person's key.";
+
 /**
  * One audit event as the airlock recorded it: the question, the answer with its figures'
  * provenance, the tools it called, what it cost, and whether it is unchanged. A sealed line's
  * question, answer and tool arguments are for the person who asked: one section says so in their
- * place. The ids and hashes that prove it sit in a closed Technical details panel: an auditor
- * opens it, a reader needs none.
+ * place, unless a read within an opening opened them, when they show as a clear line's do; one that
+ * cannot be opened says so instead. The ids and hashes that prove it sit in a closed Technical
+ * details panel: an auditor opens it, a reader needs none.
  */
 export function AuditEventView({
-  detail: { id, received_at, prev_hash, hash, event: e },
+  detail: { id, received_at, prev_hash, hash, event: stored, opened },
   chain,
 }: {
   detail: AuditDetail;
   /** null while verify runs or when it failed: the chain section says so. */
   chain: ChainStatus | null;
 }) {
-  const sealed = isSealed(e);
+  // The text shown is the stored line's own, or what an opening opened of it: never another.
+  const e = opened?.status === "opened" ? withOpened(stored, opened) : stored;
+  const sealed = isSealed(stored) && opened?.status !== "opened";
   return (
     <>
       {sealed ? (
         <Section title="Question and answer">
-          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">{SEALED}</p>
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
+            {opened?.status === "unreadable" ? UNREADABLE : SEALED}
+          </p>
         </Section>
       ) : (
         <>
@@ -193,6 +210,80 @@ export function AuditEventView({
       </details>
     </>
   );
+}
+
+/**
+ * A sealed line with the parts an opening opened in place of those it seals: the clear line it was.
+ * A part the line lacks is none; a call that recorded no arguments has none, as on a clear line.
+ */
+function withOpened(e: AuditLine, opened: Extract<Opened, { status: "opened" }>): AuditLine {
+  return {
+    ...e,
+    question: opened.question ?? null,
+    answer: opened.answer ?? null,
+    grounding: opened.grounding ?? null,
+    tools: e.tools.map((t, i) => ({ ...t, args: opened.tools?.[i] ?? null })),
+  };
+}
+
+/**
+ * An auditor's way from a sealed line to a request to read it: its key, its airlock and its UTC
+ * day, which the request form starts from. None on a clear line, which needs none, on a line an
+ * opening already opened or could not, and for a viewer who requests nothing.
+ */
+export function RequestOpening({
+  detail: { event: e, opened },
+  requester,
+}: {
+  detail: AuditDetail;
+  /** mayRequestOpenings: the auditor role itself. */
+  requester: boolean;
+}) {
+  const keyId = e.sealed?.key_id;
+  if (!requester || !isSealed(e) || !keyId || opened) return null;
+  const day = utc(e.ts).slice(0, 10);
+  const asked = new URLSearchParams([
+    ["key_id", keyId],
+    ["space", e.space],
+    ["airlock", e.airlock],
+    ["from", day],
+    ["to", day],
+  ]);
+  return (
+    <Link href={`/openings/new?${asked}`} className={buttonClass("secondary")}>
+      Request opening
+    </Link>
+  );
+}
+
+/** The event as read, and why its opening served nothing, when it did not. */
+export type EventRead = { detail: AuditDetail; refused: string | null };
+
+/**
+ * The sentence a read within an opening shows when the backend refused it (an unknown opening, one
+ * not the caller's or ended, the key service or the record not available); null for a failure that
+ * is no refusal, which goes where every failure goes.
+ */
+export function readRefusal(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e instanceof Unauthorized || e instanceof Unreachable) {
+    return null;
+  }
+  return e.status === 503 && e.message === "waiting for the key service" ? WAITING : e.message;
+}
+
+/**
+ * The event, within the opening the address names, if any. One the opening refuses is read again
+ * without it, sealed, under the backend's sentence: a refused read shows none of the line's text.
+ */
+export async function readEvent(t: string, id: string, opening: string | null): Promise<EventRead> {
+  if (!opening) return { detail: await api.audit.event(t, id), refused: null };
+  try {
+    return { detail: await api.audit.event(t, id, opening), refused: null };
+  } catch (e) {
+    const refused = readRefusal(e);
+    if (!refused) throw e;
+    return { detail: await api.audit.event(t, id), refused };
+  }
 }
 
 /**

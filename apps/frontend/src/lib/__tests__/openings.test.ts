@@ -10,6 +10,8 @@ import {
   type OpeningState,
   openingActions,
   requestProblems,
+  scopeLabel,
+  scopeShort,
 } from "../openings";
 import { approved, requested } from "./openings.fixture";
 
@@ -234,6 +236,20 @@ describe("who an opening concerns", () => {
   });
 });
 
+describe("an opening's scope is named in two forms", () => {
+  it.each<[string, Pick<Opening, "space" | "airlock">, string, string]>([
+    ["EverySpace", { space: null, airlock: null }, "Every space", "Every space"],
+    ["OneSpace", { space: "acme", airlock: null }, "acme", "Space acme"],
+    ["OneAirlock", { space: "acme", airlock: "hr" }, "acme/hr", "Airlock acme/hr"],
+  ])("given%s_whenNamed_thenShortInAListAndLabelledElsewhere", (_, scope, short, label) => {
+    // Arrange / Act
+    const named = [scopeShort(scope), scopeLabel(scope)];
+
+    // Assert
+    expect(named).toEqual([short, label]);
+  });
+});
+
 const FORM: OpeningForm = {
   key_id: "pk_00000000000000a1",
   from: "2026-10-01",
@@ -263,6 +279,13 @@ describe("a request names its problems", () => {
     ["ToBeforeFrom", { from: "2026-10-31", to: "2026-10-01" }, ["to: not before from"]],
     ["AnAirlockWithoutItsSpace", { airlock: "hr" }, ["airlock: only with its space"]],
     ["NoReason", { reason: "  " }, ["reason: required"]],
+    // Counted in characters, as the backend counts a note: two of these are four UTF-16 units.
+    ["AReasonOfTheMostCharacters", { reason: "𝔸".repeat(2000) }, []],
+    [
+      "AReasonTooLong",
+      { reason: `${"a".repeat(1999)}𝔸𝔸` },
+      ["reason: at most 2000 characters, not 2001"],
+    ],
     [
       "EverythingAtOnce",
       { key_id: "", from: "", to: "", airlock: "hr", reason: "" },

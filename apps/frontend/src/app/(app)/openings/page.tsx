@@ -1,6 +1,7 @@
 "use client";
 
-import { Banner, Button, Section } from "@aisolate/ui";
+import { Banner, Section } from "@aisolate/ui";
+import { LoadMore } from "@/components/LoadMore";
 import { OpeningRecord } from "@/components/OpeningRecord";
 import { OpeningTable } from "@/components/OpeningTable";
 import { PageHeader } from "@/components/PageHeader";
@@ -110,15 +111,5 @@ function RecordSection() {
       />
       {data?.next && <LoadMore more={more} onClick={loadMore} />}
     </>
-  );
-}
-
-function LoadMore({ more, onClick }: { more: boolean; onClick: () => Promise<void> }) {
-  return (
-    <div>
-      <Button variant="secondary" onClick={() => void onClick()} disabled={more}>
-        {more ? "Loading…" : "Load more"}
-      </Button>
-    </div>
   );
 }

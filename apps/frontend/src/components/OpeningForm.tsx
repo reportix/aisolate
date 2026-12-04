@@ -3,7 +3,7 @@
 import { AlertIcon, Field, cx, fieldClass } from "@aisolate/ui";
 import { useState } from "react";
 import { MOST_NOTE_CHARS, chars } from "@/lib/build";
-import { type OpeningForm, requestProblems } from "@/lib/openings";
+import { type OpeningForm, requestProblems, scopeLabel } from "@/lib/openings";
 import { FormColumn, useProblems } from "./FormProblems";
 
 /**
@@ -58,9 +58,9 @@ export function OpeningRequestForm({ initial, errors, busy, onSubmit, onCancel }
   const space = initial.space;
   const airlock = space ? initial.airlock : "";
   const offered: [Scope, string][] = [
-    ["every", "Every space"],
-    ...(space ? [["space", `Space ${space}`] as [Scope, string]] : []),
-    ...(airlock ? [["airlock", `Airlock ${space}/${airlock}`] as [Scope, string]] : []),
+    ["every", scopeLabel({ space: null, airlock: null })],
+    ...(space ? [["space", scopeLabel({ space, airlock: null })] as [Scope, string]] : []),
+    ...(airlock ? [["airlock", scopeLabel({ space, airlock })] as [Scope, string]] : []),
   ];
   const [draft, setDraft] = useState({
     key_id: initial.key_id,

@@ -1,8 +1,10 @@
 "use client";
 
-import { ApiError, Banner, Button } from "@aisolate/ui";
+import { ApiError, Banner } from "@aisolate/ui";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { LoadMore } from "@/components/LoadMore";
+import { OpeningLines } from "@/components/OpeningLines";
 import { OpeningRecord } from "@/components/OpeningRecord";
 import { OpeningView } from "@/components/OpeningView";
 import { EntityLoading, PageHeader } from "@/components/PageHeader";
@@ -18,9 +20,9 @@ import { useLoad, usePaged } from "@/lib/useLoad";
 const NOTE = { note: "Note" };
 
 /**
- * One opening: its request, its decision, the steps the viewer may take on it, and its own record,
- * newest first. After a step, or one refused because the opening moved on meanwhile, the opening
- * and its record are read again.
+ * One opening: its request, its decision, the steps the viewer may take on it, the lines it covers
+ * for its requester while it is approved, and its own record, newest first. After a step, or one
+ * refused because the opening moved on meanwhile, the opening and its record are read again.
  */
 export default function OpeningPage() {
   const { id } = useParams<{ id: string }>();
@@ -41,7 +43,7 @@ export default function OpeningPage() {
     },
     "Could not load the record of this opening",
   );
-  const { errors, busy, save } = useSave(setBanner);
+  const { errors, setErrors, busy, save } = useSave(setBanner);
   const split = splitErrors(errors, NOTE);
 
   if (!opening) return <EntityLoading banner={banner} width="w-40" rows={6} cols={2} />;
@@ -83,19 +85,15 @@ export default function OpeningPage() {
         onDeny={(note) => take((t) => api.openings.deny(t, id, note))}
         onWithdraw={() => take((t) => api.openings.withdraw(t, id))}
         onClose={() => take((t) => api.openings.close(t, id))}
+        onBegin={() => setErrors([])}
       />
+      <OpeningLines opening={opening} approver={approver} />
       {record.banner ? (
         <Banner message={record.banner} />
       ) : (
         <OpeningRecord events={record.data?.items ?? null} />
       )}
-      {record.data?.next && (
-        <div>
-          <Button variant="secondary" onClick={() => void record.loadMore()} disabled={record.more}>
-            {record.more ? "Loading…" : "Load more"}
-          </Button>
-        </div>
-      )}
+      {record.data?.next && <LoadMore more={record.more} onClick={record.loadMore} />}
     </div>
   );
 }

@@ -1,11 +1,21 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { broken, detail, intact, sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
-import { AuditEventView } from "../AuditEvent";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  broken,
+  detail,
+  intact,
+  openedDetail,
+  sealedDetail,
+  summary,
+} from "@/lib/__tests__/audit.fixture";
+import type { AuditDetail } from "@/lib/audit";
+import { mayRequestOpenings } from "@/lib/roles";
+import { AuditEventView, RequestOpening, readEvent } from "../AuditEvent";
 import { AuditTable } from "../AuditTable";
 
-const table = (events = [summary]) => renderToStaticMarkup(createElement(AuditTable, { events }));
+const table = (events = [summary], opening?: number) =>
+  renderToStaticMarkup(createElement(AuditTable, { events, opening }));
 const view = (chain = intact, d = detail) =>
   renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain }));
 // The markup escapes an apostrophe; a sentence is compared as the reader reads it.
@@ -13,6 +23,8 @@ const read = (html: string) => html.replaceAll("&#x27;", "'");
 
 const SEALED =
   "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
+const UNREADABLE = "This line cannot be opened. Its readable part is shown; the record notes it.";
+const WAITING = "Waiting for the key service: nothing is shown until it opens this person's key.";
 
 describe("AuditTable", () => {
   it("givenNoEvent_whenRendered_thenTheHeadsStayOverOneQuietRow", () => {
@@ -54,6 +66,206 @@ describe("AuditTable", () => {
       expect(link).not.toContain("title=");
       expect(html).not.toContain("What is my gross salary?");
     });
+
+    it("givenASummaryAnOpeningOpened_whenListedWithoutTheOpening_thenNoQuestionColumnAndNoQuestion", () => {
+      // Arrange: a row the opening's list read, shown where no opening is named
+      const opened = {
+        ...summary,
+        opened: { status: "opened" as const, question: "What is my gross salary?" },
+      };
+
+      // Act
+      const html = table([opened]);
+
+      // Assert
+      expect(html).not.toContain(">Question<");
+      expect(html).not.toContain("What is my gross salary?");
+      expect(html).toContain('href="/audit/1042"');
+    });
+  });
+});
+
+describe("a sealed event offers an auditor to request its opening", () => {
+  const offer = (d: AuditDetail, roles: string[]) =>
+    renderToStaticMarkup(
+      createElement(RequestOpening, { detail: d, requester: mayRequestOpenings(roles) }),
+    );
+
+  it("givenASealedEvent_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyItsAirlockAndItsUtcDay", () => {
+    // Arrange / Act
+    const html = offer(sealedDetail, ["aisolate-auditor"]);
+
+    // Assert
+    expect(html).toContain(
+      'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+    );
+    expect(html).toContain(">Request opening</a>");
+  });
+
+  it.each<[string, AuditDetail, string[]]>([
+    // The admin reads no more than an auditor, and requests nothing.
+    ["TheAdminAlone", sealedDetail, ["aisolate-admin"]],
+    ["AnApproverAlone", sealedDetail, ["aisolate-audit-approver"]],
+    ["AClearLine", detail, ["aisolate-auditor"]],
+    // An opening already covers it.
+    ["ALineAnOpeningOpened", openedDetail, ["aisolate-auditor"]],
+  ])("given%s_whenShown_thenNoRequestOpening", (_, d, roles) => {
+    // Arrange / Act
+    const html = offer(d, roles);
+
+    // Assert
+    expect(html).toBe("");
+  });
+});
+
+describe("an opened event shows its question, answer and arguments", () => {
+  it("givenASealedEventReadWithinItsOpening_whenRendered_thenTheClearSectionsFromWhatItOpened", () => {
+    // Arrange / Act
+    const html = read(view(intact, openedDetail));
+
+    // Assert
+    expect(html).toContain(">Question</h2>");
+    expect(html).toContain("What is my gross salary?");
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain('aria-label="78,000 EUR, sourced from hr.compensation"');
+    expect(html).toContain("Each call the model made, with the arguments it ran with.");
+    expect(html).toContain(">read_my_records(entity: hr.compensation)</td>");
+    // The second call recorded no arguments: its part is null.
+    expect(html).toContain(">read_records (refused)</td>");
+    expect(html).not.toContain("Question and answer");
+    expect(html).not.toContain(SEALED);
+  });
+
+  it("givenAnOpenedRefusal_whenRendered_thenItsQuestionAndNothingAnswered", () => {
+    // Arrange: a refused request, whose one opened part is its question
+    const refusal: AuditDetail = {
+      ...sealedDetail,
+      event: {
+        ...sealedDetail.event,
+        event: "refusal",
+        outcome: "refused",
+        reason: "role",
+        tools: [],
+        model: null,
+      },
+      opened: { status: "opened", question: "What is my gross salary?" },
+    };
+
+    // Act
+    const html = view(intact, refusal);
+
+    // Assert
+    expect(html).toContain("What is my gross salary?");
+    expect(html).toContain("Nothing was answered: refused · no listed role.");
+    expect(html).toContain("No tool was called.");
+  });
+});
+
+describe("an unreadable event says it cannot be opened and shows no text", () => {
+  it("givenALineItsOpeningCannotOpen_whenRendered_thenOneSectionSaysSoAndItsCallsGoByName", () => {
+    // Arrange
+    const unreadable: AuditDetail = { ...sealedDetail, opened: { status: "unreadable" } };
+
+    // Act
+    const html = read(view(intact, unreadable));
+
+    // Assert
+    expect(html).toMatch(/>Question and answer<\/h2>[\s\S]*This line cannot be opened\./);
+    expect(html).toContain(UNREADABLE);
+    expect(html).toContain("Each call the model made. Its arguments are sealed.");
+    expect(html).toContain(">read_my_records</td>");
+    expect(html).not.toContain(">Question</h2>");
+    expect(html).not.toContain(">Answer</h2>");
+    expect(html).not.toContain(SEALED);
+    expect(html).not.toContain("read_my_records(");
+  });
+});
+
+describe("an event waiting for the key service shows nothing of its text", () => {
+  const problem = (status: number, detail: string) =>
+    new Response(JSON.stringify({ status, detail }), {
+      status,
+      headers: { "Content-Type": "application/problem+json" },
+    });
+
+  /** The backend: the read within the opening refused as `within` says, the line alone sealed. */
+  function stubBackend(
+    within: () => Response,
+    alone: () => Response = () => Response.json(sealedDetail),
+  ) {
+    const fetch = vi.fn(async (url: string) => (url.includes("opening=") ? within() : alone()));
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("givenTheKeyServiceCannotServe_whenTheEventIsReadWithinItsOpening_thenTheBannerOverTheSealedLine", async () => {
+    // Arrange
+    const fetch = stubBackend(() => problem(503, "waiting for the key service"));
+
+    // Act
+    const shown = await readEvent("token", "1043", "12");
+    const html = read(view(intact, shown.detail));
+
+    // Assert
+    expect(shown.refused).toBe(WAITING);
+    expect(shown.detail.opened).toBeUndefined();
+    expect(html).toContain(SEALED);
+    expect(html).not.toContain("What is my gross salary?");
+    expect(html).not.toContain("Your gross salary is");
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "http://backend.test/v1/audit/events/1043?opening=12",
+      "http://backend.test/v1/audit/events/1043",
+    ]);
+  });
+
+  it.each<[number, string]>([
+    [404, "unknown opening"],
+    [403, "not your opening"],
+    [409, "the opening is expired"],
+    [503, "the record cannot be written"],
+  ])(
+    "givenTheOpeningRefusesTheRead_%s_whenTheEventIsRead_thenTheBackendsSentenceOverTheSealedLine",
+    async (status, said) => {
+      // Arrange
+      stubBackend(() => problem(status, said));
+
+      // Act
+      const shown = await readEvent("token", "1043", "12");
+
+      // Assert
+      expect(shown).toEqual({ detail: sealedDetail, refused: said });
+    },
+  );
+
+  it("givenAnEventThatIsNotThere_whenReadWithinAnOpening_thenItsOwnRefusalAlone", async () => {
+    // Arrange: the line is looked for before the opening, and again without it
+    stubBackend(
+      () => problem(404, "unknown audit event"),
+      () => problem(404, "unknown audit event"),
+    );
+
+    // Act
+    const reading = readEvent("token", "9999", "12");
+
+    // Assert
+    await expect(reading).rejects.toMatchObject({ status: 404, message: "unknown audit event" });
+  });
+
+  it("givenTheOpeningOpensTheLine_whenTheEventIsRead_thenItsTextAndNoBanner", async () => {
+    // Arrange
+    stubBackend(() => Response.json(openedDetail));
+
+    // Act
+    const shown = await readEvent("token", "1043", "12");
+
+    // Assert
+    expect(shown).toEqual({ detail: openedDetail, refused: null });
   });
 });
 

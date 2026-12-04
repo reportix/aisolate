@@ -1,13 +1,9 @@
 import { Chip, EmptyRow, Table, Td, Th, Tr, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
 import { utc } from "@/lib/audit";
-import { type Opening, STATES, concerns } from "@/lib/openings";
+import { type Opening, STATES, concerns, scopeShort } from "@/lib/openings";
 
 const HEADS = ["Id", "Concerns", "Period", "Scope", "Requester", "State", "Requested (UTC)"];
-
-/** "Every space", the space, or the airlock as `space/airlock`, as the audit list names them. */
-const scopeOf = (o: Pick<Opening, "space" | "airlock">) =>
-  o.space ? (o.airlock ? `${o.space}/${o.airlock}` : o.space) : "Every space";
 
 /**
  * Openings, newest first as the backend lists them; the id is the link to the opening. The period
@@ -36,7 +32,7 @@ export function OpeningTable({ openings, empty }: { openings: Opening[]; empty: 
             </Td>
             <Td>{concerns(o)}</Td>
             <Td>{`${o.from} to ${o.to}`}</Td>
-            <Td>{scopeOf(o)}</Td>
+            <Td>{scopeShort(o)}</Td>
             <Td>{o.requester}</Td>
             <Td>
               <Chip>{STATES[o.state]}</Chip>
