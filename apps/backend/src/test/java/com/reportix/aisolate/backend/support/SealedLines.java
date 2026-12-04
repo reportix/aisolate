@@ -16,7 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class SealedLines {
 
-  /** Whose wrap of the vectors' line key completes a line: the backend opens neither runtime's. */
+  /** Whose wrap of the vectors' line key completes a line: the backend opens either runtime's. */
   private static final String RUNTIME = "java";
 
   // exact decimals, as every runner reads the cases
