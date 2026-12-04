@@ -72,13 +72,16 @@ export type OpeningEventBody = { at: string; opening: number; actor: string | nu
   | { event: "unreadable"; reason: KeyUnreadable; lines: number }
 );
 
-/** A row of the record: `event` is the stored body itself, which its hash covers. */
+/**
+ * A row of the record: `event` is the stored body itself, which its hash covers. The record lists a
+ * row whatever its body holds, for verify to name, so a body may be no event's.
+ */
 export type OpeningRecordEntry = {
   id: number;
   at: string;
   prev_hash: string;
   hash: string;
-  event: OpeningEventBody;
+  event: OpeningEventBody | Record<string, unknown>;
 };
 
 /** The record, newest first: `next_cursor` is the next page's `before`. */
@@ -142,8 +145,29 @@ const noted = (note: string | null) => {
   return `: ${said}${/[.!?]$/.test(said) ? "" : "."}`;
 };
 
-/** One sentence per event; a field the event leaves empty is not said. */
-export function eventLine(e: OpeningEventBody): string {
+const KINDS: ReadonlySet<unknown> = new Set<OpeningEventBody["event"]>([
+  "requested",
+  "approved",
+  "denied",
+  "withdrawn",
+  "lapsed",
+  "closed",
+  "expired",
+  "key_unwrapped",
+  "read",
+  "unreadable",
+]);
+
+const isEvent = (e: OpeningRecordEntry["event"]): e is OpeningEventBody => KINDS.has(e?.event);
+
+/**
+ * One sentence per event; a field the event leaves empty is not said. A body of no known kind, a
+ * row changed after it was written, names the kind it claims, if any.
+ */
+export function eventLine(e: OpeningRecordEntry["event"]): string {
+  if (!isEvent(e)) {
+    return typeof e?.event === "string" ? `Not a known event: ${e.event}.` : "Not a known event.";
+  }
   const by = e.actor ? ` by ${e.actor}` : "";
   const forWhom = e.actor ? ` for ${e.actor}` : "";
   switch (e.event) {

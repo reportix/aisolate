@@ -196,6 +196,27 @@ describe("each event reads as one sentence", () => {
   );
 });
 
+// The record lists a row whatever its body holds, for verify to name: the tampered row it exists to
+// show reads as a sentence too.
+describe("a row that is no known event still reads as a sentence", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "AKindTheUiDoesNotKnow",
+      { at: AT, event: "reopened", opening: 12, actor: null },
+      "Not a known event: reopened.",
+    ],
+    ["NoKind", { at: AT, opening: 12, actor: "auditor@example.com" }, "Not a known event."],
+    ["AKindThatIsNoWord", { at: AT, event: 7, opening: 12, actor: null }, "Not a known event."],
+  ])("givenARowOf_%s_whenSaid_thenItSaysSoAndNeverUndefined", (_, body, sentence) => {
+    // Arrange / Act
+    const said = eventLine(body);
+
+    // Assert
+    expect(said).toBe(sentence);
+    expect(said).not.toMatch(/undefined|null/);
+  });
+});
+
 describe("who an opening concerns", () => {
   it.each<[string, Pick<Opening, "user" | "client">, string]>([
     ["AUser", { user: "elena@example.com", client: "acme-chat" }, "elena@example.com"],

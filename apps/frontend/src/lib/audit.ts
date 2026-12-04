@@ -232,8 +232,10 @@ export const utc = (iso: string) => iso.slice(0, 19).replace("T", " ");
 export const tokens = (input: number | null, output: number | null) =>
   input === null && output === null ? "—" : `${number(input ?? 0)} / ${number(output ?? 0)}`;
 
-/** What verify says of the airlock's chain, in one line. */
-export function chainLine(c: ChainStatus): string {
+/** What verify says of a chain, an airlock's or the openings' record's, in one line. */
+export function chainLine(
+  c: Pick<ChainStatus, "broken" | "events" | "first_id" | "last_id">,
+): string {
   if (c.broken) {
     return `Broken at event ${c.broken.id}: ${c.broken.reason === "altered" ? "its content no longer gives its hash" : "an event before it is gone"}`;
   }

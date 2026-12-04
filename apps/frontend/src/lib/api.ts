@@ -124,7 +124,7 @@ const llm = (id: string) => `/llms/${encodeURIComponent(id)}`;
 const dataSource = (id: string) => `/data-sources/${encodeURIComponent(id)}`;
 const building = (spaceId: string) => `${space(spaceId)}/build`;
 // An opening's id is a number; a page has it from its path, as text.
-const opening = (id: number | string) => `/audit/openings/${encodeURIComponent(id)}`;
+const openingPath = (id: number | string) => `/audit/openings/${encodeURIComponent(id)}`;
 const built = (spaceId: string, airlockId: string, name: string) =>
   `${building(spaceId)}/versions/${encodeURIComponent(airlockId)}/${encodeURIComponent(name)}`;
 
@@ -139,7 +139,7 @@ function filtersQuery(filters: Record<string, string | number | null | undefined
 
 /** A requester's end of their opening: it sends no body. */
 const end = (verb: "withdraw" | "close") => (t: string, id: number | string) =>
-  call<Opening>(t, "POST", `${opening(id)}/${verb}`);
+  call<Opening>(t, "POST", `${openingPath(id)}/${verb}`);
 
 /** A step of a built version that sends no body. */
 const step =
@@ -289,15 +289,15 @@ export const api = {
         limit?: number;
       } = {},
     ) => call<OpeningsPage>(t, "GET", `/audit/openings${filtersQuery(filters)}`),
-    get: (t: string, id: number | string) => call<Opening>(t, "GET", opening(id)),
+    get: (t: string, id: number | string) => call<Opening>(t, "GET", openingPath(id)),
     /** A blank space or airlock is every one, as the backend reads it. */
     request: (t: string, form: OpeningForm) => call<Opening>(t, "POST", "/audit/openings", form),
     /** The note may be "". */
     approve: (t: string, id: number | string, note: string) =>
-      call<Opening>(t, "POST", `${opening(id)}/approve`, { note }),
+      call<Opening>(t, "POST", `${openingPath(id)}/approve`, { note }),
     /** The note, telling the requester why, is required. */
     deny: (t: string, id: number | string, note: string) =>
-      call<Opening>(t, "POST", `${opening(id)}/deny`, { note }),
+      call<Opening>(t, "POST", `${openingPath(id)}/deny`, { note }),
     withdraw: end("withdraw"),
     close: end("close"),
     /**
