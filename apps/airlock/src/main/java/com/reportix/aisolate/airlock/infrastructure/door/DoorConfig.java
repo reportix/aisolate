@@ -44,8 +44,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class DoorConfig {
 
   /**
-   * The SDK's JSON for the door: decimals read as {@code BigDecimal}, so a call's arguments reach
-   * its handler as the values sent.
+   * The SDK's JSON for the door: decimals read as {@code BigDecimal}, so a tool's input schema is
+   * listed with the numbers its MCP server wrote. A call's arguments never pass through it: the
+   * handler relays the door's own reading of them.
    */
   static final McpJsonMapper JSON =
       new JacksonMcpJsonMapper(
@@ -122,23 +123,40 @@ public class DoorConfig {
      * grammar, which no call could name. Asked at every admitted request until a listing succeeds,
      * so a server that was down at the first is listed at the next.
      *
-     * @throws ToolCallFailedException the MCP server could not be reached or rejected the listing:
-     *     no tool is added, and the next request tries again
+     * @return null once the tools are added; else the pod's fixed sentence of why the MCP server
+     *     could not list them, no tool added and the next request trying again: rejected when the
+     *     MCP client says so, unreachable for any other failure, as the Python door says it. The
+     *     failure is logged by its type alone: the client's failures quote the request
      */
-    public void addTools() {
+    public String addTools() {
       if (toolsAdded) {
-        return;
+        return null;
       }
       synchronized (this) {
         if (toolsAdded) {
-          return;
+          return null;
         }
-        // On the request's thread: the listing goes as the admitted person
-        Map<String, McpToolClient.ToolSpec> listed =
-            toolServer.listTools(airlock).stream()
-                .collect(
-                    Collectors.toMap(
-                        McpToolClient.ToolSpec::name, Function.identity(), (first, next) -> first));
+        Map<String, McpToolClient.ToolSpec> listed;
+        try {
+          // On the request's thread: the listing goes as the admitted person
+          listed =
+              toolServer.listTools(airlock).stream()
+                  .collect(
+                      Collectors.toMap(
+                          McpToolClient.ToolSpec::name,
+                          Function.identity(),
+                          (first, next) -> first));
+        } catch (RuntimeException unlisted) {
+          log.warn(
+              "the door of {} could not list its tools: {}",
+              key(),
+              unlisted.getClass().getSimpleName());
+          // The client's own sentence, one of two; anything else it could carry is not passed on
+          return unlisted instanceof ToolCallFailedException failed
+                  && ToolCallFailedException.SERVER_REJECTED.equals(failed.getMessage())
+              ? ToolCallFailedException.SERVER_REJECTED
+              : ToolCallFailedException.SERVER_UNREACHABLE;
+        }
         Set<String> added = new LinkedHashSet<>();
         for (String name : airlock.tools()) {
           McpToolClient.ToolSpec spec = listed.get(name);
@@ -170,6 +188,7 @@ public class DoorConfig {
         }
         served = Set.copyOf(added);
         toolsAdded = true;
+        return null;
       }
     }
 
@@ -186,18 +205,44 @@ public class DoorConfig {
      * The server's answer to one request, as the JSON the door writes. The caller travels in the
      * transport context under {@link DoorCaller#KEY}.
      *
-     * @param body the request as sent, already read by the door as one request
+     * @param request the request as the door read it: the SDK is handed {@link #wire} of it, never
+     *     the body, as the Python door's {@code _wire}
      */
-    public String answer(DoorCaller caller, String body) {
+    public String answer(DoorCaller caller, DoorRequest request) {
+      McpSchema.JSONRPCResponse response = transport.request(contextOf(caller), wire(request));
       try {
-        McpSchema.JSONRPCRequest request = JSON.readValue(body, McpSchema.JSONRPCRequest.class);
-        McpSchema.JSONRPCResponse response = transport.request(contextOf(caller), request);
         return JSON.writeValueAsString(response);
-      } catch (IOException unreadable) {
-        // DoorRequest.parse refused every body the SDK's request cannot hold (not one request, an
-        // id that is no string, int or long); one that still fails here is a bug: a 500
-        throw new UncheckedIOException(unreadable);
+      } catch (IOException unwritable) {
+        // The SDK's own result, of the door's own types: a bug, which the door answers 500
+        throw new UncheckedIOException(unwritable);
       }
+    }
+
+    /**
+     * The request as the SDK reads it, built from the door's reading alone: an {@code initialize}
+     * offers its version and nothing else (an empty one, which the SDK answers with the latest,
+     * when it offers none as text); a call names its tool alone, its handler relaying the arguments
+     * the door read ({@link DoorCaller#arguments}); a list carries nothing. So a field the door
+     * never checks, a call's own {@code _meta} of any type or an {@code initialize}'s capabilities,
+     * is never read by the SDK, whose conversion of it could fail with the caller's text in its
+     * message.
+     */
+    static McpSchema.JSONRPCRequest wire(DoorRequest request) {
+      Object params =
+          switch (request.method()) {
+            case DoorRequest.INITIALIZE ->
+                Map.of(
+                    "protocolVersion",
+                    request.protocolVersion() == null ? "" : request.protocolVersion(),
+                    "capabilities",
+                    Map.of(),
+                    "clientInfo",
+                    Map.of("name", "", "version", ""));
+            case DoorRequest.TOOLS_CALL -> Map.of("name", request.tool());
+            default -> null;
+          };
+      return new McpSchema.JSONRPCRequest(
+          McpSchema.JSONRPC_VERSION, request.method(), request.id(), params);
     }
 
     /** A notification the server takes: nothing answers it. */
@@ -222,9 +267,10 @@ public class DoorConfig {
               .build();
       return new SyncToolSpecification(
           tool,
-          (context, request) ->
-              calls.call(
-                  (DoorCaller) context.get(DoorCaller.KEY), request.name(), request.arguments()));
+          (context, request) -> {
+            DoorCaller caller = (DoorCaller) context.get(DoorCaller.KEY);
+            return calls.call(caller, request.name(), caller.arguments());
+          });
     }
 
     private String key() {

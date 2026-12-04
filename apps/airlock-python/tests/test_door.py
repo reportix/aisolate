@@ -567,6 +567,27 @@ async def test_given_the_tool_servers_first_listing_fails_when_the_next_request_
     assert out.getvalue() == ""
 
 
+async def test_given_a_listing_that_fails_not_as_the_client_fails_when_a_list_comes_then_unreachable_and_its_type(
+        caplog):
+    # Arrange: a failure that is not the MCP client's own, whose message quotes the request it was building
+    class ListingBreaks(Tools):
+        async def list_tools(self, bearer, pin):
+            raise RuntimeError(f"POST /mcp Authorization: Bearer {SECRET} failed")
+
+    async with door_pod(ListingBreaks(), verifier=People()) as (client, out):
+
+        # Act
+        with caplog.at_level(logging.WARNING, logger="aisolate_airlock.door"):
+            response = await _post(client, LIST)
+
+    # Assert: the pod's fixed sentence, as the Java door tells it; the log names the type alone; no line
+    assert response.text == ('{"jsonrpc":"2.0","id":2,"error":{"code":-32603,'
+                             '"message":"the tool server could not be reached"}}')
+    assert "the door of acme/hr/v1 could not list its tools: RuntimeError" in caplog.text
+    assert SECRET not in caplog.text and SECRET not in response.text
+    assert out.getvalue() == ""
+
+
 async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each_is_left_out_and_logged(caplog):
     # Arrange: one its MCP server does not list; one whose name is outside MCP's grammar, which its server lists, a
     # newline in it and what would read as an audit line after it

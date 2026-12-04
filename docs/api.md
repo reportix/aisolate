@@ -457,7 +457,8 @@ otherwise), at most 65,536 bytes (413).
 
 - `initialize` is answered with `serverInfo` `{"name": "<space>/<airlock>", "version": "<version>"}` and the
   capabilities `{"tools": {"listChanged": false}}`, at the protocol version the client offers when it is one of the
-  four, else the latest.
+  four, else the latest. Nothing else of it is read: one without `params`, or whose `capabilities` or `clientInfo`
+  are of another type, is answered alike.
 - A notification, `notifications/initialized` or any other, is 202 with no body.
 - `tools/list` gives the version's tools in its `tools` order, each with the name, description and input schema its
   MCP server lists. A tool of the version that the server does not list, or whose name is outside MCP's grammar
@@ -467,7 +468,9 @@ otherwise), at most 65,536 bytes (413).
   or rejects the request, `isError` true with the pod's own sentence (`the tool server could not be reached`, `the
   tool server rejected the request`); an answer the pod cannot read as evidence, `isError` true,
   `the tool server's answer could not be read`. No `_meta` is passed on, and the MCP server's own argument errors
-  reach the caller as it words them.
+  reach the caller as it words them. Of a call the door reads `name` and `arguments` alone: a `_meta` the call sends,
+  of any type, is neither read nor relayed, so the MCP server gets the version's pin and the door's mark and nothing
+  else.
 - Any other method is 200 with the JSON-RPC error `-32601`, `Method not found: <method>`.
 
 **The limit.** A person (the token's `sub`) may make `platform.tools.callsPerMinute` calls in any 60 seconds, 30 by
@@ -486,12 +489,14 @@ default, through one version's door; its airlock pods share the figure, each adm
 | 503 | `audit unavailable`: the person's audit key cannot be had | none |
 | 403 | `forbidden`, the chat's problem document: a person with no role the space or the airlock lists, a client that is not among the tool callers (or, for a machine client, not in both lists), or, of a draft, a person who is not one of its testers. The handshake is refused too: it is the first request | one `refusal` line, `role`, `client` or `tester` |
 | 200 | `-32601` `Method not found: <method>` | none |
-| 200 | `-32603`, the pod's sentence: the version's tools could not be listed because the MCP server could not be reached or rejected the listing | none |
+| 200 | `-32603`, the pod's sentence: the version's tools could not be listed because the MCP server rejected the listing, or could not be reached, which is what any other failure of the listing is told as | none |
 | 200 | `-32602` `Unknown tool: <name>`: a name of MCP's grammar the version does not list | one `refusal` line, `tool` |
 | 200 | `-32000` `Tool call limit reached: <figure> calls per minute`, the install's figure | one `refusal` line, `limit` |
 
 A `tools/call` whose `name` is outside MCP's grammar is 400 `-32602` `Invalid params` before admission and leaves no
-line; a name within it that the version does not list is the `Unknown tool` refusal, with its line. The errors the
+line; a name within it that the version does not list is the `Unknown tool` refusal, with its line. Anything else that
+fails once a request is admitted is a bug: 500 with a problem document and no line, the failure logged by its type
+alone, never its message. The errors the
 door writes itself are the same in both runtimes, down to their words, and pinned by
 [`conformance/cases/door/door.json`](../conformance/README.md).
 
@@ -504,13 +509,9 @@ in `aisolate_door_calls_total` and the door request's span is named `door <space
 
 - a plain `OPTIONS` on the door's path (not a CORS preflight, which the Python pod's CORS middleware answers) is
   answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404;
-- an unexpected failure while listing the tools, one that is neither the tool server unreachable nor its refusal (both
-  are `-32603` in both runtimes), escapes the Java pod as a 500; the Python pod answers every listing failure `-32603`;
 - an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python; in Java, Spring cannot
   bind an empty value to the integer, so the pod does not start;
 - a tool without a description is listed with `""` by Python; the Java SDK's `Tool` leaves a missing description out;
-- an `initialize` without `params` is answered with the latest protocol version by Python; the Java SDK reads the
-  missing `params` as null and answers an error;
 - the 403, 404 and 503 problem documents carry the extra `type` and `instance` keys in the Python pod, as the chat's
   already do.
 

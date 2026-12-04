@@ -2,9 +2,7 @@ package com.reportix.aisolate.airlock.application;
 
 import com.reportix.aisolate.airlock.domain.airlock.Admitted;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService;
-import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
-import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.domain.door.DoorCaller;
 import com.reportix.aisolate.airlock.domain.door.DoorCalls;
 import com.reportix.aisolate.airlock.domain.door.DoorErrors;
@@ -45,7 +43,8 @@ import tools.jackson.databind.json.JsonMapper;
  * tool, which the door must serve ({@code -32602}, one line), and the person's limit ({@code
  * -32000}, one line); then the version's MCP server, which the SDK runs on this thread and whose
  * calls {@link DoorCalls} relays and records. A request that is a notification is answered 202,
- * with no body.
+ * with no body. Anything else that fails once the request is admitted is a bug: a 500 problem
+ * document, the failure logged by its type alone.
  */
 @RestController
 @RequiredArgsConstructor
@@ -104,72 +103,87 @@ public class DoorController {
       return jsonRpc(
           HttpStatus.BAD_REQUEST, null, DoorErrors.unsupportedProtocolVersion(protocolVersion));
     }
-    String body;
     DoorRequest request;
     try {
-      body = DoorRequest.text(bytes);
-      request = DoorRequest.parse(body);
+      request = DoorRequest.parse(DoorRequest.text(bytes));
     } catch (DoorRequest.Malformed malformed) {
       return jsonRpc(HttpStatus.valueOf(malformed.status()), null, malformed.error());
     }
-    return tracing.door(
-        spaceId,
-        airlockId,
-        version,
-        () -> {
-          Admitted admitted =
-              airlockAdmission.admitToTools(spaceId, airlockId, version, jwt, request);
-          DoorCaller caller =
-              new DoorCaller(admitted, Principal.of(jwt.getClaims(), identity.rolesClaim()), began);
-          DoorConfig.Door door = doors.of(admitted.airlock());
-          String unlisted = addTools(door, admitted.airlock());
-          if (request.notification()) {
-            if (INITIALIZED.equals(request.method())) {
-              door.notification(caller, request.method());
+    try {
+      return tracing.door(
+          spaceId,
+          airlockId,
+          version,
+          () -> {
+            Admitted admitted =
+                airlockAdmission.admitToTools(spaceId, airlockId, version, jwt, request);
+            try {
+              return answer(admitted, jwt, request, began);
+            } catch (RuntimeException broken) {
+              // A door that broke its contract: a bug. Logged here by its class alone, as at the
+              // chat: its message could quote what the call held, and the servlet container would
+              // log the message with the trace. Its span records the fixed one
+              log.error(
+                  "the door of {}/{}/{} failed: {}",
+                  spaceId,
+                  airlockId,
+                  version,
+                  broken.getClass().getSimpleName());
+              throw new Broken();
             }
-            return ResponseEntity.accepted().build();
-          }
-          if (!SERVED.contains(request.method())) {
-            return jsonRpc(
-                HttpStatus.OK, request.id(), DoorErrors.methodNotFound(request.method()));
-          }
-          if (unlisted != null && LISTING.contains(request.method())) {
-            return jsonRpc(HttpStatus.OK, request.id(), DoorErrors.toolsUnlisted(unlisted));
-          }
-          if (DoorRequest.TOOLS_CALL.equals(request.method())) {
-            if (!door.serves(request.tool())) {
-              calls.refuse(caller, request.tool(), request.arguments(), TOOL);
-              return jsonRpc(HttpStatus.OK, request.id(), DoorErrors.unknownTool(request.tool()));
-            }
-            // After the tool: a call the door would never relay takes nothing of the limit
-            if (!limit.tryAcquire(caller.user().sub())) {
-              calls.refuse(caller, request.tool(), request.arguments(), LIMIT);
-              return jsonRpc(
-                  HttpStatus.OK, request.id(), DoorErrors.limitReached(limit.callsPerMinute()));
-            }
-          }
-          return ResponseEntity.ok()
-              .contentType(MediaType.APPLICATION_JSON)
-              .body(door.answer(caller, body));
-        });
+          });
+    } catch (Broken broken) {
+      return ResponseEntity.internalServerError()
+          .body(ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+    }
+  }
+
+  /** An admitted request's answer, in the order the class says. */
+  private ResponseEntity<?> answer(Admitted admitted, Jwt jwt, DoorRequest request, Instant began) {
+    DoorCaller caller =
+        new DoorCaller(
+            admitted,
+            Principal.of(jwt.getClaims(), identity.rolesClaim()),
+            began,
+            request.arguments());
+    DoorConfig.Door door = doors.of(admitted.airlock());
+    String unlisted = door.addTools();
+    if (request.notification()) {
+      if (INITIALIZED.equals(request.method())) {
+        door.notification(caller, request.method());
+      }
+      return ResponseEntity.accepted().build();
+    }
+    if (!SERVED.contains(request.method())) {
+      return jsonRpc(HttpStatus.OK, request.id(), DoorErrors.methodNotFound(request.method()));
+    }
+    if (unlisted != null && LISTING.contains(request.method())) {
+      return jsonRpc(HttpStatus.OK, request.id(), DoorErrors.toolsUnlisted(unlisted));
+    }
+    if (DoorRequest.TOOLS_CALL.equals(request.method())) {
+      if (!door.serves(request.tool())) {
+        calls.refuse(caller, request.tool(), request.arguments(), TOOL);
+        return jsonRpc(HttpStatus.OK, request.id(), DoorErrors.unknownTool(request.tool()));
+      }
+      // After the tool: a call the door would never relay takes nothing of the limit
+      if (!limit.tryAcquire(caller.user().sub())) {
+        calls.refuse(caller, request.tool(), request.arguments(), LIMIT);
+        return jsonRpc(
+            HttpStatus.OK, request.id(), DoorErrors.limitReached(limit.callsPerMinute()));
+      }
+    }
+    return ResponseEntity.ok()
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(door.answer(caller, request));
   }
 
   /**
-   * The version's tools, added at its first admitted request; null once they are, else the fixed
-   * sentence of why the MCP server could not list them, logged by its type alone.
+   * An admitted request the door failed to answer, for a reason already logged: its message is
+   * fixed and it carries no trace, so the span that records it holds nothing of the request.
    */
-  private static String addTools(DoorConfig.Door door, AirlockDefinition airlock) {
-    try {
-      door.addTools();
-      return null;
-    } catch (ToolCallFailedException unlisted) {
-      log.warn(
-          "the door of {}/{}/{} could not list its tools: {}",
-          airlock.spaceId(),
-          airlock.id(),
-          airlock.version(),
-          unlisted.getClass().getSimpleName());
-      return unlisted.getMessage();
+  private static final class Broken extends RuntimeException {
+    Broken() {
+      super("the door failed", null, false, false);
     }
   }
 

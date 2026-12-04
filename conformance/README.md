@@ -951,7 +951,11 @@ What is pinned:
   line, `tools` `[]`, or for a call its `name` and `args` alone.
 - **The methods**: `initialize`, `tools/list` and `tools/call`; any other is `200 -32601 Method not found: <method>`
   with no line, `notifications/initialized` sent with an id among them. A notification is 202 with no body; any but
-  `notifications/initialized` is ignored. `tools/list` gives the version's tools in its order, each as its server
+  `notifications/initialized` is ignored. An `initialize` is read for the version it offers as text and nothing else:
+  without `params`, with `params` that is no object, with a version that is no text or one the door does not speak,
+  or with `capabilities` and `clientInfo` of other types, it is answered at the latest version, `2025-11-25`; offering
+  one the door speaks, at that one; a `tools/list`'s `params` are not read either
+  (`handshakes-read-for-their-version`). `tools/list` gives the version's tools in its order, each as its server
   lists it, a version's tool the server does not list left out, and so is one whose name is outside the grammar, which
   a call could not name (`version-tool-outside-the-grammar`): the door never lists a tool it would refuse to call.
 - **The tool**, after the method: the door serves the version's tools that its server listed. Any other name, one the
@@ -965,7 +969,9 @@ What is pinned:
   requests share one instant: a call made exactly 60 seconds before no longer counts, one 59.999 seconds before does
   (Java `DoorLimitTest`, Python `test_door_limit.py`).
 - **The relay**: `_meta` is the version's pin, `airlock`, `version` and `revision`, with `"door": true`; `arguments`
-  are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's. An unpaired surrogate sent
+  are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's. A call's own `_meta`, a
+  string or an object naming another airlock and `"door": false`, is neither read nor relayed: the call is relayed,
+  answered and recorded as any other (`a-call-s-own-meta`). An unpaired surrogate sent
   as its escape, which UTF-8 cannot hold, is relayed as `?`, the byte Java's `String.getBytes` writes, and the line
   holds the same `?`, printed and sealed alike (`a-lone-surrogate-in-the-arguments`): it says what the server ran.
 - **The answer**: the server's text byte for byte as the one content, its parse as `structuredContent`, `isError:

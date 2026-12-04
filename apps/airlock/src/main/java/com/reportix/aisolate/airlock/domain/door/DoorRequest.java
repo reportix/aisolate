@@ -14,10 +14,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * One JSON-RPC message to the door, read before anything else is asked of it: what admission and
- * the door's own checks need, and nothing the SDK reads again. A body that is no such message is
- * refused here, before the buffer, the version or the token's person are looked at, so it leaves no
- * line.
+ * One JSON-RPC message to the door, read before anything else is asked of it: what admission, the
+ * door's own checks and the SDK need, and nothing more. The SDK is handed a request built from this
+ * reading alone, never the body, so a field the door does not read (a call's own {@code _meta}, an
+ * {@code initialize}'s capabilities) can neither break a request nor change what is relayed. A body
+ * that is no such message is refused here, before the buffer, the version or the token's person are
+ * looked at, so it leaves no line.
  *
  * @param id the request's id, a string or an integer that fits a {@code long}; null for a
  *     notification
@@ -27,9 +29,18 @@ import tools.jackson.databind.json.JsonMapper;
  * @param arguments for {@code tools/call}, the arguments it sends, {@code {}} when it sends none;
  *     null for any other method. Numbers keep their exact value: a decimal is a {@code BigDecimal}
  * @param notification true when the message has no id: nothing answers it
+ * @param protocolVersion for {@code initialize}, the protocol version it offers when it offers one
+ *     as text; null otherwise, which the SDK answers with the latest
  */
 public record DoorRequest(
-    Object id, String method, String tool, Map<String, Object> arguments, boolean notification) {
+    Object id,
+    String method,
+    String tool,
+    Map<String, Object> arguments,
+    boolean notification,
+    String protocolVersion) {
+
+  public static final String INITIALIZE = "initialize";
 
   public static final String TOOLS_CALL = "tools/call";
 
@@ -121,10 +132,10 @@ public record DoorRequest(
     boolean notification = !message.has("id");
     Object id = notification ? null : idOf(message.get("id"));
     String method = message.get("method").asString();
-    if (!TOOLS_CALL.equals(method)) {
-      return new DoorRequest(id, method, null, null, notification);
-    }
     JsonNode params = message.get("params");
+    if (!TOOLS_CALL.equals(method)) {
+      return new DoorRequest(id, method, null, null, notification, offeredVersion(method, params));
+    }
     if (params == null
         || !params.isObject()
         || !(params.get("name") instanceof JsonNode tool
@@ -135,7 +146,19 @@ public record DoorRequest(
     }
     Map<String, Object> arguments =
         params.has("arguments") ? JSON.convertValue(params.get("arguments"), OBJECT) : Map.of();
-    return new DoorRequest(id, method, params.get("name").asString(), arguments, notification);
+    return new DoorRequest(
+        id, method, params.get("name").asString(), arguments, notification, null);
+  }
+
+  /** What an {@code initialize} offers as text; anything else offers nothing. */
+  private static String offeredVersion(String method, JsonNode params) {
+    if (INITIALIZE.equals(method)
+        && params != null
+        && params.get("protocolVersion") instanceof JsonNode offered
+        && offered.isString()) {
+      return offered.asString();
+    }
+    return null;
   }
 
   /**

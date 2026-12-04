@@ -847,10 +847,12 @@ class AirlockAdmissionServiceTest {
         draft: {testers: [eric@example.com]}
       """;
 
-  private static final DoorRequest TOOLS_LIST = new DoorRequest(1, "tools/list", null, null, false);
+  private static final DoorRequest TOOLS_LIST =
+      new DoorRequest(1, "tools/list", null, null, false, null);
 
   private static final DoorRequest TOOLS_CALL =
-      new DoorRequest(2, "tools/call", "read_records", Map.of("entity", "hr.compensation"), false);
+      new DoorRequest(
+          2, "tools/call", "read_records", Map.of("entity", "hr.compensation"), false, null);
 
   /** A person's token through {@code azp}, holding {@code roles}. */
   private static Jwt through(String azp, String email, String... roles) {

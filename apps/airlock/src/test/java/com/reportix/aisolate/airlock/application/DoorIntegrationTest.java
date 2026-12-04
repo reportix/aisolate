@@ -2,10 +2,13 @@ package com.reportix.aisolate.airlock.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
+import com.reportix.aisolate.airlock.domain.door.DoorLimit;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
@@ -44,6 +47,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -154,6 +158,9 @@ class DoorIntegrationTest {
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
   @Autowired McpToolClient toolServer;
+
+  /** The pod's own, spied on so one test can break it. */
+  @MockitoSpyBean DoorLimit limit;
 
   @BeforeEach
   void reset() {
@@ -325,6 +332,35 @@ class DoorIntegrationTest {
           assertThat(line.path("tools").path(0).path("error").asString()).isEqualTo("failed");
           assertThat(line.path("tools").path(0).path("args").isNull()).isTrue();
         });
+  }
+
+  @Test
+  void givenTheDoorBreaksUnexpectedly_whenAToolCallerCalls_then500AndTheFailuresTypeAlone(
+      CapturedOutput log) {
+    // Arrange: a bug past admission, whose message quotes what it held
+    int relaysBefore = ((FakeToolClient) toolServer).relays().size();
+    doThrow(new IllegalStateException("no window for " + TOKEN_IN_THE_FAILURE))
+        .when(limit)
+        .tryAcquire(anyString());
+    String call =
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+            + "{\"name\":\"read_records\",\"arguments\":{\"entity\":\"hr.compensation\"}}}";
+
+    // Act
+    HttpResponse<String> response = post(agents("eric"), call);
+
+    // Assert: the problem 500, as at the chat; the pod's log names the type alone, with no trace;
+    // nothing was relayed, so no line
+    assertThat(response.statusCode()).isEqualTo(500);
+    assertThat(JSON.readTree(response.body()))
+        .isEqualTo(JSON.readTree("{\"title\":\"Internal Server Error\",\"status\":500}"));
+    assertThat(log.getAll())
+        .contains("the door of hr-acme/acme-hr/v1 failed: IllegalStateException")
+        .doesNotContain("\tat ");
+    assertThat(List.of(response.body(), log.getAll()))
+        .allSatisfy(text -> assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE));
+    assertThat(((FakeToolClient) toolServer).relays()).hasSize(relaysBefore);
+    assertThat(audit.lines()).isEmpty();
   }
 
   @Test

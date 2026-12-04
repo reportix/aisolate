@@ -1,19 +1,46 @@
 package com.reportix.aisolate.airlock.infrastructure.door;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
+import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
+import io.modelcontextprotocol.spec.McpSchema;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-/** Which of a version's tools its door serves: those its MCP server lists, named as MCP allows. */
+/**
+ * Which of a version's tools its door serves: those its MCP server lists, named as MCP allows; what
+ * a listing that fails tells; and the request the SDK is handed, built from the door's reading.
+ */
 @ExtendWith(OutputCaptureExtension.class)
 class DoorConfigTest {
+
+  /** What a failure's message may quote: the person's token. */
+  private static final String TOKEN_IN_THE_FAILURE = "eyJhbGciOiJSUzI1NiJ9.a-persons-token";
+
+  /** Leaves a null out, as the SDK's mapper writes a request. */
+  private static final JsonMapper JSON =
+      JsonMapper.builder()
+          .changeDefaultPropertyInclusion(
+              include -> include.withValueInclusion(JsonInclude.Include.NON_NULL))
+          .build();
 
   @Test
   void givenAVersionToolWhoseNameIsOutsideTheGrammar_whenTheDoorAddsItsTools_thenItIsLeftOut(
@@ -44,5 +71,111 @@ class DoorConfigTest {
             "hr-acme/acme-hr/v1: tool \"read records\\n{\\\"event\\\":\\\"refusal\\\"}\" is no MCP"
                 + " tool name, so its door leaves it out");
     assertThat(log.getAll().lines()).noneMatch(line -> line.startsWith("{\"event\""));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("listingFailures")
+  void givenAListingThatFails_whenTheDoorAddsItsTools_thenTheClientsSentenceOrUnreachableAlone(
+      RuntimeException failure, String sentence, CapturedOutput log) {
+    // Arrange: the MCP client's own two sentences, and a failure that is not the client's, whose
+    // message quotes the request it was building
+    McpToolClient toolServer = listingThatThrows(failure);
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr(
+            "7b2280eab4b5", "granite", List.of("read_records"), TestAirlocks.NO_HANDLERS);
+    DoorConfig.Door door = new DoorConfig.Door(airlock, toolServer, null);
+
+    // Act
+    String unlisted = door.addTools();
+
+    // Assert: a fixed sentence, as the Python door says it; nothing served, so the next request
+    // lists again; the log names the failure's type alone
+    assertThat(unlisted).isEqualTo(sentence);
+    assertThat(door.serves("read_records")).isFalse();
+    assertThat(log.getAll())
+        .contains(
+            "the door of hr-acme/acme-hr/v1 could not list its tools: "
+                + failure.getClass().getSimpleName())
+        .doesNotContain(TOKEN_IN_THE_FAILURE);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("requests")
+  void givenARequestAsTheDoorReadIt_whenWiredForTheSdk_thenItCarriesWhatTheDoorReadAlone(
+      String body, String wired) {
+    // Arrange: fields the door does not read, of types the SDK could not convert
+    DoorRequest request = DoorRequest.parse(body);
+
+    // Act
+    McpSchema.JSONRPCRequest sent = DoorConfig.Door.wire(request);
+
+    // Assert: the id, the method and what the door read, never the rest of the body
+    JsonNode tree = JSON.valueToTree(sent);
+    assertThat(tree).isEqualTo(JSON.readTree(wired));
+  }
+
+  static Stream<Arguments> listingFailures() {
+    return Stream.of(
+        arguments(
+            named(
+                "the client could not reach the server",
+                new ToolCallFailedException(ToolCallFailedException.SERVER_UNREACHABLE)),
+            ToolCallFailedException.SERVER_UNREACHABLE),
+        arguments(
+            named(
+                "the server rejected the request",
+                new ToolCallFailedException(ToolCallFailedException.SERVER_REJECTED)),
+            ToolCallFailedException.SERVER_REJECTED),
+        arguments(
+            named(
+                "a failure that is not the client's",
+                new IllegalStateException(
+                    "POST /mcp Authorization: Bearer " + TOKEN_IN_THE_FAILURE + " failed")),
+            ToolCallFailedException.SERVER_UNREACHABLE));
+  }
+
+  static Stream<Arguments> requests() {
+    return Stream.of(
+        arguments(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+                + "{\"name\":\"read_records\",\"arguments\":{\"entity\":\"hr\"},\"_meta\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":3,"
+                + "\"params\":{\"name\":\"read_records\"}}"),
+        arguments(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"q-1\",\"method\":\"initialize\",\"params\":"
+                + "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":\"x\",\"clientInfo\":7}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":\"q-1\",\"params\":"
+                + "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},"
+                + "\"clientInfo\":{\"name\":\"\",\"version\":\"\"}}}"),
+        arguments(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"id\":1,\"params\":"
+                + "{\"protocolVersion\":\"\",\"capabilities\":{},"
+                + "\"clientInfo\":{\"name\":\"\",\"version\":\"\"}}}"),
+        arguments(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{\"cursor\":7}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":2}"));
+  }
+
+  /** A tool server whose every listing fails as given. */
+  private static McpToolClient listingThatThrows(RuntimeException failure) {
+    return new McpToolClient() {
+      @Override
+      public List<ToolSpec> listTools(AirlockDefinition airlock) {
+        throw failure;
+      }
+
+      @Override
+      public String callTool(
+          String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public Relayed relay(
+          String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
+        throw new UnsupportedOperationException();
+      }
+    };
   }
 }
