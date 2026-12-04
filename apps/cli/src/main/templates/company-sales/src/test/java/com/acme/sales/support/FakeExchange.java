@@ -6,6 +6,7 @@ import com.reportix.aisolate.sdk.Exchange;
 import com.reportix.aisolate.sdk.Passage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** A hand-written {@link Exchange} for handler tests: records what a handler adds. */
 public final class FakeExchange implements Exchange {
@@ -23,7 +24,7 @@ public final class FakeExchange implements Exchange {
   /** An exchange in {@code conversation}, its earlier questions already asked. */
   public FakeExchange(String question, Conversation conversation) {
     this.question = question;
-    this.conversation = conversation;
+    this.conversation = Objects.requireNonNull(conversation, "conversation");
   }
 
   @Override

@@ -106,6 +106,8 @@ spec:
   description: "Employment contracts: position, pay, working time, notice and confidentiality."
   access:
     roles: [ceo, employee]   # its own roles, besides the space's; the rules decide what each sees
+  conversations:
+    keep: true                 # each person's questions, sealed, per conversation; left out: nothing is kept
 ---
 apiVersion: aisolate.dev/v1
 kind: AirlockVersion

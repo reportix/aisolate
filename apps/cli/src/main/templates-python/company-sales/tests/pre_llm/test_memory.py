@@ -1,34 +1,47 @@
-from aisolate import AirlockRef, Principal
+from datetime import UTC, datetime
+
+from aisolate import Conversation, PastQuestion
 from support import FakeAIsolateManager, FakeExchange
 
 from acme_sales.pre_llm.memory import SessionMemory
 
+AT = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 
-def test_given_four_questions_when_recalled_then_the_last_three_oldest_first_each_cut_to_200():
+
+def asked(*questions: str) -> Conversation:
+    return Conversation("a-conversation", tuple(PastQuestion(text, AT) for text in questions))
+
+
+def test_given_four_earlier_questions_when_recalled_then_the_last_three_oldest_first_each_cut_to_200():
     # Arrange
-    memory, leo = SessionMemory(), FakeAIsolateManager()
-    for question in ["first", "second", "third", "x" * 250]:
-        memory.remember(FakeExchange(question), None, leo)
-    following = FakeExchange("and last year?")
+    following = FakeExchange("and last year?", asked("first", "second", "third", "x" * 250))
 
     # Act
-    memory.recall(following, leo)
+    SessionMemory().recall(following, FakeAIsolateManager())
 
     # Assert
     assert following.context == ["The user's recent questions, oldest first: second | third | " + "x" * 200]
 
 
-def test_given_another_users_questions_when_recalled_then_nothing_of_theirs():
+def test_given_an_empty_conversation_when_recalled_then_nothing_is_added():
     # Arrange
-    memory, leo = SessionMemory(), FakeAIsolateManager()
-    memory.remember(FakeExchange("Which invoices are overdue?"), None, leo)
-    nora = FakeAIsolateManager(
-        Principal("nora", "nora@example.com", frozenset({"founder"})), AirlockRef("test-space", "sales", "v1", "test")
-    )
-    hers = FakeExchange("Total contract value by industry?")
+    first = FakeExchange("Which invoices have no contract?")
 
     # Act
-    memory.recall(hers, nora)
+    SessionMemory().recall(first, FakeAIsolateManager())
 
     # Assert
-    assert hers.context == []
+    assert first.context == []
+
+
+def test_given_a_recall_with_questions_when_an_empty_conversation_follows_then_nothing_of_the_first():
+    # Arrange
+    memory, aisolate = SessionMemory(), FakeAIsolateManager()
+    memory.recall(FakeExchange("and last year?", asked("Which invoices have no contract?")), aisolate)
+    other = FakeExchange("Payments to related parties above 10,000 EUR?")
+
+    # Act
+    memory.recall(other, aisolate)
+
+    # Assert
+    assert other.context == []

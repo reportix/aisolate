@@ -16,6 +16,8 @@ spec:
   displayName: ${AIRLOCK_NAME}
   description: "${AIRLOCK_DESCRIPTION}"
   ${AIRLOCK_ACCESS}
+  conversations:
+    keep: true                 # each person's questions, sealed, per conversation; left out: nothing is kept
 ---
 apiVersion: aisolate.dev/v1
 kind: AirlockVersion

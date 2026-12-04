@@ -4,27 +4,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.acme.sales.support.FakeAIsolateManager;
 import com.acme.sales.support.FakeExchange;
-import com.reportix.aisolate.sdk.AirlockRef;
-import com.reportix.aisolate.sdk.Principal;
-import java.util.Set;
+import com.reportix.aisolate.sdk.Conversation;
+import com.reportix.aisolate.sdk.PastQuestion;
+import java.time.Instant;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class SessionMemoryTest {
 
+  private static final Instant AT = Instant.parse("2026-12-03T09:00:00Z");
+
   private final SessionMemory memory = new SessionMemory();
-  private final FakeAIsolateManager leo = new FakeAIsolateManager();
+  private final FakeAIsolateManager aisolate = new FakeAIsolateManager();
+
+  private static Conversation asked(String... questions) {
+    List<PastQuestion> past = Stream.of(questions).map(text -> new PastQuestion(text, AT)).toList();
+    return Conversation.of("a-conversation", past);
+  }
 
   @Test
-  void givenFourQuestions_whenRecalled_thenTheLastThreeOldestFirstEachCutTo200() {
+  void givenFourEarlierQuestions_whenRecalled_thenTheLastThreeOldestFirstEachCutTo200() {
     // Arrange
-    String longQuestion = "x".repeat(250);
-    for (String question : new String[] {"first", "second", "third", longQuestion}) {
-      memory.remember(new FakeExchange(question), null, leo);
-    }
-    FakeExchange next = new FakeExchange("and last year?");
+    FakeExchange next =
+        new FakeExchange("and last year?", asked("first", "second", "third", "x".repeat(250)));
 
     // Act
-    memory.recall(next, leo);
+    memory.recall(next, aisolate);
 
     // Assert
     assertThat(next.context)
@@ -33,19 +39,28 @@ class SessionMemoryTest {
   }
 
   @Test
-  void givenAnotherUsersQuestions_whenRecalled_thenNothingOfTheirs() {
+  void givenAnEmptyConversation_whenRecalled_thenNothingIsAdded() {
     // Arrange
-    memory.remember(new FakeExchange("Which invoices are overdue?"), null, leo);
-    FakeAIsolateManager nora =
-        new FakeAIsolateManager(
-            new Principal("nora", "nora@example.com", Set.of("founder")),
-            new AirlockRef("test-space", "sales", "v1", "test"));
-    FakeExchange hers = new FakeExchange("Total contract value by industry?");
+    FakeExchange first = new FakeExchange("Which invoices have no contract?");
 
     // Act
-    memory.recall(hers, nora);
+    memory.recall(first, aisolate);
 
     // Assert
-    assertThat(hers.context).isEmpty();
+    assertThat(first.context).isEmpty();
+  }
+
+  @Test
+  void givenARecallWithQuestions_whenAnEmptyConversationFollows_thenNothingOfTheFirst() {
+    // Arrange
+    memory.recall(
+        new FakeExchange("and last year?", asked("Which invoices have no contract?")), aisolate);
+    FakeExchange other = new FakeExchange("Payments to related parties above 10,000 EUR?");
+
+    // Act
+    memory.recall(other, aisolate);
+
+    // Assert
+    assertThat(other.context).isEmpty();
   }
 }

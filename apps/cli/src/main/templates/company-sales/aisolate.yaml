@@ -12,6 +12,8 @@ spec:
   displayName: Sales
   description: "Sales: accounts, invoices and the client contracts, for the founders."
   # No roles of its own: what the AIsolate UI set stays.
+  conversations:
+    keep: true                 # each person's questions, sealed, per conversation; left out: nothing is kept
 ---
 apiVersion: aisolate.dev/v1
 kind: AirlockVersion
