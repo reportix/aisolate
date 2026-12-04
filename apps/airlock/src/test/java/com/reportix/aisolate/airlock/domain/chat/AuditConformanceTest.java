@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -120,7 +121,8 @@ class AuditConformanceTest {
             true,
             new AuditKeys(
                 URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system()),
-            true);
+            true,
+            AuditText.SEALED);
     JsonNode vectors = EXACT.readTree(path("sealing.json").toFile()).path("key");
     SealingKey key =
         SealingKey.of(

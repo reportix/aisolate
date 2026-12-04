@@ -11,6 +11,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.SealOpener;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -462,15 +463,52 @@ class AuditLogTest {
     assertThat(key).isNull();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void givenAnIngestAndKeysNotInStep_whenTheLogIsMade_thenRefused(boolean ingest) throws Exception {
-    // Arrange: a pod with an ingest seals, so it cannot be without its keys, nor keys without one
-    AuditSink sink = ingest ? sink(true) : AuditSink.OFF;
-    AuditKeys keys = ingest ? AuditKeys.OFF : keys();
+  @Test
+  void givenAnIngestAndClearText_whenRecorded_thenTheClearLineGoesEverywhereAndNoKeyIsAsked()
+      throws Exception {
+    // Arrange: a development install's pod. Its keys are none: asking them would throw, so a key
+    // asked is a failure here, not a quiet null
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
 
     // Act
-    Throwable thrown = catchThrowable(() -> new AuditLog(JSON, meters, sink, true, keys, true));
+    SealingKey key = log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+    log.record(exchange(), key);
+
+    // Assert: the one clear line, the same on stdout and in the buffer the backend is sent from
+    assertThat(log.seals()).isFalse();
+    assertThat(key).isNull();
+    assertThat(audit.lines()).hasSize(1);
+    assertThat(buffered()).containsExactly(audit.lines().getFirst());
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(line.has("sealed")).isFalse();
+    assertThat(line.path("question").asString()).isEqualTo(QUESTION);
+    assertThat(line.path("tools").get(0).path("args").path("entity").asString())
+        .isEqualTo(ARGUMENT);
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
+  static Stream<Arguments> keysThatDoNotMatchTheMode() {
+    return Stream.of(
+        arguments(named("an ingest, sealed, no keys", true), AuditText.SEALED, false),
+        arguments(named("an ingest, clear, keys", true), AuditText.CLEAR, true),
+        arguments(named("no ingest, sealed, keys", false), AuditText.SEALED, true),
+        arguments(named("no ingest, clear, keys", false), AuditText.CLEAR, true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("keysThatDoNotMatchTheMode")
+  void givenKeysThatDoNotMatchTheMode_whenTheLogIsMade_thenRefused(
+      boolean ingest, AuditText text, boolean withKeys) throws Exception {
+    // Arrange: keys go exactly with a pod that seals, an ingest and sealed text, so that a pod
+    // never asks for a key it will not seal with, nor goes without one it must seal with
+    AuditSink sink = ingest ? sink(true) : AuditSink.OFF;
+    AuditKeys keys = withKeys ? keys() : AuditKeys.OFF;
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> new AuditLog(JSON, meters, sink, true, keys, true, text));
 
     // Assert
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
@@ -478,7 +516,7 @@ class AuditLogTest {
 
   /** A pod with an ingest: its sink never sends (nothing started), so the buffer keeps the line. */
   private AuditLog sealing(boolean failClosed) throws IOException {
-    return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed);
+    return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed, AuditText.SEALED);
   }
 
   private AuditSink sink(boolean failClosed) throws IOException {

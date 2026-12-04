@@ -37,13 +37,18 @@ public record AirlockProperties(
 
   /**
    * @param url the backend's ingest, whose port also answers the askers' audit keys, so the pod
-   *     seals every line; blank: none (a headless install), the lines go to stdout alone, in clear
+   *     seals every line unless {@code text} is {@code clear}; blank: none (a headless install),
+   *     the lines go to stdout alone, in clear
    * @param tokenFile the version's ingest token, mounted from its Secret
    * @param bufferDir unsent lines, on the pod's emptyDir
    * @param bufferMax the buffer's bound
    * @param failClosed when the buffer is full or the asker's key cannot be had, the pod refuses new
    *     questions; off, it answers them and drops their lines
    * @param stdout each line printed to stdout too, for a SIEM
+   * @param text the install's {@code platform.audit.text} as the controller wrote it, read once at
+   *     start through {@link com.reportix.aisolate.config.AuditText#of}: {@code sealed} (blank and
+   *     none included) or {@code clear}, a development install's, whose pods with an ingest write
+   *     their lines in clear
    */
   public record Audit(
       String url,
@@ -51,7 +56,8 @@ public record AirlockProperties(
       @DefaultValue("/var/lib/aisolate/audit") String bufferDir,
       @DefaultValue("64MB") DataSize bufferMax,
       @DefaultValue("true") boolean failClosed,
-      @DefaultValue("true") boolean stdout) {}
+      @DefaultValue("true") boolean stdout,
+      String text) {}
 
   /**
    * @param url the backend's conversation endpoints, {@code …/v1/conversations}, called with the

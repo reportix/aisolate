@@ -18,6 +18,7 @@ import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
@@ -175,7 +176,7 @@ class AgentLoopServiceTest {
         json,
         Duration.ofMinutes(8),
         tracing,
-        new AuditLog(json, meters, sink, true, keys, true));
+        new AuditLog(json, meters, sink, true, keys, true, AuditText.SEALED));
   }
 
   /** Each cause arranges itself on the test and returns the service that meets it. */

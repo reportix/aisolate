@@ -24,6 +24,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`, and checks each case's tool entries as the Java runner does) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
+| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig` | `apps/airlock` `AuditTextConformanceTest` | `apps/airlock-python/tests/conformance/test_audit_text.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -433,6 +434,39 @@ line break or without its padding is outside the contract and refused, as anothe
 an unpaired surrogate, is unavailable without asking, since the JDK writes it as `?` and the subject could then name
 another person. The refusal quotes neither the answer nor the subject, and nothing is chained to it. The key cache, its
 clock and a port nothing listens on are each runtime's own tests, in the same two runners.
+
+## audit/text-mode.json
+
+Whether an install's airlock pods seal their audit lines' text: the chart's `platform.audit.text`, which the
+controller renders into every airlock pod with an ingest as `AISOLATE_AUDIT_TEXT`, beside `AISOLATE_AUDIT_URL`,
+`sealed` included. A pod without an ingest is told none.
+
+Shared input: `question`, a known question with a marker no other text of the run holds. A case: `ingest`, whether the
+pod has the backend's ingest (`false`: a headless pod), `text`, the variable's value (absent: no variable, and the
+runner removes any the machine exports), and `expect`: either `start`, the exact sentence the pod's start is refused
+with, or `text` (`sealed` or `clear`: what every copy of every line says), `key_asked` (whether the pod asked the
+backend's key endpoint) and `question_in`, where the question is found in clear: a subset of `stdout`, `buffer` and
+`ingest`, compared as a set.
+
+The runner starts a pod of its own for each case, as the controller renders one, against a stub of the backend's ingest
+port: with an ingest, the stub's ingest URL, a token file and a buffer directory; without one, no URL. A person the
+airlock admits asks `question`. With an ingest the runner waits for the stub to take that line and for the buffer to
+empty, makes the ingest answer 503 and asks again, so the second line waits on the pod's disk. `stdout` is everything
+the pod printed, its own log included, and holds each of its trail lines; `buffer` is the files in the buffer
+directory; `ingest` the lines the stub took.
+
+Pinned: no variable or a blank one is `sealed`, so an absent setting never makes an install clear; `sealed` and
+`clear` are read exactly; any other value (`CLEAR`, ` clear`, `plain`) stops the start, before any question, with
+`AISOLATE_AUDIT_TEXT must be sealed or clear, not "<value>"`, the one sentence the backend and the controller refuse it
+with too (Java `AuditText.of`, Python `audit.text_mode`). With an ingest and `sealed` the pod is the sealing pod of
+`sealing.json` and `keys.json`: it asks for the asker's key, and the question is nowhere in clear. With an ingest and
+`clear`, a development install's, it asks for no key, and its clear line, `"text": "clear"` without `sealed`, goes to
+stdout, its buffer and the backend alike. Without an ingest the lines are clear, on stdout alone, whatever the variable
+says. A pod is never made with keys that do not go with its mode (`AuditLog`): keys exactly with an ingest and `sealed`.
+
+The backend's side, that a sealing install refuses a clear line 400 `text: sealed is required` while a development
+install takes both kinds, is tested in the backend itself (`AuditLineTest`, `AuditClearInstallIntegrationTest`): there
+is one backend, so it has no second runner.
 
 ## delivery/fetch.json
 
