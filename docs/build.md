@@ -129,11 +129,11 @@ version, and only while the opened version it follows is still open.
 
 ### Idle drafts
 
-A draft is stopped when it has run for as many days as your admin allows (7 unless changed) without an exchange. The
-days count from the later of when it last started running (when you built it, when a reviewer returned it to you, or
-when you restarted it) and its newest exchange; a question the draft turned away is no exchange. Only a draft is stopped
-this way: a version awaiting approval waits for its reviewer. The record names `aisolate` as who stopped it. Start it
-again with **Restart**.
+A draft is stopped when it has run for as many days as your admin allows (7 unless changed) without being used: an
+exchange, or a call of one of its tools by a client its airlock names in `toolCallers`. The days count from the later of
+when it last started running (when you built it, when a reviewer returned it to you, or when you restarted it) and its
+newest use; a question or a call the draft turned away is no use. Only a draft is stopped this way: a version awaiting
+approval waits for its reviewer. The record names `aisolate` as who stopped it. Start it again with **Restart**.
 
 ## Invalid
 
@@ -171,7 +171,7 @@ other.
 |---|---|---|
 | Drafts | 3 | The drafts one builder runs in one space; a version awaiting approval counts, and so does an Invalid one. A build or a restart that would pass it is refused. |
 | Published versions | 20 | The published built versions of one airlock, an Invalid one included. An approval that would pass it is refused. |
-| Idle days | 7 | The days a draft may run without an exchange. |
+| Idle days | 7 | The days a draft may run without an exchange or a tool call. |
 | Prompt length | 8000 | The longest prompt a builder may write. |
 
 ## The record

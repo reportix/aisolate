@@ -6,6 +6,7 @@ import static com.reportix.aisolate.backend.support.BuildLab.SPACE_ID;
 import static com.reportix.aisolate.backend.support.BuildLab.exchange;
 import static com.reportix.aisolate.backend.support.BuildLab.form;
 import static com.reportix.aisolate.backend.support.BuildLab.refusal;
+import static com.reportix.aisolate.backend.support.BuildLab.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
@@ -170,6 +171,26 @@ class IdleDraftsIntegrationTest {
     lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
     runningSince(airlock, "summer", daysAgo(8));
     ingested(exchange(airlock, "summer", daysAgo(1), "answered", "PASS"));
+
+    // Act
+    List<Row> stopped = idleDrafts.stopIdle();
+
+    // Assert
+    assertThat(stopped).isEmpty();
+    assertThat(stateOf(airlock, "summer")).isEqualTo(State.DRAFT);
+    assertThat(events(airlock, "summer")).isEmpty();
+  }
+
+  // A call through the draft's door is someone using it, as a question is: the agent that calls a
+  // draft's tools asks it nothing, and its draft must not stop under it.
+  @Test
+  void
+      givenADraftRunningEightDaysCalledThroughItsDoorYesterday_whenIdleDraftsAreStopped_thenItRuns() {
+    // Arrange: no exchange in eight days, one tool call yesterday
+    String airlock = lab.openedAirlock();
+    lab.builtRow(airlock, "summer", "v1", GUEST, "draft");
+    runningSince(airlock, "summer", daysAgo(8));
+    ingested(toolCall(airlock, "summer", daysAgo(1)));
 
     // Act
     List<Row> stopped = idleDrafts.stopIdle();

@@ -54,7 +54,7 @@ class DocumentFormsTest {
           null,
           null);
 
-  /** The stored airlock, from the AIsolate UI: who may ask it. */
+  /** The stored airlock, from the AIsolate UI: who may ask it, and who may call its tools. */
   private static final AirlockFormDTO STORED_FORM =
       new AirlockFormDTO(
           "hr-assistant",
@@ -63,6 +63,7 @@ class DocumentFormsTest {
           List.of("employee"),
           List.of("*"),
           List.of("acme-batch"),
+          List.of("hr-agent"),
           null,
           null,
           null);
@@ -187,6 +188,7 @@ class DocumentFormsTest {
     assertThat(airlock.roles()).containsExactly("employee");
     assertThat(airlock.callers()).containsExactly("*");
     assertThat(airlock.clients()).containsExactly("acme-batch");
+    assertThat(airlock.toolCallers()).containsExactly("hr-agent");
     assertThat(airlock.dataSources())
         .containsExactly(
             new DataSourceFormDTO(
@@ -314,12 +316,13 @@ class DocumentFormsTest {
     AirlockFormDTO form =
         DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, AIRLOCK);
 
-    // Assert: the callers and clients the file leaves out stay
+    // Assert: the callers, clients and tool callers the file leaves out stay
     assertThat(form.name()).isEqualTo("HR");
     assertThat(form.description()).isEqualTo("From the UI.");
     assertThat(form.roles()).containsExactly("founder");
     assertThat(form.callers()).containsExactly("*");
     assertThat(form.clients()).containsExactly("acme-batch");
+    assertThat(form.toolCallers()).containsExactly("hr-agent");
   }
 
   @ParameterizedTest
@@ -337,6 +340,58 @@ class DocumentFormsTest {
     // Assert
     assertThat(form.clients()).isEqualTo(expected.isEmpty() ? List.of() : List.of(expected));
     assertThat(form.roles()).containsExactly("employee");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"'{toolCallers: [agents]}', agents", "'{toolCallers: []}', ''"})
+  void givenAirlockDocumentWritingToolCallers_whenToAirlockForm_thenTheyReplaceTheStoredOnes(
+      String access, String expected) {
+    // Arrange: an empty list is written too, so it closes the door the stored hr-agent had
+    String yaml =
+        PROJECT.replace("spec:\n  dataSources:", "spec:\n  access: " + access + "\n  dataSources:");
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, AIRLOCK);
+
+    // Assert: the rest of who may ask is the stored airlock's
+    assertThat(form.toolCallers()).isEqualTo(expected.isEmpty() ? List.of() : List.of(expected));
+    assertThat(form.clients()).containsExactly("acme-batch");
+    assertThat(form.roles()).containsExactly("employee");
+  }
+
+  @Test
+  void givenANewAirlockWritingToolCallers_whenToAirlockForm_thenItStartsWithThem() {
+    // Arrange: the deploy creates the airlock, so there is no stored list to keep
+    String yaml =
+        PROJECT.replace(
+            "spec:\n  dataSources:", "spec:\n  access: {toolCallers: [agents]}\n  dataSources:");
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, null);
+
+    // Assert
+    assertThat(form.toolCallers()).containsExactly("agents");
+  }
+
+  @Test
+  void givenAWildcardToolCaller_whenToAirlockForm_thenTheLoaderRefusesItInItsWords() {
+    // Arrange
+    String yaml =
+        PROJECT.replace(
+            "spec:\n  dataSources:", "spec:\n  access: {toolCallers: ['*']}\n  dataSources:");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, AIRLOCK));
+
+    // Assert
+    assertThat(((InvalidFormException) thrown).getErrors())
+        .containsExactly(
+            "aisolate.yaml: Airlock hr-assistant: spec.access.toolCallers * is no wildcard: list"
+                + " each client id");
   }
 
   @Test

@@ -16,11 +16,12 @@ import tools.jackson.databind.json.JsonMapper;
  * when blank) and description are what the AIsolate UI shows; who may ask every version of it
  * besides its space's roles, by its own roles (the token's roles claim, exact), none at all
  * allowed, the OAuth clients they may call from (the token's azp, {@code *} for any), and the
- * machine clients admitted without an e-mail (the token's azp, exact); its own LLMs and data
- * sources, beside the space's and the global ones, an id of theirs replacing it; and whether it
- * keeps conversations, which it does not unless the form says so. What runs is its versions'
- * ({@link VersionFormDTO}). Stored flat as the airlock's definition JSON, the id, name and
- * description in their own columns.
+ * machine clients admitted without an e-mail (the token's azp, exact); the OAuth clients that may
+ * call its versions' tools through their door (the token's azp, exact, none unless named); its own
+ * LLMs and data sources, beside the space's and the global ones, an id of theirs replacing it; and
+ * whether it keeps conversations, which it does not unless the form says so. What runs is its
+ * versions' ({@link VersionFormDTO}). Stored flat as the airlock's definition JSON, the id, name
+ * and description in their own columns.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -32,6 +33,7 @@ public record AirlockFormDTO(
     List<String> roles,
     List<String> callers,
     List<String> clients,
+    List<String> toolCallers,
     List<LlmFormDTO> llms,
     List<DataSourceFormDTO> dataSources,
     ConversationsFormDTO conversations) {
@@ -49,6 +51,8 @@ public record AirlockFormDTO(
     roles = asTyped(roles);
     callers = stripEach(callers);
     clients = stripEach(clients);
+    // None unless named: a form stored before the door, or sent without it, opens it to nobody.
+    toolCallers = stripEach(toolCallers);
     llms = LlmFormDTO.clean(llms);
     dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
     // Off unless said: a definition stored before the setting has no such key.
@@ -112,6 +116,8 @@ public record AirlockFormDTO(
     }
     Names.problems("client", callers).forEach(problem -> errors.add("callers: " + problem));
     Names.clientProblems(clients).forEach(problem -> errors.add("clients: " + problem));
+    // The rules the pods' loader holds spec.access.toolCallers to, so refused here first.
+    Names.clientProblems(toolCallers).forEach(problem -> errors.add("tool_callers: " + problem));
     errors.addAll(LlmFormDTO.validate(llms));
     errors.addAll(DataSourceFormDTO.validate(dataSources));
     // Refused kept or not: the days reach the airlock's document either way, where the loader its

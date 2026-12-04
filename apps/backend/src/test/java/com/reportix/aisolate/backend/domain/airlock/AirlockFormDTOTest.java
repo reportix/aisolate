@@ -56,12 +56,12 @@ class AirlockFormDTOTest {
 
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
-    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null, null);
+    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
     return new AirlockFormDTO(
-        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null, null);
+        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null, null, null);
   }
 
   @Test
@@ -92,6 +92,7 @@ class AirlockFormDTOTest {
             null,
             List.of("employee"),
             List.of("*"),
+            null,
             null,
             List.of(
                 new LlmFormDTO(
@@ -203,6 +204,47 @@ class AirlockFormDTOTest {
     // Assert
     assertThat(errors).isEmpty();
     assertThat(form.clients()).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> givenMalformedToolCallers_whenValidate_thenTheLoadersWordsOnTheField() {
+    return Stream.of(
+        arguments("[\"hr-agent\", \" \"]", "tool_callers: must not contain a blank client id"),
+        arguments("[\"hr agent\"]", "tool_callers: \"hr agent\" has a space in it"),
+        arguments("[\"hr-agent\", \"hr-agent\"]", "tool_callers: lists hr-agent twice"),
+        // Matched exactly: read as any client, a * would open the tools to clients nobody named.
+        arguments("[\"*\"]", "tool_callers: * is no wildcard: list each client id"));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void givenMalformedToolCallers_whenValidate_thenTheLoadersWordsOnTheField(
+      String toolCallers, String expected) {
+    // Arrange: the list as the AIsolate UI sends it
+    AirlockFormDTO form = with("tool_callers", toolCallers);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors).containsExactly(expected);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {"|[]", "[\" hr-agent\\t\"]|[\"hr-agent\"]", "[]|[]"})
+  void givenNoOrPaddedToolCallers_whenFormRead_thenStrippedValidAndWrittenBack(
+      String sent, String expected) {
+    // Arrange: none is a form saved before the door, or one that opens it to nobody
+    AirlockFormDTO form = with("tool_callers", sent);
+
+    // Act
+    List<String> errors = form.validate();
+    JsonNode written = JSON.valueToTree(form);
+
+    // Assert: always a list on the wire, so the AIsolate UI reads one either way
+    assertThat(errors).isEmpty();
+    assertThat(written.path("tool_callers")).isEqualTo(JSON.readTree(expected));
   }
 
   @ParameterizedTest

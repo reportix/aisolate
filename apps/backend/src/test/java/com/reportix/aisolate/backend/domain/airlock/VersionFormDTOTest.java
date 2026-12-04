@@ -213,6 +213,7 @@ class VersionFormDTOTest {
             List.of("employee"),
             List.of("*"),
             null,
+            null,
             llms,
             List.of(),
             null));
@@ -363,6 +364,7 @@ class VersionFormDTOTest {
                 "",
                 List.of(),
                 List.of("*"),
+                null,
                 null,
                 null,
                 null,

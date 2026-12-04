@@ -17,12 +17,12 @@ import java.util.stream.Collectors;
 /**
  * The rows of one space as {@code aisolate.dev/v1} documents, the shapes the AIsolate UI defines:
  * the Space with its roles, LLMs and data sources; every Airlock naming its space, with who may ask
- * it besides the space's roles, its own LLMs and data sources and what it keeps of conversations,
- * versions or not; and every AirlockVersion naming its airlock, what runs, from its definition,
- * with its code's digest and tools once a deploy brought them. A version built in the AIsolate UI
- * is rendered from what it runs ({@link Effective}): the handlers and the current code of the
- * version it follows; while it is a draft its document names its testers, and one that runs nothing
- * has no document.
+ * it besides the space's roles and who may call its tools, its own LLMs and data sources and what
+ * it keeps of conversations, versions or not; and every AirlockVersion naming its airlock, what
+ * runs, from its definition, with its code's digest and tools once a deploy brought them. A version
+ * built in the AIsolate UI is rendered from what it runs ({@link Effective}): the handlers and the
+ * current code of the version it follows; while it is a draft its document names its testers, and
+ * one that runs nothing has no document.
  */
 public final class Documents {
 
@@ -65,7 +65,8 @@ public final class Documents {
             airlock.spaceId(),
             airlock.name(),
             airlock.description(),
-            new AirlockDocument.Access(airlock.roles(), airlock.callers(), airlock.clients()),
+            new AirlockDocument.Access(
+                airlock.roles(), airlock.callers(), airlock.clients(), airlock.toolCallers()),
             LlmFormDTO.toLlms(airlock.llms()),
             toDataSources(airlock.dataSources()),
             toConversations(airlock.conversations())));

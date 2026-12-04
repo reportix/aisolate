@@ -331,7 +331,7 @@ whole number of at least 1: the chart refuses to render anything else.
 |---|---|---|
 | `platform.builder.maxDrafts` | 3 | The running drafts one builder may have in one space, those awaiting approval and any that is Invalid included |
 | `platform.builder.maxPublished` | 20 | The published built versions one airlock may have, an Invalid one included |
-| `platform.builder.idleDays` | 7 | The days a draft may run without an exchange before it is stopped |
+| `platform.builder.idleDays` | 7 | The days a draft may run without an exchange or a tool call before it is stopped |
 | `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
 
 Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods

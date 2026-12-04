@@ -44,7 +44,7 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_TRACING_QUERY_URL` | empty | The trace store's query API in the cluster, for Monitoring's trace page: Jaeger's (`http://jaeger.monitoring.svc:16686`). Empty: no Monitoring, `/v1/traces` is 404 (the chart's `platform.tracing.queryUrl`) |
 | `AISOLATE_BUILDER_MAX_DRAFTS` | `3` | The running drafts one builder may have in one space, those awaiting approval and any that is Invalid included; a build or a restart past it is refused (the chart's `platform.builder.maxDrafts`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_MAX_PUBLISHED` | `20` | The published built versions one airlock may have, an Invalid one included; an approval past it is refused (`platform.builder.maxPublished`). At least 1, or the backend does not start |
-| `AISOLATE_BUILDER_IDLE_DAYS` | `7` | The days a draft may run without an exchange before the backend stops it; a version awaiting approval is not stopped (`platform.builder.idleDays`). At least 1, or the backend does not start |
+| `AISOLATE_BUILDER_IDLE_DAYS` | `7` | The days a draft may run without an exchange or a tool call before the backend stops it; a version awaiting approval is not stopped (`platform.builder.idleDays`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_MAX_PROMPT_CHARS` | `8000` | The longest prompt a builder may write, in characters (`platform.builder.maxPromptChars`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_IDLE_INTERVAL` | `PT1H` | How often the backend looks for idle drafts, at start and then at this interval, an ISO-8601 duration. The chart sets no value for it |
 
