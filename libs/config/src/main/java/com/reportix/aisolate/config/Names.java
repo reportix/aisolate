@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -143,7 +142,11 @@ public final class Names {
     return problems;
   }
 
-  /** A space's developers: e-mails, none blank and none twice in any case. */
+  /**
+   * A list of e-mails, a space's developers or a draft's testers: none blank, none that is no
+   * address, and none twice. Two entries are one e-mail when they differ only in the case of the
+   * letters {@code A} to {@code Z}.
+   */
   public static List<String> emailProblems(List<String> emails) {
     List<String> problems = new ArrayList<>(problems("e-mail", emailKeys(emails)));
     emails.stream()
@@ -167,9 +170,25 @@ public final class Names {
 
   /** E-mails as compared for repeats: {@code Eric@} and {@code eric@} are one mailbox. */
   private static List<String> emailKeys(List<String> emails) {
-    return emails.stream()
-        .map(email -> email == null ? null : email.toLowerCase(Locale.ROOT))
-        .toList();
+    return emails.stream().map(email -> email == null ? null : lowerAToZ(email)).toList();
+  }
+
+  /**
+   * The letters {@code A} to {@code Z} lower-cased and nothing else: the twin of {@code
+   * Emails.lower} in the identity library, written again here because neither library depends on
+   * the other. A repeat in a list must be told exactly as admission tells one tester from another,
+   * in Java and in Python alike, or a list admission reads as two people would be refused as one
+   * listed twice. The languages' own lower-casing cannot give that: its tables differ from one
+   * language to the other, and it folds letters that only look like a plain one into it.
+   */
+  private static String lowerAToZ(String email) {
+    char[] folded = email.toCharArray();
+    for (int i = 0; i < folded.length; i++) {
+      if (folded[i] >= 'A' && folded[i] <= 'Z') {
+        folded[i] = (char) (folded[i] + ('a' - 'A'));
+      }
+    }
+    return new String(folded);
   }
 
   /**

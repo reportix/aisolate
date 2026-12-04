@@ -124,9 +124,9 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
     async def admit(space_id: str, airlock_id: str, version: str, user, question: str, path: str,
                     exchange_span) -> SealingKey | None:
         """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
-        and client (403). The key is asked once the version is known, since a 404 writes no line, and before the roles,
-        since a refusal's line is sealed for its asker too. Answers the key the exchange's line is sealed with: None
-        when the pod does not seal, or could not have the key and does not fail closed."""
+        and client, then a draft's testers (403). The key is asked once the version is known, since a 404 writes no
+        line, and before the roles, since a refusal's line is sealed for its asker too. Answers the key the exchange's
+        line is sealed with: None when the pod does not seal, or could not have the key and does not fail closed."""
         with tracing.span("admission") as span:
             if not audit_log.accepting():
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
@@ -144,17 +144,20 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 sealing_key = await sealing_key_of(user.sub)
             except AuditKeyUnavailable:
                 raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
-            reason = user.admission_failure(airlock.roles, airlock.callers, airlock.clients)
+            reason = user.admission_failure(airlock.roles, airlock.callers, airlock.clients, testers=airlock.testers)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)
                 tracing.tag(span, "aisolate.reason", reason)
                 tracing.tag(exchange_span, "aisolate.outcome", "refused")
+                # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
+                asked_by = user.email if user.email is not None else user.sub
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
-                                               airlock.revision, user.email or user.sub, user.azp, question, reason,
+                                               airlock.revision, asked_by, user.azp, question, reason,
                                                int((time.monotonic() - started) * 1000)), sealing_key)
                 # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
-                who = (f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}" if reason == "role"
-                       else f"client {_java(user.azp)}")
+                who = {"role": f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}",
+                       "client": f"client {_java(user.azp)}",
+                       "tester": f"client {_java(user.azp)}: not a tester of draft {airlock.version}"}[reason]
                 log.warning("403 POST %s: %s/%s does not admit %s", path, airlock.space, airlock.id, who)
                 raise ForbiddenException(problem(403, "forbidden", path))
             return sealing_key

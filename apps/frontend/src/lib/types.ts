@@ -48,13 +48,21 @@ export type Global<R> = R & { updated_at: string };
 /** Who defines an LLM or a data source one level sees, nearest first; a version defines LLMs only. */
 export type Origin = "version" | "airlock" | "space" | "global";
 
-/** A space: the roles every airlock of it admits, its developers, and the LLMs and data sources they share. */
+/**
+ * A space: the roles every airlock of it admits, its developers and builders, and the LLMs and
+ * data sources they share.
+ */
 export type Space = {
   id: string;
   name: string;
   description: string;
   /** The e-mails of who edits it in the AIsolate UI; they do not ask by being listed. */
   developers: string[];
+  /**
+   * The e-mails of who builds versions in it from those a developer opened, and reaches nothing
+   * else of it. A save sends the list back as read: `[]` takes every builder off the space.
+   */
+  builders: string[];
   /** The roles of a token that may ask every airlock of the space. */
   roles: string[];
   /** Its own; AIsolate's come with every space. */
@@ -200,4 +208,138 @@ export type AirlockVersion = {
   main_llm: (Llm & { from: Origin }) | null;
   /** Its code (the wire's name for it); null until `aisolate deploy` brings it. */
   jar: Code | null;
+  /** Whether a developer opened it for building: its space's builders build versions from it. */
+  opened: boolean;
+  /**
+   * A built version's: the opened version it follows, its builder's e-mail, where it stands, and
+   * why it no longer fits that version and so runs nothing. Each is null on a developer's version,
+   * and the reason while it fits.
+   */
+  built_from: string | null;
+  built_by: string | null;
+  state: BuiltState | null;
+  invalid_reason: string | null;
+};
+
+/** A space the signed-in person builds in, as the building pages show it, and their role there. */
+export type BuildSpace = {
+  id: string;
+  name: string;
+  description: string;
+  /** One the space lists as both developer and builder is its developer. */
+  caller_role: "admin" | "developer" | "builder";
+};
+
+/**
+ * A version a developer opened for building: what a version built from it starts as and may choose
+ * among. A model shows by its id and name alone, a data source by its id.
+ */
+export type OpenedVersion = {
+  airlock_id: string;
+  airlock_name: string;
+  version: string;
+  description: string;
+  /** The model it answers with, by id; "" when it defines that model itself, so none is picked. */
+  llm: string;
+  prompt: string;
+  /** The tools it lists, in its order; not every tool its code publishes. */
+  tools: { name: string; description: string; data_source: string | null }[];
+  /** What a version built from it may pick: its airlock's, space's and AIsolate's; not its own. */
+  models: { id: string; model: string }[];
+  /** The longest prompt a builder may write, in characters. */
+  max_prompt_chars: number;
+};
+
+/**
+ * A built version as its builder fills it in: the version it is built from, and the model, prompt
+ * and tools it answers with. Its handlers, roles and data sources are the opened version's.
+ */
+export type BuildForm = {
+  airlock_id: string;
+  /** An opened version, or a published version its builder built, which follows the same one. */
+  from: string;
+  /** Its name, fixed once created. */
+  version: string;
+  description: string;
+  llm: string;
+  prompt: string;
+  tools: string[];
+  /** Who may ask it while it is a draft, by e-mail; its builder always may. */
+  testers: string[];
+};
+
+/** Where a built version stands; whether it is Invalid is `invalid_reason`, beside it. */
+export type BuiltState = "draft" | "awaiting_approval" | "published" | "stopped" | "withdrawn";
+
+/** A version built in the AIsolate UI: what its builder chose, where it stands, what it follows. */
+export type BuiltVersion = {
+  airlock_id: string;
+  version: string;
+  description: string;
+  state: BuiltState;
+  /** The opened version it follows, whose current code it runs. */
+  built_from: string;
+  /** Its builder's e-mail. */
+  built_by: string;
+  /** Who may ask it while it is a draft, its builder first; null once published. */
+  testers: string[] | null;
+  /** Not always among `opened.models`: a model it may no longer pick is why it is Invalid. */
+  llm: string;
+  prompt: string;
+  tools: string[];
+  /** Why it no longer fits the version it follows, and so runs nothing; null while it fits. */
+  invalid_reason: string | null;
+  /** What its builder wrote when asking to publish it; null for none. */
+  publication_note: string | null;
+  /** What the reviewer wrote when refusing that; null for none. */
+  review_note: string | null;
+  /** Where it answers, as a version's endpoint. */
+  endpoint: string;
+  /** Counts its saves. */
+  revision: number;
+  created_at: string;
+  /** What a save or an approval was read at. */
+  updated_at: string;
+  /** The version it follows as it is now, with what a save may choose among. */
+  opened: OpenedVersion;
+};
+
+/** What a built version's exchanges came to: numbers alone, never what was asked or answered. */
+export type Counts = {
+  exchanges: number;
+  /** Those that ended in "I don't know". */
+  dont_know: number;
+  /** The verdicts its verifiers gave, every verifier of every exchange. */
+  verifications: { pass: number; warn: number; fail: number };
+};
+
+/**
+ * One row of the record of a space's versions: a step, who took it and when. The space, airlock
+ * and version are named as they were then; the record outlives them.
+ */
+export type VersionEvent = {
+  /** The next page is the rows before the oldest one's id. */
+  id: number;
+  at: string;
+  /** Who took the step; `aisolate` for the backend's own. */
+  actor: string;
+  action:
+    | "opened"
+    | "closed"
+    | "built"
+    | "publication_asked"
+    | "approved"
+    | "refused"
+    | "withdrawn"
+    | "stopped"
+    | "restarted"
+    | "invalid"
+    | "repaired";
+  space: string;
+  airlock: string;
+  version: string;
+  /** The version's builder; null on a developer's version. */
+  built_by: string | null;
+  /** The version built from, a request's or refusal's note, why Invalid, how long idle; or null. */
+  note: string | null;
 };

@@ -9,9 +9,10 @@ import java.util.Set;
 
 /**
  * The end user as the validated token describes them, as far as AIsolate needs: who is calling
- * ({@code azp}), the roles an airlock admits by, and the e-mail a developer handler may filter with
- * and the audit trail records. Built only from verified claims (plus, on the tool server, the
- * plugin's identity join), never from the request body, tool arguments or the prompt.
+ * ({@code azp}), the roles an airlock admits by, and the e-mail a draft admits its testers by, a
+ * developer handler may filter with and the audit trail records. Built only from verified claims
+ * (plus, on the tool server, the plugin's identity join), never from the request body, tool
+ * arguments or the prompt.
  *
  * @param attributes what a row filter may compare with as {@code principal.<name>}: {@code sub},
  *     {@code email}, and the plugin's identity attribute when the join found a row
@@ -82,22 +83,53 @@ public record Principal(
     return name == null ? null : attributes.get(name);
   }
 
-  /** What gate 2 found wrong, for the audit trail; the client is told only "forbidden". */
+  /**
+   * What admission found wrong, for the audit trail; the client is told only "forbidden". {@code
+   * ROLE} and {@code CLIENT} are gate 2's, the airlock's own; {@code TESTER} is a draft's: its
+   * airlock admits the token, its testers do not list it.
+   */
   public enum AdmissionFailure {
     ROLE,
-    CLIENT
+    CLIENT,
+    TESTER
   }
 
   /**
-   * Gate 2, the one place it is decided. A token without an e-mail whose calling client is one of
-   * the airlock's machine clients is admitted (exact, {@code *} is no wildcard; roles and callers
-   * are not consulted). Any other token is admitted when one of its roles is one of the airlock's
-   * space's roles or its own (exact: the identity provider names roles, {@code *} is no wildcard)
-   * and the calling client one of its callers ({@code *} admits any client registered at the
-   * identity provider); else why not, the role looked at first. Who holds a role is the identity
-   * provider's to decide, so no e-mail is needed.
+   * Admission, the one place it is decided: gate 2, then a draft's testers.
+   *
+   * <p>Gate 2. A token without an e-mail whose calling client is one of the airlock's machine
+   * clients is admitted (exact, {@code *} is no wildcard; roles and callers are not consulted). Any
+   * other token is admitted when one of its roles is one of the airlock's space's roles or its own
+   * (exact: the identity provider names roles, {@code *} is no wildcard) and the calling client one
+   * of its callers ({@code *} admits any client registered at the identity provider); else why not,
+   * the role looked at first. Who holds a role is the identity provider's to decide, so no e-mail
+   * is needed.
+   *
+   * <p>A draft. Of those gate 2 admits, a draft answers its testers alone: the token's e-mail must
+   * not be empty and must be one of them, the two compared exactly once {@link Emails#lower} has
+   * folded the letters {@code A} to {@code Z} of both, nothing else folded and nothing trimmed;
+   * else {@code TESTER}. So a machine client, a token without an e-mail and a token whose e-mail is
+   * the empty string are refused by every draft, whatever its testers hold, and a draft with no
+   * testers admits nobody. Gate 2 decides first, so a tester the airlock does not admit is refused
+   * as anyone else is, with {@code ROLE} or {@code CLIENT}.
+   *
+   * @param testers a draft's testers by e-mail; null for a version that is no draft, which is why
+   *     no overload leaves it out: a caller that forgot the list would open every draft
    */
   public Optional<AdmissionFailure> admissionFailure(
+      Collection<String> allowedRoles,
+      Collection<String> allowedCallers,
+      Collection<String> allowedClients,
+      Collection<String> testers) {
+    Optional<AdmissionFailure> refused =
+        airlockAdmissionFailure(allowedRoles, allowedCallers, allowedClients);
+    if (refused.isPresent() || testers == null) {
+      return refused;
+    }
+    return isOneOf(testers) ? Optional.empty() : Optional.of(AdmissionFailure.TESTER);
+  }
+
+  private Optional<AdmissionFailure> airlockAdmissionFailure(
       Collection<String> allowedRoles,
       Collection<String> allowedCallers,
       Collection<String> allowedClients) {
@@ -110,5 +142,22 @@ public record Principal(
     boolean callerListed =
         azp != null && (allowedCallers.contains("*") || allowedCallers.contains(azp));
     return callerListed ? Optional.empty() : Optional.of(AdmissionFailure.CLIENT);
+  }
+
+  private boolean isOneOf(Collection<String> testers) {
+    // An empty e-mail is nobody's, whatever the list holds: admission holds on its own inputs, not
+    // only behind a loader that refuses a blank tester. The empty string exactly, never isBlank:
+    // what white space is differs between Java and Python.
+    if (email == null || email.isEmpty()) {
+      return false;
+    }
+    // Folded on both sides by Emails.lower, the letters A to Z alone, then compared exactly.
+    // Neither toLowerCase nor equalsIgnoreCase. Their tables are not Python's: Java 25 (Unicode
+    // 16.0) lower-cases 27 capitals that Python 3.13 (Unicode 15.1) leaves as they are, so the two
+    // runtimes would not admit the same people. And they fold letters that only look like a plain
+    // one into it: both languages lower-case the Kelvin sign into k, and equalsIgnoreCase takes a
+    // dotless i for an i.
+    String asking = Emails.lower(email);
+    return testers.stream().anyMatch(tester -> Emails.lower(tester).equals(asking));
   }
 }

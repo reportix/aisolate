@@ -29,7 +29,8 @@ public final class TestAirlocks {
         tools,
         List.of("acme_hr"),
         "You are the Acme HR assistant.",
-        handlers);
+        handlers,
+        null);
   }
 
   private TestAirlocks() {}

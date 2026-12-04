@@ -78,6 +78,12 @@ registry through the fleet's release component, and the fleet's vulnerability sc
 publishes the public images and creates the tag's GitLab Release with the Windows installer attached
 ([Release](docs/release.md#how-aisolate-itself-is-released)).
 
+`scripts/e2e-builders.sh` drives an install through the builders' path, over the backend's API (the one the AIsolate UI
+calls) and with the CLI ([Build a version](docs/build.md)): a draft built from an opened version and asked by its
+tester alone, its publication, and a salary rule its developer tightens reaching it. It needs an install and a model
+that calls tools, so CI does not run it; its header names its options, the people it signs in as and the space it
+leaves behind.
+
 ## Conventions
 
 - Tests are named `given<State>_when<Action>_then<Outcome>` and structured with `// Arrange`, `// Act`,
@@ -85,7 +91,7 @@ publishes the public images and creates the tag's GitLab Release with the Window
 - Comments say why, not what.
 - Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`), one concern
   each. A pull request names the guarantee it touches.
-- Vocabulary: **airlock** (`hr-space/hr-contracts` in messages), **version** (what runs, with the name its developer chooses: `hr-space/hr-contracts/v1`; a project deploys one), **space**, **roles** (what admits: those a space lists may ask every airlock of it, those an airlock lists, that airlock alone), **developers** (the e-mails a space lists, who edit it in the AIsolate UI), **callers** (the OAuth clients an airlock admits), **data source** (a database the version's code reads, by
+- Vocabulary: **airlock** (`hr-space/hr-contracts` in messages), **version** (what runs, with the name its developer chooses: `hr-space/hr-contracts/v1`; a project deploys one), **space**, **roles** (what admits: those a space lists may ask every airlock of it, those an airlock lists, that airlock alone), **developers** (the e-mails a space lists, who edit it in the AIsolate UI), **builders** (the e-mails a space lists, who build versions in the AIsolate UI from those a developer opened), **callers** (the OAuth clients an airlock admits), **data source** (a database the version's code reads, by
   id), **exchange** (one request and its answer), **AIsolate UI**. Not application, app or turn.
 - No new dependency for what a few lines do. Versions are pinned (`gradle.lockfile`,
   `package-lock.json`) and scanned in CI.

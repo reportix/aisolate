@@ -45,14 +45,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Discovery: each token sees the airlocks that admit one of its roles (a role of their space or one
- * of their own) and its client, each with its versions, none before its first deploy. In the
- * fixtures the space lists ceo; hr-assistant lists employee as its own role; founders-finance lists
- * no role of its own.
+ * of their own) and its client, each with its versions, none before its first deploy; a draft is
+ * among them for its testers alone. In the fixtures the space lists ceo; hr-assistant lists
+ * employee as its own role; founders-finance lists no role of its own.
  *
  * <p>Admission: on a pod with an ingest it takes the asker's audit key, from a stub of the
  * backend's key endpoint, after the buffer and the airlock are checked and before the roles are.
  */
 class AirlockAdmissionServiceTest {
+
+  @RegisterExtension final AuditCapture audit = new AuditCapture();
 
   /** An airlock of hr-acme created before its first deploy, listing employee as its own role. */
   private static final String TRAVEL_DESK =
@@ -116,7 +118,73 @@ class AirlockAdmissionServiceTest {
         prompt: You answer the chat.
       """;
 
-  @RegisterExtension final AuditCapture audit = new AuditCapture();
+  /**
+   * A draft of hr-assistant, beside its v1, that eric tests. The airlock admits nora too, by the
+   * space's ceo, and she is no tester.
+   */
+  private static final String HR_ASSISTANT_DRAFT =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: hr-assistant-trial}
+      spec:
+        airlock: hr-assistant
+        version: trial
+        llm: qwen
+        prompt: You answer the testers.
+        draft: {testers: [eric@example.com]}
+      """;
+
+  /**
+   * An airlock of hr-acme people and a workflow tool both ask, with a published version and a draft
+   * that eric tests.
+   */
+  private static final String PAY_DESK =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: Airlock
+      metadata: {name: pay-desk}
+      spec:
+        space: hr-acme
+        displayName: Pay desk
+        access: {roles: [employee], callers: ["*"], clients: [workflow-tool]}
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: pay-desk-v1}
+      spec:
+        airlock: pay-desk
+        version: v1
+        llm: qwen
+        prompt: You answer pay questions.
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: pay-desk-trial}
+      spec:
+        airlock: pay-desk
+        version: trial
+        llm: qwen
+        prompt: You answer the testers.
+        draft: {testers: [eric@example.com]}
+      """;
+
+  /** The only version of travel-desk: a draft that eric tests. */
+  private static final String TRAVEL_DESK_DRAFT =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: travel-desk-trial}
+      spec:
+        airlock: travel-desk
+        version: trial
+        llm: qwen
+        prompt: You answer the testers.
+        draft: {testers: [eric@example.com]}
+      """;
 
   @TempDir Path dir;
 
@@ -230,6 +298,29 @@ class AirlockAdmissionServiceTest {
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(line.path("outcome").asString()).isEqualTo("refused");
+    assertThat(SealOpener.open(line, AuditBackendStub.privateKey()))
+        .containsEntry("question", "\"What does Eric earn?\"");
+  }
+
+  @Test
+  void givenDraft_whenAnAdmittedNonTesterAsks_thenItsRefusalIsSealed() throws Exception {
+    // Arrange: the airlock admits nora, by the space's ceo; the draft's testers do not list her
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), HR_ASSISTANT_DRAFT);
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> service.admit("hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?"));
+
+    // Assert: sealed for her as a refused role's line is, its reason readable beside it
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines())
+        .hasSize(1)
+        .allSatisfy(line -> assertThat(line).doesNotContain("What does Eric earn?"));
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("reason").asString()).isEqualTo("tester");
     assertThat(SealOpener.open(line, AuditBackendStub.privateKey()))
         .containsEntry("question", "\"What does Eric earn?\"");
   }
@@ -480,6 +571,114 @@ class AirlockAdmissionServiceTest {
 
     // Assert
     assertThat(recorded).extracting(AuditEvent::user).containsExactly("sa-1");
+  }
+
+  @Test
+  void givenDraft_whenAnAdmittedNonTesterAsks_then403AndOneRefusalLineWithReasonTester() {
+    // Arrange: the airlock admits nora, by the space's ceo; the draft's testers do not list her
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            admission.admit("hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?"));
+
+    // Assert: the exception the pod answers 403 with, and the one line that says why
+    assertThat(thrown)
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessage(
+            "hr-acme/hr-assistant does not admit client acme-chat: not a tester of draft trial");
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("event").asString()).isEqualTo("refusal");
+    assertThat(line.path("outcome").asString()).isEqualTo("refused");
+    assertThat(line.path("reason").asString()).isEqualTo("tester");
+    assertThat(line.path("user").asString()).isEqualTo("nora@example.com");
+    assertThat(line.path("airlock").asString()).isEqualTo("hr-assistant");
+    assertThat(line.path("version").asString()).isEqualTo("trial");
+    assertThat(line.path("question").asString()).isEqualTo("What does Eric earn?");
+  }
+
+  @Test
+  void givenDraft_whenATokenWithAnEmptyEmailAsks_thenTheRefusalLineNamesTheEmailAsSent() {
+    // Arrange: the token has an e-mail claim, the empty string. The schema's user is the claim as
+    // sent and the sub only of a token without one; the Python airlock writes the same.
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt emptyEmail = jwt(token("", "employee"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> admission.admit("hr-acme", "hr-assistant", "trial", emptyEmail, "q"));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines()).hasSize(1);
+    assertThat(audit.events().getFirst().path("reason").asString()).isEqualTo("tester");
+    assertThat(audit.lines().getFirst()).contains("\"user\":\"\",");
+  }
+
+  @Test
+  void givenDraft_whenItsTesterAsks_thenAdmitted() {
+    // Arrange: eric holds the airlock's own role and is the draft's tester
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt eric = jwt(token("eric@example.com", "employee"));
+
+    // Act
+    Admitted admitted = admission.admit("hr-acme", "hr-assistant", "trial", eric, "q");
+
+    // Assert
+    assertThat(admitted.airlock().version()).isEqualTo("trial");
+    assertThat(admitted.airlock().testers()).containsExactly("eric@example.com");
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  static Stream<Arguments> askersOfPayDesk() {
+    return Stream.of(
+        arguments(
+            named("its tester", token("eric@example.com", "employee")), List.of("trial", "v1")),
+        arguments(named("an admitted non-tester", token("nora@example.com", "ceo")), List.of("v1")),
+        arguments(
+            named("a machine client", Map.of("sub", "sa-1", "azp", "workflow-tool")),
+            List.of("v1")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("askersOfPayDesk")
+  void givenAirlockWithADraftAndAPublishedVersion_whenListed_thenTheDraftOnlyToItsTesters(
+      Map<String, Object> claims, List<String> expected) {
+    // Arrange: pay-desk admits all three; only eric is a tester of its draft
+    AirlockAdmissionService admission = service(PAY_DESK);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks = admission.listAdmittedAirlocks(claims);
+
+    // Assert: the published version to everyone the airlock admits, the draft to its tester
+    assertThat(airlocks)
+        .filteredOn(airlock -> airlock.id().equals("pay-desk"))
+        .singleElement()
+        .extracting(airlock -> airlock.versions().stream().map(v -> v.version()).toList())
+        .isEqualTo(expected);
+  }
+
+  @Test
+  void givenAirlockWhoseOnlyVersionIsADraft_whenANonTesterLists_thenTheAirlockIsNotListed() {
+    // Arrange: travel-desk admits nora, by the space's ceo, and has nothing she may ask
+    AirlockAdmissionService admission = service(TRAVEL_DESK, TRAVEL_DESK_DRAFT);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(token("nora@example.com", "ceo"));
+
+    // Assert: hidden from her like an airlock that refuses her, and listed to its tester
+    assertThat(airlocks)
+        .extracting(AirlockSummaryDTO::id)
+        .containsExactly("hr-assistant", "founders-finance");
+    assertThat(admission.listAdmittedAirlocks(token("eric@example.com", "employee")))
+        .extracting(
+            AirlockSummaryDTO::id, a -> a.versions().stream().map(v -> v.version()).toList())
+        .containsExactly(
+            tuple("hr-assistant", List.of("v1")), tuple("travel-desk", List.of("trial")));
   }
 
   private static Jwt machine(String azp) {

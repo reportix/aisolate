@@ -35,23 +35,34 @@ from your workflow](integrate.md).
 
 | Method and path | Served by | Caller | Purpose |
 |---|---|---|---|
-| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below |
-| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools}]}`, `tools` none without code. An airlock without a version lists none |
+| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
+| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, endpoint, tools}]}`, `tools` none without code. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
+| `GET /build/spaces` | backend | any valid token | The spaces the caller builds in, `[{id, name, description, caller_role}]`, with `caller_role` `admin`, `developer` or `builder`: every space for the admin, those they develop, those that list them as a builder, none for anyone else (200, `[]`). A space with its name and description, and no more of it |
 | `GET /llms`, `GET /llms/{id}` | backend | admin, developer of any space | The global LLMs, every space's unless a nearer level defines the same id: `[{id, provider, url, model, secret_ref, updated_at}]`, sorted by id, `secret_ref` naming the Secret of an OpenAI-compatible one's API key or of a Bedrock one's access key, null without; one, or 404 `no model named granite` |
 | `POST /llms`, `PUT /llms/{id}`, `DELETE /llms/{id}` | backend | admin | Create `{id, provider, url, model, api_key, access_key_id, secret_access_key}` (409 `id: a model granite already exists`), `provider` `ollama`, `openai` or `bedrock`; an `openai` one's `api_key`, optional, or a `bedrock` one's `access_key_id` and `secret_access_key`, both required, write-only (an admin may reveal them), become the Secret `aisolate-llm-<id>-<6 chars>`; edit its `provider`, `url`, `model` and keys, the id fixed, the stored keys kept while the `provider` and the `url` stay; delete it (204, its Secret with it), 400 when a version would lose its main LLM |
 | `GET /data-sources`, `GET /data-sources/{id}` | backend | admin, developer of any space | The global data sources: `[{id, url, secret_ref, updated_at}]`, sorted by id; one, or 404 |
 | `POST /data-sources`, `PUT /data-sources/{id}`, `DELETE /data-sources/{id}` | backend | admin | Rows `{id, url, username, password}` as a space's data sources, the Secret `aisolate-ds-<id>-<6 chars>`; 409 `id: a data source hr already exists`; a delete is 400 when a version's code reads it and nothing nearer defines it |
 | `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key or data source login in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
-| `GET /spaces/{space}` | backend | admin, developer of the space | The space with its `developers` (e-mails) and `roles` (the roles that may ask every airlock of it), its own `llms` and `data_sources`, and `caller_role`, what the caller may do there: `admin` or `developer` |
-| `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer yet if need be; edit its name, description, developers, roles, LLMs and data sources |
-| `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). No confirmation and no undo: the install's clean slate. |
+| `GET /spaces/{space}` | backend | admin, developer of the space | The space with its `developers` (e-mails), its `builders` (e-mails) and `roles` (the roles that may ask every airlock of it), its own `llms` and `data_sources`, and `caller_role`, what the caller may do there: `admin` or `developer` |
+| `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer or builder yet if need be; edit its name, description, developers, builders, roles, LLMs and data sources ([The building routes](#the-building-routes)) |
+| `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). The record of building stays, and gains a `withdrawn` row, noted `the spaces were reset`, for each built version not withdrawn already. No confirmation and no undo: the install's clean slate. |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
 | `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), own `llms` and `data_sources` |
 | `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, LLMs and data sources (the id is generated, or pinned with `id`); edit them |
-| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code |
-| `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools and no handlers until a deploy brings them; a save keeps the code the last deploy brought |
+| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
+| `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools and no handlers until a deploy brings them; a save keeps the code the last deploy brought. A built version is changed on the Build page alone: a `PUT` of one, and a deploy that names one, are 400 `version: a built version is changed on the Build page` |
+| `PUT /spaces/{space}/airlocks/{airlock}/versions/{version}/opened` | backend | admin, developer of the space | `{"opened": true}` opens the version for building, `false` closes it; the version as it is. No save: its revision and `updated_at` stay and nothing is applied to the cluster. 400 for a version without code or a built version, `opened: required, true or false` without the field |
+| `GET /spaces/{space}/build/opened` | backend | admin, developer or builder of the space | The versions opened for building: `[{airlock_id, airlock_name, version, description, llm, prompt, tools: [{name, description, data_source}], models: [{id, model}], max_prompt_chars}]`, by airlock then version. `tools` are those the version lists, `models` those a built version may choose, never with a URL, a provider or a secret |
+| `GET /spaces/{space}/build/versions?airlock=&state=` | backend | admin, developer or builder of the space | The versions built in the space: every one for the admin and a developer, a builder's own alone. `state`: `draft`, `awaiting_approval`, `published`, `stopped` or `withdrawn` |
+| `POST /spaces/{space}/build/versions` | backend | admin, developer or builder of the space | Build a draft from an opened version: 201 with the version. The caller is its builder and first tester |
+| `GET`, `PUT /spaces/{space}/build/versions/{airlock}/{version}` | backend | admin, developer or builder of the space | One built version; edit a draft in place, by its builder alone, with `If-Match` |
+| `POST …/build/versions/{airlock}/{version}/ask`, `…/stop`, `…/restart` | backend | its builder | Ask for its publication, with `{"note": …}` or none; stop a draft or a request; restart a stopped version as a draft |
+| `POST …/build/versions/{airlock}/{version}/withdraw` | backend | its builder, a developer of the space, the admin | Withdraw it, for good |
+| `POST …/build/versions/{airlock}/{version}/approve`, `…/refuse` | backend | admin, developer of the space | Approve a request, with `If-Match`; refuse it, with `{"note": …}` |
+| `GET …/build/versions/{airlock}/{version}/counts` | backend | admin, developer or builder of the space | `{exchanges, dont_know, verifications: {pass, warn, fail}}` |
+| `GET /spaces/{space}/build/events?airlock=&version=&before=` | backend | admin, auditor, developer or builder of the space | The record of the space's versions' steps, newest first, 500 at most |
 | `GET /audit/events`, `GET /audit/events/{id}`, `GET /audit/events/{id}/export`, `GET /audit/export`, `GET /audit/verify`, `GET /audit/data-error` | backend | admin, auditor; a developer for the spaces they develop | The audit trail: the exchanges and refusals, newest first; one with all it recorded; all a search finds, or one event, as a PDF, JSON or XBRL file; whether an airlock's chain is intact; the data source a version could not read ([The audit endpoints](#the-audit-endpoints)) |
 | `GET /monitoring` | backend | admin, developer of any space | Which of Monitoring's views the install has: `{tracing, metrics}`, each `true` when its store is configured; the AIsolate UI shows the rail item and a tab per view |
 | `GET /metrics?space=&airlock=&version=&period=` | backend, with a metrics store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's charts ([The metrics endpoint](#the-metrics-endpoint)) |
@@ -110,7 +121,10 @@ are `GET /llms`, `GET /data-sources`, the space's and the airlock's.
 With a cluster, every create and save of a space, an airlock, a version, a global LLM or a global data source
 (which applies the install's one `Global`) is applied to it before the answer,
 which says in the header `AIsolate-Cluster` whether the cluster took it: `applied`, or `not applied` (the
-backend log says why; the backend applies every space again every five minutes). A `PUT` may send `If-Match`
+backend log says why; the backend applies every space again every five minutes). Beside `not applied`, a write of a
+space also answers `AIsolate-Cluster-Reason: definition-drops-draft` when the space's drafts were kept out of a cluster
+whose `AirlockVersion` definition is older than the backend, whoever wrote; no retry mends that, only applying the
+release's definitions ([Install](install.md#upgrade)). A `PUT` may send `If-Match`
 with the `updated_at` its form was read at (a space, an airlock, a version): when another
 save came between, it is refused with 409,
 so a stale tab cannot give a removed user access back. Without the
@@ -164,6 +178,62 @@ none: the AIsolate UI is the way. Refusals, checked in this order, each recorded
 
 A token without the admin role is 403 `forbidden` and is not recorded. A reveal that succeeds is recorded as
 `revealed`. No value is in a log line or an event.
+
+### The building routes
+
+The routes under `/spaces/{space}/build` and `GET /build/spaces` are the AIsolate UI's Build page, and all a builder who
+is no developer reaches. Each route but four answers a caller who is none of the admin, a developer and a builder of the
+space 403 `You are not a builder of space …: ask its admin to add you as Builder.` The four: `GET /build/spaces` refuses
+nobody and answers `[]` to a caller who builds nowhere; `…/approve` and `…/refuse` are the developers' and the admin's,
+so a builder who is no developer is 403 `You are not a developer of space …`; and `…/build/events` also admits the
+auditor. A space's `builders` are e-mails, listed as its `developers` are, and an e-mail is compared once the letters A
+to Z of both are lower-cased. `POST /spaces` without `builders` starts the space with none. `PUT /spaces/{space}`
+without `builders` keeps the stored list, and `"builders": []` clears it.
+
+A built version, the answer of the routes that read and change one:
+
+```json
+{"airlock_id": "hr-contracts", "version": "pilot", "description": "", "state": "draft",
+ "built_from": "v1", "built_by": "nora@example.com", "testers": ["nora@example.com", "eric@example.com"],
+ "llm": "gpt", "prompt": "…", "tools": ["read_contract_terms"], "invalid_reason": null,
+ "publication_note": null, "review_note": null, "endpoint": "https://aisolate.example.com/v1/spaces/hr-space/airlocks/hr-contracts/versions/pilot/chat",
+ "revision": 1, "created_at": "…", "updated_at": "…", "opened": {"airlock_id": "hr-contracts", "…": "…"}}
+```
+
+`opened` is the version it follows as it is now, in the shape of `GET …/build/opened`; `testers` is `null` once the
+version is published. A build or a save takes `{airlock_id, from, version, description, llm, prompt, tools, testers}`:
+`from` is the version it is built from: an opened version, or a published version the caller built, and then the new
+draft's `built_from` is the opened version that one follows, not `from`. A save cannot change `airlock_id` or `version`,
+and sends `from` as the version's `built_from`. The builder is always among the testers, whatever the form sends.
+`prompt` holds at most `max_prompt_chars` characters, `description` at most 2,000, and `testers` at most 200 e-mails,
+the builder's among them, each at most 254 characters, every length counted in code points. No `prompt`,
+`description`, tool, tester or `note` holds U+0000, and neither `prompt`, `description` nor a tester holds U+0085,
+U+2028 or U+2029. Each is a 400 naming its field, as `description: at most 2000 characters, not 2001`.
+
+- **A version that is not the caller's to read** is the `404` of a version that does not exist: a version of another
+  space, another builder's version and a developer's version alike. So the answer tells nobody which names others
+  have taken. The admin and a developer of the space read every built version and change none they did not build,
+  except that they withdraw any and approve or refuse a request.
+- **A name that is taken** is 409. A caller who is neither a developer of the space nor the admin is told only that
+  the name is taken, not what holds it.
+- **A step from a state that does not allow it** is 409, `state: a <state> version cannot be <verb>`, and so is one
+  that would pass a limit ([Build a version](build.md#limits)). A version that is Invalid cannot be asked for
+  publication or approved: `state: an Invalid version cannot be approved`.
+- **`POST …/approve` requires `If-Match`** with the `updated_at` the request was read at: 400 without it, and 409
+  when the builder saved since. An approval names the save it approves. A save takes `If-Match` as the other forms
+  do. A refusal's `note` is required (at most 2,000 characters), an asking's is optional.
+- **The cluster.** Every write is applied to the cluster before it answers, and says in `AIsolate-Cluster` whether it
+  was. Beside `AIsolate-Cluster: not applied`, it answers `AIsolate-Cluster-Reason: definition-drops-draft` when a
+  draft was kept out of a cluster whose `AirlockVersion` definition is older than the backend
+  ([Install](install.md#upgrade)), as every write of a space does, a developer's included.
+- **`GET …/counts`** is for the version's builder, the admin and the space's developers; the counts cover what the
+  audit still retains.
+- **`GET …/build/events`** answers `[{id, at, actor, action, space, airlock, version, built_by, note}]`, newest
+  first, 500 at most; `before`, the `id` of the oldest row read, asks for the page after it. `action` is `opened`,
+  `closed`, `built`, `publication_asked`, `approved`, `refused`, `withdrawn`, `stopped`, `restarted`, `invalid` or
+  `repaired`. The admin and the auditor read it for a space that no longer exists, the record outliving it; a
+  builder who is neither a developer nor the admin reads the rows of their own versions alone, so never the opening
+  or closing of a developer's version.
 
 ## The chat endpoint
 
@@ -590,11 +660,11 @@ Errors are RFC 9457 problem documents.
 
 | Status | When |
 |---|---|
-| 400 | An invalid form, with field errors; a blank or too long message; a deploy the backend refuses, with the reasons |
+| 400 | An invalid form, with field errors; a blank or too long message; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match` |
 | 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…` |
-| 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, or a calling client it does not admit; the reason goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)) |
+| 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)) |
 | 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own |
-| 409 | A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
+| 409 | On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
 | 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 
 ## The deploy call

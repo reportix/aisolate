@@ -6,6 +6,7 @@ import { useParams, usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { CopyButton } from "@/components/CopyButton";
 import { IdentityForm } from "@/components/IdentityForm";
+import { OpenForBuilding } from "@/components/OpenForBuilding";
 import { EntityLoading, PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { api } from "@/lib/api";
@@ -13,6 +14,7 @@ import { dataErrorMessage } from "@/lib/audit";
 import { env } from "@/lib/env";
 import { mayChange } from "@/lib/roles";
 import { useSave } from "@/lib/scope";
+import { plainErrors } from "@/lib/text";
 import { clock } from "@/lib/time";
 import { useLoad } from "@/lib/useLoad";
 import { VersionContext } from "@/lib/useVersion";
@@ -51,6 +53,8 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
 
   const { space, airlock, version, dataError } = data;
   const base = `/spaces/${spaceId}/airlocks/${id}/versions/${name}`;
+  // The form shows its own errors; the switch has no field, so a refusal of it reads in the banner.
+  const problem = banner ?? (editing ? null : plainErrors(errors) || null);
 
   return (
     <div className="grid gap-6">
@@ -70,12 +74,29 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
         actions={
           !editing && (
             <>
+              <OpenForBuilding
+                space={space}
+                version={version}
+                busy={busy}
+                onChange={(opened) =>
+                  void save(
+                    (t) => api.versions.setOpened(t, spaceId, id, name, opened),
+                    (saved) => setData({ ...data, version: saved }),
+                  )
+                }
+              />
               <CopyButton
                 text={endpointUrl(version.endpoint, env.aisolateUrl)}
                 label="Copy endpoint"
               />
               {mayChange(space, true) && (
-                <Button variant="secondary" onClick={() => setEditing(true)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setErrors([]);
+                    setEditing(true);
+                  }}
+                >
                   Edit
                 </Button>
               )}
@@ -83,7 +104,7 @@ export default function VersionLayout({ children }: { children: ReactNode }) {
           )
         }
       />
-      {banner && <SaveBanner message={banner} />}
+      {problem && <SaveBanner message={problem} />}
       {dataError && <Banner message={dataErrorMessage(dataError, clock(dataError.ts))} />}
 
       {/* Editing hides the tabs, so the form's save stays the page's one primary action. */}

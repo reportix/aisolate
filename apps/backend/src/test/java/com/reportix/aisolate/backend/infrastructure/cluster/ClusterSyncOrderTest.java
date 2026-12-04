@@ -57,6 +57,7 @@ class ClusterSyncOrderTest {
         "HR Acme",
         "",
         List.of("jasmine@example.com"),
+        List.of(),
         List.of(roles),
         List.of(),
         List.of(),

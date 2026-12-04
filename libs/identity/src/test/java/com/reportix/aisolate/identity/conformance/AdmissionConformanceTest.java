@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * {@code conformance/cases/admission/airlock.json}: gate 2 and gate 5's admission over the
- * validated token's claims, shared with the Python runtimes.
+ * validated token's claims, and a draft's testers after it, shared with the Python runtimes.
  */
 class AdmissionConformanceTest {
 
@@ -49,13 +49,15 @@ class AdmissionConformanceTest {
     roles.addAll(strings(airlock.path("roles")));
     List<String> callers = strings(airlock.path("callers"));
     List<String> clients = strings(airlock.path("clients"));
+    // Absent is a version that is no draft; an empty list is a draft nobody can ask.
+    List<String> testers = admission.has("testers") ? strings(admission.path("testers")) : null;
     Map<String, Object> claims =
         JSON.treeToValue(admission.path("claims"), new TypeReference<Map<String, Object>>() {});
     Principal principal = Principal.of(claims, Principal.DEFAULT_ROLES_CLAIM);
 
     // Act
     Optional<Principal.AdmissionFailure> failure =
-        principal.admissionFailure(List.copyOf(roles), callers, clients);
+        principal.admissionFailure(List.copyOf(roles), callers, clients, testers);
 
     // Assert
     JsonNode expect = admission.path("expect");

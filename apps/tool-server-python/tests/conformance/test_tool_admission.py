@@ -33,7 +33,9 @@ def _service(database: RecordingDatabase) -> GovernedQueries:
     policies = [
         Policy(p["airlock"], p["version"], CASES["served_revision"],
                Access(tuple(dict.fromkeys(space + tuple(p["roles"]))), tuple(p["callers"]), tuple(p.get("clients", ()))),
-               tuple(p["tools"]))
+               tuple(p["tools"]),
+               # A policy without testers is a version that is no draft, never a draft with none.
+               None if p.get("testers") is None else tuple(p["testers"]))
         for p in CASES["policies"]
     ]
     plugins = tuple(_plugin(name, ds) for name, ds in CASES["published_tools"].items())

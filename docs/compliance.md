@@ -21,6 +21,36 @@ that runs AIsolate, not the component. What a control leaves open is also in
 | C9 | AIsolate's own code puts names and counts in traces and logs, never a question, answer, passage, row, SQL statement, token or e-mail: an exchange that fails unexpectedly, and a tool call that fails other than on its arguments, are logged by the types and frames of their exceptions, never their messages, the tool call with its data source and the SQLSTATE of each database error in the failure; a JVM error in Java (out of memory, an internal error) is not the call's failure: AIsolate writes no line for it, and Reactor and the servlet container log it with its message and its trace. The tool server's spans record a failure by its type, as the airlock pod's do. During an exchange, two of its log lines can carry a message: a failed handler's and a failed verifier's, in the airlock pod, give the thrown exception's own message when it is of a type AIsolate raises for a wrong id or a refusing model, and the airlock's own code can raise those types with any text. Roles are in one log line alone, a 403's, which names the refused token's roles and client | the pods | [What never goes into a span](observability.md#what-never-goes-into-a-span), [Residual risks](security.md#residual-risks) |
 | C10 | Credentials sealed in the backend's database and written to Secrets the backend may create and delete but never read; only an admin signed in within five minutes reveals one, each reveal recorded; no password sits in a document, a list response or a log line | the backend and its Role, the controller | [Credentials](security.md#credentials) |
 | C11 | Context is the developer's code, pinned by digest: passages and memory come from handlers the project ships, running as the user with the data source's role | the airlock pod | [Context preparators](security.md#context-preparators) |
+| C12 | Building is on record: who built a version, asked for its publication, approved it, refused it, stopped, restarted or withdrew it, and when it became Invalid or was repaired, in a table nobody can change; a draft answers its testers alone, and what a built version runs is its opened version's code | `version_events`, gates 2 and 5, the backend | [The record of building](#the-record-of-building), [Drafts](security.md#drafts) |
+
+## The record of building
+
+People who are no developers can build versions of an airlock ([Build a version](build.md)), and a second person lets
+each go live. [The record of building](security.md#the-record-of-building) holds one row for each step, with who took
+it and when. What an auditor needs of it:
+
+- **It cannot be changed**, as the audit trail cannot: the table is append-only, and a row commits with the step it
+  records.
+- **Who reads it.** The admin, the auditor and the space's developers read every row of the space, the admin and the
+  auditor also for a space that no longer exists; a builder reads the rows of their own versions. It is read through
+  the API, `GET /v1/spaces/{space}/build/events` ([API](api.md#the-building-routes)), a space at a time: no page of
+  the AIsolate UI shows it.
+- **Where the ids of the spaces come from.** `GET /v1/spaces` and `GET /v1/build/spaces` answer an auditor who neither
+  develops nor builds anywhere `[]`. Every audit line names its space, so the Audit page and `GET /v1/audit/events` give
+  the ids of every space whose airlocks answered or refused a question while the trail retains it; the admin, who lists
+  every space, gives the others.
+- **The audit trail keeps its shape.** Every line already names the version that answered, a built version included, so
+  its exchanges are as auditable as any version's; a draft's refusal is one more `refusal` line, with the reason
+  `tester`. Whom a space names as builders is not a row of the record, as the space's developers are not.
+- **Who a `repaired` row names.** Whoever made a built version fit again: its builder, saving it or restarting it, or a
+  developer or the admin whose deploy or save of the opened version found it fitting again.
+- **An `invalid` row** names why the version stopped fitting, by whoever's step found it; a later `invalid` row of the
+  same version, with no `repaired` between, says it then stopped fitting for another reason.
+- **A `withdrawn` row noted `the spaces were reset`** is the end of a built version that the admin's reset of every
+  space (`DELETE /v1/spaces`) deleted, by that admin, written in the reset's transaction; a version withdrawn before
+  the reset has no second one.
+- **Counts are numbers alone.** A builder sees how many exchanges a version had and how its verifiers judged
+  them, never what was asked, and the counts cover what the audit still retains.
 
 ## OWASP Top 10 for LLM applications (2025)
 

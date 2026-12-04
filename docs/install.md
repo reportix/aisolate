@@ -31,7 +31,7 @@ A space and an airlock list the roles they admit, and the provider must put the 
 |---|---|---|
 | OIDC discovery and JWKS | both | AIsolate validates tokens with the published keys and calls the provider for nothing else. |
 | The audience `aisolate` | both | Every token AIsolate accepts carries `aud: aisolate`. In Keycloak: an audience mapper that every client gets as a realm default, registered ones too. |
-| `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers. AIsolate does not check `email_verified`. |
+| `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers and its builders, and the e-mail of a person who asks an airlock is how a draft names its testers. With two providers a builder, named by the e-mail of their operators' sign-in, needs an account at the provider of the people who ask airlocks with the same e-mail, and a role the airlock lists, to try their own draft. AIsolate does not check `email_verified`. |
 | A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail alone, and neither asks an airlock. |
 | `auth_time` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default), so a reveal of a stored credential can tell a login from five minutes ago from one from last week. Without it a reveal is refused, `the identity provider sends no auth_time claim`, and nothing else changes. A direct grant carries none even then: only a browser login does. |
 | Public PKCE clients | operators' | `aisolate-ui` for the AIsolate UI; `aisolate-cli` with the redirect `http://127.0.0.1/*`; the CLI asks for `openid profile email` and its session lasts as long as the provider's sign-in session. |
@@ -112,6 +112,84 @@ The same database keeps every airlock's code, the artifact a deploy brings (a ja
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
 Ingress takes a body of any size, and `platform.backend.maxArtifactSize` (for example `500MB`) makes the backend
 refuse a larger artifact before storing it. Size the PersistentVolumeClaim for the artifacts too.
+
+## Builders
+
+With the AIsolate UI (`headless: false`) an admin can name a space's builders, who build versions in the AIsolate UI
+from those a developer opened ([Build a version](build.md)). Four values bound what builders may start, each a
+whole number of at least 1: the chart refuses to render anything else.
+
+| Value | Default | Bounds |
+|---|---|---|
+| `platform.builder.maxDrafts` | 3 | The running drafts one builder may have in one space, those awaiting approval and any that is Invalid included |
+| `platform.builder.maxPublished` | 20 | The published built versions one airlock may have, an Invalid one included |
+| `platform.builder.idleDays` | 7 | The days a draft may run without an exchange before it is stopped |
+| `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
+
+Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods
+builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's image was built with
+`NEXT_PUBLIC_CHAT_URL` ([Configuration](configuration.md#clients)); without it a row offers the endpoint to copy.
+
+## Upgrade
+
+`helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
+(`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and
+`running_since`) and the table `version_events`, the record of building
+([Security](security.md#the-record-of-building)); every version that exists keeps what it was.
+
+**On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
+installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still
+holds the older `AirlockVersion` definition, which does not know `spec.draft`. Apply the chart's CRDs, the files of
+`chart/crds/` in the chart's repository at the tag of the release you upgrade to, with
+`kubectl apply --server-side --force-conflicts -f chart/crds`. Until you do, the API server drops `spec.draft` in
+silence, and a draft the cluster applied without it would answer everyone its airlock admits. The backend does not let
+that happen: it tries each draft on the cluster as a dry run first, keeps it out when the answer would lose its testers,
+and removes what the cluster held under its name. Every write in such a space, a developer's as a builder's, then
+answers `AIsolate-Cluster: not applied` with `AIsolate-Cluster-Reason: definition-drops-draft`, and the AIsolate UI
+says that the space's drafts are kept out until the admin applies this release's definitions; the drafts stay in the
+backend's database, and they run once the CRDs are applied and the space is applied again, by the next save or the
+backend's five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
+without its testers ([Residual risks](security.md#residual-risks)).
+
+**Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
+and a backend older than the release that brought builders does not know built versions: it applies every one of them,
+stopped and withdrawn ones included, as an ordinary version without code that answers everyone its airlock admits (one
+that chose tools is held back by the controller, as a version without code that lists tools is). It also writes them
+over what this release applied, so their testers are gone even under this release's controller. So before an older
+backend starts:
+
+1. To keep this database, withdraw every built version first, on the Build page or with
+   `POST /v1/spaces/{space}/build/versions/{airlock}/{version}/withdraw` as the admin: the record keeps who ended each,
+   and the backend takes them out of the cluster.
+2. Stop the backend, and note the names of the built versions' `AirlockVersion` resources, the rows
+   `built_from IS NOT NULL`:
+
+   ```bash
+   kubectl -n aisolate scale deployment/backend --replicas=0
+   kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate -At \
+     -c "SELECT airlock_id || '-' || version FROM airlock_versions WHERE built_from IS NOT NULL" > built-versions.txt
+   ```
+
+3. Either restore the database's backup from before the upgrade, which holds no record of building (what was recorded
+   since is lost with it), or delete the built versions' rows, which no other row refers to; the record stays:
+
+   ```bash
+   kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate \
+     -c "DELETE FROM airlock_versions WHERE built_from IS NOT NULL"
+   ```
+
+4. Delete their `AirlockVersion` resources, which an older backend never removes, then roll the backend and the
+   controller back together:
+
+   ```bash
+   xargs -r kubectl -n aisolate delete airlockversion --ignore-not-found < built-versions.txt
+   ```
+
+**Never apply an older definition of `AirlockVersion` under a running backend while drafts exist**, a chart's `crds/`
+of an older release included. The API server then drops the drafts' tester lists from what it holds, and a draft the
+controller renders again answers everyone its airlock admits until the backend's next sync of its space removes it
+([Residual risks](security.md#residual-risks)). Have every draft stopped or withdrawn first, or stop the backend and
+delete the drafts' `AirlockVersion` resources, then apply the older definitions.
 
 ## Verify
 

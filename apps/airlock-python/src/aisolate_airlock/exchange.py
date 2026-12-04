@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import anyio
@@ -59,6 +59,10 @@ class Airlock:
     description: str = ""
     clients: tuple[str, ...] = ()
     """Machine clients admitted by azp alone, without an e-mail."""
+    testers: tuple[str, ...] | None = field(kw_only=True)
+    """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft.
+    Named at every construction: a default would read a forgotten list as no draft, open to everyone its
+    airlock admits."""
 
     @property
     def pin(self) -> dict:
@@ -568,7 +572,9 @@ class AgentLoop:
         the line is then dropped and counted."""
         began = datetime.now(UTC)
         started = time.monotonic()
-        exchange_audit = audit.ExchangeAudit(airlock, manager.principal.email or manager.principal.sub, client, message)
+        # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
+        asked_by = manager.principal.email if manager.principal.email is not None else manager.principal.sub
+        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, message)
 
         def watched(event: dict) -> None:
             exchange_audit.accept(event)

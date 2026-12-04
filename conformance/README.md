@@ -12,7 +12,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
-| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
+| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
@@ -30,6 +30,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id, a model that cannot embed or chat, or refused credentials or access | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency); the AIsolate UI: `apps/frontend/src/lib/__tests__/bedrock.test.ts` (regions and residency) |
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
+| `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -64,17 +65,30 @@ kept true.
 ## admission/airlock.json
 
 Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients}` (`clients` absent: none). A case: `airlock`,
-`claims` (the validated token's claims), `expect.admitted`, and when refused `expect.reason` (`role` | `client`).
+`claims` (the validated token's claims), optionally `testers` (the version asked is a draft and these are its
+testers; absent: it is no draft), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
 
 The runner computes the allowed roles as the space's roles followed by the airlock's own, without duplicates
-(`Configuration.accessOf`), the callers and clients as the airlock's, and calls its admission over a principal built
+(`Configuration.accessOf`), the callers and clients as the airlock's, the testers as the case's (absent: `null` /
+`None`, never an empty list, which is a draft nobody can ask), and calls its admission over a principal built
 from `claims` with roles claim `realm_access.roles`. The rules it pins: a token without a string `email` whose `azp`
 is one of the clients is admitted, roles and callers not consulted (client ids exact, `*` no wildcard). Any other
 token needs one of its roles listed and its `azp` among the callers; an e-mail is not needed. The roles claim is a
 list (its non-string entries ignored) or one string, read at that path only; a role is matched exactly,
 case-sensitively and untrimmed, `*` among the roles is no wildcard; the `azp` is matched exactly, `*` among the
 callers admits any present `azp`; no listed role refuses as `role`, a missing or non-string `azp` as `client`; the
-role is checked first. The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
+role is checked first. A draft's testers are checked last, only for a token the airlock admits, so a tester the
+airlock does not admit is refused `role` or `client` as anyone else is: the token's `email` must be a non-empty string
+(an empty e-mail is no tester, whatever the list holds) that equals an entry once the letters `A` to `Z` of both are
+lower-cased (Java `Emails.lower`, Python `admission.lower_ascii`), else the refusal is `tester`. Nothing else is folded
+and nothing is trimmed, and neither runtime may use its language's own lower-casing or case-blind comparison
+(`toLowerCase`, `str.lower()`, `equalsIgnoreCase`): their tables differ (Java 25 lower-cases 27 capitals of Unicode 16.0
+that Python 3.13 leaves alone) and they fold letters that only look like a plain one into it (the Kelvin sign into `k`,
+a dotless `ı` into `i`). The cases added for this hold their letters outside ASCII as JSON escapes (`\u212a` for the
+Kelvin sign), so that no editor normalises one into the plain letter it must not be taken for; the dotless `ı`, which no
+normalisation changes, is written as it is.
+So every draft refuses a machine client and a token without an e-mail, and a draft with no testers admits nobody.
+The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
 `admission/tool-server.json`.
 
@@ -91,15 +105,18 @@ body `{"status":401,"title":"Unauthorized"}`.
 
 ## admission/tool-server.json
 
-Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients, tools),
-`published_tools` (tool → the data source of the plugin publishing it). A case: `claims`, `meta` (the `_meta` of
+Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients, tools,
+and `testers` when the version is a draft; two policies of one airlock are two versions of it and carry the same
+roles, callers and clients), `published_tools` (tool → the data source of the plugin publishing it). A case:
+`claims`, `meta` (the `_meta` of
 the `tools/call`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes on to the rules), or
 `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment of
 `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
 (`entity` `""`, `rule_version` `""` without a policy, the served one with it), never an error; the metric's
 airlock and version are the served policy's, `none` without one, so a caller cannot invent a label; nothing is looked up or
-queried for a refused call.
+queried for a refused call; a draft's policy refuses whoever its testers do not list, the airlock's machine client
+included, in the same way.
 
 ## rules/compensation.json, rules/vitals.json
 
@@ -210,9 +227,9 @@ arguments' refusal: answered to the model, not logged.
   `question`, `answer` and `grounding`, with `sealed` last; a tool entry's keys are its properties, without `args` on
   a sealed line. A runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts`
   has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
-- `exchange.json`, `refusal.json`, `error.json`, `tool-error.json` (a call whose data source refused the login): one
-  line each, valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without
-  an ingest writes them.
+- `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
+  `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
+  schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -443,6 +460,34 @@ reasoning as text beside the call); an answer without content read as the text `
 and the runner reads it as `ChatExchange` reads a missing draft (`draft == null ? "" : draft`); a `toolUse` read as a
 call whatever the stop reason, `end_turn` too; a `reasoningContent` block dropped; the input tokens `inputTokens` with
 `cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
+
+## documents/draft.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
+`AirlockVersion`'s file, whose text ends inside its `spec`. A case: `draft`, the text of a draft block as it stands
+in that document, its indentation included (`null`: the version has none), and `expect`. The runner appends the
+block to the version's text, writes every file and loads the directory. `expect` is one of three: `testers`, what
+the loader reads for `AirlockVersion hr-v1` (`null` for a version that is no draft, `[]` for a draft nobody can
+ask, else the list as written, in its order, never folded); `problems`, the loader's exact lines, compared as a
+set; or `refused: true`, where the loader refuses the document and each language says so in its own parser's words
+(a `draft` or a `testers` of another shape, `draft: ~` (`draft-tilde`), an entry of another shape, a number, a list
+or a null among the testers, an unknown or repeated key).
+
+Pinned: the key makes the draft, whatever stands under it, because a draft read as a version that is no draft
+would answer everyone its airlock admits. So `draft` with nothing under it, `null`, `{}`, or `testers` with nothing
+under it is refused with `spec.draft.testers is required`, never read as no draft, and so is every other shape, a
+key in another case and a `draft` outside the `spec` (refused, in the parser's words). `testers: []` is a draft
+with an empty list, not `null`. An entry is refused when it is blank (`must not contain a blank e-mail`), has a
+space (`"<entry>" has a space in it`), has no `@` (`<entry> is no e-mail`, so `*` is no wildcard) or is listed
+twice (`lists <entry> twice`); every problem of a list is told. Blank is Java's `String.isBlank` and a space is
+Java's `\s`, which are not Python's `str.strip()` and `\s`: a no-break space is neither to Java, an em space is
+blank and no space. A repeat is told once the letters `A` to `Z` of both entries are lower-cased and nothing else,
+as admission compares them (see admission/airlock.json), so two entries that differ in a capital outside `A` to
+`Z`, or in the Kelvin sign for a `k`, are two testers and load as written. The letters outside ASCII are JSON
+escapes.
+
+Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
+Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
 
 ## Grounding
 

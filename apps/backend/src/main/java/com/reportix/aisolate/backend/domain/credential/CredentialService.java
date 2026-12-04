@@ -56,8 +56,7 @@ public class CredentialService {
   }
 
   public Revealed reveal(String secretRef, Map<String, Object> claims) {
-    String actor =
-        claims.get("email") instanceof String s && !s.isBlank() ? s : Creator.of(claims).username();
+    String actor = Creator.actor(claims);
 
     if (!airlocks.isSecretReferenced(secretRef)) {
       throw refuse(null, secretRef, actor, HttpStatus.NOT_FOUND, "unknown credential", "unknown");

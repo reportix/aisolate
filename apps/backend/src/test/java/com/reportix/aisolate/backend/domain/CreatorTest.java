@@ -36,4 +36,31 @@ class CreatorTest {
     assertThat(creator.username()).isEqualTo(expectedUsername);
     assertThat(creator.name()).isEqualTo(expectedName);
   }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "-",
+      value = {
+        "Guest@Example.COM, guest, Guest@Example.COM",
+        "-, guest, guest",
+        "' ', guest, guest",
+        "-, -, 4f1c-sub",
+      })
+  void givenTokenClaims_whenActor_thenTheEmailAsSentElseTheUsername(
+      String email, String preferredUsername, String expected) {
+    // Arrange
+    Map<String, Object> claims = new HashMap<>(Map.of("sub", "4f1c-sub"));
+    if (email != null) {
+      claims.put("email", email);
+    }
+    if (preferredUsername != null) {
+      claims.put("preferred_username", preferredUsername);
+    }
+
+    // Act
+    String actor = Creator.actor(claims);
+
+    // Assert
+    assertThat(actor).isEqualTo(expected);
+  }
 }

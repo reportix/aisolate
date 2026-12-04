@@ -2,7 +2,7 @@
 
 import type { User } from "oidc-client-ts";
 import { ApiError, Banner, UserMenu, Unauthorized, displayName } from "@/ui";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { Composer } from "@/components/Composer";
 import { MessageList } from "@/components/MessageList";
@@ -23,7 +23,16 @@ import {
 } from "@/lib/chats";
 import { reduce } from "@/lib/events";
 import { NotConnected, accessToken, signOut, useAIsolateUser } from "@/lib/aisolateAuth";
-import { pickAirlockVersion, settingsStore, type Settings } from "@/lib/settings";
+import {
+  followLink,
+  keepLink,
+  openChatVersion,
+  pickAirlockVersion,
+  settingsStore,
+  takeLink,
+  withoutLink,
+  type Settings,
+} from "@/lib/settings";
 import type { Message } from "@/lib/types";
 
 const LISTING_FAILED = "Could not load your airlocks";
@@ -40,6 +49,9 @@ export default function Page() {
     settingsDialog.getServerSnapshot,
   );
   const user = useAIsolateUser(settings.aisolateUrl);
+  // A link (the AIsolate UI's Try it) is kept for this tab before a sign-in, whose redirect comes
+  // back without the query; the shell follows it once it knows what the person may ask.
+  useEffect(() => keepLink(window.location.search), []);
 
   return (
     <>
@@ -96,6 +108,25 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
     upsertChat({ ...existing, messages, updatedAt: Date.now() });
   }, [activeChatId, messages]);
 
+  // A link is followed once, with the first list of what the person may ask: to the airlock and
+  // version it names, in a new chat (the chat left open answers from its own airlock), when the list
+  // has them; else the chat keeps what it had and says why, never answering from another version.
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
+  const linkTaken = useRef(false);
+  const followOnce = useEffectEvent((found: AirlockListing[]) => {
+    if (linkTaken.current) return;
+    linkTaken.current = true;
+    const read = followLink(settingsStore.getSnapshot(), takeLink(window.location.search), found);
+    // Taken once: a reload must not take it again and close the chat it opened.
+    const left = withoutLink(window.location.href);
+    if (left !== window.location.href) window.history.replaceState(window.history.state, "", left);
+    setLinkNotice(read.notice);
+    if (!read.followed) return;
+    settingsStore.set(read.settings);
+    activeChatStore.set(null);
+    setMessages([]);
+  });
+
   // The airlocks AIsolate admits for this user: the sidebar's projects. The airlock pods serve
   // this list, so it fails while they are down; a load that succeeds again takes its banner away.
   useEffect(() => {
@@ -105,6 +136,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
         if (cancelled) return;
         setListing(found);
         setBanner((shown) => (shown?.message === LISTING_FAILED ? null : shown));
+        followOnce(found);
       })
       .catch(
         () =>
@@ -142,11 +174,15 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
   const unavailable = Boolean(listing && airlockId && !current);
   // What the pill offers: an open chat its own airlock, a new chat every airlock.
   const offered = activeChat ? (current ? [current] : []) : (listing ?? []);
-  // Which of its versions answers: the chat's own (a new chat's setting) while the airlock lists
-  // it, else its newest. An airlock that runs no version yet takes no message.
+  // Which of its versions answers. An open chat's own, always: one the listing no longer has for
+  // the person is kept, said, and answers nothing until the person picks another. A new chat's
+  // setting while the airlock lists it, else its newest. An airlock that runs no version yet takes
+  // no message.
   const versions = current?.versions ?? [];
-  const version = pickAirlockVersion(activeChat ?? settings, offered).version;
-  const ready = Boolean(current && version);
+  const own = activeChat && listing ? openChatVersion(activeChat, listing) : null;
+  const version = own ? own.version : pickAirlockVersion(activeChat ?? settings, offered).version;
+  const versionGone = own?.notice ?? null;
+  const ready = Boolean(current && version && !versionGone);
   const pickerState: PickerState =
     banner?.message === LISTING_FAILED
       ? "failed"
@@ -158,10 +194,12 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
 
   // A new chat goes where the pill points; an open chat keeps its airlock.
   const onPickAirlock = (id: string) => {
+    setLinkNotice(null);
     if (!activeChat) settingsStore.set({ ...settings, airlockId: id, version: "" });
   };
   // A new chat's version is a setting; an open chat switches its own, the airlock staying.
   const onPickVersion = (picked: string) => {
+    setLinkNotice(null);
     if (activeChat) upsertChat({ ...activeChat, version: picked });
     else settingsStore.set({ ...settings, version: picked });
   };
@@ -284,6 +322,14 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
               />
             )}
             {unavailable && !banner && <Banner message={UNAVAILABLE} />}
+            {versionGone && !banner && <Banner message={versionGone} />}
+            {linkNotice && (
+              <Banner
+                message={linkNotice}
+                actionLabel="Dismiss"
+                onAction={() => setLinkNotice(null)}
+              />
+            )}
             {messages.length === 0 && listing && !banner && (
               <Home
                 airlockName={current?.name}
@@ -304,7 +350,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
                   <AirlockPicker
                     options={offered}
                     selected={airlockId}
-                    version={versions.length === 1 ? version : undefined}
+                    version={versions.length === 1 && !versionGone ? version : undefined}
                     state={pickerState}
                     onPick={onPickAirlock}
                   />

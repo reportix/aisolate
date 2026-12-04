@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditsOnly, railOf, trailOf } from "../rail";
+import { auditsOnly, buildsOnly, railOf, redirectOf, trailOf } from "../rail";
 import type { Overview } from "../useOverview";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
@@ -25,6 +25,9 @@ describe("railOf", () => {
     [`${AIRLOCK}/versions/new`, "airlock", "versions"],
     [`${AIRLOCK}/versions/v1/tools`, "airlock", "versions"],
     [`${AIRLOCK}/llms/new`, "airlock", "llms"],
+    // The space's publication requests and their reviews are the space's, no section's.
+    [`${SPACE}/requests`, "space", "space"],
+    [`${SPACE}/requests/hr/trial`, "space", "space"],
   ])("givenPath_%s_whenRailOf_thenContext_%s_andOnlyRow_%s_isLit", (path, context, litKey) => {
     // Arrange / Act
     const rail = railOf(path, null);
@@ -80,6 +83,7 @@ describe("railOf", () => {
     const overview: Overview = {
       spaces: [space("acme", "Acme"), space("finance", "Finance")],
       airlocks: [airlock("hr", "finance", "Finance HR"), airlock("hr", "acme", "HR")],
+      buildSpaces: [],
     };
 
     // Act
@@ -98,6 +102,7 @@ describe("trailOf", () => {
   const overview: Overview = {
     spaces: [space("acme", "Acme")],
     airlocks: [airlock("hr", "acme", "HR")],
+    buildSpaces: [],
   };
   const S = ["Spaces", "/spaces"];
   const R = ["Acme", SPACE];
@@ -148,6 +153,17 @@ describe("trailOf", () => {
     ],
     ["/audit", [["Audit"]], false],
     ["/audit/1042", [["Audit", "/audit"], ["Event 1042"]], false],
+    ["/builder", [["Build"]], false],
+    ["/builder/acme/new", [["Build", "/builder"], ["New version"]], false],
+    // A builder reaches no space or airlock page: the version's name ends the trail.
+    ["/builder/acme/hr/trial", [["Build", "/builder"], ["trial"]], false],
+    [`${SPACE}/requests`, [S, R, ["Publication requests"]], false],
+    // A request's review: the version's name ends the trail, as on a version's page.
+    [
+      `${SPACE}/requests/hr/trial`,
+      [S, R, ["Publication requests", `${SPACE}/requests`], ["trial"]],
+      false,
+    ],
   ])("givenPath_%s_whenTrailOf_thenItsCrumbs", (path, crumbs, heading) => {
     // Arrange / Act
     const trail = trailOf(path, overview);
@@ -173,11 +189,30 @@ describe("trailOf", () => {
 });
 
 describe("the top rail by role", () => {
-  const ADMIN = { admin: true, auditor: true, developer: false, monitoring: true };
-  const DEVELOPER = { admin: false, auditor: false, developer: true, monitoring: true };
-  const AUDITOR = { admin: false, auditor: true, developer: false, monitoring: false };
-  const USER = { admin: false, auditor: false, developer: false, monitoring: false };
-  const ALL = ["dashboard", "spaces", "llms", "data-sources", "monitoring", "audit"];
+  const ADMIN = { admin: true, auditor: true, developer: false, builder: false, monitoring: true };
+  const DEVELOPER = {
+    admin: false,
+    auditor: false,
+    developer: true,
+    builder: false,
+    monitoring: true,
+  };
+  const AUDITOR = {
+    admin: false,
+    auditor: true,
+    developer: false,
+    builder: false,
+    monitoring: false,
+  };
+  const USER = {
+    admin: false,
+    auditor: false,
+    developer: false,
+    builder: false,
+    monitoring: false,
+  };
+  const BUILDER = { ...USER, builder: true };
+  const ALL = ["dashboard", "spaces", "builder", "llms", "data-sources", "monitoring", "audit"];
 
   it.each([
     ["Admin", ADMIN, ALL],
@@ -208,6 +243,7 @@ describe("the top rail by role", () => {
   });
 
   it.each([
+    ["/builder", "builder"],
     ["/audit", "audit"],
     ["/audit/1042", "audit"],
     ["/llms/granite/edit", "llms"],
@@ -220,5 +256,70 @@ describe("the top rail by role", () => {
     // Assert
     expect(rail.context).toBe("top");
     expect(rail.rows.filter((r) => r.lit).map((r) => r.key)).toEqual([key]);
+  });
+
+  const TODAY_AND_BUILD = [
+    "Dashboard",
+    "Spaces",
+    "Build",
+    "Models",
+    "Data sources",
+    "Monitoring",
+    "Audit",
+  ];
+
+  it.each([
+    // The admin and a developer build in every space they see, whether or not a space lists them.
+    ["admin", ADMIN, TODAY_AND_BUILD],
+    ["developer", DEVELOPER, TODAY_AND_BUILD],
+    ["auditor_only", AUDITOR, ["Audit"]],
+    ["builder_only", BUILDER, ["Build"]],
+    ["builder_and_developer", { ...DEVELOPER, builder: true }, TODAY_AND_BUILD],
+    // An auditor a space lists as a builder may read both, and nothing else.
+    ["auditor_and_builder", { ...AUDITOR, builder: true }, ["Build", "Audit"]],
+  ])("given_%s_when_rail_built_then_its_rows", (_, viewer, rows) => {
+    // Arrange / Act
+    const rail = railOf("/", null, viewer);
+
+    // Assert
+    expect(rail.rows.map((r) => r.label)).toEqual(rows);
+    const build = rail.rows.filter((r) => r.label === "Build");
+    expect(build.map((r) => [r.href, r.icon])).toEqual(
+      rows.includes("Build") ? [["/builder", "build"]] : [],
+    );
+  });
+
+  it("given_builder_only_when_asked_then_builds_only", () => {
+    // Arrange
+    const developerWhoBuilds = { ...DEVELOPER, builder: true };
+
+    // Act
+    const builderAlone = buildsOnly(BUILDER);
+    const developer = buildsOnly(developerWhoBuilds);
+
+    // Assert
+    expect(builderAlone).toBe(true);
+    expect(developer).toBe(false);
+  });
+
+  it.each([
+    ["BuilderAlone", "/spaces/acme", "/builder", BUILDER],
+    ["BuilderAlone", "/", "/builder", BUILDER],
+    // The segment, not the text: a page that starts with the same letters is no building page.
+    ["BuilderAlone", "/builders", "/builder", BUILDER],
+    ["BuilderAlone", "/builder", null, BUILDER],
+    ["BuilderAlone", "/builder/x", null, BUILDER],
+    ["AuditorAlone", "/", "/audit", AUDITOR],
+    ["AuditorAlone", "/spaces", null, AUDITOR],
+    ["DeveloperWhoBuilds", "/spaces/acme", null, { ...DEVELOPER, builder: true }],
+    ["DeveloperWhoBuilds", "/", null, { ...DEVELOPER, builder: true }],
+    // Before the overview arrives nobody is known to be anything alone, so nobody moves.
+    ["NobodyKnownYet", "/spaces/acme", null, null],
+  ])("given%s_at_%s_whenTheShellDecides_thenSentTo_%s", (_, path, to, viewer) => {
+    // Arrange / Act
+    const sent = redirectOf(path, viewer);
+
+    // Assert
+    expect(sent).toBe(to);
   });
 });

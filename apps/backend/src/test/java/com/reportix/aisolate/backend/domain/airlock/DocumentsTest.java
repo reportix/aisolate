@@ -14,9 +14,12 @@ import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.config.SpaceDocument;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class DocumentsTest {
@@ -41,6 +44,7 @@ class DocumentsTest {
           "HR",
           "People data.",
           List.of("nora@example.com"),
+          List.of("guest@example.com"),
           List.of("ceo", "hr"),
           List.of(LlmFormDTO.of(NOMIC)),
           List.of(new DataSourceFormDTO("acme_hr", DB, "hr-space-ds-acme-hr-a1b2c3", null, null)),
@@ -69,7 +73,9 @@ class DocumentsTest {
         null,
         null,
         JSON.readTree(definition),
-        jar);
+        jar,
+        false,
+        null);
   }
 
   @Test
@@ -172,5 +178,314 @@ class DocumentsTest {
         .isEqualTo(new AirlockDocument.Access(List.of(), List.of("*")));
     assertThat(idleDocument.spec().llms()).isEmpty();
     assertThat(configuration.versionsOf("hr-idle")).isEmpty();
+  }
+
+  /** hr-contracts of hr-space: where the versions built in the AIsolate UI stand below. */
+  private static final Airlock CONTRACTS =
+      airlock(
+          new AirlockFormDTO(
+              "hr-contracts", "HR contracts", "", List.of(), List.of("*"), null, null, null),
+          2);
+
+  private static final List<String> TESTERS = List.of("guest@example.com", "eric@example.com");
+
+  /**
+   * v1 of hr-contracts as a developer deployed it and opened it for building: its handlers, the two
+   * tools it lists, a model of its own that answers, and its code under the digest given.
+   */
+  private static AirlockVersionRepository.Row opened(String digest) {
+    return opened(digest, "qwen");
+  }
+
+  /**
+   * @param itsOwn the id of the model v1 defines for itself, and answers with
+   */
+  private static AirlockVersionRepository.Row opened(String digest, String itsOwn) {
+    String definition =
+        """
+        {"llm":"%1$s","prompt":"You answer about contracts.",
+         "tools":["read_records","aggregate_records"],
+         "context_preparators":["HandbookPreparator"],"memory_handlers":["WindowMemory"],
+         "verifiers":["SalaryVerifier"],
+         "llms":[{"id":"%1$s","provider":"ollama","url":"http://ollama:11434","model":"qwen3"}]}
+        """
+            .formatted(itsOwn);
+    JarInspector.Contents code =
+        new JarInspector.Contents(
+            digest,
+            10,
+            List.of(
+                new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr"),
+                new JarInspector.Tool("aggregate_records", "", "hr-tools", "acme_hr")),
+            List.of(
+                new JarInspector.Handler("HandbookPreparator", "context_prep", 1, null, List.of()),
+                new JarInspector.Handler("WindowMemory", "memory", 1, null, List.of()),
+                new JarInspector.Handler("SalaryVerifier", "verifier", 1, null, List.of())),
+            List.of(),
+            "python");
+    return new AirlockVersionRepository.Row(
+        "hr-contracts",
+        "hr-space",
+        "v1",
+        "Version v1.",
+        4,
+        "jasmine",
+        null,
+        null,
+        null,
+        JSON.readTree(definition),
+        code,
+        true,
+        null);
+  }
+
+  /**
+   * The version summer that guest built from v1 of hr-contracts: a prompt of its own, a model its
+   * space sees, one of v1's two tools; no handler and no code in its row.
+   *
+   * @param testers as the row holds them: null once published
+   * @param invalidReason null while it fits v1
+   */
+  private static AirlockVersionRepository.Row built(
+      AirlockVersionRepository.Built.State state, List<String> testers, String invalidReason) {
+    String definition =
+        """
+        {"llm":"granite","prompt":"You answer about summer contracts.","tools":["read_records"],
+         "context_preparators":[],"memory_handlers":[],"verifiers":[],"llms":[]}
+        """;
+    return new AirlockVersionRepository.Row(
+        "hr-contracts",
+        "hr-space",
+        "summer",
+        "Summer contracts.",
+        1,
+        "guest",
+        null,
+        null,
+        null,
+        JSON.readTree(definition),
+        null,
+        false,
+        new AirlockVersionRepository.Built(
+            "v1", "guest@example.com", state, testers, invalidReason, null, null, null));
+  }
+
+  /** The documents of hr-space with v1 of hr-contracts and what was built from it, by name. */
+  private static Map<String, AirlockVersionDocument> rendered(
+      AirlockVersionRepository.Row opened, AirlockVersionRepository.Row built) {
+    Map<String, AirlockVersionDocument> byName = new LinkedHashMap<>();
+    Documents.toDocuments(SPACE, List.of(CONTRACTS), List.of(built, opened)).stream()
+        .filter(AirlockVersionDocument.class::isInstance)
+        .map(AirlockVersionDocument.class::cast)
+        .forEach(document -> byName.put(document.name(), document));
+    return byName;
+  }
+
+  /**
+   * The revision of what the pods of one version are served: the Global, its space, its airlock and
+   * its own document. They restart when it changes.
+   */
+  private static String servedRevision(AirlockVersionDocument version) {
+    return ConfigurationLoader.parse(
+            Map.of(
+                "served.yaml",
+                ConfigurationLoader.toYaml(
+                    List.of(
+                        GLOBAL,
+                        Documents.toSpace(SPACE),
+                        Documents.toAirlock(CONTRACTS),
+                        version))))
+        .revision();
+  }
+
+  @Test
+  void givenADraft_whenRendered_thenItsOwnPromptModelToolsAndTheOpenedVersionsHandlersAndCode() {
+    // Arrange
+    AirlockVersionRepository.Row opened = opened("sha256:ab");
+    AirlockVersionRepository.Row draft =
+        built(AirlockVersionRepository.Built.State.DRAFT, TESTERS, null);
+
+    // Act
+    Map<String, AirlockVersionDocument> documents = rendered(opened, draft);
+
+    // Assert: what its builder decides is its own
+    AirlockVersionDocument followed = documents.get("hr-contracts-v1");
+    AirlockVersionDocument.Spec spec = documents.get("hr-contracts-summer").spec();
+    assertThat(spec.airlock()).isEqualTo("hr-contracts");
+    assertThat(spec.version()).isEqualTo("summer");
+    assertThat(spec.description()).isEqualTo("Summer contracts.");
+    assertThat(spec.llm()).isEqualTo("granite");
+    assertThat(spec.prompt()).isEqualTo("You answer about summer contracts.");
+    assertThat(spec.tools()).containsExactly("read_records");
+    // What runs around the model is the opened version's, read from it and copied nowhere, with
+    // the models v1 defines for itself: its handlers may ask for them
+    assertThat(spec.preLLM()).isEqualTo(followed.spec().preLLM());
+    assertThat(spec.postLLM()).isEqualTo(followed.spec().postLLM());
+    assertThat(documents.get("hr-contracts-summer").verifierHandlers())
+        .containsExactly("SalaryVerifier");
+    assertThat(spec.jar())
+        .isEqualTo(followed.spec().jar())
+        .isEqualTo(
+            new AirlockVersionDocument.Jar(
+                "sha256:ab", List.of("read_records", "aggregate_records"), "python"));
+    assertThat(spec.llms())
+        .isEqualTo(followed.spec().llms())
+        .extracting(Llm::id)
+        .containsExactly("qwen");
+    // Only its testers may ask it
+    assertThat(spec.draft()).isEqualTo(new AirlockVersionDocument.Draft(TESTERS));
+    // And the loader a pod reads its documents with takes it, as a draft
+    List<Object> all = new ArrayList<>();
+    all.add(GLOBAL);
+    all.addAll(Documents.toDocuments(SPACE, List.of(CONTRACTS), List.of(draft, opened)));
+    Configuration loaded =
+        ConfigurationLoader.parse(Map.of("documents.yaml", ConfigurationLoader.toYaml(all)));
+    assertThat(loaded.airlockVersions().get("hr-contracts-summer").spec().draftTesters())
+        .isEqualTo(TESTERS);
+    assertThat(loaded.mainLlmOf("hr-contracts-summer").id()).isEqualTo("granite");
+  }
+
+  @Test
+  void givenAVersionAwaitingApproval_whenRendered_thenStillWithItsTesters() {
+    // Arrange
+    AirlockVersionRepository.Row awaiting =
+        built(AirlockVersionRepository.Built.State.AWAITING_APPROVAL, TESTERS, null);
+
+    // Act
+    Map<String, AirlockVersionDocument> documents = rendered(opened("sha256:ab"), awaiting);
+
+    // Assert: until a reviewer approves it, it answers its testers alone
+    AirlockVersionDocument.Spec spec = documents.get("hr-contracts-summer").spec();
+    assertThat(spec.draft()).isEqualTo(new AirlockVersionDocument.Draft(TESTERS));
+    assertThat(spec.jar().digest()).isEqualTo("sha256:ab");
+  }
+
+  @Test
+  void givenAPublishedVersion_whenRendered_thenNoDraftBlock() {
+    // Arrange: approved, so its row names no testers any more
+    AirlockVersionRepository.Row published =
+        built(AirlockVersionRepository.Built.State.PUBLISHED, null, null);
+
+    // Act
+    AirlockVersionDocument document =
+        rendered(opened("sha256:ab"), published).get("hr-contracts-summer");
+
+    // Assert: everyone its airlock admits may ask it, and it still runs v1's handlers and code
+    assertThat(document.spec().draft()).isNull();
+    assertThat(ConfigurationLoader.canonical(document)).doesNotContain("draft", "testers");
+    assertThat(document.verifierHandlers()).containsExactly("SalaryVerifier");
+    assertThat(document.spec().jar().digest()).isEqualTo("sha256:ab");
+    assertThat(document.spec().prompt()).isEqualTo("You answer about summer contracts.");
+  }
+
+  // A draft whose row names no testers is a draft nobody can ask: rendered without the block it
+  // would answer everyone its airlock admits.
+  @Test
+  void givenADraftWhoseRowNamesNoTesters_whenRendered_thenADraftNobodyCanAsk() {
+    // Arrange: no step stores such a row; the table allows it
+    AirlockVersionRepository.Row draft =
+        built(AirlockVersionRepository.Built.State.DRAFT, null, null);
+
+    // Act
+    AirlockVersionDocument document =
+        rendered(opened("sha256:ab"), draft).get("hr-contracts-summer");
+
+    // Assert
+    assertThat(document.spec().draft()).isEqualTo(new AirlockVersionDocument.Draft(List.of()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"stopped", "withdrawn"})
+  void givenAVersionThatRunsNothing_whenRendered_thenNoDocument(String state) {
+    // Arrange
+    AirlockVersionRepository.Row built =
+        built(AirlockVersionRepository.Built.State.of(state).orElseThrow(), TESTERS, null);
+
+    // Act
+    List<Object> documents =
+        Documents.toDocuments(SPACE, List.of(CONTRACTS), List.of(built, opened("sha256:ab")));
+
+    // Assert: the space, the airlock and the version it follows alone
+    assertThat(documents).hasSize(3);
+    assertThat(documents)
+        .filteredOn(AirlockVersionDocument.class::isInstance)
+        .extracting(document -> ((AirlockVersionDocument) document).name())
+        .containsExactly("hr-contracts-v1");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"draft", "awaiting_approval", "published"})
+  void givenAnInvalidVersion_whenRendered_thenNoDocument(String state) {
+    // Arrange: a version that no longer fits v1, in a state that would otherwise run
+    AirlockVersionRepository.Row invalid =
+        built(
+            AirlockVersionRepository.Built.State.of(state).orElseThrow(),
+            TESTERS,
+            "tools: export_payslips is not a tool v1 offers");
+
+    // Act
+    Map<String, AirlockVersionDocument> documents = rendered(opened("sha256:ab"), invalid);
+
+    // Assert: it runs nothing until its builder repairs it
+    assertThat(documents).containsOnlyKeys("hr-contracts-v1");
+  }
+
+  // The rules ship in the code: what was built must run the code its developer deployed last, and
+  // its pods restart for it, which they do when the revision of what they are served changes.
+  @Test
+  void
+      givenTheOpenedVersionRedeployed_whenRendered_thenTheBuiltDocumentHasTheNewDigestAndAnotherRevision() {
+    // Arrange: the built version's row is the same before and after the deploy
+    AirlockVersionRepository.Row published =
+        built(AirlockVersionRepository.Built.State.PUBLISHED, null, null);
+    AirlockVersionDocument before =
+        rendered(opened("sha256:ab"), published).get("hr-contracts-summer");
+
+    // Act
+    AirlockVersionDocument after =
+        rendered(opened("sha256:cd"), published).get("hr-contracts-summer");
+
+    // Assert
+    assertThat(before.spec().jar().digest()).isEqualTo("sha256:ab");
+    assertThat(after.spec().jar().digest()).isEqualTo("sha256:cd");
+    assertThat(servedRevision(after)).isNotEqualTo(servedRevision(before));
+  }
+
+  // A built version's handlers are the opened version's, and a handler may ask at run time for a
+  // model its version defines for itself. Those models come with the handlers: read from the
+  // version it follows at every render, so they change when its developer deploys other ones.
+  @Test
+  void
+      givenTheOpenedVersionRedeployedWithAnotherModelOfItsOwn_whenRendered_thenTheBuiltDocumentCarriesIt() {
+    // Arrange: the built version's row is the same before and after the deploy
+    AirlockVersionRepository.Row published =
+        built(AirlockVersionRepository.Built.State.PUBLISHED, null, null);
+    AirlockVersionDocument before =
+        rendered(opened("sha256:ab", "qwen"), published).get("hr-contracts-summer");
+
+    // Act
+    AirlockVersionDocument after =
+        rendered(opened("sha256:ab", "nomic"), published).get("hr-contracts-summer");
+
+    // Assert: v1's own models, while it still answers with the model its builder chose
+    assertThat(before.spec().llms()).extracting(Llm::id).containsExactly("qwen");
+    assertThat(after.spec().llms()).extracting(Llm::id).containsExactly("nomic");
+    assertThat(after.spec().llm()).isEqualTo("granite");
+    assertThat(servedRevision(after)).isNotEqualTo(servedRevision(before));
+  }
+
+  // Who develops a space and who builds in it is the backend's to know: the cluster is told the
+  // roles that may ask, never a person.
+  @Test
+  void givenASpaceWithBuilders_whenItsDocumentIsRendered_thenItNamesNoPerson() {
+    // Arrange: hr-space lists a developer and a builder, each by e-mail
+
+    // Act
+    String rendered = ConfigurationLoader.toYaml(List.of(Documents.toSpace(SPACE)));
+
+    // Assert: the space and its roles are there, so the check below reads a whole document
+    assertThat(rendered).contains("hr-space", "ceo");
+    assertThat(rendered)
+        .doesNotContain("nora@example.com", "guest@example.com", "@", "developers", "builders");
   }
 }

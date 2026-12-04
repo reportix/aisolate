@@ -5,7 +5,10 @@ import static com.reportix.aisolate.controller.support.TestResources.NS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.config.SpaceDocument;
+import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.ResourceStatus;
 import com.reportix.aisolate.controller.api.v1.Space;
 import com.reportix.aisolate.controller.reconciler.space.SpaceReconciler;
@@ -124,6 +127,61 @@ class SpaceReconcilerTest {
     assertThat(client.configMaps().inNamespace(NS).withName(Renderer.DISCOVERY).get().getData())
         .containsKey("hr-acme.json")
         .doesNotContainKey("broken.json");
+  }
+
+  // A version built in the AIsolate UI that was stopped or withdrawn, or that no longer fits the
+  // version it follows, has no document: the backend deletes its AirlockVersion. Discovery is
+  // rendered from what the cluster holds on every pass, so the version leaves the list with its
+  // resource and no chat is shown a version that runs nothing.
+  @Test
+  void givenAVersionGoneFromTheSnapshot_whenDiscoveryIsRendered_thenItIsNotListed() {
+    // Arrange: a draft of hr-assistant beside its v1, listed by one pass; then its resource gone
+    TestResources.applyFixtures(client);
+    AirlockVersionDocument.Spec v1 = FIXTURES.airlockVersions().get("hr-assistant-v1").spec();
+    client
+        .resource(
+            TestResources.version(
+                "hr-assistant-summer",
+                new AirlockVersionDocument.Spec(
+                    v1.airlock(),
+                    "summer",
+                    "Summer contracts.",
+                    v1.preLLM(),
+                    v1.llm(),
+                    "You answer about summer contracts.",
+                    List.of("read_records"),
+                    v1.postLLM(),
+                    v1.llms(),
+                    v1.jar(),
+                    new AirlockVersionDocument.Draft(List.of("eric@example.com")))))
+        .create();
+    reconciler.reconcile(get("hr-acme"), context());
+    List<String> listedBefore = versionsListed("hr-assistant");
+    client.resources(AirlockVersion.class).inNamespace(NS).withName("hr-assistant-summer").delete();
+
+    // Act
+    reconciler.reconcile(get("hr-acme"), context());
+
+    // Assert
+    assertThat(listedBefore).containsExactly("summer", "v1");
+    assertThat(versionsListed("hr-assistant")).containsExactly("v1");
+  }
+
+  /** The versions of the airlock as the discovery ConfigMap in the cluster lists them. */
+  private List<String> versionsListed(String airlock) {
+    String listed =
+        client
+            .configMaps()
+            .inNamespace(NS)
+            .withName(Renderer.DISCOVERY)
+            .get()
+            .getData()
+            .get("hr-acme.json");
+    return DiscoveredAirlock.fromJson(listed).stream()
+        .filter(discovered -> discovered.id().equals(airlock))
+        .flatMap(discovered -> discovered.versions().stream())
+        .map(DiscoveredAirlock.Version::version)
+        .toList();
   }
 
   @SuppressWarnings("unchecked")

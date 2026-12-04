@@ -33,6 +33,11 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_AUDIT_ENTITY` | empty | The organisation the audit export's XBRL report is of ([Audit](audit.md#export)): its LEI, or an identifier scheme and the identifier (`<scheme>:<id>`). Empty: the install itself, `<AISOLATE_PUBLIC_URL>:aisolate`. A value that is neither stops the backend at start |
 | `AISOLATE_METRICS_QUERY_URL` | empty | Prometheus's HTTP API in the cluster, for Monitoring's charts (`http://prometheus.monitoring.svc:9090`). Empty: no Metrics tab, `/v1/metrics` is 404 (the chart's `platform.metrics.queryUrl`) |
 | `AISOLATE_TRACING_QUERY_URL` | empty | The trace store's query API in the cluster, for Monitoring's trace page: Jaeger's (`http://jaeger.monitoring.svc:16686`). Empty: no Monitoring, `/v1/traces` is 404 (the chart's `platform.tracing.queryUrl`) |
+| `AISOLATE_BUILDER_MAX_DRAFTS` | `3` | The running drafts one builder may have in one space, those awaiting approval and any that is Invalid included; a build or a restart past it is refused (the chart's `platform.builder.maxDrafts`). At least 1, or the backend does not start |
+| `AISOLATE_BUILDER_MAX_PUBLISHED` | `20` | The published built versions one airlock may have, an Invalid one included; an approval past it is refused (`platform.builder.maxPublished`). At least 1, or the backend does not start |
+| `AISOLATE_BUILDER_IDLE_DAYS` | `7` | The days a draft may run without an exchange before the backend stops it; a version awaiting approval is not stopped (`platform.builder.idleDays`). At least 1, or the backend does not start |
+| `AISOLATE_BUILDER_MAX_PROMPT_CHARS` | `8000` | The longest prompt a builder may write, in characters (`platform.builder.maxPromptChars`). At least 1, or the backend does not start |
+| `AISOLATE_BUILDER_IDLE_INTERVAL` | `PT1H` | How often the backend looks for idle drafts, at start and then at this interval, an ISO-8601 duration. The chart sets no value for it |
 
 A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
 
@@ -167,10 +172,10 @@ the JWKS in the cluster instead of the issuer's discovery document. The airlock 
 401 `{"status":401,"title":"Unauthorized"}` (`application/problem+json`) with `WWW-Authenticate: Bearer
 resource_metadata="<AISOLATE_PUBLIC_URL>/.well-known/oauth-protected-resource"`; only `/actuator/health/**`,
 `/actuator/prometheus` and `/.well-known/**` (the RFC 9728 document: `resource` the public URL,
-`authorization_servers` the issuer, `scopes_supported` `aisolate`) answer without one. CORS on `/v1/**` and
-`/.well-known/**`: the configured origins, methods GET, POST, PUT and OPTIONS, headers `Authorization`,
-`Content-Type`, `Accept` and `If-Match`, `AIsolate-Cluster` exposed, no credentials, max-age 3600; a preflight needs
-no token. The MCP server answers `POST /mcp` on 8081 (MCP streamable
+`authorization_servers` the issuer, `scopes_supported` `aisolate`) answer without one. CORS on `/v1/**`,
+`/.well-known/**` and `/readyz`: the configured origins, methods GET, POST, PUT, DELETE and OPTIONS, headers
+`Authorization`, `Content-Type`, `Accept` and `If-Match`, `AIsolate-Cluster`, `AIsolate-Cluster-Reason` and
+`Content-Disposition` exposed, no credentials, max-age 3600; a preflight needs no token. The MCP server answers `POST /mcp` on 8081 (MCP streamable
 HTTP, stateless, JSON responses) to its own airlock pod alone; a request without a valid token is 401 with no body.
 
 ### Network and egress
@@ -212,5 +217,7 @@ The chat reads `NEXT_PUBLIC_AISOLATE_URL` (the release host) and an optional
 `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID`; the identity provider is discovered, not configured
 ([`apps/chat`](../apps/chat/README.md)). The AIsolate UI reads `NEXT_PUBLIC_AISOLATE_URL`,
 `NEXT_PUBLIC_OIDC_AUTHORITY` (the operators' provider: demo realm `aisolate`), `NEXT_PUBLIC_OIDC_CLIENT_ID` (`aisolate-ui`) and an optional
-`NEXT_PUBLIC_TRACE_URL` (a trace viewer with `{trace_id}`, for an audit event's View trace) at build time, the
+`NEXT_PUBLIC_TRACE_URL` (a trace viewer with `{trace_id}`, for an audit event's View trace) and an optional
+`NEXT_PUBLIC_CHAT_URL` (the sample chat's address, where a built version's **Try it** opens: the chat reads `?airlock=`
+and `?version=` from it; without it the row offers the endpoint to copy) at build time, the
 image's build arguments ([`apps/frontend`](../apps/frontend/README.md)). The Help menu's Documentation link is `NEXT_PUBLIC_AISOLATE_DOCS_URL` (the docs on aisolate.ai by default) and its Source link `NEXT_PUBLIC_AISOLATE_SOURCE_URL` (the GitHub repository by default), so a fork's build points users at the fork's source (AGPL-3.0 section 13).

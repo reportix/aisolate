@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.infrastructure.cluster;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
@@ -31,6 +32,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -47,6 +49,12 @@ import tools.jackson.databind.json.JsonMapper;
  * then its Airlocks, then their AirlockVersions), each created or replaced, and every space again
  * now and then, so a failed apply heals. A version's code stays here: its pods fetch it from the
  * ingest port. Failures are reported, never thrown: the database is the source of truth.
+ *
+ * <p>Nothing is deleted from the cluster by a sync but the AirlockVersion of a version built in the
+ * AIsolate UI that runs nothing any more (stopped, withdrawn or Invalid: it has no document), and
+ * that of a draft the cluster would not keep to its testers ({@link #DROPS_DRAFT}). What runs
+ * nothing is removed before the space's documents are applied, and whatever becomes of them and of
+ * the Global. A draft is tried on the cluster, as a server-side dry run, before it is stored there.
  */
 @Component
 @RequiredArgsConstructor
@@ -61,6 +69,74 @@ public class ClusterSyncService {
 
   /** Under ingress-nginx's default 60 s read timeout, so the answer still reaches the caller. */
   public static final Duration PODS_PATIENCE = Duration.ofSeconds(45);
+
+  /**
+   * What a sync answers when the API server gave a draft back without {@code spec.draft}: it prunes
+   * what its definition of AirlockVersion does not know, in silence, and Helm installs a chart's
+   * CRDs on the first install only, so an upgraded install may still hold the older definition.
+   * Such a draft would answer everyone its airlock admits.
+   */
+  static final String DROPS_DRAFT =
+      "the cluster's AirlockVersion definition is older than this backend and drops spec.draft:"
+          + " apply this release's CRDs, then save again";
+
+  /**
+   * Why a sync failed, for the failures the AIsolate UI explains to whoever wrote. A fixed word,
+   * never the failure's text: a builder is told nothing else of the cluster.
+   */
+  public enum Reason {
+    /** A draft came back from the API server without its testers: {@link #DROPS_DRAFT}. */
+    DEFINITION_DROPS_DRAFT("definition-drops-draft");
+
+    private final String word;
+
+    Reason(String word) {
+      this.word = word;
+    }
+
+    /** The word a response carries. */
+    public String word() {
+      return word;
+    }
+  }
+
+  /**
+   * What the sync after a write came to.
+   *
+   * @param reason why not, where there is a word for it; null when applied and for any other
+   *     failure
+   */
+  public record Synced(boolean applied, Reason reason) {}
+
+  /** A sync as its caller is told it, with the word for why it failed where there is one. */
+  private record Outcome(Cluster cluster, Reason reason) {
+    static Outcome of(Cluster cluster) {
+      return new Outcome(cluster, null);
+    }
+  }
+
+  /**
+   * A space as the database holds it when its sync reads it.
+   *
+   * @param rows every version of the space's airlocks
+   * @param documents what the space is rendered as: a version that runs nothing is not among them
+   */
+  private record Committed(List<AirlockVersionRepository.Row> rows, List<Object> documents) {}
+
+  /**
+   * A draft the cluster would not keep to its testers was kept out of it, and then what the cluster
+   * holds under the draft's name could not be deleted: that failure is the cause. Its own type,
+   * since the draft is kept out all the same and its builder is still told why.
+   */
+  private static final class KeptOutNotDeleted extends RuntimeException {
+    KeptOutNotDeleted(RuntimeException notDeleted) {
+      super(notDeleted.getMessage(), notDeleted);
+    }
+
+    RuntimeException notDeleted() {
+      return (RuntimeException) getCause();
+    }
+  }
 
   private static final int CONFLICT_TRIES = 5;
 
@@ -111,14 +187,23 @@ public class ClusterSyncService {
    * Why not is logged; the response only says so.
    */
   public Optional<Boolean> syncAfterWrite(String spaceId) {
+    return syncAfterWriteSayingWhy(spaceId).map(Synced::applied);
+  }
+
+  /**
+   * {@link #syncAfterWrite} for a write's answer, which also says why the space was not applied:
+   * with the {@link Reason} of a failure that has one, whoever wrote.
+   */
+  public Optional<Synced> syncAfterWriteSayingWhy(String spaceId) {
     if (!properties.enabled()) {
       return Optional.empty();
     }
-    Cluster outcome = sync(spaceId);
-    if (!outcome.applied()) {
-      log.warn("space {} not applied to the cluster: {}", spaceId, outcome.problem());
+    Outcome outcome = syncSayingWhy(spaceId);
+    Cluster cluster = outcome.cluster();
+    if (!cluster.applied()) {
+      log.warn("space {} not applied to the cluster: {}", spaceId, cluster.problem());
     }
-    return Optional.of(outcome.applied());
+    return Optional.of(new Synced(cluster.applied(), outcome.reason()));
   }
 
   /** After a write of a global LLM or data source: whether the cluster took the Global. */
@@ -140,7 +225,8 @@ public class ClusterSyncService {
 
   /**
    * Heals what a failed apply left behind, an API server that was away included. The Global is
-   * applied once, before the spaces; if it fails, the spaces wait for the next round.
+   * applied once, before the spaces; if it fails, their documents wait for the next round, and only
+   * what runs nothing in them is removed.
    */
   @Scheduled(
       initialDelayString = "${aisolate.cluster.resync:PT5M}",
@@ -150,10 +236,12 @@ public class ClusterSyncService {
       return;
     }
     // With no space yet, nothing else writes the Global.
-    if (!syncGlobalAfterWrite().orElse(false)) {
-      return;
-    }
+    boolean globalApplied = syncGlobalAfterWrite().orElse(false);
     for (Space space : spaces.list()) {
+      if (!globalApplied) {
+        removeOnly(space.id());
+        continue;
+      }
       Cluster outcome = syncSpace(space.id());
       if (!outcome.applied()) {
         log.warn("space {} not applied to the cluster: {}", space.id(), outcome.problem());
@@ -169,6 +257,10 @@ public class ClusterSyncService {
     if (!properties.enabled()) {
       return Cluster.failed("no cluster configured");
     }
+    return syncSayingWhy(spaceId).cluster();
+  }
+
+  private Outcome syncSayingWhy(String spaceId) {
     // Limit: per-JVM locks, as the chart runs one backend; Postgres advisory locks if it runs more.
     resetLock.readLock().lock();
     try {
@@ -178,7 +270,8 @@ public class ClusterSyncService {
         applyGlobal(client.getObject());
       } catch (RuntimeException failed) {
         log.warn("the Global could not be applied to the cluster", failed);
-        return Cluster.failed(describe(failed));
+        removeOnlyLocked(spaceId);
+        return Outcome.of(Cluster.failed(describe(failed)));
       }
       return applySpaceLocked(spaceId);
     } finally {
@@ -190,42 +283,283 @@ public class ClusterSyncService {
   private Cluster syncSpace(String spaceId) {
     resetLock.readLock().lock();
     try {
-      return applySpaceLocked(spaceId);
+      return applySpaceLocked(spaceId).cluster();
     } finally {
       resetLock.readLock().unlock();
     }
   }
 
-  private Cluster applySpaceLocked(String spaceId) {
+  /** {@link #removeOnlyLocked} with the same locks as {@link #sync}. */
+  private void removeOnly(String spaceId) {
+    resetLock.readLock().lock();
+    try {
+      removeOnlyLocked(spaceId);
+    } finally {
+      resetLock.readLock().unlock();
+    }
+  }
+
+  private Outcome applySpaceLocked(String spaceId) {
     synchronized (spaceLocks.computeIfAbsent(spaceId, id -> new Object())) {
       return applySpace(spaceId);
     }
   }
 
-  private Cluster applySpace(String spaceId) {
-    try {
-      List<Object> documents =
-          Documents.toDocuments(
-              spaces.require(spaceId), airlocks.list(spaceId), versions.listInSpace(spaceId));
-      KubernetesClient k8s = client.getObject();
-      for (Class<?> kind : APPLY_ORDER) {
-        documents.stream()
-            .filter(kind::isInstance)
-            .forEach(document ->
-                createOrUpdate(
-                    k8s.genericKubernetesResources(CONTEXTS.get(ConfigurationLoader.kind(document)))
-                        .inNamespace(properties.namespace())
-                        .resource(toResource(document))));
+  /**
+   * All a space gets while the Global cannot be applied: what runs nothing in it leaves the
+   * cluster, and none of its documents is applied. The API server may refuse the Global for as long
+   * as it likes, and a version that was stopped must not keep its pods until it relents. Nothing is
+   * answered: the caller is told of the Global, which failed first, and a failure here is in the
+   * log.
+   */
+  private void removeOnlyLocked(String spaceId) {
+    synchronized (spaceLocks.computeIfAbsent(spaceId, id -> new Object())) {
+      try {
+        removeWhatRunsNothing(client.getObject(), read(spaceId));
+      } catch (RuntimeException failed) {
+        log.warn(
+            "space {}: what runs nothing could not be removed from the cluster", spaceId, failed);
       }
-      log.info(
-          "space {} applied to namespace {}: {} document(s)",
-          spaceId,
-          properties.namespace(),
-          documents.size());
-      return Cluster.ok();
+    }
+  }
+
+  private Committed read(String spaceId) {
+    Space space = spaces.require(spaceId);
+    List<Airlock> ofTheSpace = airlocks.list(spaceId);
+    List<AirlockVersionRepository.Row> rows = versions.listInSpace(spaceId);
+    return new Committed(rows, Documents.toDocuments(space, ofTheSpace, rows));
+  }
+
+  /**
+   * One space: first what runs nothing is removed, then its documents are applied. The removal and
+   * each draft fail on their own: the failure is kept, the rest goes on, and the sync fails at its
+   * end. A document that is no draft stops the apply where it fails, as it always did. The caller
+   * is told the first thing that failed; what failed after it is in the log. A draft kept out
+   * because the cluster would not keep it to its testers gives the answer its {@link Reason},
+   * whatever else failed before or after it.
+   */
+  private Outcome applySpace(String spaceId) {
+    String problem = null;
+    boolean draftDropped = false;
+    try {
+      Committed space = read(spaceId);
+      List<Object> documents = space.documents();
+      KubernetesClient k8s = client.getObject();
+      // First, and whatever becomes of the applies: a version that runs nothing must not keep
+      // its pods because the API server refuses another document of the space. Gone before the
+      // version it follows is applied, it never runs beside that version's new code either.
+      try {
+        removeWhatRunsNothing(k8s, space);
+      } catch (RuntimeException failed) {
+        log.warn(
+            "space {}: what runs nothing could not be removed from the cluster", spaceId, failed);
+        problem = describe(failed);
+      }
+      for (Class<?> kind : APPLY_ORDER) {
+        for (Object document : documents) {
+          if (!kind.isInstance(document)) {
+            continue;
+          }
+          if (document instanceof AirlockVersionDocument version
+              && version.spec().draftTesters() != null) {
+            // A draft that is not applied, kept out of the cluster or failed, holds nothing
+            // back: the documents after it are what a developer deployed.
+            try {
+              if (!applyDraft(k8s, version)) {
+                draftDropped = true;
+                problem = problem == null ? DROPS_DRAFT : problem;
+              }
+            } catch (KeptOutNotDeleted failed) {
+              // Kept out all the same, so its builder is told why. The delete that failed is the
+              // sync's failure, as any other.
+              draftDropped = true;
+              log.warn(
+                  "space {}: draft {} kept out of the cluster, and what the cluster holds under its"
+                      + " name could not be deleted",
+                  spaceId,
+                  version.name(),
+                  failed.notDeleted());
+              problem = problem == null ? describe(failed.notDeleted()) : problem;
+            } catch (RuntimeException failed) {
+              log.warn("space {}: draft {} could not be applied", spaceId, version.name(), failed);
+              problem = problem == null ? describe(failed) : problem;
+            }
+            continue;
+          }
+          createOrUpdate(
+              k8s.genericKubernetesResources(CONTEXTS.get(ConfigurationLoader.kind(document)))
+                  .inNamespace(properties.namespace())
+                  .resource(toResource(document)));
+        }
+      }
+      if (problem == null) {
+        log.info(
+            "space {} applied to namespace {}: {} document(s)",
+            spaceId,
+            properties.namespace(),
+            documents.size());
+        return Outcome.of(Cluster.ok());
+      }
     } catch (RuntimeException failed) {
       log.warn("space {} could not be applied to the cluster", spaceId, failed);
-      return Cluster.failed(describe(failed));
+      problem = problem == null ? describe(failed) : problem;
+    }
+    if (draftDropped) {
+      log.warn("space {} not applied whole to the cluster: {}", spaceId, DROPS_DRAFT);
+    }
+    return new Outcome(
+        Cluster.failed(problem), draftDropped ? Reason.DEFINITION_DROPS_DRAFT : null);
+  }
+
+  /**
+   * A draft, tried on the cluster before it is stored there. An API server whose definition of
+   * AirlockVersion is older than this backend stores a draft without {@code spec.draft} and says
+   * nothing, and as stored it answers everyone its airlock admits. That must not exist, not even
+   * for the moment before a delete, which may fail. So the write is first sent as a server-side dry
+   * run: the API server validates and prunes as it would, answers what it would store, and stores
+   * nothing. The write follows only if that answer names the testers the draft was sent with. One
+   * more request for a draft; no other document is tried.
+   *
+   * <p>If the answer does not name them, nothing is written, and what the cluster holds under the
+   * draft's name is deleted: an earlier state of the same version, which as stored is not this
+   * draft either.
+   *
+   * <p>Like {@link #createOrUpdate} it creates, or updates over the latest resourceVersion, and
+   * starts again when the controller's status write gets in between.
+   *
+   * @return whether the cluster holds the draft, kept to its testers
+   * @throws KeptOutNotDeleted when the draft was kept out and what the cluster holds under its name
+   *     could not be deleted
+   */
+  private boolean applyDraft(KubernetesClient k8s, AirlockVersionDocument draft) {
+    for (int attempt = 1; ; attempt++) {
+      try {
+        return tryThenApply(k8s, draft);
+      } catch (KubernetesClientException failed) {
+        if (failed.getCode() != HttpURLConnection.HTTP_CONFLICT || attempt == CONFLICT_TRIES) {
+          throw failed;
+        }
+      }
+    }
+  }
+
+  /**
+   * One go of {@link #applyDraft}.
+   *
+   * @throws KubernetesClientException with a 409 when the version read was replaced, or removed,
+   *     before the write over it arrived
+   * @throws KeptOutNotDeleted as {@link #applyDraft} does
+   */
+  private boolean tryThenApply(KubernetesClient k8s, AirlockVersionDocument draft) {
+    var airlockVersions =
+        k8s.genericKubernetesResources(AIRLOCK_VERSIONS).inNamespace(properties.namespace());
+    List<String> testers = draft.spec().draftTesters();
+    GenericKubernetesResource resource = toResource(draft);
+    Resource<GenericKubernetesResource> named =
+        airlockVersions.withName(resource.getMetadata().getName());
+    GenericKubernetesResource stored;
+    try {
+      Resource<GenericKubernetesResource> creating = airlockVersions.resource(resource);
+      if (!keepsTheTesters(testers, creating.dryRun().create())) {
+        // The create would have gone through: the cluster holds nothing under this name.
+        return false;
+      }
+      stored = creating.create();
+    } catch (KubernetesClientException exists) {
+      if (exists.getCode() != HttpURLConnection.HTTP_CONFLICT) {
+        throw exists;
+      }
+      GenericKubernetesResource current = named.get();
+      if (current == null) {
+        throw exists;
+      }
+      // Over the version just read, for the dry run and for the write: neither reads again.
+      resource.getMetadata().setResourceVersion(current.getMetadata().getResourceVersion());
+      Resource<GenericKubernetesResource> updating = airlockVersions.resource(resource);
+      if (!keepsTheTesters(testers, updating.dryRun().update())) {
+        return keptOut(named);
+      }
+      stored = updating.update();
+    }
+    // The dry run is the first line and this the second. They are two requests, and the
+    // definition can change between them (the CRDs replaced while the backend runs), so what the
+    // API server answered the write with, which is what it stored, is read as well. Stored
+    // without its testers the draft is deleted before the next document is applied.
+    if (!keepsTheTesters(testers, stored)) {
+      return keptOut(named);
+    }
+    return true;
+  }
+
+  /**
+   * Deletes what the cluster holds under the name of a draft it would not keep to its testers.
+   *
+   * @return false: the cluster does not hold the draft
+   * @throws KeptOutNotDeleted when the delete failed
+   */
+  private static boolean keptOut(Resource<GenericKubernetesResource> named) {
+    try {
+      named.delete();
+    } catch (RuntimeException notDeleted) {
+      throw new KeptOutNotDeleted(notDeleted);
+    }
+    return false;
+  }
+
+  /**
+   * Whether the API server's answer names the testers the draft was sent with, an empty list
+   * included: what a definition that knows {@code spec.draft} gives back, and an older one prunes.
+   */
+  private static boolean keepsTheTesters(List<String> testers, GenericKubernetesResource answer) {
+    return testers.equals(answer.get("spec", "draft", "testers"));
+  }
+
+  /**
+   * A built version that runs nothing has no document, and its AirlockVersion must leave the
+   * cluster: the controller's pods go with the resource that owns them, and nothing else would ever
+   * take it away. One list of the namespace, then a delete for each resource named as such a row of
+   * this space. Whatever else the namespace holds is left alone: other spaces' versions, and a
+   * resource no row names, which is not the backend's to judge. Version names are unique across the
+   * install, so a name is this space's row or nobody's.
+   *
+   * <p>A resource the cluster will not delete does not keep the others: each is tried.
+   *
+   * @throws RuntimeException the first failure, once every resource was tried
+   */
+  private void removeWhatRunsNothing(KubernetesClient k8s, Committed space) {
+    Set<String> rendered =
+        space.documents().stream()
+            .filter(AirlockVersionDocument.class::isInstance)
+            .map(document -> ((AirlockVersionDocument) document).name())
+            .collect(Collectors.toSet());
+    Set<String> runNothing =
+        space.rows().stream()
+            .filter(row -> row.built() != null)
+            .map(AirlockVersionRepository.Row::name)
+            .filter(name -> !rendered.contains(name))
+            .collect(Collectors.toSet());
+    if (runNothing.isEmpty()) {
+      // Most spaces: nothing was built in them, or all of it runs.
+      return;
+    }
+    var resources =
+        k8s.genericKubernetesResources(AIRLOCK_VERSIONS).inNamespace(properties.namespace());
+    RuntimeException first = null;
+    for (GenericKubernetesResource resource : resources.list().getItems()) {
+      String name = resource.getMetadata().getName();
+      if (!runNothing.contains(name)) {
+        continue;
+      }
+      try {
+        resources.withName(name).delete();
+        log.info("AirlockVersion {} removed from the cluster: it runs nothing", name);
+      } catch (RuntimeException failed) {
+        log.warn("AirlockVersion {} runs nothing and was not removed: {}", name, describe(failed));
+        first = first == null ? failed : first;
+      }
+    }
+    if (first != null) {
+      throw first;
     }
   }
 

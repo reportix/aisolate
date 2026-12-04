@@ -7,6 +7,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.reportix.aisolate.backend.application.AuditIngestController;
 import com.reportix.aisolate.backend.application.AuditKeyController;
+import com.reportix.aisolate.backend.application.BuildController;
 import com.reportix.aisolate.backend.application.CodeController;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -75,8 +76,9 @@ class ArchitectureTest {
   /**
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
-   * audit's readers, or anyone signed in for a list filtered to what they may see. The audit
-   * ingest, a person's audit key and the code fetch are no user's ({@link
+   * audit's readers, those who build in the space, the readers of its versions' record, or anyone
+   * signed in for a list filtered to what they may see. The audit ingest, a person's audit key and
+   * the code fetch are no user's ({@link
    * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
@@ -104,8 +106,35 @@ class ArchitectureTest {
                                   Access.DEVELOPER,
                                   Access.DEVELOPER_ANYWHERE,
                                   Access.AUDIT_READER,
+                                  Access.BUILDER,
+                                  Access.RECORD_READER,
                                   Access.SIGNED_IN)
                               .contains(a.get("value").orElse(null))));
+
+  /**
+   * The two checks that admit a builder, who is no developer, are named by the building endpoints
+   * alone, and those live in {@link BuildController}: an endpoint anywhere else that took one of
+   * them would open to people the space never let past its building pages.
+   */
+  @ArchTest
+  static final ArchRule
+      givenControllers_whenAnalyzed_thenOnlyTheBuildControllerNamesTheBuildersChecks =
+          methods()
+              .that()
+              .areMetaAnnotatedWith(RequestMapping.class)
+              .and()
+              .areDeclaredInClassesThat()
+              .resideInAPackage("..backend..")
+              .and()
+              .areNotDeclaredIn(BuildController.class)
+              .should()
+              .notBeAnnotatedWith(
+                  DescribedPredicate.describe(
+                      "@PreAuthorize with a check that admits a builder",
+                      a ->
+                          a.getRawType().isEquivalentTo(PreAuthorize.class)
+                              && List.of(Access.BUILDER, Access.RECORD_READER)
+                                  .contains(a.get("value").orElse(null))));
 
   /**
    * An airlock pod hands its audit lines over and asks for a person's audit key with its airlock's

@@ -13,6 +13,7 @@ import yaml
 
 from aisolate import Stage
 from aisolate_runtime import bedrock
+from aisolate_runtime.admission import lower_ascii
 
 GROUP = "aisolate.dev"
 API_VERSION = GROUP + "/v1"
@@ -40,8 +41,15 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "llm": str, "prompt": str, "tools": [str],
         "postLLM": {"answerVerifier": _HANDLERS},
         "llms": _LLMS,
-        "jar": {"digest": str, "tools": [str], "language": str}}},
+        "jar": {"digest": str, "tools": [str], "language": str},
+        "draft": {"testers": [str]}}},
 }
+# Blank and a space as Java tells them (``String.isBlank``, the pattern ``\s``), which are not
+# ``str.strip()`` and Python's ``\s``: a no-break space is neither to Java and both to Python, and a
+# tester Java loads must load here.
+_JAVA_WHITESPACE = ("\t\n\x0b\f\r\x1c\x1d\x1e\x1f \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a"
+                    "\u2028\u2029\u205f\u3000")
+_JAVA_SPACE = re.compile("[ \t\n\x0b\f\r]")
 
 
 class ConfigurationError(Exception):
@@ -116,6 +124,9 @@ class Version:
     access: Access
     """Its airlock's."""
     code: Code | None
+    testers: tuple[str, ...] | None
+    """``spec.draft.testers`` as written: of those its airlock admits, the only ones a draft answers; none
+    for a draft nobody can ask. None for a version that is no draft, which is why it has no default."""
 
     @property
     def main_llm(self) -> Llm:
@@ -206,7 +217,23 @@ def revision_of_documents(keyed: Mapping[str, bytes]) -> str:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """A key written twice is refused: it would otherwise load its last value, silently."""
+    """A key written twice is refused: it would otherwise load its last value, silently.
+
+    So is a file that holds a next line, a line separator or a paragraph separator as itself, not as
+    its escape. This reader's YAML 1.1 ends a line at each; Java's YAML 1.2, which wrote the file,
+    reads a character. What follows one would be read here as lines of the document, so a draft's
+    prompt could end its document before ``spec.draft`` and be served as a version that is no draft.
+    The revision cannot tell: it is a hash of the file's bytes, not of what was read from them."""
+
+    _LINE_BREAK_ONLY_HERE = re.compile("[\x85\u2028\u2029]")
+
+    def check_printable(self, data: str) -> None:
+        super().check_printable(data)
+        if found := self._LINE_BREAK_ONLY_HERE.search(data):
+            position = self.index + (len(self.buffer) - self.pointer) + found.start()
+            raise yaml.reader.ReaderError(
+                self.name, position, ord(found.group()), "unicode",
+                "a line break to this reader, none to the controller that wrote the file")
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen = set()
@@ -299,6 +326,33 @@ def _role_problems(roles: list[str | None] | None) -> list[str]:
     return problems + (["* is no role: list each role; only callers take * for any"] if "*" in named else [])
 
 
+def _email_problems(emails: list[str | None]) -> list[str]:
+    """Java's ``Names.emailProblems``, for a draft's testers: none blank, with a space or without ``@``,
+    and none twice, two entries being one e-mail when :func:`lower_ascii` folds them into one, as
+    admission tells one tester from another. A repeat and a space are named by the folded entry."""
+    written = [e for e in emails if isinstance(e, str) and e.strip(_JAVA_WHITESPACE)]
+    folded = [lower_ascii(e) for e in written]
+    problems = ["must not contain a blank e-mail"] if len(written) < len(emails) else []
+    problems += [f'"{e}" has a space in it' for e in dict.fromkeys(folded) if _JAVA_SPACE.search(e)]
+    problems += [f"lists {e} twice" for e in dict.fromkeys(folded) if folded.count(e) > 1]
+    return problems + [f"{e} is no e-mail" for e in dict.fromkeys(written) if "@" not in e]
+
+
+def _testers(spec: dict[str, Any], where: str, problems: list[str]) -> tuple[str, ...] | None:
+    """``spec.draft.testers``; None only when ``spec`` has no ``draft`` at all (Java: ``validateDraft``).
+    The key makes the draft, whatever stands under it: with nothing under it, or under its list, it
+    is a draft written without its testers and refused. Read as a version that is no draft, it would
+    answer everyone its airlock admits."""
+    if "draft" not in spec:
+        return None
+    testers = _get(spec, "draft", "testers")
+    if testers is None:
+        problems.append(f"{where}: spec.draft.testers is required")
+        return ()
+    problems += [f"{where}: spec.draft.testers {p}" for p in _email_problems(testers)]
+    return tuple(testers)
+
+
 def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], problems: list[str]) -> dict[str, Version]:
     """The references the pods must not serve without, and every version resolved."""
     spaces, airlocks = documents["Space"], documents["Airlock"]
@@ -336,6 +390,7 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         prompt = spec.get("prompt")
         if _blank(prompt):
             problems.append(f"{where}: spec.prompt is required")
+        testers = _testers(spec, where, problems)
         tools = tuple(spec.get("tools") or ())
         handlers = {
             Stage.CONTEXT_PREPARATOR: tuple(_get(spec, "preLLM", "contextPreparator", "handlers") or ()),
@@ -371,5 +426,6 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         versions[name] = Version(
             name, space_id, airlock_id, label, spec.get("description"), prompt or "", tools, handlers, llm or "",
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
+            testers,
         )
     return versions

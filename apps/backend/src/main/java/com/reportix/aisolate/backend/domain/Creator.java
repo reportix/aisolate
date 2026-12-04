@@ -19,6 +19,16 @@ public record Creator(String username, String name) {
         preferred != null ? preferred : text(claims, "sub"), name != null ? name : preferred);
   }
 
+  /**
+   * Who a record names as having acted: the token's e-mail as it sent it, else the username. One
+   * rule for {@code credential_events} and {@code version_events}, so a person reads the same in
+   * both.
+   */
+  public static String actor(Map<String, Object> claims) {
+    String email = text(claims, "email");
+    return email != null ? email : of(claims).username();
+  }
+
   private static String text(Map<String, Object> claims, String claim) {
     return claims.get(claim) instanceof String value && !value.isBlank() ? value : null;
   }

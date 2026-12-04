@@ -208,6 +208,7 @@ class ConfigurationTest {
                     null,
                     null,
                     llms.apply("version"),
+                    null,
                     null))));
   }
 
@@ -220,7 +221,7 @@ class ConfigurationTest {
     return new AirlockVersionDocument(
         new Metadata(airlock + "-" + version),
         new AirlockVersionDocument.Spec(
-            airlock, version, null, null, "granite", "Answer.", null, null, null, null));
+            airlock, version, null, null, "granite", "Answer.", null, null, null, null, null));
   }
 
   private static Llm llm(String id, String owner) {

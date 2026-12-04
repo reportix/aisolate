@@ -2,8 +2,9 @@
 
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, clusterTookLastWrite, onApiError } from "./api";
+import { api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError } from "./api";
 import { getAccessToken } from "./auth";
+import { notTakenNotice } from "./build";
 import { notAppliedPath, setNotAppliedOn } from "./notice";
 import { catalogOf } from "./resolve";
 import { mayChange } from "./roles";
@@ -31,8 +32,16 @@ const emptyParts = () => ({
   data_sources: [],
 });
 
-/** A new space: a name, description, developers and roles to type; LLMs and data sources come after. */
-export const emptySpaceForm = (): SpaceForm => ({ ...emptyParts(), developers: [], roles: [] });
+/**
+ * A new space: a name, description, developers, builders and roles to type; LLMs and data sources
+ * come after.
+ */
+export const emptySpaceForm = (): SpaceForm => ({
+  ...emptyParts(),
+  developers: [],
+  builders: [],
+  roles: [],
+});
 
 /**
  * A new airlock: no roles or machine clients of its own, and any client may call it. Every key here
@@ -45,22 +54,28 @@ export const emptyAirlockForm = (): AirlockForm => ({
   clients: [],
 });
 
-/** What a part's page changes: an airlock's roles, a space's developers and roles, either's LLMs or data sources. */
+/**
+ * What a part's page changes: an airlock's roles, a space's developers, builders and roles,
+ * either's LLMs or data sources.
+ */
 export type Part = Partial<AirlockForm & SpaceForm>;
 
 /** The fields of `entity` that `form` has: a save never sends the server's own (dates, counts). */
 const pick = <F extends object>(entity: F, form: F) =>
   Object.fromEntries(Object.keys(form).map((k) => [k, entity[k as keyof F]])) as F;
 
-/** What a save sends: every part of the entity, so changing one keeps the rest. */
+/**
+ * What a save sends: every part of the entity, so changing one keeps the rest. A space's builders
+ * too: a save that sent `[]` would take them all off it.
+ */
 export const spaceFormOf = (s: Space) => pick<SpaceForm>(s, emptySpaceForm());
 export const airlockFormOf = (a: Airlock) => pick<AirlockForm>(a, emptyAirlockForm());
 
 /**
  * One write: busy meanwhile, the banner and errors cleared, the rail reloaded after. `done` gets
  * the saved entity; a path it returns is where the page goes, with busy left on so a second click
- * cannot save twice, and where a save not yet in effect says so. `toField` renames a backend
- * error's field to the form's.
+ * cannot save twice, and where a save not yet in effect says so (and why, for a draft the cluster
+ * would not keep to its testers). `toField` renames a backend error's field to the form's.
  */
 export function useSave(setBanner: (m: string | null) => void, toField = (e: string) => e) {
   const router = useRouter();
@@ -77,7 +92,10 @@ export function useSave(setBanner: (m: string | null) => void, toField = (e: str
     setErrors([]);
     try {
       const next = done(await write(await getAccessToken()));
-      setNotAppliedOn(notAppliedPath(clusterTookLastWrite(), next, pathname));
+      setNotAppliedOn(
+        notAppliedPath(clusterTookLastWrite(), next, pathname),
+        notTakenNotice(clusterReasonOfLastWrite()),
+      );
       reloadOverview();
       if (next) return router.push(next);
     } catch (e) {

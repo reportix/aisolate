@@ -1,5 +1,7 @@
 package com.reportix.aisolate.backend.application;
 
+import static com.reportix.aisolate.backend.support.BuildLab.SPACE_ID;
+import static com.reportix.aisolate.backend.support.BuildLab.form;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -7,32 +9,40 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.deploy.PythonArtifacts;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.BuildLab;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
+import com.reportix.aisolate.plugins.testing.PluginJars;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.catalina.connector.Connector;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * A version's pods fetch its code from the ingest port by digest, with the version's code token:
  * any other token is refused, other code is not found, and neither port answers the other's paths.
+ * The pods of a version built in the AIsolate UI fetch, with their own version's token, the current
+ * code of the version it follows, and only while their version runs.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -76,7 +86,14 @@ class CodeIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
+  @Autowired JdbcClient db;
   private String digest;
+
+  /** Where the built versions of this class stand: build-lab, an airlock of its own per test. */
+  private final BuildLab lab = new BuildLab(() -> port, () -> db);
+
+  /** Other code than the lab's, publishing the two tools its versions list. */
+  private final byte[] stricterCode = PluginJars.buildPluginJar(PluginJars.STRICT_HR_TOOLS);
 
   @BeforeAll
   void deploy() {
@@ -102,6 +119,16 @@ class CodeIntegrationTest {
                 .build());
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
     digest = JSON.readTree(deployed.body()).path("jar").path("digest").asString();
+  }
+
+  @BeforeAll
+  void createTheBuildersSpace() {
+    lab.createTheSpace();
+  }
+
+  @AfterEach
+  void stopWhatRunsInTheSharedSpace() {
+    lab.stopWhatRunsInTheSharedSpace();
   }
 
   @Test
@@ -238,6 +265,112 @@ class CodeIntegrationTest {
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(404);
+  }
+
+  // A built version has no code of its own. Its pods ask under its own name, with its own token,
+  // for the digest its document carries: that of the code the version it follows holds now.
+  @Test
+  void
+      givenABuiltVersion_whenItsPodFetchesTheOpenedVersionsCurrentDigestWithItsOwnToken_thenTheOpenedVersionsBytes() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+    lab.built(lab.guest, form(airlock, "summer"));
+    String token = AuditIngestToken.ofCode(KEY, SPACE_ID, airlock, "summer");
+
+    // Act
+    HttpResponse<byte[]> response = fetch(builtCode(airlock, "summer", digestOf(airlock)), token);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(response.body()).isEqualTo(BuildLab.CODE);
+    assertThat(response.headers().firstValueAsLong("content-length"))
+        .hasValue(BuildLab.CODE.length);
+    assertThat(response.headers().firstValue("content-type")).hasValue("application/octet-stream");
+  }
+
+  // What was built never keeps the code its developer replaced: the rules ship in the code.
+  @Test
+  void givenTheOpenedVersionRedeployed_whenTheOldDigestIsFetched_then404AndTheNewOneIsServed() {
+    // Arrange: v1 deployed again with other code that publishes the tools it lists
+    String airlock = lab.openedAirlock();
+    lab.built(lab.guest, form(airlock, "summer"));
+    String token = AuditIngestToken.ofCode(KEY, SPACE_ID, airlock, "summer");
+    String oldDigest = digestOf(airlock);
+    HttpResponse<String> redeployed =
+        lab.deploy(
+            SPACE_ID,
+            stricterCode,
+            BuildLab.PROJECT.formatted(airlock, "v1", "granite", "mistral"),
+            lab.jasmine);
+    assertThat(redeployed.statusCode()).as(redeployed.body()).isEqualTo(200);
+    String newDigest = digestOf(airlock);
+
+    // Act
+    HttpResponse<byte[]> old = fetch(builtCode(airlock, "summer", oldDigest), token);
+    HttpResponse<byte[]> current = fetch(builtCode(airlock, "summer", newDigest), token);
+
+    // Assert
+    assertThat(newDigest).isNotEqualTo(oldDigest);
+    assertThat(old.statusCode()).isEqualTo(404);
+    assertThat(new String(old.body())).doesNotContain("PK");
+    assertThat(current.statusCode()).isEqualTo(200);
+    assertThat(current.body()).isEqualTo(stricterCode);
+  }
+
+  // Code is served only to what runs: a version that was stopped or withdrawn, or that no longer
+  // fits the version it follows, has pods no more, and its token fetches nothing.
+  @ParameterizedTest
+  @ValueSource(strings = {"stopped", "withdrawn", "invalid"})
+  void givenABuiltVersionThatDoesNotRun_whenItsTokenFetchesTheCode_then404(String why) {
+    // Arrange: by SQL: nothing stops or withdraws a version yet
+    String airlock = lab.openedAirlock();
+    lab.built(lab.guest, form(airlock, "summer"));
+    String token = AuditIngestToken.ofCode(KEY, SPACE_ID, airlock, "summer");
+    String path = builtCode(airlock, "summer", digestOf(airlock));
+    int whileItRan = fetch(path, token).statusCode();
+    if (why.equals("invalid")) {
+      lab.setInvalid(airlock, "summer", "tools: read_records is not a tool v1 offers");
+    } else {
+      lab.setState(airlock, "summer", why);
+    }
+
+    // Act
+    HttpResponse<byte[]> response = fetch(path, token);
+
+    // Assert
+    assertThat(whileItRan).isEqualTo(200);
+    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(new String(response.body())).doesNotContain("PK");
+  }
+
+  // The token is the built version's own and opens its own path alone: not the path of the
+  // version it follows, whose code it is, nor another built version's.
+  @Test
+  void givenABuiltVersionsToken_whenItFetchesAnotherVersionsCode_thenRefusedAsToday() {
+    // Arrange
+    String airlock = lab.openedAirlock();
+    lab.built(lab.guest, form(airlock, "summer"));
+    lab.built(lab.guest, form(airlock, "autumn"));
+    String token = AuditIngestToken.ofCode(KEY, SPACE_ID, airlock, "summer");
+    String currentDigest = digestOf(airlock);
+
+    // Act
+    HttpResponse<byte[]> followed = fetch(builtCode(airlock, "v1", currentDigest), token);
+    HttpResponse<byte[]> sibling = fetch(builtCode(airlock, "autumn", currentDigest), token);
+
+    // Assert
+    assertThat(List.of(followed.statusCode(), sibling.statusCode())).containsOnly(403);
+    assertThat(new String(followed.body()) + new String(sibling.body())).doesNotContain("PK");
+  }
+
+  /** Where the pods of a version of an airlock of build-lab ask for code. */
+  private static String builtCode(String airlock, String version, String digest) {
+    return "/v1/code/" + SPACE_ID + "/" + airlock + "/" + version + "/" + digest;
+  }
+
+  /** The digest of the code v1 of the airlock in build-lab holds now. */
+  private String digestOf(String airlock) {
+    return lab.version(airlock).path("jar").path("digest").asString();
   }
 
   private static String code(String airlock, String digest) {

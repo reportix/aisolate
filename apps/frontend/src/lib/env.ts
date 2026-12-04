@@ -12,6 +12,10 @@ export const env = {
   get traceUrl() {
     return process.env.NEXT_PUBLIC_TRACE_URL || undefined;
   },
+  /** Optional: the sample chat's address, where a built version's Try it opens. */
+  get chatUrl() {
+    return process.env.NEXT_PUBLIC_CHAT_URL || undefined;
+  },
   /** The Help menu's Documentation: the docs on the AIsolate website. */
   get docsUrl() {
     return process.env.NEXT_PUBLIC_AISOLATE_DOCS_URL || "https://aisolate.ai/docs";

@@ -1,12 +1,14 @@
 package com.reportix.aisolate.backend.application;
 
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
+import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.infrastructure.audit.AuditIngestPort;
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
 import com.reportix.aisolate.config.AuditIngestToken;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,6 +25,10 @@ import tools.jackson.databind.json.JsonMapper;
  * token alone (docs/configuration.md, "The code"). No user calls it, so it has no AIsolate UI role;
  * served on the ingest port alone ({@link AuditIngestPort}). The pod checks the digest of what it
  * got.
+ *
+ * <p>A version built in the AIsolate UI has no code of its own. Its pods ask under its own name,
+ * with its own token, and are served the code the version it follows holds now, for that code's
+ * digest alone and only while the built version runs ({@link Effective}).
  */
 @RestController
 @RequiredArgsConstructor
@@ -56,20 +62,24 @@ public class CodeController {
       refuse(response, HttpStatus.FORBIDDEN, "forbidden");
       return;
     }
+    Optional<AirlockVersionRepository.Row> row =
+        versions.find(airlock, version).filter(found -> found.spaceId().equals(space));
+    // The token was the asking version's own; the code is that of what it runs. A built version
+    // that runs nothing has none, and a digest its followed version held before is other code.
     var code =
-        versions
-            .find(airlock, version)
-            .filter(row -> row.spaceId().equals(space))
-            .map(AirlockVersionRepository.Row::jar)
+        row.flatMap(found -> Effective.of(found, name -> versions.find(airlock, name).orElse(null)))
+            .map(Effective::jar)
             .filter(Objects::nonNull)
             .filter(jar -> jar.digest().equalsIgnoreCase(digest));
     if (code.isEmpty()) {
       refuse(response, HttpStatus.NOT_FOUND, "no such code: the version holds other code or none");
       return;
     }
+    AirlockVersionRepository.Built built = row.get().built();
     response.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
     response.setContentLengthLong(code.get().size());
-    versions.streamCode(airlock, version, response.getOutputStream());
+    versions.streamCode(
+        airlock, built == null ? version : built.from(), response.getOutputStream());
   }
 
   private static void refuse(HttpServletResponse response, HttpStatus status, String detail)

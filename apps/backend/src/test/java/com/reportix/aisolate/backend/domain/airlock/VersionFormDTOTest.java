@@ -67,6 +67,8 @@ class VersionFormDTOTest {
         null,
         null,
         JSON.readTree(definition),
+        null,
+        false,
         null);
   }
 
@@ -183,6 +185,7 @@ class VersionFormDTOTest {
         "HR Acme",
         "",
         List.of("jasmine@example.com"),
+        List.of(),
         List.of("ceo"),
         llms,
         List.of(),
@@ -360,6 +363,7 @@ class VersionFormDTOTest {
             "acme-financial-holding",
             "Acme",
             "",
+            List.of(),
             List.of(),
             List.of(),
             List.of(GRANITE_ROW),

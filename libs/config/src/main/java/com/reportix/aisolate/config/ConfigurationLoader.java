@@ -244,6 +244,12 @@ public final class ConfigurationLoader {
       ObjectNode body = ((ObjectNode) node).deepCopy();
       body.remove("apiVersion");
       body.remove("kind");
+      // A draft key with nothing under it is a draft written without its testers, refused with the
+      // other broken drafts: read as null it would be a version that is no draft, open to everyone
+      // its airlock admits.
+      if ("AirlockVersion".equals(kind) && body.path("spec").path("draft").isNull()) {
+        ((ObjectNode) body.get("spec")).putObject("draft");
+      }
       try {
         switch (kind) {
           case "Global" ->
@@ -400,6 +406,23 @@ public final class ConfigurationLoader {
       validateLlms(spec.llms(), where + ": spec.llms");
       validateNames(
           "name", version.verifierHandlers(), where + ": spec.postLLM.answerVerifier.handlers");
+      validateDraft(spec.draft(), where);
+    }
+
+    /**
+     * A draft names its testers, even when it names none: a draft whose list is missing is refused,
+     * never read as a version that is no draft, which would answer everyone its airlock admits.
+     */
+    private void validateDraft(AirlockVersionDocument.Draft draft, String where) {
+      if (draft == null) {
+        return;
+      }
+      if (draft.testers() == null) {
+        problems.add(where + ": spec.draft.testers is required");
+        return;
+      }
+      Names.emailProblems(draft.testers())
+          .forEach(problem -> problems.add(where + ": spec.draft.testers " + problem));
     }
 
     /** Tools and handlers are the code's: none without a jar, only the jar's tools with one. */

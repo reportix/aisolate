@@ -11,10 +11,12 @@ type Props = {
 
 /**
  * A second pill beside the airlock's: which of its versions answers. Only once there is a choice to
- * make; a lone version is named in the airlock pill instead.
+ * make; a lone version that answers is named in the airlock pill instead. An open chat whose version
+ * is gone still has one to make, among what is left, a lone version included.
  */
 export function VersionPicker({ versions, selected, onPick }: Props) {
-  if (versions.length <= 1) return null;
+  const chosen = versions.some((v) => v.version === selected);
+  if (versions.length === 0 || (versions.length === 1 && chosen)) return null;
   const current = versions.find((v) => v.version === selected);
   const label = current?.version ?? "Choose a version";
   return (

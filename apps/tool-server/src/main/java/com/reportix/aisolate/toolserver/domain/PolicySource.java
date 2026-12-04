@@ -12,8 +12,8 @@ import java.util.Optional;
  * controller mounts into this pod and into the airlock pods alike, parsed once at start; never
  * AIsolate's database. Only that revision answers: another revision, an unknown version or an
  * unknown airlock is empty, a silent deny. Who may call is its space's roles and its airlock's own,
- * its airlock's calling clients and machine clients; the tools are the version's. The rules are not
- * in the documents: they ship in the version's code.
+ * its airlock's calling clients and machine clients, and of those a draft's testers alone; the
+ * tools are the version's. The rules are not in the documents: they ship in the version's code.
  */
 public final class PolicySource {
 
@@ -33,7 +33,8 @@ public final class PolicySource {
               version.spec().version(),
               revision,
               configuration.accessOf(airlock),
-              version.tools()));
+              version.tools(),
+              version.spec().draftTesters()));
     }
   }
 
