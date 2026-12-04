@@ -28,9 +28,12 @@ import {
   heldChatsStore,
   holdChat,
   keptBy,
+  keptFor,
   listChats,
   listOf,
   messagesOf,
+  openHeld,
+  readHeld,
   saveMessages,
   upsertChat,
   withPage,
@@ -150,21 +153,22 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
   };
 
   // A chat the airlock keeps, read back: after the part this browser holds of one it began before
-  // the airlock kept conversations.
+  // the airlock kept conversations. It takes no message until then (openHeld), and goes on with the
+  // version that answered last, as a saved chat goes on with its own.
   const openKept = async (airlockId: string, base: string, id: string) => {
-    holdChat({ id, airlockId, version: heldChatsStore.getSnapshot()[id]?.version ?? "" });
+    const read = openHeld(id, airlockId);
     const earlier = messagesOf(chatsStore.getSnapshot()[id]);
     setMessages(earlier);
     try {
       const exchanges = await readConversation(await accessToken(settings.aisolateUrl), base, id);
-      if (activeChatStore.getSnapshot() !== id) return;
-      setMessages([...earlier, ...messagesFrom(exchanges, id)]);
-      // It goes on with the version that answered last, as a saved chat goes on with its own.
-      const last = exchanges.at(-1)?.version;
-      if (last) holdChat({ id, airlockId, version: last });
+      const latest = readHeld(id, read, exchanges.at(-1)?.version);
+      if (latest && activeChatStore.getSnapshot() === id) {
+        setMessages([...earlier, ...messagesFrom(exchanges, id)]);
+      }
     } catch (e) {
+      const latest = readHeld(id, read);
       if (await signedOut(e)) return;
-      if (activeChatStore.getSnapshot() !== id) return;
+      if (!latest || activeChatStore.getSnapshot() !== id) return;
       if (e instanceof ApiError && e.status === 404) {
         // Removed since the list was read: idle past its airlock's retention, or deleted elsewhere.
         setLists((ls) => withoutConversation(ls, airlockId, id));
@@ -181,10 +185,11 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
     }
   };
 
-  // A reload resumes the chat left open; one the airlock keeps, once its list names it.
+  // A reload resumes the chat left open; one the airlock keeps, once its list names it, with the
+  // part this browser holds of one it began before the airlock kept conversations.
   const resume = (airlockId: string, base: string, page: ConversationPage) => {
     const open = activeChatStore.getSnapshot();
-    if (!open || chatsStore.getSnapshot()[open] || heldChatsStore.getSnapshot()[open]) return;
+    if (!open || heldChatsStore.getSnapshot()[open]) return;
     if (page.conversations.some((c) => c.id === open)) void openKept(airlockId, base, open);
   };
 
@@ -309,7 +314,9 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
   const own = activeChat && listing ? openChatVersion(activeChat, listing) : null;
   const version = own ? own.version : pickAirlockVersion(activeChat ?? settings, offered).version;
   const versionGone = own?.notice ?? null;
-  const ready = Boolean(current && version && !versionGone);
+  // A chat the airlock keeps takes no message while it is read back: its exchanges would replace it.
+  const reading = Boolean(activeChatId && held[activeChatId]?.reading);
+  const ready = Boolean(current && version && !versionGone && !reading);
   const pickerState: PickerState =
     banner?.message === LISTING_FAILED
       ? "failed"
@@ -319,9 +326,10 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
           ? "none"
           : "ready";
 
-  // Saves the open chat whenever its messages change, when the browser keeps it.
-  // Writes on every streamed chunk; throttle if that shows up as a perf problem.
-  const activeKept = keptBy(current, lists);
+  // Saves the open chat whenever its messages change, when the browser keeps it: decided by the
+  // chat, so a listing read again (the airlock gone, or keeping no more) never writes the airlock's
+  // answers on screen. Writes on every streamed chunk; throttle if that shows up as a perf problem.
+  const activeKept = activeChatId ? keptFor(activeChatId, current, lists, held) : "airlock";
   useEffect(() => {
     if (activeChatId) saveMessages(activeChatId, messages, activeKept);
   }, [activeChatId, messages, activeKept]);

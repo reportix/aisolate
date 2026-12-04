@@ -94,8 +94,11 @@ export function upsertChat(chat: Chat) {
   chatsStore.set({ ...chatsStore.getSnapshot(), [chat.id]: chat });
 }
 
-/** A chat an airlock keeps, as the page holds it: which airlock and version it talks to, no more. */
-export type HeldChat = Pick<Chat, "id" | "airlockId" | "version">;
+/**
+ * A chat an airlock keeps, as the page holds it: which airlock and version it talks to, no more.
+ * `reading`: the read of its exchanges under way, which it takes no message during.
+ */
+export type HeldChat = Pick<Chat, "id" | "airlockId" | "version"> & { reading?: number };
 
 // The chats an airlock keeps, open now or opened since: in memory alone, so no question or answer
 // of theirs reaches the browser's storage. The airlock serves their exchanges again.
@@ -125,6 +128,31 @@ export function holdChat(chat: HeldChat) {
   heldChatsStore.set({ ...held, [chat.id]: chat });
 }
 
+let reads = 0;
+
+/**
+ * Opens a chat an airlock keeps: held, keeping a version already picked for it, and taking no
+ * message until its exchanges are read back, which would otherwise replace a message sent
+ * meanwhile. Returns this read's number, for `readHeld`.
+ */
+export function openHeld(id: string, airlockId: string): number {
+  const read = ++reads;
+  holdChat({ id, airlockId, version: held[id]?.version ?? "", reading: read });
+  return read;
+}
+
+/**
+ * Ends a read of a held chat, whether it brought its exchanges or failed: the chat takes messages
+ * again, going on with the version that answered last unless one was picked meanwhile. Whether
+ * this read's exchanges are the chat's to show: not when it was opened again since, or forgotten.
+ */
+export function readHeld(id: string, read: number, last = ""): boolean {
+  const chat = held[id];
+  if (!chat || chat.reading !== read) return false;
+  holdChat({ id, airlockId: chat.airlockId, version: chat.version || last });
+  return true;
+}
+
 /** A chat's first save, on its first message: the airlock it is bound to is fixed from here on. */
 export function startChat(chat: Pick<Chat, "id" | "title" | "airlockId" | "version">) {
   upsertChat({ ...chat, messages: [], updatedAt: Date.now() });
@@ -141,7 +169,12 @@ export function chatFor(
   kept: Kept = "browser",
 ): string {
   const open = activeChatStore.getSnapshot();
-  if (open && (chatsStore.getSnapshot()[open] || held[open])) return open;
+  if (open && (chatsStore.getSnapshot()[open] || held[open])) {
+    // A chat this browser began, now answered by an airlock that keeps conversations: held from
+    // here on, so nothing on screen of it is written to the browser again.
+    if (kept === "airlock" && !held[open]) holdChat({ id: open, ...target });
+    return open;
+  }
   const id = crypto.randomUUID();
   if (kept === "airlock") holdChat({ id, ...target });
   else startChat({ id, title: titleFrom(text), ...target });
@@ -235,6 +268,25 @@ export function keptBy(
   lists: AirlockLists,
 ): Kept {
   return airlock?.conversations && lists[airlock.id] !== "headless" ? "airlock" : "browser";
+}
+
+/**
+ * Where the open chat's messages are kept, decided by the chat as much as by its airlock: by the
+ * airlock once it is held or its airlock lists it, since its messages may then be the airlock's
+ * whatever a later listing says, and while its airlock is unresolved (the listing not read yet, or
+ * no longer naming it), since nothing then tells; else as its airlock keeps chats.
+ */
+export function keptFor(
+  id: string,
+  airlock: Pick<AirlockListing, "id" | "conversations"> | undefined,
+  lists: AirlockLists,
+  heldChats: Record<string, HeldChat>,
+): Kept {
+  if (!airlock || heldChats[id]) return "airlock";
+  const listed = Object.keys(lists).some((a) =>
+    listOf(lists, a)?.conversations.some((c) => c.id === id),
+  );
+  return listed ? "airlock" : keptBy(airlock, lists);
 }
 
 const UNTITLED = "Untitled conversation";

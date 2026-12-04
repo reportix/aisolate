@@ -188,6 +188,135 @@ describe("keptBy", () => {
   );
 });
 
+describe("keptFor", () => {
+  const hr = (conversations: boolean) => ({ id: "hr", conversations });
+  const listing = (id: string): AirlockChats => ({
+    base: "b",
+    conversations: [kept(id, "What is my salary?", "2026-12-03T10:16:05Z")],
+    next: null,
+  });
+  const HELD = { salary: { id: "salary", airlockId: "hr", version: "v1" } };
+
+  it.each<{
+    state: string;
+    airlock: { id: string; conversations: boolean } | undefined;
+    lists: AirlockLists;
+    held: Record<string, { id: string; airlockId: string; version: string }>;
+    where: Kept;
+  }>([
+    {
+      state: "ItsAirlockGoneFromTheListing",
+      airlock: undefined,
+      lists: {},
+      held: {},
+      where: "airlock",
+    },
+    {
+      state: "AHeldChatWhoseAirlockNoLongerKeepsConversations",
+      airlock: hr(false),
+      lists: {},
+      held: HELD,
+      where: "airlock",
+    },
+    {
+      state: "AChatItsAirlockListsThatNoLongerKeepsConversations",
+      airlock: hr(false),
+      lists: { hr: listing("salary") },
+      held: {},
+      where: "airlock",
+    },
+    { state: "ItsAirlocksListPending", airlock: hr(true), lists: {}, held: {}, where: "airlock" },
+    {
+      state: "AnInstallThatKeepsNone",
+      airlock: hr(true),
+      lists: { hr: "headless" },
+      held: {},
+      where: "browser",
+    },
+    { state: "AnAirlockThatKeepsNone", airlock: hr(false), lists: {}, held: {}, where: "browser" },
+  ])(
+    "given$state_whenKeptFor_thenTheOpenChatIsKeptBy$where",
+    async ({ airlock, lists, held, where }) => {
+      // Arrange
+      const { keptFor } = await freshModule();
+      // Act / Assert
+      expect(keptFor("salary", airlock, lists, held)).toBe(where);
+    },
+  );
+
+  it.each([
+    { state: "ItsAirlockGoneFromTheListing", airlock: undefined },
+    { state: "ItsAirlockNoLongerKeepingConversations", airlock: hr(false) },
+  ])(
+    "givenABrowserChatAnsweredByItsAirlockThatKeptIt_when$state_thenNoneOfTheAirlocksAnswersIsWritten",
+    async ({ airlock }) => {
+      // Arrange
+      const storage = memoryStorage();
+      const {
+        activeChatStore,
+        chatFor,
+        chatsOwner,
+        heldChatsStore,
+        keptFor,
+        saveMessages,
+        upsertChat,
+      } = await freshModule(storage);
+      chatsOwner("elena");
+      upsertChat({ ...chat("salary", 1), airlockId: "hr" });
+      activeChatStore.set("salary");
+      const id = chatFor("And my bonus?", { airlockId: "hr", version: "v1" }, "airlock");
+      const shown = answered("And my bonus?", "Your bonus is 4,000 EUR.");
+      // Act
+      saveMessages(id, shown, keptFor(id, airlock, {}, heldChatsStore.getSnapshot()));
+      // Assert
+      expect(JSON.stringify(Object.fromEntries(entries(storage)))).not.toContain("4,000 EUR");
+    },
+  );
+});
+
+describe("openHeld", () => {
+  it("givenAConversationBeingRead_whenItsExchangesArrive_thenItTakesMessagesAgainWithTheVersionThatAnsweredLast", async () => {
+    // Arrange
+    const { heldChatsStore, openHeld, readHeld } = await freshModule();
+    const read = openHeld("salary", "hr");
+    const reading = heldChatsStore.getSnapshot().salary.reading;
+    // Act
+    const applies = readHeld("salary", read, "v2");
+    // Assert
+    expect(reading).toBeTruthy();
+    expect(applies).toBe(true);
+    expect(heldChatsStore.getSnapshot().salary).toEqual({
+      id: "salary",
+      airlockId: "hr",
+      version: "v2",
+    });
+  });
+
+  it("givenAVersionPickedWhileTheConversationWasRead_whenItsExchangesArrive_thenThePickStays", async () => {
+    // Arrange
+    const { heldChatsStore, holdChat, openHeld, readHeld } = await freshModule();
+    const read = openHeld("salary", "hr");
+    holdChat({ ...heldChatsStore.getSnapshot().salary, version: "pilot" });
+    // Act
+    readHeld("salary", read, "v1");
+    // Assert
+    expect(heldChatsStore.getSnapshot().salary.version).toBe("pilot");
+  });
+
+  it("givenTheConversationOpenedAgainWhileItWasRead_whenTheFirstReadArrives_thenItChangesNothing", async () => {
+    // Arrange
+    const { heldChatsStore, openHeld, readHeld } = await freshModule();
+    const first = openHeld("salary", "hr");
+    const again = openHeld("salary", "hr");
+    // Act
+    const applies = readHeld("salary", first, "v1");
+    // Assert
+    expect(applies).toBe(false);
+    expect(heldChatsStore.getSnapshot().salary.reading).toBe(again);
+    expect(heldChatsStore.getSnapshot().salary.version).toBe("");
+  });
+});
+
 describe("withPage", () => {
   const BASE = "http://localhost:8080/v1/spaces/s/airlocks/hr/versions/v1/conversations";
   const read: AirlockChats = {
