@@ -99,16 +99,20 @@ class ExchangeAudit:
     def accept(self, event: dict) -> None:
         kind = event["type"]
         if kind == "tool_call":
+            # A failed call has no evidence: its rules and fingerprint stay None, not [] and "", which would say the
+            # tool server applied nothing
             self.tools[event["id"]] = {"name": event["tool"], "args": None, "data_source": None, "rows": None,
-                                       "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}
+                                       "rule_version": None, "rules": None, "obligations_hash": None,
+                                       "sql_hash": None, "rows_hash": None, "error": None}
             self.arguments[event["id"]] = event["args"]
         elif kind == "evidence":
             self.evidence.append(event["id"])
             tool = self.tools.get(event["call_id"])
             if tool is not None:
                 tool.update(args=self.arguments.get(event["call_id"]), data_source=event["data_source"],
-                            rows=event["row_count"], rule_version=event["rule_version"],
-                            sql_hash=event["sql_hash"], rows_hash=event.get("_rows_hash"))
+                            rows=event["row_count"], rule_version=event["rule_version"], rules=event["rules"],
+                            obligations_hash=event.get("_obligations_hash"), sql_hash=event["sql_hash"],
+                            rows_hash=event.get("_rows_hash"))
         elif kind == "tool_error":
             tool = self.tools.get(event["call_id"])
             if tool is not None:
