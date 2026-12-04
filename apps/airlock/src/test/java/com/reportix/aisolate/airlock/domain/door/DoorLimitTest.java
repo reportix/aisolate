@@ -3,6 +3,7 @@ package com.reportix.aisolate.airlock.domain.door;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
@@ -171,6 +172,21 @@ class DoorLimitTest {
 
     // Assert
     assertThat(admitted.get()).isEqualTo(10);
+  }
+
+  @Test
+  void givenThePodsClock_whenRead_thenItIsElapsedTimeNotTheWallClock() {
+    // Arrange: the pod's windows are spans of elapsed time, as Python's time.monotonic gives them,
+    // so a step of the wall clock (NTP setting it back or forth) moves no window
+    InstantSource monotonic = DoorLimit.monotonic();
+
+    // Act
+    Instant first = monotonic.instant();
+    Instant second = monotonic.instant();
+
+    // Assert: it counts from its own making, never from the wall clock's reading, and never back
+    assertThat(first).isBefore(Instant.EPOCH.plus(Duration.ofDays(1)));
+    assertThat(second).isAfterOrEqualTo(first);
   }
 
   private static void await(CountDownLatch latch) {

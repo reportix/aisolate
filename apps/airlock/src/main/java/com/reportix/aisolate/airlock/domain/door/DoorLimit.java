@@ -50,6 +50,17 @@ public final class DoorLimit {
     this.clock = clock;
   }
 
+  /**
+   * The pod's clock: the JVM's monotonic one as an instant source, as Python's door reads {@code
+   * time.monotonic}. A window is a span of elapsed time, which a step of the wall clock (NTP
+   * setting it back or forth) must not stretch or cut short. Its instants count from the epoch at
+   * the source's making; only their differences mean anything.
+   */
+  public static InstantSource monotonic() {
+    long origin = System.nanoTime();
+    return () -> Instant.EPOCH.plusNanos(System.nanoTime() - origin);
+  }
+
   /** The install's figure, never this pod's share: what a person is told they may make. */
   public int callsPerMinute() {
     return callsPerMinute;

@@ -59,14 +59,14 @@ public class DoorConfig {
 
   /**
    * The install's figure and how many pods of the version share it, as the controller renders them;
-   * the system's clock, which a test's replaces.
+   * the JVM's monotonic clock, which a test's replaces.
    */
   @Bean
   DoorLimit doorLimit(AirlockProperties properties, ObjectProvider<InstantSource> clock) {
     return new DoorLimit(
         properties.tools().callsPerMinute(),
         properties.tools().pods(),
-        clock.getIfUnique(InstantSource::system));
+        clock.getIfUnique(DoorLimit::monotonic));
   }
 
   /** The door of every version this pod serves, each made at its first admitted request. */
