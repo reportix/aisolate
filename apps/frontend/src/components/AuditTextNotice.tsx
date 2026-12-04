@@ -6,7 +6,9 @@ import { CLEAR_NOTICE } from "@/lib/auditText";
 export function AuditTextNotice({ text }: { text: TextMode | null }) {
   if (text !== "clear") return null;
   return (
-    <div className="px-2 pb-2 md:pr-0">
+    // Under the mobile header, a gap on every side; beside the sidebar, the shell's column already
+    // pads the top and the right, so the notice spans the panel's width with the panel's gap below.
+    <div className="p-2 md:px-0 md:pt-0">
       <Banner kind="warning" message={CLEAR_NOTICE} />
     </div>
   );
