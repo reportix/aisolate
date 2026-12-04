@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.catalina.connector.Connector;
 import org.apache.tomcat.util.threads.VirtualThreadExecutor;
 import org.springframework.boot.thread.Threading;
@@ -26,12 +27,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * The ingest port: a connector of its own, which the NetworkPolicies let the airlock and tool
  * server pods reach and nothing else. It answers {@code POST /v1/audit/events}, {@code POST
- * /v1/audit/keys}, {@code POST /v1/conversations/open}, {@code POST /v1/conversations/exchanges}
- * and {@code GET /v1/code/...} and nothing more, and the API port never answers those: a pod that
- * holds a person's token gains no API through it. The API's JWT check is not in their way; each
- * checks the airlock's token itself. One alone takes a person's token, the open of a conversation,
- * to know whose it opens: it checks that token against the users' identity provider, never the
- * operators'.
+ * /v1/audit/keys}, {@code POST /v1/conversations/open}, {@code POST /v1/conversations/exchanges},
+ * {@code GET /v1/code/...}, and a person's history: {@code GET} and {@code DELETE} of {@code
+ * /v1/conversations/{space}/{airlock}} and of {@code /v1/conversations/{space}/{airlock}/{id}}. It
+ * answers nothing more, and the API port never answers those: a pod that holds a person's token
+ * gains no API through it. The API's JWT check is not in their way; each checks the airlock's token
+ * itself. The open and the history alone take a person's token, to know whose conversations they
+ * answer: each checks that token against the users' identity provider, never the operators'.
  */
 @Configuration
 public class AuditIngestPort {
@@ -44,12 +46,20 @@ public class AuditIngestPort {
   /** An airlock's code, {@code <space>/<airlock>/<digest>} below it. */
   public static final String CODE_PATH = "/v1/code";
 
-  /** POST …/open and POST …/exchanges, here alone. */
+  /** POST …/open, POST …/exchanges and a person's history, here alone. */
   public static final String CONVERSATIONS_PATH = "/v1/conversations";
 
   /** A pod's two calls for a person's conversation. */
   private static final Set<String> CONVERSATION_CALLS =
       Set.of(CONVERSATIONS_PATH + "/open", CONVERSATIONS_PATH + "/exchanges");
+
+  /**
+   * A person's history, a GET or a DELETE: {@code <space>/<airlock>}, or {@code
+   * <space>/<airlock>/<id>}. Two segments at least, so the API's {@code /v1/conversations} and the
+   * open's path asked otherwise stay outside it.
+   */
+  private static final Pattern HISTORY =
+      Pattern.compile(Pattern.quote(CONVERSATIONS_PATH) + "/[^/]+/[^/]+(/[^/]+)?");
 
   /**
    * Spring Boot gives the API's connector, and it alone, virtual threads: with {@code
@@ -92,12 +102,15 @@ public class AuditIngestPort {
                 // and reach the ingest.
                 String path =
                     request.getServletPath() + Objects.toString(request.getPathInfo(), "");
+                String method = request.getMethod();
                 boolean ingest =
-                    ("POST".equals(request.getMethod())
+                    ("POST".equals(method)
                             && (PATH.equals(path)
                                 || KEYS_PATH.equals(path)
                                 || CONVERSATION_CALLS.contains(path)))
-                        || ("GET".equals(request.getMethod()) && path.startsWith(CODE_PATH + "/"));
+                        || ("GET".equals(method) && path.startsWith(CODE_PATH + "/"))
+                        || (("GET".equals(method) || "DELETE".equals(method))
+                            && HISTORY.matcher(path).matches());
                 if (onIngestPort != ingest) {
                   response.setStatus(HttpServletResponse.SC_NOT_FOUND);
                   response.setContentType("application/problem+json");

@@ -594,15 +594,19 @@ class AgentLoop:
         is then dropped and counted.
 
         ``conversation`` is the person's as the pod opened it: the handlers read its view, the audit line names the id
-        the request named, and an exchange the person got an answer to is recorded in it after the line."""
+        the request named, and an exchange the person got an answer to is recorded in it after the line, with its
+        answer document."""
         began = datetime.now(UTC)
         started = time.monotonic()
         # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
         asked_by = manager.principal.email if manager.principal.email is not None else manager.principal.sub
         exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, conversation.requested, message)
+        # What the caller was handed, which the conversation records as a JSON caller is sent it
+        handed: list[dict] = []
 
         def watched(event: dict) -> None:
             exchange_audit.accept(event)
+            handed.append(event)
             emit(event)
 
         try:
@@ -628,7 +632,7 @@ class AgentLoop:
             # I don't know is an answer the person got; after an error they ask again, and the question that failed
             # is no earlier question.
             if line["outcome"] in ("answered", "dont_know"):
-                await _record(airlock, conversation, line)
+                await _record(airlock, conversation, line, handed)
 
     async def _run(self, airlock, message, manager, conversation, exchange_audit, started, emit, bearer) -> None:
         if self.model is None or self.model.provider != airlock.model:
@@ -680,17 +684,32 @@ class AgentLoop:
         return chat_answer(events, airlock.revision, tracing.trace_id(exchange_span))
 
 
-async def _record(airlock: Airlock, conversation: OpenConversation, line: dict) -> None:
-    """The exchange goes into the conversation with the line's own instant and trace, so the two can be matched. Also
-    when the line was dropped (a pod that does not fail closed and could not have the asker's key): the person was
-    answered, so their next question recalls this one. Whatever goes wrong here, the person already has the answer: a
-    conversation that misses one exchange is the lesser harm."""
+async def _record(airlock: Airlock, conversation: OpenConversation, line: dict, events: list[dict]) -> None:
+    """The exchange goes into the conversation with the line's own instant and trace, so the two can be matched, and
+    with its answer document. Also when the line was dropped (a pod that does not fail closed and could not have the
+    asker's key): the person was answered, so their next question recalls this one. Whatever goes wrong here, the
+    person already has the answer: a conversation that misses one exchange is the lesser harm."""
     try:
-        await conversation.record(datetime.fromisoformat(line["ts"]), line["trace_id"], line["question"])
+        await conversation.record(datetime.fromisoformat(line["ts"]), line["trace_id"], line["question"],
+                                  _document(airlock, events, line["trace_id"]))
     except Exception as failed:  # noqa: BLE001 - record never raises by its contract; a bug costs one exchange
         # The type alone: a message could quote the question or name the conversation.
         log.warning("conversation exchange not recorded for %s/%s: %s", airlock.space, airlock.id,
                     type(failed).__name__)
+
+
+def _document(airlock: Airlock, events: list[dict], trace_id: str | None) -> str | None:
+    """The JSON answer document :meth:`AgentLoop.collect_answer` answers, from the same events and with the same
+    trace, in the very text a caller asking for JSON is sent (:func:`jsonw.dumps_utf8`). None when it cannot be
+    written: the question is kept all the same. Each of its objects is a dict, which holds a key once: the backend's
+    strict reader refuses a document that gives one twice."""
+    try:
+        return jsonw.dumps_utf8(chat_answer(events, airlock.revision, trace_id))
+    except Exception as unwritable:  # noqa: BLE001 - the person has the answer; the conversation keeps the question
+        # The type alone: a message could quote the answer.
+        log.warning("conversation answer not kept for %s/%s: %s", airlock.space, airlock.id,
+                    type(unwritable).__name__)
+        return None
 
 
 def chat_answer(events: list[dict], revision: str, trace_id: str | None) -> dict:

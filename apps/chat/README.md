@@ -13,9 +13,15 @@ npm run dev -w apps/chat  # http://localhost:3000
 Environment (`apps/chat/.env.local`, inlined at build time): `NEXT_PUBLIC_AISOLATE_URL` (the AIsolate URL) and optionally
 `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` (airlock to preselect). The composer's picker offers every airlock
 AIsolate admits for the signed-in user, and a second pill its versions once there are several (its newest
-unless another is picked); the sidebar lists the saved chats, newest first, and a chat stays bound to the
-airlock it was started in. The last airlock and version, each user's own chats (dropped on sign-out) and the
-registration live in the browser's localStorage; the registration keeps its RFC 7592 management
+unless another is picked); the sidebar lists the chats, newest first, and a chat stays bound to the
+airlock it was started in. Where a chat lives depends on its airlock. An airlock that keeps conversations (its
+listing's `conversations`) holds its chats: the sidebar reads the person's conversations from it, a page at a time
+with a "More" row for the next, opening one reads its exchanges back, and deleting one deletes it at the airlock. A
+new chat of such an airlock names its id in every request and is held in memory only: no question, answer or title
+of it is written to the browser, and signing out leaves its conversations at the airlock. The chats of any other
+airlock, and those of an install that keeps no conversation (the list answers 404), are kept in the browser as
+before. The last airlock and version, the open chat's id, each user's own browser-kept chats (dropped on sign-out)
+and the registration live in the browser's localStorage; the registration keeps its RFC 7592 management
 token, which can read or drop only this browser's client. Access tokens stay in memory.
 
 `src/ui/` holds the chat's look: a neutral gray sidebar, answers on white, purple for what is selected and for

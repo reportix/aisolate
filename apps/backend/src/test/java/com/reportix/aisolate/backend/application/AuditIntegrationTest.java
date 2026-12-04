@@ -326,21 +326,24 @@ class AuditIntegrationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "/v1/spaces",
-        "/v1/audit/events",
-        "/v1/audit/keys",
-        // the API's conversations, and the open's path asked as no open is
-        "/v1/conversations",
-        "/v1/conversations/open",
-        // the building routes
-        "/v1/build/spaces"
-      })
-  void givenAUsersToken_whenTheApiIsAskedOnTheIngestPort_then404(String path) {
+  @CsvSource({
+    "GET, /v1/spaces",
+    "GET, /v1/audit/events",
+    "GET, /v1/audit/keys",
+    // the API's conversations and an admin's erasure of a person's, beside the history a pod asks
+    // for on this port; and the open's path asked as no open is, which no history path is either
+    "GET, /v1/conversations",
+    "DELETE, /v1/conversations?subject=someone",
+    "GET, /v1/conversations/open",
+    // the building routes
+    "GET, /v1/build/spaces"
+  })
+  void givenAUsersToken_whenTheApiIsAskedOnTheIngestPort_then404(String method, String path) {
     // Arrange: a pod holds its users' tokens; the ingest port must not lead it to the API
     HttpRequest request =
-        Http.bearer(HttpRequest.newBuilder(ingestUri(path)), admin()).GET().build();
+        Http.bearer(HttpRequest.newBuilder(ingestUri(path)), admin())
+            .method(method, HttpRequest.BodyPublishers.noBody())
+            .build();
 
     // Act
     HttpResponse<String> response = Http.send(request);

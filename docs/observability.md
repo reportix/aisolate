@@ -81,7 +81,12 @@ conversation id or role: the audit line names the user and the trace. The `excha
 provenance, never what they are. Spring Security makes no spans here: its spans list the caller's roles, and
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class (in Python its name, without its module), and no message and no exception event: an exception's message may
-quote any of these.
+quote any of these. A request's path can hold a conversation id (a person's history is read at
+`…/versions/<v>/conversations/<id>`), so the airlock pod's server span never carries the path. The Java pod's carries
+the route the request matched in `http.url`, `UNKNOWN` when none did; the span's name and its other tags were the route
+already. The Python pod's carries the route in its name (`http get <route>`) and in `http.route`, and has no
+`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request, the chat
+endpoint's included, and never the path.
 The question and the answer are in the audit line
 only, and there, on a sealing install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
@@ -139,7 +144,7 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | `aisolate_tool_queries_total` | `airlock`, `version`, `tool`, `outcome` | Tool server calls: `rows`, `empty`, `denied`, `invalid` or `error`; `airlock` and `version` are `none` when the call named no version the tool server serves |
 | `aisolate_conversation_opens_total` | `airlock`, `version`, `result` | Airlock pods: the opens of a conversation, for an airlock that keeps conversations at a backend: `opened`, `refused` (the backend answered 401) or `unavailable` (anything else) |
 | `aisolate_conversation_appends_total` | `airlock`, `version`, `result` | Airlock pods: the appends of every exchange that was answered, "I don't know" included, to its conversation, once each whatever the attempts: `stored` or `failed` |
-| `aisolate_conversations_unreadable_total` | none | Backend: stored questions that did not open, skipped when a conversation was recalled |
+| `aisolate_conversations_unreadable_total` | none | Backend: each stored text that did not open, in recall (a question, skipped) and in history (a title, or the question or the answer of an exchange) |
 | `aisolate_conversations_keys_replaced_total` | none | Backend: memory keys replaced because they did not open ([Security, Conversations](security.md#conversations)) |
 
 A Bedrock model's `chat` span carries `gen_ai.system` `bedrock_converse`, Spring AI's name for the Converse API, in both
@@ -166,7 +171,7 @@ closed set: the names the documents give, the tools a version lists, the outcome
 tool series (`spring_ai_tool_seconds`) name a tool the model invents `unknown`. No
 e-mail, question or answer is ever a label. The trace's own observations (`aisolate.trace.*`) make no meters.
 
-A conversation leaves no span of its own, and the pod logs five lines about it. No line, series or span of a
+A conversation leaves no span of its own, and the pod logs seven lines about it. No line, series or span of a
 conversation carries a question, a conversation id, a ticket or a token:
 
 | Level | Line | When |
@@ -175,13 +180,16 @@ conversation carries a question, a conversation id, a ticket or a token:
 | WARN | `conversation not opened for <space>/<airlock>: <the status, or the exception's class>` | The open failed: the exchange went on with an empty conversation |
 | WARN | `conversation exchange not stored for <space>/<airlock>: <the status, or the exception's class>` | An append was given up after its attempts |
 | WARN | `conversation exchange not recorded for <space>/<airlock>: <the exception's class>` | The recording itself raised, which is a fault |
+| WARN | `conversation answer not kept for <space>/<airlock>: <the exception's class>` | The answer document could not be written: the question is appended with no answer |
+| WARN | `conversation history not served for <space>/<airlock>: <the backend's status, or the exception's class>` | A history request was answered 503: the backend gave no usable answer within the ten seconds, one attempt |
 | ERROR | `exchange failed for <space>/<airlock>: <the exception's class>` | The conversation the pod opened broke its contract, a fault of AIsolate's own: the exchange ended with the error that any failure ends with, its audit line written where the exchange had begun |
 
 The backend logs, at INFO, `conversation retention: removed <n> conversations and <m> exchanges` when a run removed
 any, and `conversation retention: the reset removed <n> conversations and <m> exchanges` after `DELETE /v1/spaces`;
-at WARN, `memory key <key id> did not open (<reason>): replaced` for each memory key it replaced, the key's id and
-never the person, `conversation not opened for <space>/<airlock>: the users' identity provider is unavailable
-(<the cause's class>)` and `conversation of <space>/<airlock> not served: the key service is unavailable (<the
+at WARN, `memory key <key id> did not open (<reason>): replaced` for each memory key it replaced, and `memory key
+<key id> did not open (<reason>): left for its person's next question` for each history request that met one and
+replaced nothing, each the key's id and never the person, `conversation of <space>/<airlock> not served: the users' identity provider is unavailable
+(<the cause's class>)`, for the open and for a history request alike, and `conversation of <space>/<airlock> not served: the key service is unavailable (<the
 exception's class>)`.
 
 The chart's `examples/grafana-dashboard.json` is an optional Grafana 11 dashboard over Prometheus: exchanges per

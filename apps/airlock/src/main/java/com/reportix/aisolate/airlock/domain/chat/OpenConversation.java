@@ -8,8 +8,9 @@ import java.util.List;
  * One exchange's conversation as the pod holds it: what the handlers see, and how the exchange is
  * recorded.
  *
- * <p>Its id and its questions are what the person typed: an implementation's {@code toString} never
- * prints them, and neither does a log line, a span or a metric.
+ * <p>Its id and its questions are what the person typed, and the answers it records what they were
+ * told: an implementation's {@code toString} never prints them, and neither does a log line, a span
+ * or a metric.
  *
  * <p>None of its methods throws, and {@link #view()} is never null: the backend or the pod's memory
  * failing behind it is the implementation's to absorb, since memory never fails an exchange. The
@@ -33,8 +34,10 @@ public interface OpenConversation {
    * @param at when the exchange began: the audit line's {@code ts}
    * @param traceId the audit line's {@code trace_id}; null where nothing traces
    * @param question the question as the person typed it
+   * @param answer the exchange's JSON answer document, the one a caller asking for JSON is sent,
+   *     byte for byte once encoded in UTF-8; null when there is none to keep
    */
-  void record(Instant at, String traceId, String question);
+  void record(Instant at, String traceId, String question, String answer);
 
   /** An airlock that keeps none: empty, and nothing is recorded. */
   static OpenConversation none(String requested) {
@@ -52,7 +55,7 @@ public interface OpenConversation {
       }
 
       @Override
-      public void record(Instant at, String traceId, String question) {}
+      public void record(Instant at, String traceId, String question, String answer) {}
     };
   }
 }

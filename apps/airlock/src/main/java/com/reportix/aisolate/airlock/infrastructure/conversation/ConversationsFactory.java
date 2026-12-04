@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -15,7 +16,8 @@ import org.springframework.stereotype.Component;
 /**
  * Where the conversation of an admitted exchange is kept (C6). An airlock that keeps none: nowhere,
  * an empty conversation and nothing recorded. One that keeps them: at the backend when the pod was
- * given its conversation endpoints, else in the pod's own memory, which a restart empties.
+ * given its conversation endpoints, else in the pod's own memory, which a restart empties. A
+ * person's history is the backend's alone.
  */
 @Component
 public class ConversationsFactory {
@@ -55,6 +57,14 @@ public class ConversationsFactory {
               + " ingest token authorises the conversation's calls");
     }
     backend = new BackendConversations(URI.create(url.strip()), Path.of(tokenFile), meters, waits);
+  }
+
+  /**
+   * The backend's conversation client, which a person's history is asked through; empty without
+   * {@code AISOLATE_CONVERSATIONS_URL}, where the pod's own memory serves no history (decision 13).
+   */
+  public Optional<BackendConversations> backend() {
+    return Optional.ofNullable(backend);
   }
 
   /** C6: none, the pod's own memory, or the backend. */

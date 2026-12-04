@@ -7,26 +7,34 @@ import { cx } from "@/ui";
 type Props = {
   /** null while AIsolate's airlock list is still loading, so no chat flashes as unavailable. */
   rows: ChatRow[] | null;
+  /** Each airlock whose conversations have a page not read yet. */
+  more: { airlockId: string; name: string }[];
   activeChatId: string | null;
   /** The signed-in user's menu; `compact` on the collapsed rail. */
   account: (compact: boolean) => ReactNode;
   onNewChat: () => void;
   onSelectChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
+  onMore: (airlockId: string) => void;
 };
 
 // Neutral: a plain row, gray on hover.
 const NEW_CHAT = "text-ink transition-colors hover:bg-sidebar-hover active:bg-sidebar-active";
 const NAV = "shrink-0 flex-col border-r border-sidebar-border bg-sidebar";
 
-/** The saved chats, one list, newest first. Which airlock answers a chat is read in the composer. */
+/**
+ * The chats, one list, newest first, wherever each is kept. Which airlock answers a chat is read in
+ * the composer.
+ */
 export function Sidebar({
   rows,
+  more,
   activeChatId,
   account,
   onNewChat,
   onSelectChat,
   onDeleteChat,
+  onMore,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
 
@@ -84,7 +92,7 @@ export function Sidebar({
         </button>
       </div>
       <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
-        {rows?.length === 0 && (
+        {rows?.length === 0 && more.length === 0 && (
           <li className="px-2 py-3 text-xs text-ink-tertiary">No chats yet.</li>
         )}
         {rows?.map((c) => {
@@ -121,6 +129,21 @@ export function Sidebar({
             </li>
           );
         })}
+        {rows &&
+          more.map((m) => (
+            // ":" is in no chat id, so this key is never a chat's.
+            <li key={`more:${m.airlockId}`}>
+              <button
+                type="button"
+                onClick={() => onMore(m.airlockId)}
+                className="block w-full truncate rounded-lg py-2 pl-3 text-left text-sm text-ink-tertiary transition-colors hover:bg-sidebar-hover hover:text-ink"
+              >
+                More
+                {/* Which airlock's, once there is more than one to ask. */}
+                {more.length > 1 && <span className="font-normal"> · {m.name}</span>}
+              </button>
+            </li>
+          ))}
       </ul>
       <div className="border-t border-sidebar-border p-3">{account(false)}</div>
     </nav>

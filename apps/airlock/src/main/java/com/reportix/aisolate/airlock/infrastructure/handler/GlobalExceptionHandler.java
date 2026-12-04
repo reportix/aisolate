@@ -15,6 +15,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.HandlerMapping;
 
 /** RFC 9457 problem details. Bodies stay generic; the reasons live in the log. */
 @RestControllerAdvice
@@ -22,12 +23,20 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
 
   /**
-   * The audit trail has the refusal's reason as data; the log names it too, the body says nothing.
+   * The audit trail has a question's refusal reason as data; the log names it too, the body says
+   * nothing. The line names the route the request matched, never its path: a history request's path
+   * holds the conversation's id, which no line may carry.
    */
   @ExceptionHandler(ForbiddenException.class)
   ProblemDetail forbidden(ForbiddenException denied, HttpServletRequest request) {
-    log.warn("403 {} {}: {}", request.getMethod(), request.getRequestURI(), denied.getMessage());
+    log.warn("403 {} {}: {}", request.getMethod(), route(request), denied.getMessage());
     return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "forbidden");
+  }
+
+  /** The pattern the request matched; a fixed word where none did. */
+  private static String route(HttpServletRequest request) {
+    Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+    return pattern == null ? "(no route)" : pattern.toString();
   }
 
   /** Failing closed: no exchange the audit trail could not keep. */
