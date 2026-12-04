@@ -84,13 +84,14 @@ sequenceDiagram
 | 7 | airlock pod, the `AnswerVerifier` handlers the airlock lists | Each verifier judges the finished answer against the evidence | A `verification` event with the verdicts; the answer is never blocked |
 
 ArchUnit rules keep the chain honest. The chat package cannot depend on Spring Security or on the identity
-code, so the agent loop has no way to reach the token; only the MCP client may read a token's value. Nowhere
+code, so the agent loop has no way to reach the token; only the MCP client and the conversation client may read a
+token's value (the second hands it to the backend when it opens a person's conversation, [Conversations](#conversations)). Nowhere
 may `org.keycloak` be imported: AIsolate speaks only OIDC discovery and JWKS. The airlock pod has no database
 of its own, no Spring JDBC and no write endpoint; it hands the airlock's handlers a `javax.sql.DataSource` per
 data source the airlock resolves. The backend has no model client and no MCP client. Every backend endpoint
 names who may call it,
-with one exception the rules pin by name: the audit ingest,
-which no user calls ([Audit trail](#audit-trail)).
+with the exceptions the rules pin by name: the endpoints of the ingest port, which no user calls: the audit ingest,
+the code fetch and a conversation's open and append ([Audit trail](#audit-trail), [Conversations](#conversations)).
 
 ## Identity
 
@@ -113,7 +114,9 @@ alone. AIsolate holds no service account there and no user directory: it never s
 | `exp` | five minutes after login | Refresh with rotation in the browser |
 
 The token is never exchanged. The airlock pod forwards it unchanged to its MCP server on every call, and the
-MCP server validates it against the same issuer and audience. A compromised airlock pod cannot invent a user:
+MCP server validates it against the same issuer and audience. An airlock that keeps conversations also sends it,
+unchanged, to the backend's ingest port when a person's conversation is opened, and then alone
+([Conversations](#conversations)). A compromised airlock pod cannot invent a user:
 it can only replay tokens it holds, for their remaining lifetime. The model gets none of this: `Principal` is
 built only from validated claims plus the identity join, never from tool arguments, the prompt or the request
 body, and the agent loop receives no identity at all. Operators and application users carry the same audience but come from their own issuers;
@@ -205,8 +208,77 @@ another person's row, or to the other purpose, does not open. Each row records w
 short hash, so a changed key is told from a damaged row. The master key is not rotated: a new one opens none of the
 stored keys, and this version cannot wrap them again.
 
-This keeps out whoever reads the database alone. Nothing asks for a person's key yet. Planned: sealing the text
-of the audit trail, and an airlock's memory of a conversation, both on this directory.
+This keeps out whoever reads the database alone. The memory key seals an airlock's conversations
+([Conversations](#conversations)); nothing asks for the `audit-text` key yet. Planned: sealing the text of the
+audit trail on this directory.
+
+## Conversations
+
+An airlock whose `Airlock` says `spec.conversations.keep: true` remembers each person's earlier questions, one
+conversation at a time ([Concepts](concepts.md#vocabulary)). Off unless said: an airlock that keeps none calls
+nothing and records nothing. Only the question is kept, never an answer: the table has a column for one, which
+nothing writes.
+
+**Sealed per person.** The pod sends each answered exchange's question to the backend, which stores it in
+`conversation_exchanges` sealed with AES-256-GCM under the person's memory key ([Person keys](#person-keys)), a
+random 96-bit nonce for each question and the additional authenticated data
+`aisolate-conversation/v1|<space>|<airlock>|<conversation id>|<position>|question|<subject>`, so a sealed question
+copied to another conversation, another position or another person does not open. The unwrapped key stays in the
+backend's memory at most five minutes after it was unwrapped, for at most 10,000 people, and is written nowhere.
+The backend alone seals and opens: the pod holds no key.
+
+**The ingest port takes a person's token, on the open alone.** The open (`POST /v1/conversations/open`) carries the
+version's ingest token and the person's token, in the header `AIsolate-User-Token`, and the backend checks that token
+against the users' identity provider, never the operators' (`AISOLATE_USERS_ISSUER_URI`): an RS256 signature from its
+keys, `iss` exactly its issuer, `aud` holding `aisolate`, `exp` and `nbf` with 60 seconds of skew and a non-blank
+`sub`; the person is the token's `sub`. Its keys are fetched at the first token, within 2 seconds to connect and 3 to
+read, so the backend starts while the provider is away. The append (`POST /v1/conversations/exchanges`) carries the
+ingest token and the ticket the open gave, and no person's token: a ticket names the version, the person and the
+conversation the open checked, expires 30 minutes after it was issued and is signed, HMAC-SHA256 under a key derived
+from the install's ingest key; the pod never reads it. The port's filter judges the path as the container decoded it,
+which is what the handlers match, so a path written with percent-encoding (`/v1/audit/%65vents`) cannot reach an
+ingest handler through the API port. The person's token crosses the cluster from the pod to the backend over plain HTTP, as the audit
+lines do ([Residual risks](#residual-risks)). The pod sends it to the configured URL alone: its client follows no
+redirect, uses no proxy whatever the environment says, does not keep the token once the open is sent and never logs
+it. Calls, statuses and their order: [The conversation endpoints](api.md#the-conversation-endpoints).
+
+**Memory never fails an exchange.** Unlike the audit trail, which fails closed. A failing open, one attempt of 3
+seconds, gives an empty conversation and the exchange goes on; a failing append is tried three times, with pauses of
+200 milliseconds and a second, then dropped and counted, and the person has their answer either way. The audit line
+is written before the append and depends on neither.
+
+**What stays readable.** The database holds no readable question and no usable key. It holds in clear: who has
+conversations in which airlock (the space, the airlock and the person's `sub`), the conversations' ids, their times
+(when each was made, when its last exchange was, when each exchange began) and counts (how many exchanges, which
+position is next), which version answered and which memory key sealed it, each exchange's trace id and the id of the
+ticket that wrote it. An admin's erasure leaves a row of `conversation_events`: who, when, whose, where and how many,
+never a text. Spans, metrics and the pods' and the backend's log lines carry counts only: no question, no
+conversation id, no token ([Observability](observability.md#what-never-goes-into-a-span)).
+
+**What this does not protect.**
+
+- **The backend can open anyone's conversations.** It must, to recall them without anyone's approval. With the
+  `secret` provider the master key is in the backend pod's environment, so whoever reads it and the database opens
+  every person's conversations. No endpoint of the API reads a conversation: an admin can erase one without reading
+  it, not read it.
+- **The developer's code shares the pod.** The pod holds the version's ingest token and the tokens of the people
+  asking, so hostile code there could open the conversations of the people who ask that airlock, and add questions to
+  them. It already sees every question the pod serves.
+- **The text is unsealed between the pod and the backend.** The network policies protect it there, not the sealing.
+- **A memory key that no longer opens is replaced, for good.** When the key service says a person's memory key does
+  not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes the row and makes a new key,
+  and the conversations kept under the old one are gone: they stay, fail to open, are skipped and age out. A
+  backend started on a wrong master key does this for each person who asks in the meantime
+  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing.
+- **PostgreSQL's own server log is outside "counts only".** The backend's and the pods' spans, metrics and log lines
+  hold counts, but the database's error log can hold a ticket's id, when the same ticket is stored twice at once, and a
+  person's id with a conversation id, for a ticket forged by someone who holds the install's ingest key.
+- **While the users' identity provider is down,** each check of a person's token waits up to 3 seconds for its keys,
+  and concurrent checks queue behind one another; the pods give up after 3 seconds and go on with an empty
+  conversation.
+- **A narrow race at a person's bound.** A person at the bound of 500 conversations in an airlock, who appends to
+  their longest idle conversation in the instant they start a new one, loses that exchange; two new conversations
+  started at once leave them one over the bound until the next. Each reaches that person's own rows alone.
 
 ## Pod isolation
 
@@ -243,7 +315,8 @@ except through the ingress.
 | airlock pod, MCP server, discovery pod | kube-dns | port 53 |
 | airlock pod, MCP server, discovery pod | the admin's peer for the host of `platform.observability.otlpEndpoint`, when set | traces over OTLP/HTTP, names and counts only ([Observability](observability.md#what-never-goes-into-a-span)) |
 | a pod labelled `aisolate.dev/scraper: "true"`, any namespace | airlock pod, MCP server, discovery pod `:9464`, the management port no Service exposes | `/actuator/prometheus` without a token, and health; nothing else listens there ([Observability](observability.md#metrics)) |
-| airlock pod, MCP server | the backend's ingest port `:8085` (with the AIsolate UI) | the airlock pod `POST /v1/audit/events`, both `GET /v1/code/…` of their own version; the port answers nothing else |
+| airlock pod, MCP server | the backend's ingest port `:8085` (with the AIsolate UI) | the airlock pod `POST /v1/audit/events` and, for an airlock that keeps conversations, `POST /v1/conversations/open` and `POST /v1/conversations/exchanges`; both `GET /v1/code/…` of their own version; the port answers nothing else |
+| backend (with the AIsolate UI) | the peer of `platform.identity.egress`, the one the pods reach the users' identity provider at, its port only; a provider outside the cluster is covered by the rule for public HTTPS | the users' identity provider's discovery document and keys, to check a person's token when a pod opens their conversation ([Conversations](#conversations)) |
 | backend (with the AIsolate UI) | the peer and port of `platform.metrics.egress`, when `platform.metrics.queryUrl` is set | Prometheus's HTTP API, the backend's fixed queries for Monitoring's charts, scoped by the series' `space` label |
 | backend (with the AIsolate UI) | the peer and port of `platform.tracing.egress`, when `platform.tracing.queryUrl` is set | the trace store's query API, `GET /api/traces/{id}` for Monitoring's trace page; the browser never calls it ([Observability](observability.md#in-the-aisolate-ui)) |
 | anything else | airlock pods, MCP servers, discovery pods | denied |
@@ -304,7 +377,7 @@ with nothing in front of the object, for a SIEM to collect:
 a line that starts with `{"ts"` is an audit line, and no other line does.
 
 ```json
-{"ts":"2026-10-16T20:58:38.434Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","space":"acme","airlock":"sales","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"acme-chat","question":"What does Northwind owe?","answer":"Northwind owes 18,400 EUR.","outcome":"answered","reason":null,"tools":[{"name":"read_records","args":{"entity":"clients.invoices","filters":[{"column":"client","op":"ilike","value":"Northwind"},{"column":"status","op":"eq","value":"open"}]},"data_source":"clients","rows":1,"rule_version":"7b2280eab4b5","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"evidence":["ev-1"],"verifiers":[{"name":"CustomerVerifier","verdict":"PASS"}],"figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"grounding":{"segments":[{"text":"Northwind owes "},{"figure":"f1"},{"text":"."}],"figures":[{"id":"f1","display":"18,400 EUR","status":"sourced","source":{"evidence":"ev-1","entity":"clients.invoices","column":"amount_eur","row_key":"412"}}],"tables":[],"quotes":[]},"model":{"provider":"ollama","name":"qwen3.6:27b-q4_K_M","calls":2,"input_tokens":1840,"output_tokens":212},"duration_ms":6114}
+{"ts":"2026-10-16T20:58:38.434Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","space":"acme","airlock":"sales","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"acme-chat","conversation":null,"question":"What does Northwind owe?","answer":"Northwind owes 18,400 EUR.","outcome":"answered","reason":null,"tools":[{"name":"read_records","args":{"entity":"clients.invoices","filters":[{"column":"client","op":"ilike","value":"Northwind"},{"column":"status","op":"eq","value":"open"}]},"data_source":"clients","rows":1,"rule_version":"7b2280eab4b5","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"evidence":["ev-1"],"verifiers":[{"name":"CustomerVerifier","verdict":"PASS"}],"figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"grounding":{"segments":[{"text":"Northwind owes "},{"figure":"f1"},{"text":"."}],"figures":[{"id":"f1","display":"18,400 EUR","status":"sourced","source":{"evidence":"ev-1","entity":"clients.invoices","column":"amount_eur","row_key":"412"}}],"tables":[],"quotes":[]},"model":{"provider":"ollama","name":"qwen3.6:27b-q4_K_M","calls":2,"input_tokens":1840,"output_tokens":212},"duration_ms":6114}
 ```
 
 | Field | Holds |
@@ -316,6 +389,7 @@ a line that starts with `{"ts"` is an audit line, and no other line does.
 | `revision` | The revision of the documents that version serves; see [Names, ids and revision](documents.md#names-ids-and-revision) |
 | `user` | The token's `email`, else its `sub` (a machine client's token has no e-mail); never null |
 | `client` | The token's `azp`, the OAuth client that asked; for a machine client, who asked. The PDF export and the XBRL `User` fact show it where `user` is `null` |
+| `conversation` | The id of the conversation the chat request named ([API](api.md#the-chat-endpoint)), `null` when it named none; the client's own id, which holds no text. Always present, on a refusal's line too, and whatever the airlock's `spec.conversations` says: the line records what was asked, not what is kept |
 | `question` | The message as it was sent |
 | `answer` | What the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403) or `error` |
@@ -347,10 +421,11 @@ airlock writes it after the fact and reads it back nowhere.
 - **One airlock writes only its own lines.** The ingest takes a line only with the ingest token of the airlock it
   names, HMAC-SHA256 of `<space>/<airlock>` under the install's key, which only the controller and the
   backend hold. The Secret is mounted into that airlock's pod alone. Its NetworkPolicy reaches the
-  backend's ingest port, which answers the ingest and the airlock's code fetch and nothing else, so a pod that holds its users' tokens gains
+  backend's ingest port, which answers the ingest, the airlock's code fetch and the two conversation calls and nothing else, so a pod that holds its users' tokens gains
   no route to the backend's API.
 - **The ingest and the code fetch are the endpoints without a user.** Every other backend endpoint names the
-  roles that may call it; these two check the airlock's token instead, each its own.
+  roles that may call it; these two check the airlock's token instead, each its own, and so do a conversation's
+  open and append ([Conversations](#conversations)).
 - **What the airlock's own code could still do.** Its handlers run in the airlock pod's JVM and can read what
   the pod reads, its ingest token among them. Such code could post lines of its own, or print lines that look
   like audit lines to stdout. It cannot write another airlock's lines, change or remove a stored one (the pod has
@@ -367,8 +442,12 @@ airlock writes it after the fact and reads it back nowhere.
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
 - Whoever reads the `audit-key` Secret, or the backend pod's environment, and the database unwraps every person's
-  keys. Lose that Secret and no person's key opens again: back it up, and keep it and the pod's `exec` to the
-  operators who already hold the install.
+  keys, and opens every person's conversations. Lose that Secret and no person's key opens again, and no
+  conversation: back it up, and keep it and the pod's `exec` to the operators who already hold the install.
+- An airlock that keeps conversations has the limits [Conversations](#conversations) lists: the backend can open
+  anyone's conversations, the developer's code shares the pod that holds the ingest token and the people's tokens,
+  the text is unsealed between the pod and the backend, a memory key that no longer opens is replaced (for each
+  person who asks, on a backend started on a wrong master key), and PostgreSQL's own log is outside "counts only".
 - The five-minute window is only as good as the identity provider's `auth_time`: a provider that reports a
   stale or forged time defeats it, and one that sends none turns reveal off, which fails closed
   ([Identity provider requirements](install.md#identity-provider-requirements)).
@@ -398,7 +477,8 @@ airlock writes it after the fact and reads it back nowhere.
 - Both pods of an airlock receive the user and password of every data source the airlock resolves, and may reach
   each of their hosts. A beaten airlock pod can query the tools' tables as their read-only role, outside the
   rules.
-- Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster. TLS there is
+- Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster, and so is the
+  pod's call to the backend's ingest port, which carries a person's token and their questions. TLS there is
   the organisation's service mesh or certificates.
 - DNS tunnelling through kube-dns stays open; only Cilium's DNS rules or a CoreDNS without upstream forwarding
   close it.

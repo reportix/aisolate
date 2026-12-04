@@ -41,7 +41,7 @@ A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`
 
 The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
 
-Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
+Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); a provider outside the cluster is reached through the public HTTPS rule. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
 ## Database roles
 
@@ -96,18 +96,37 @@ the UI, its backend and the backend's database), the identity provider under `pl
 an airlock names. The steps and every parameter are in the
 [chart README](https://github.com/reportix/aisolate-chart/blob/main/chart/README.md).
 
-The backend's database keeps the spaces, the airlocks, the audit trail and the key directory on the
+The backend's database keeps the spaces, the airlocks, the audit trail, the key directory and the conversations on the
 PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
 The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
 `platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
-keep its backup apart from the database's, since whoever holds both opens every key.
+keep its backup apart from the database's, since whoever holds both opens every key. Lose that key and every
+conversation is unrecoverable: the sealed questions stay in the database and open for no one.
+
+An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
+memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500) are the install's bounds: the days a
+conversation may sit idle before it is removed for an airlock that names none, the most days any airlock's
+retention may be, the exchanges a conversation keeps and the conversations a person keeps in one airlock
+([Configuration](configuration.md#backend)). A removed conversation can survive, sealed, in a database backup,
+beside its wrapped key; how long backups live is the operator's decision.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
 Ingress takes a body of any size, and `platform.backend.maxArtifactSize` (for example `500MB`) makes the backend
 refuse a larger artifact before storing it. Size the PersistentVolumeClaim for the artifacts too.
+
+### Upgrade
+
+Helm installs the definitions in the chart's `crds/` on the first install only, and never changes them on an
+upgrade. Apply them yourself, with `kubectl`, before the upgrade that brings conversations: until the `Airlock`
+definition lists `spec.conversations`, no airlock keeps anything. That upgrade, with the AIsolate UI, also gives the controller the
+backend's conversation URL (`conversations.url`), which changes the pod template of every version's airlock
+Deployment, so every version's airlock pod restarts once. The Deployment's strategy is `Recreate`: the old pod stops
+before the new one starts, and the airlock answers nothing meanwhile ([The pods of an
+airlock](configuration.md#the-pods-of-an-airlock)).
 
 ## Verify
 
