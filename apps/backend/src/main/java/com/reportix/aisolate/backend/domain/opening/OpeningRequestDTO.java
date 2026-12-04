@@ -35,14 +35,8 @@ public record OpeningRequestDTO(
    *     text nor null
    */
   public static OpeningRequestDTO parse(String json) {
-    JsonNode body;
-    try {
-      body = json == null || json.isBlank() ? null : JSON.readTree(json);
-    } catch (JacksonException e) {
-      // without its message, which quotes the body
-      body = null;
-    }
-    if (body == null || !body.isObject()) {
+    JsonNode body = object(json);
+    if (body == null) {
       throw new InvalidFormException(
           List.of("body: a JSON object of key_id, from, to, space, airlock and reason"));
     }
@@ -61,7 +55,20 @@ public record OpeningRequestDTO(
     return form;
   }
 
-  private static String text(JsonNode body, String field, List<String> errors) {
+  /** The body's JSON object; null for no body, no JSON, or JSON that is no object. */
+  static JsonNode object(String json) {
+    JsonNode body;
+    try {
+      body = json == null || json.isBlank() ? null : JSON.readTree(json);
+    } catch (JacksonException e) {
+      // without its message, which quotes the body
+      body = null;
+    }
+    return body != null && body.isObject() ? body : null;
+  }
+
+  /** The field's text; null when absent or null, and a problem when it is neither text nor null. */
+  static String text(JsonNode body, String field, List<String> errors) {
     JsonNode value = body.get(field);
     if (value == null || value.isNull()) return null;
     if (value.isString()) return value.asString();

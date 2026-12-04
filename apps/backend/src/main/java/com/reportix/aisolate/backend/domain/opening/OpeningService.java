@@ -22,18 +22,27 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The openings of a person's audit text: a request to read the lines sealed with one person's key
- * for a period, and the reading of the requests and of their record (docs/audit.md). Every step
- * writes its row and its event in one transaction: the record holds every step that happened, and
- * none that did not.
+ * for a period, its decision and its end, and the reading of the requests and of their record
+ * (docs/audit.md). Every step writes its row and its event in one transaction: the record holds
+ * every step that happened, and none that did not.
+ *
+ * <p>A step on an opening holds its row's lock ({@code SELECT … FOR UPDATE}) from the read of its
+ * state to its commit, so two steps at once make one and the other is told the state the first
+ * left. Who may take the step is judged first (403), then the time: an opening whose lapse or
+ * expiry is due is ended as such, its event written and committed, before the step is refused as
+ * that state allows nothing (409).
  */
 @Service
 @RequiredArgsConstructor
@@ -47,6 +56,9 @@ public class OpeningService {
 
   /** What the approval says where nobody but the requester was asked (decision 6). */
   static final String AT_ONCE = "this install opens a request without a second person";
+
+  private static final String OWN_REQUEST = "an approver never decides their own request";
+  private static final String NOT_YOURS = "not your opening";
 
   /** Who requests in this release: the auditor (plan G adds a space's developers). */
   private static final String AUDITOR = "auditor";
@@ -119,6 +131,213 @@ public class OpeningService {
     return dto(stored, now, new HashMap<>());
   }
 
+  /**
+   * The request approved by the caller, an approver, open for {@code aisolate.audit.openings.hours}
+   * from now.
+   *
+   * @param note optional; blank is none
+   * @throws InvalidFormException 400 for a note that is too long or holds U+0000
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code an approver never decides their
+   *     own request}; 409 {@code the opening is <state>} for any but a request as of now
+   */
+  public OpeningDTO approve(long id, String note) {
+    String kept = checkedNote(note, false);
+    return step(
+        id,
+        Who.ANOTHER,
+        Opening.State.REQUESTED,
+        now -> {
+          Instant expires = now.plus(Duration.ofHours(properties.hours()));
+          Opening approved =
+              openings.approve(id, access.callerSubject(), access.actor(), now, kept, expires);
+          record.append(id, OpeningEvent.Kind.APPROVED, access.actor(), note(kept));
+          return approved;
+        });
+  }
+
+  /**
+   * The request denied by the caller, an approver: decided and ended.
+   *
+   * @param note required: the requester is told why
+   * @throws InvalidFormException 400 for a note missing, too long or holding U+0000
+   * @throws AuditException as {@link #approve}
+   */
+  public OpeningDTO deny(long id, String note) {
+    String kept = checkedNote(note, true);
+    return step(
+        id,
+        Who.ANOTHER,
+        Opening.State.REQUESTED,
+        now -> {
+          Opening denied = openings.deny(id, access.callerSubject(), access.actor(), now, kept);
+          record.append(id, OpeningEvent.Kind.DENIED, access.actor(), note(kept));
+          return denied;
+        });
+  }
+
+  /**
+   * The caller's request taken back before a decision.
+   *
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening}; 409 {@code
+   *     the opening is <state>} for any but a request as of now
+   */
+  public OpeningDTO withdraw(long id) {
+    return end(id, Opening.State.REQUESTED, Opening.State.WITHDRAWN);
+  }
+
+  /**
+   * The caller's approved opening ended before its expiry: it serves nothing from now on.
+   *
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening}; 409 {@code
+   *     the opening is <state>} for any but an opening approved as of now
+   */
+  public OpeningDTO close(long id) {
+    return end(id, Opening.State.APPROVED, Opening.State.CLOSED);
+  }
+
+  /**
+   * The lapses and expiries due now, each with its event, the backend's own: no person is named. A
+   * row a step holds is waited for, and judged again as the step left it.
+   *
+   * @return how many openings ended
+   */
+  public int settleDue() {
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    List<Opening> ended =
+        transactions.execute(status -> {
+          List<Opening> due = openings.endDue(now, lapse());
+          for (Opening o : due) {
+            record.append(o.id(), eventOf(o.state()), null, new HashMap<>());
+          }
+          return due;
+        });
+    return ended.size();
+  }
+
+  /**
+   * The caller's opening, approved as of now, read under the row's shared lock in the caller's
+   * transaction (Task 6's read, which writes its record in that transaction): a close or a lapse
+   * committed before it is seen, and one asked after it waits for the read to commit. Nothing is
+   * written: an expiry the job has not recorded yet is refused all the same, and recorded by the
+   * job or the next step.
+   *
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening}; 409 {@code
+   *     the opening is <state>}; each marks the caller's transaction for rollback
+   * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to
+   *     join: the lock would end with its own statement
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Opening lockReadable(long id) {
+    Opening row =
+        openings
+            .lockShared(id)
+            .orElseThrow(() -> new AuditException(HttpStatus.NOT_FOUND, "unknown opening"));
+    if (!row.requesterSub().equals(access.callerSubject())) {
+      throw new AuditException(HttpStatus.FORBIDDEN, NOT_YOURS);
+    }
+    Opening.State now = row.stateAt(clock.instant(), lapse());
+    if (now != Opening.State.APPROVED) {
+      throw conflict(now);
+    }
+    return row;
+  }
+
+  /** Who may take a step: the requester alone, or anyone but them. */
+  private enum Who {
+    REQUESTER,
+    ANOTHER;
+
+    /** The refusal of {@code caller} on {@code row}; null when they may. */
+    AuditException refusal(Opening row, String caller) {
+      boolean theirs = row.requesterSub().equals(caller);
+      if (this == REQUESTER && !theirs) return new AuditException(HttpStatus.FORBIDDEN, NOT_YOURS);
+      if (this == ANOTHER && theirs) return new AuditException(HttpStatus.FORBIDDEN, OWN_REQUEST);
+      return null;
+    }
+  }
+
+  /** What a step writes, its row locked and in the state the step starts from as of {@code now}. */
+  @FunctionalInterface
+  private interface Step {
+    Opening take(Instant now);
+  }
+
+  /**
+   * The step's outcome, told after its transaction: a refusal after a lapse or an expiry was ended
+   * must not roll that end back.
+   */
+  private record Outcome(Opening opening, AuditException refusal) {}
+
+  /**
+   * {@code step} on the row, under its lock, when {@code who} may take it and the row is in {@code
+   * from} as of now; the row ended first when its time ran out.
+   */
+  private OpeningDTO step(long id, Who who, Opening.State from, Step step) {
+    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+    // Never null behind the endpoints' roles; were it, no step is taken in nobody's name
+    String caller = Objects.requireNonNull(access.callerSubject(), "a step names who takes it");
+    Outcome outcome =
+        transactions.execute(status -> {
+          Optional<Opening> locked = openings.lock(id);
+          if (locked.isEmpty()) {
+            return new Outcome(null, new AuditException(HttpStatus.NOT_FOUND, "unknown opening"));
+          }
+          Opening row = locked.get();
+          AuditException refused = who.refusal(row, caller);
+          if (refused != null) {
+            return new Outcome(null, refused);
+          }
+          Opening.State asOfNow = row.stateAt(now, lapse());
+          if (asOfNow != row.state()) {
+            row = openings.end(id, row.state(), asOfNow, now);
+            record.append(id, eventOf(asOfNow), null, new HashMap<>());
+          }
+          if (row.state() != from) {
+            return new Outcome(null, conflict(row.state()));
+          }
+          return new Outcome(step.take(now), null);
+        });
+    if (outcome.refusal() != null) {
+      throw outcome.refusal();
+    }
+    return dto(outcome.opening(), now, new HashMap<>());
+  }
+
+  /** The requester's own end of their opening: withdrawn or closed. */
+  private OpeningDTO end(long id, Opening.State from, Opening.State to) {
+    return step(
+        id,
+        Who.REQUESTER,
+        from,
+        now -> {
+          Opening ended = openings.end(id, from, to, now);
+          record.append(id, eventOf(to), access.actor(), new HashMap<>());
+          return ended;
+        });
+  }
+
+  /** The event that records the step into {@code state}: each of the seven is named as it. */
+  private static OpeningEvent.Kind eventOf(Opening.State state) {
+    return OpeningEvent.Kind.valueOf(state.name());
+  }
+
+  /**
+   * A decision's note as the row and the record keep it: as written, a blank one none.
+   *
+   * @throws InvalidFormException its problem
+   */
+  private static String checkedNote(String note, boolean required) {
+    String problem = textProblem("note", note, required);
+    if (problem != null) {
+      throw new InvalidFormException(List.of(problem));
+    }
+    return blankToNull(note);
+  }
+
+  private static AuditException conflict(Opening.State state) {
+    return new AuditException(HttpStatus.CONFLICT, "the opening is " + state.stored());
+  }
+
   private enum View {
     MINE,
     WAITING,
@@ -132,13 +351,16 @@ public class OpeningService {
    *     decision as of now that are not the caller's, which they could decide; {@code all}
    * @param state only those in this state as of now; null for every state
    * @param cursor a page's {@code next_cursor}; null for the first page
-   * @param limit 1 to {@value #MAX_PAGE}
+   * @param limit 1 to {@value #MAX_PAGE}, as sent: read here, after the endpoint's role
    * @throws AuditException 400 naming the parameter that is none of its words
    */
-  public OpeningsPage list(String view, String state, String cursor, int limit) {
+  public OpeningsPage list(String view, String state, String cursor, String limit) {
     View shown = view(view);
     Opening.State asked = blankToNull(state) == null ? null : state(state);
-    if (limit < 1 || limit > MAX_PAGE) throw invalid("limit: 1 to " + MAX_PAGE);
+    String limitRule = "1 to " + MAX_PAGE;
+    Long most = number("limit", limit, limitRule);
+    if (most == null || most < 1 || most > MAX_PAGE) throw invalid("limit: " + limitRule);
+    int pageSize = most.intValue();
     Long before = number("cursor", cursor, "not one this API gave");
     // What waits is in the state requested as of now: any other state asked holds none of it
     if (shown == View.WAITING && asked != null && asked != Opening.State.REQUESTED) {
@@ -154,9 +376,9 @@ public class OpeningService {
             stateNow,
             now,
             lapse());
-    List<Opening> rows = openings.list(filter, before, limit + 1);
-    boolean more = rows.size() > limit;
-    List<Opening> page = more ? rows.subList(0, limit) : rows;
+    List<Opening> rows = openings.list(filter, before, pageSize + 1);
+    boolean more = rows.size() > pageSize;
+    List<Opening> page = more ? rows.subList(0, pageSize) : rows;
     Map<String, String> subjects = new HashMap<>();
     return new OpeningsPage(
         page.stream().map(o -> dto(o, now, subjects)).toList(),
@@ -274,12 +496,19 @@ public class OpeningService {
       errors.add(field + ": required, a date (2026-10-16)");
       return null;
     }
+    LocalDate date;
     try {
-      return LocalDate.parse(value);
+      date = LocalDate.parse(value);
     } catch (DateTimeParseException e) {
       errors.add(field + ": a date, yyyy-MM-dd (2026-10-16)");
       return null;
     }
+    // The parser takes years PostgreSQL's date cannot store, which would fail at the INSERT
+    if (date.getYear() < 1 || date.getYear() > 9999) {
+      errors.add(field + ": a date from 0001-01-01 to 9999-12-31");
+      return null;
+    }
+    return date;
   }
 
   /** The newest line under the key, read as the audit trail's writer as every read of it is. */
@@ -358,6 +587,18 @@ public class OpeningService {
                   .map(Opening.State::stored)
                   .collect(Collectors.joining(", ")));
     }
+  }
+
+  /**
+   * An opening's id as a path names it, read here after the endpoint's role, so a caller the role
+   * refuses is told 403 whatever the path holds.
+   *
+   * @throws AuditException 400 {@code id: an opening's id}
+   */
+  public static long id(String value) {
+    Long id = number("id", value, "an opening's id");
+    if (id == null) throw invalid("id: an opening's id");
+    return id;
   }
 
   private static Long number(String name, String value, String what) {

@@ -1,14 +1,19 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.audit.AuditException;
 import com.reportix.aisolate.backend.domain.opening.Opening;
 import com.reportix.aisolate.backend.domain.opening.Opening.State;
+import com.reportix.aisolate.backend.domain.opening.OpeningExpiry;
 import com.reportix.aisolate.backend.domain.opening.OpeningRepository;
+import com.reportix.aisolate.backend.domain.opening.OpeningService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.MovableClock;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
@@ -21,17 +26,27 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -39,27 +54,56 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Requesting an opening of a person's audit text, and reading the requests and their record: the
- * auditor alone requests; the auditor, the approver and the admin read; a developer and a person
- * with no role reach none of it. The lines are the shared vectors', ingested once with their
+ * Requesting an opening of a person's audit text, deciding it, ending it, and reading the requests
+ * and their record: the auditor alone requests; an approver other than the requester decides; the
+ * requester withdraws and closes; the auditor, the approver and the admin read; a developer and a
+ * person with no role reach none of it. The lines are the shared vectors', ingested once with their
  * versions' ingest tokens, all sealed with the vectors' key.
+ *
+ * <p>The backend's clock is a {@link MovableClock}, which the tests move on by a lapse or an
+ * expiry, and they run the job themselves: its schedule is pushed out of reach. The database is the
+ * class's own and its rows accumulate, so each test asserts on its own openings, or on counts taken
+ * as it starts.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     classes = BackendApplication.class,
-    properties = "aisolate.test.database=aisolate_openings")
+    properties = {
+      "aisolate.test.database=aisolate_openings",
+      "aisolate.audit.openings.interval=PT24H"
+    })
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
+@Import(OpeningIntegrationTest.Time.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class OpeningIntegrationTest {
+
+  @TestConfiguration
+  static class Time {
+    @Bean
+    @Primary
+    MovableClock movableClock() {
+      return new MovableClock();
+    }
+  }
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String OPENINGS = "/v1/audit/openings";
@@ -74,6 +118,12 @@ class OpeningIntegrationTest {
 
   private static final Duration LAPSE = Duration.ofDays(7);
 
+  /** How long an approved opening stays open: the setting's default. */
+  private static final Duration HOURS = Duration.ofHours(8);
+
+  private static final String NOTE = "Within the complaint's scope and period.";
+  private static final String DENIAL = "The complaint names another period.";
+
   /** jasmine develops it: a developer is among the callers refused. */
   private static final String DEVELOPED =
       """
@@ -85,6 +135,10 @@ class OpeningIntegrationTest {
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
   @Autowired OpeningRepository repository;
+  @Autowired OpeningService service;
+  @Autowired OpeningExpiry expiry;
+  @Autowired MovableClock clock;
+  @Autowired TransactionOperations transactions;
 
   /** This test's callers, each with a token fetched once a test: a token lives five minutes. */
   private Backend backend;
@@ -192,6 +246,24 @@ class OpeningIntegrationTest {
         arguments(named("no key id", form(null, day, day, "acme", null, REASON)), "key_id"),
         arguments(
             named("from as no date", form(KEY, "16/10/2026", day, "acme", null, REASON)), "from"),
+        // Dates the parser takes outside years 1 to 9999: PostgreSQL's date cannot hold the first
+        // two, and neither the third's 1 BC nor the fourth's 10000 is a day anyone audits
+        arguments(
+            named("from in the year -50000", form(KEY, "-50000-01-01", day, "acme", null, REASON)),
+            "from"),
+        arguments(
+            named(
+                "from in the year 9999999", form(KEY, "+9999999-01-01", day, "acme", null, REASON)),
+            "from"),
+        arguments(
+            named(
+                "from in the year 0", form(KEY, "0000-12-31", "0001-01-01", "acme", null, REASON)),
+            "from"),
+        arguments(
+            named(
+                "to in the year 10000",
+                form(KEY, "9999-12-31", "+10000-01-01", "acme", null, REASON)),
+            "to"),
         arguments(
             named("to before from", form(KEY, day, "2026-10-15", "acme", null, REASON)), "to"),
         arguments(
@@ -349,18 +421,20 @@ class OpeningIntegrationTest {
 
   @Test
   void givenAStateAsked_whenListed_thenThoseInItAlone() {
-    // Arrange
+    // Arrange: one of each, so neither list's assertion holds of an empty one
     long requested = requested("auditor");
+    long denied = requested("auditor");
+    assertThat(step("approver", denied, "deny", note(DENIAL)).statusCode()).isEqualTo(200);
 
     // Act
     List<JsonNode> inRequested = listAll("approver", "state=requested");
     List<JsonNode> inDenied = listAll("approver", "state=denied");
 
     // Assert
-    assertThat(ids(inRequested)).contains(requested);
+    assertThat(ids(inRequested)).contains(requested).doesNotContain(denied);
     assertThat(inRequested)
         .allSatisfy(opening -> assertThat(opening.path("state").asString()).isEqualTo("requested"));
-    assertThat(ids(inDenied)).doesNotContain(requested);
+    assertThat(ids(inDenied)).contains(denied).doesNotContain(requested);
     assertThat(inDenied)
         .allSatisfy(opening -> assertThat(opening.path("state").asString()).isEqualTo("denied"));
   }
@@ -506,6 +580,9 @@ class OpeningIntegrationTest {
     "/v1/audit/openings?state=REQUESTED,      state",
     "/v1/audit/openings?limit=0,              limit",
     "/v1/audit/openings?limit=201,            limit",
+    "/v1/audit/openings?limit=abc,            limit",
+    "/v1/audit/openings/abc,                  id",
+    "/v1/audit/openings/99999999999999999999, id",
     "/v1/audit/openings?cursor=next,          cursor",
     "/v1/audit/openings/events?opening=one,   opening",
     "/v1/audit/openings/events?before=next,   before"
@@ -516,10 +593,495 @@ class OpeningIntegrationTest {
     // Act
     HttpResponse<String> response = backend.send("approver", "GET", path, "");
 
-    // Assert
+    // Assert: named once, then what it takes
     assertThat(response.statusCode()).isEqualTo(400);
     assertThat(JSON.readTree(response.body()).path("detail").asString())
-        .startsWith(parameter + ": ");
+        .startsWith(parameter + ": ")
+        .doesNotStartWith(parameter + ": " + parameter);
+  }
+
+  // The role is judged before any parameter: a caller it refuses learns nothing from one that is
+  // malformed, and no id past a long is bound before the role is asked.
+  @ParameterizedTest(name = "{0} {1}")
+  @CsvSource({
+    "GET,  /v1/audit/openings?limit=abc",
+    "GET,  /v1/audit/openings/abc",
+    "GET,  /v1/audit/openings/99999999999999999999",
+    "POST, /v1/audit/openings/abc/approve",
+    "POST, /v1/audit/openings/99999999999999999999/deny",
+    "POST, /v1/audit/openings/abc/withdraw",
+    "POST, /v1/audit/openings/99999999999999999999/close"
+  })
+  void givenAMalformedIdOrLimit_whenAGuestSendsIt_then403(String method, String path) {
+    // Arrange: guest has no role of the openings
+
+    // Act
+    HttpResponse<String> response = backend.send("guest", method, path, note(NOTE));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(403);
+  }
+
+  @ParameterizedTest(name = "{0} {2} {1}")
+  @CsvSource({
+    "approver, abc,                  approve",
+    "approver, 99999999999999999999, deny",
+    "auditor,  abc,                  withdraw",
+    "auditor,  99999999999999999999, close"
+  })
+  void givenAMalformedId_whenStepped_then400NamingIt(String caller, String id, String step) {
+    // Arrange: a caller the step's role admits, so nothing but the id refuses
+
+    // Act
+    HttpResponse<String> response =
+        backend.send(caller, "POST", OPENINGS + "/" + id + "/" + step, note(NOTE));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(detail(response)).startsWith("id: ");
+  }
+
+  // Deciding
+
+  @Test
+  void givenARequest_whenAnApproverApproves_thenApprovedForTheHoursAndRecorded() {
+    // Arrange
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> response = step("approver", id, "approve", note(NOTE));
+
+    // Assert: open for the hours from the decision, which the record names its approver for
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("approved");
+    assertThat(opening.path("decided_by").asString()).isEqualTo("approver@example.com");
+    Instant decidedAt = Instant.parse(opening.path("decided_at").asString());
+    assertThat(Instant.parse(opening.path("expires_at").asString()))
+        .isEqualTo(decidedAt.plus(HOURS));
+    assertThat(opening.path("note").asString()).isEqualTo(NOTE);
+    assertThat(opening.path("ended_at").isNull()).isTrue();
+    assertThat(opening.path("mine").asBoolean()).isFalse();
+    assertThat(opening("auditor", id).path("state").asString()).isEqualTo("approved");
+    List<JsonNode> events = events("auditor", id);
+    assertThat(kinds(events)).containsExactly("approved", "requested");
+    JsonNode approved = events.getFirst().path("event");
+    assertThat(approved.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor", "note");
+    assertThat(approved.path("actor").asString()).isEqualTo("approver@example.com");
+    assertThat(approved.path("note").asString()).isEqualTo(NOTE);
+  }
+
+  @ParameterizedTest(name = "body {0}")
+  @ValueSource(strings = {"", "{}", "{\"note\":null}", "{\"note\":\" \\t \"}"})
+  void givenARequest_whenApprovedWithoutANote_thenApprovedAndTheNoteNull(String body) {
+    // Arrange: approve takes a note, and needs none
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> response = step("approver", id, "approve", body);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("approved");
+    assertThat(opening.path("note").isNull()).isTrue();
+    JsonNode approved = events("auditor", id).getFirst().path("event");
+    assertThat(approved.path("event").asString()).isEqualTo("approved");
+    assertThat(approved.has("note")).isTrue();
+    assertThat(approved.path("note").isNull()).isTrue();
+  }
+
+  @ParameterizedTest(name = "body {0}")
+  @ValueSource(strings = {"", "{}", "{\"note\":null}", "{\"note\":\" \\t \"}"})
+  void givenARequest_whenDeniedWithoutANote_then400AndStillRequested(String body) {
+    // Arrange
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> response = step("approver", id, "deny", body);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response)).containsExactly("note: required");
+    assertThat(opening("auditor", id).path("state").asString()).isEqualTo("requested");
+    assertThat(kinds(events("auditor", id))).containsExactly("requested");
+  }
+
+  static Stream<Arguments> malformedNotes() {
+    return Stream.of(
+        arguments(named("a note that is no text", "{\"note\":5}"), "note"),
+        arguments(named("a note of 2,001 characters", note("a".repeat(2001))), "note"),
+        arguments(named("a note holding U+0000", note("before\u0000after")), "note"),
+        arguments(named("a body that is no JSON object", "[]"), "body"),
+        arguments(named("a body that is no JSON", "{\"note\":"), "body"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("malformedNotes")
+  void givenAMalformedNote_whenApproved_then400NamingTheFieldAndStillRequested(
+      String body, String field) {
+    // Arrange
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> response = step("approver", id, "approve", body);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response)).isNotEmpty().allMatch(error -> error.startsWith(field + ": "));
+    assertThat(kinds(events("auditor", id))).containsExactly("requested");
+  }
+
+  @Test
+  void givenARequest_whenDenied_thenDeniedWithTheNote() {
+    // Arrange
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> response = step("approver", id, "deny", note(DENIAL));
+
+    // Assert: decided and ended at once, never open
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("denied");
+    assertThat(opening.path("decided_by").asString()).isEqualTo("approver@example.com");
+    assertThat(opening.path("note").asString()).isEqualTo(DENIAL);
+    assertThat(opening.path("ended_at").asString())
+        .isEqualTo(opening.path("decided_at").asString());
+    assertThat(opening.path("expires_at").isNull()).isTrue();
+    List<JsonNode> events = events("auditor", id);
+    assertThat(kinds(events)).containsExactly("denied", "requested");
+    JsonNode denied = events.getFirst().path("event");
+    assertThat(denied.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor", "note");
+    assertThat(denied.path("actor").asString()).isEqualTo("approver@example.com");
+    assertThat(denied.path("note").asString()).isEqualTo(DENIAL);
+  }
+
+  // Two people: the person who holds both roles requests, and may then decide anyone's request
+  // but this one.
+  @Test
+  void givenTheirOwnRequest_whenTheApproverApprovesOrDenies_then403() {
+    // Arrange
+    long id = requested("auditor-approver");
+
+    // Act
+    List<HttpResponse<String>> answers =
+        List.of(
+            step("auditor-approver", id, "approve", note(NOTE)),
+            step("auditor-approver", id, "deny", note(DENIAL)));
+
+    // Assert
+    assertThat(answers).extracting(HttpResponse::statusCode).containsExactly(403, 403);
+    assertThat(answers)
+        .extracting(OpeningIntegrationTest::detail)
+        .containsOnly("an approver never decides their own request");
+    assertThat(opening("auditor-approver", id).path("state").asString()).isEqualTo("requested");
+    assertThat(kinds(events("auditor-approver", id))).containsExactly("requested");
+  }
+
+  @Test
+  void givenTwoApproversAtOnce_whenBothApprove_thenOneDecisionAndOneEvent() throws Exception {
+    // Arrange: both tokens fetched first, so the two approvals leave together
+    long id = requested("auditor");
+    List<String> approvers = List.of("approver", "auditor-approver");
+    approvers.forEach(approver -> opening(approver, id));
+    CountDownLatch go = new CountDownLatch(1);
+    List<HttpResponse<String>> answers = new ArrayList<>();
+
+    // Act
+    try (ExecutorService pool = Executors.newFixedThreadPool(approvers.size())) {
+      List<Future<HttpResponse<String>>> pending =
+          approvers.stream()
+              .map(approver ->
+                  pool.submit(() -> {
+                    go.await();
+                    return step(approver, id, "approve", note(NOTE));
+                  }))
+              .toList();
+      go.countDown();
+      for (Future<HttpResponse<String>> answer : pending) {
+        answers.add(answer.get(30, TimeUnit.SECONDS));
+      }
+    }
+
+    // Assert: the row's lock makes one decision; the other finds it taken
+    assertThat(answers).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 409);
+    HttpResponse<String> refused =
+        answers.stream().filter(answer -> answer.statusCode() == 409).findFirst().orElseThrow();
+    assertThat(detail(refused)).isEqualTo("the opening is approved");
+    assertThat(kinds(events("auditor", id))).containsExactly("approved", "requested");
+    assertThat(opening("auditor", id).path("decided_by").asString())
+        .isIn("approver@example.com", "auditor-approver@example.com");
+  }
+
+  // Ending
+
+  @Test
+  void givenARequest_whenTheRequesterWithdraws_thenWithdrawn() {
+    // Arrange: auditor-approver holds the auditor's role too, and the request is not theirs
+    long id = requested("auditor");
+
+    // Act
+    HttpResponse<String> byAnother = step("auditor-approver", id, "withdraw", "");
+    HttpResponse<String> response = step("auditor", id, "withdraw", "");
+
+    // Assert
+    assertThat(byAnother.statusCode()).isEqualTo(403);
+    assertThat(detail(byAnother)).isEqualTo("not your opening");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("withdrawn");
+    assertThat(Instant.parse(opening.path("ended_at").asString())).isNotNull();
+    for (String undecided : List.of("decided_by", "decided_at", "note", "expires_at")) {
+      assertThat(opening.path(undecided).isNull()).as(undecided).isTrue();
+    }
+    List<JsonNode> events = events("auditor", id);
+    assertThat(kinds(events)).containsExactly("withdrawn", "requested");
+    JsonNode withdrawn = events.getFirst().path("event");
+    assertThat(withdrawn.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor");
+    assertThat(withdrawn.path("actor").asString()).isEqualTo("auditor@example.com");
+  }
+
+  @Test
+  void givenAnApprovedOpening_whenTheRequesterCloses_thenClosed() {
+    // Arrange
+    long id = approved("auditor");
+
+    // Act
+    HttpResponse<String> byAnother = step("auditor-approver", id, "close", "");
+    HttpResponse<String> response = step("auditor", id, "close", "");
+    HttpResponse<String> again = step("auditor", id, "close", "");
+
+    // Assert: ended early, its expiry kept as the decision gave it
+    assertThat(byAnother.statusCode()).isEqualTo(403);
+    assertThat(detail(byAnother)).isEqualTo("not your opening");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opening = JSON.readTree(response.body());
+    assertThat(opening.path("state").asString()).isEqualTo("closed");
+    Instant endedAt = Instant.parse(opening.path("ended_at").asString());
+    assertThat(endedAt).isBefore(Instant.parse(opening.path("expires_at").asString()));
+    assertThat(again.statusCode()).isEqualTo(409);
+    assertThat(detail(again)).isEqualTo("the opening is closed");
+    List<JsonNode> events = events("auditor", id);
+    assertThat(kinds(events)).containsExactly("closed", "approved", "requested");
+    JsonNode closed = events.getFirst().path("event");
+    assertThat(closed.propertyNames()).containsExactlyInAnyOrder("at", "event", "opening", "actor");
+    assertThat(closed.path("actor").asString()).isEqualTo("auditor@example.com");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "approve a denied request,     denied,    approver, approve",
+    "approve a withdrawn request,  withdrawn, approver, approve",
+    "approve an approved request,  approved,  approver, approve",
+    "withdraw an approved opening, approved,  auditor,  withdraw",
+    "close a request,              requested, auditor,  close"
+  })
+  void givenAStateThatDoesNotAllowIt_whenStepped_then409(
+      String description, String state, String caller, String step) {
+    // Arrange
+    long id = inState(state);
+    List<String> before = kinds(events("auditor", id));
+
+    // Act
+    HttpResponse<String> response = step(caller, id, step, note(NOTE));
+
+    // Assert: nothing moved, nothing recorded
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
+    assertThat(detail(response)).isEqualTo("the opening is " + state);
+    assertThat(opening("auditor", id).path("state").asString()).isEqualTo(state);
+    assertThat(kinds(events("auditor", id))).isEqualTo(before);
+  }
+
+  // Time
+
+  @Test
+  void givenNoDecisionForSevenDays_whenTheJobRuns_thenLapsedAndRecorded() {
+    // Arrange
+    long id = requested("auditor");
+
+    // Act: the job an hour before the lapse, then at it
+    clock.advance(LAPSE.minusHours(1));
+    expiry.run();
+    JsonNode beforeTheLapse = opening("approver", id);
+    List<String> recordedBefore = kinds(events("approver", id));
+    clock.advance(Duration.ofHours(1));
+    expiry.run();
+    JsonNode atTheLapse = opening("approver", id);
+    List<JsonNode> recorded = events("approver", id);
+
+    // Assert: the backend took the step, so no person is named
+    assertThat(beforeTheLapse.path("state").asString()).isEqualTo("requested");
+    assertThat(recordedBefore).containsExactly("requested");
+    assertThat(atTheLapse.path("state").asString()).isEqualTo("lapsed");
+    assertThat(Instant.parse(atTheLapse.path("ended_at").asString())).isNotNull();
+    assertThat(kinds(recorded)).containsExactly("lapsed", "requested");
+    JsonNode lapsed = recorded.getFirst().path("event");
+    assertThat(lapsed.propertyNames()).containsExactlyInAnyOrder("at", "event", "opening", "actor");
+    assertThat(lapsed.path("actor").isNull()).isTrue();
+    assertThat(repository.find(id).orElseThrow().state()).isEqualTo(State.LAPSED);
+  }
+
+  // An approved opening serves nothing from its expires_at on, whatever the record says yet; the
+  // first step taken on it records the expiry, and the job finds nothing left to record.
+  @Test
+  void givenAnApprovedOpening_whenEightHoursPass_thenExpiredBeforeAndAfterTheJob() {
+    // Arrange
+    long id = approved("auditor");
+
+    // Act
+    clock.advance(HOURS);
+    JsonNode beforeTheJob = opening("auditor", id);
+    List<String> recordedBefore = kinds(events("auditor", id));
+    HttpResponse<String> close = step("auditor", id, "close", "");
+    List<JsonNode> recordedByTheClose = events("auditor", id);
+    expiry.run();
+    List<JsonNode> recordedAfterTheJob = events("auditor", id);
+
+    // Assert
+    assertThat(beforeTheJob.path("state").asString()).isEqualTo("expired");
+    assertThat(recordedBefore).containsExactly("approved", "requested");
+    assertThat(close.statusCode()).as(close.body()).isEqualTo(409);
+    assertThat(detail(close)).isEqualTo("the opening is expired");
+    assertThat(kinds(recordedByTheClose)).containsExactly("expired", "approved", "requested");
+    JsonNode expired = recordedByTheClose.getFirst().path("event");
+    assertThat(expired.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor");
+    assertThat(expired.path("actor").isNull()).isTrue();
+    Opening row = repository.find(id).orElseThrow();
+    assertThat(row.state()).isEqualTo(State.EXPIRED);
+    assertThat(row.endedAt()).isNotNull();
+    assertThat(recordedAfterTheJob).isEqualTo(recordedByTheClose);
+  }
+
+  // After every test above: the record holds every step they took, and its chain still verifies.
+  @Test
+  @Order(Integer.MAX_VALUE)
+  void givenEveryStep_whenTheRecordIsVerified_thenOk() {
+    // Arrange: each step once more, so the record holds them when this test runs alone
+    long closed = approved("auditor");
+    assertThat(step("auditor", closed, "close", "").statusCode()).isEqualTo(200);
+    long denied = requested("auditor");
+    assertThat(step("approver", denied, "deny", note(DENIAL)).statusCode()).isEqualTo(200);
+    long withdrawn = requested("auditor");
+    assertThat(step("auditor", withdrawn, "withdraw", "").statusCode()).isEqualTo(200);
+    long lapses = requested("auditor");
+    long expires = approved("auditor");
+    clock.advance(LAPSE);
+    expiry.run();
+
+    // Act
+    JsonNode verification = backend.get("auditor", OPENINGS + "/verify");
+
+    // Assert
+    assertThat(verification.path("status").asString()).as(verification.toString()).isEqualTo("ok");
+    assertThat(kinds(events("auditor", closed))).containsExactly("closed", "approved", "requested");
+    assertThat(kinds(events("auditor", denied))).containsExactly("denied", "requested");
+    assertThat(kinds(events("auditor", withdrawn))).containsExactly("withdrawn", "requested");
+    assertThat(kinds(events("auditor", lapses))).containsExactly("lapsed", "requested");
+    assertThat(kinds(events("auditor", expires)))
+        .containsExactly("expired", "approved", "requested");
+  }
+
+  // The read's lock: Task 6 reads a person's lines under it, in the transaction that writes the
+  // read's record, so an end committed meanwhile is seen and an end asked meanwhile waits.
+
+  @Test
+  void givenAnApprovedOpening_whenItsRequesterLocksItReadable_thenTheOpening() {
+    // Arrange
+    long id = approved("auditor");
+    Opening row = repository.find(id).orElseThrow();
+
+    // Act
+    Opening locked =
+        as(row.requesterSub(), () -> transactions.execute(status -> service.lockReadable(id)));
+
+    // Assert
+    assertThat(locked).isEqualTo(row);
+  }
+
+  @ParameterizedTest(name = "{0}: {1} {2}")
+  @CsvSource({
+    "an unknown opening,                           404, unknown opening",
+    "another's opening,                            403, not your opening",
+    "a request,                                    409, the opening is requested",
+    "a closed opening,                             409, the opening is closed",
+    "an opening past its expiry before the job,    409, the opening is expired"
+  })
+  void givenAnOpeningNotReadable_whenLockedReadable_thenRefused(
+      String which, int status, String detail) {
+    // Arrange
+    long id =
+        switch (which) {
+          case "a request" -> requested("auditor");
+          case "a closed opening" -> {
+            long closed = approved("auditor");
+            assertThat(step("auditor", closed, "close", "").statusCode()).isEqualTo(200);
+            yield closed;
+          }
+          default -> approved("auditor");
+        };
+    String requester = repository.find(id).orElseThrow().requesterSub();
+    long asked = which.startsWith("an unknown") ? id + 1_000_000 : id;
+    String caller = which.startsWith("another's") ? "another-person" : requester;
+    if (which.contains("expiry")) {
+      clock.advance(HOURS);
+    }
+
+    // Act / Assert
+    assertThatThrownBy(
+            () -> as(caller, () -> transactions.execute(s -> service.lockReadable(asked))))
+        .isInstanceOfSatisfying(
+            AuditException.class,
+            refused -> {
+              assertThat(refused.getStatus().value()).isEqualTo(status);
+              assertThat(refused.getMessage()).isEqualTo(detail);
+            });
+  }
+
+  // Outside a transaction its lock would end with its own statement, before any read
+  @Test
+  void givenNoTransaction_whenLockedReadable_thenRefused() {
+    // Arrange
+    long id = approved("auditor");
+    String requester = repository.find(id).orElseThrow().requesterSub();
+
+    // Act / Assert
+    assertThatThrownBy(() -> as(requester, () -> service.lockReadable(id)))
+        .isInstanceOf(IllegalTransactionStateException.class);
+  }
+
+  @Test
+  void givenTheReadableLockHeld_whenTheRequesterCloses_thenTheCloseWaitsForTheRead()
+      throws Exception {
+    // Arrange: the requester's token fetched first, so the close leaves at once
+    long id = approved("auditor");
+    String requester = repository.find(id).orElseThrow().requesterSub();
+    opening("auditor", id);
+
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      // Act: the close sent while a read holds the row
+      Future<HttpResponse<String>> close =
+          as(
+              requester,
+              () ->
+                  transactions.execute(status -> {
+                    service.lockReadable(id);
+                    Future<HttpResponse<String>> pending =
+                        pool.submit(() -> step("auditor", id, "close", ""));
+                    // Assert: it waits for the read
+                    assertThatThrownBy(() -> pending.get(1, TimeUnit.SECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                    return pending;
+                  }));
+
+      // Assert: then takes its step once the read is done
+      assertThat(close.get(30, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+    }
+    assertThat(opening("auditor", id).path("state").asString()).isEqualTo("closed");
   }
 
   /** An install whose requests open without a second person: a context of its own. */
@@ -589,6 +1151,74 @@ class OpeningIntegrationTest {
     return JSON.readTree(response.body()).path("id").asLong();
   }
 
+  /** A request of the caller's, approved by the approver; its id. */
+  private long approved(String caller) {
+    long id = requested(caller);
+    HttpResponse<String> response = step("approver", id, "approve", note(NOTE));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return id;
+  }
+
+  /** An opening of the auditor's in the state named, by the steps that lead there. */
+  private long inState(String state) {
+    long id = state.equals("approved") ? approved("auditor") : requested("auditor");
+    String step =
+        switch (state) {
+          case "denied" -> "deny";
+          case "withdrawn" -> "withdraw";
+          default -> null;
+        };
+    if (step != null) {
+      String caller = step.equals("deny") ? "approver" : "auditor";
+      assertThat(step(caller, id, step, note(DENIAL)).statusCode()).isEqualTo(200);
+    }
+    return id;
+  }
+
+  /** A step on the opening: approve, deny, withdraw or close. */
+  private HttpResponse<String> step(String caller, long id, String step, String body) {
+    return backend.send(caller, "POST", OPENINGS + "/" + id + "/" + step, body);
+  }
+
+  /** A decision's body. */
+  private static String note(String note) {
+    ObjectNode body = JSON.createObjectNode();
+    body.put("note", note);
+    return JSON.writeValueAsString(body);
+  }
+
+  private JsonNode opening(String caller, long id) {
+    return backend.get(caller, OPENINGS + "/" + id);
+  }
+
+  /** The events' kinds, newest first. */
+  private static List<String> kinds(List<JsonNode> events) {
+    return events.stream().map(event -> event.path("event").path("event").asString()).toList();
+  }
+
+  private static String detail(HttpResponse<String> response) {
+    return JSON.readTree(response.body()).path("detail").asString();
+  }
+
+  private static List<String> errors(HttpResponse<String> response) {
+    return JSON.readTree(response.body())
+        .path("errors")
+        .valueStream()
+        .map(JsonNode::asString)
+        .toList();
+  }
+
+  /** {@code work} as the token of {@code subject} would have it, with no other claim. */
+  private static <T> T as(String subject, Supplier<T> work) {
+    Jwt token = Jwt.withTokenValue("test").header("alg", "none").subject(subject).build();
+    SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(token));
+    try {
+      return work.get();
+    } finally {
+      SecurityContextHolder.clearContext();
+    }
+  }
+
   /** Every opening the list gives for the query, page after page. */
   private List<JsonNode> listAll(String caller, String query) {
     List<JsonNode> all = new ArrayList<>();
@@ -647,7 +1277,8 @@ class OpeningIntegrationTest {
   private static final class Backend {
 
     private final int port;
-    private final Map<String, String> tokens = new HashMap<>();
+    // Concurrent: two callers of one test may send at once
+    private final Map<String, String> tokens = new ConcurrentHashMap<>();
 
     Backend(int port) {
       this.port = port;

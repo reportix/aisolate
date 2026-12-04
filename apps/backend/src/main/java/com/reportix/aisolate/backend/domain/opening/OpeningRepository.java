@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -88,25 +89,114 @@ public class OpeningRepository {
   }
 
   /**
-   * The request approved, open until {@code expiresAt}.
+   * The request approved, open until {@code expiresAt}. A row no longer {@code requested} is not
+   * moved: the caller holds the row's lock and has read its state as of now, so that is a fault.
    *
    * @param bySub the approver's token {@code sub}; null where nobody but the requester was asked
    * @param by the approver as a record names a person; null alike
    * @return the row as stored
+   * @throws org.springframework.dao.EmptyResultDataAccessException a row in another state
    */
   public Opening approve(
       long id, String bySub, String by, Instant at, String note, Instant expiresAt) {
     return db.sql(
             "UPDATE audit_openings SET state = 'approved', decided_by_sub = ?, decided_by = ?,"
-                + " decided_at = ?, note = ?, expires_at = ? WHERE id = ? RETURNING "
+                + " decided_at = ?, note = ?, expires_at = ? WHERE id = ? AND state = 'requested'"
+                + " RETURNING "
                 + COLUMNS)
         .params(bySub, by, Timestamp.from(at), note, Timestamp.from(expiresAt), id)
         .query(OpeningRepository::read)
         .single();
   }
 
+  /**
+   * The request denied: decided and ended at once. A row no longer {@code requested} is not moved,
+   * as {@link #approve}.
+   *
+   * @param bySub the approver's token {@code sub}
+   * @param by the approver as a record names a person
+   * @return the row as stored
+   * @throws org.springframework.dao.EmptyResultDataAccessException a row in another state
+   */
+  public Opening deny(long id, String bySub, String by, Instant at, String note) {
+    return db.sql(
+            "UPDATE audit_openings SET state = 'denied', decided_by_sub = ?, decided_by = ?,"
+                + " decided_at = ?, note = ?, ended_at = ? WHERE id = ? AND state = 'requested'"
+                + " RETURNING "
+                + COLUMNS)
+        .params(bySub, by, Timestamp.from(at), note, Timestamp.from(at), id)
+        .query(OpeningRepository::read)
+        .single();
+  }
+
+  /**
+   * The opening ended in {@code to}, from {@code from} alone: withdrawn or lapsed from {@code
+   * requested}, closed or expired from {@code approved}.
+   *
+   * @return the row as stored
+   * @throws org.springframework.dao.EmptyResultDataAccessException a row in another state
+   */
+  public Opening end(long id, Opening.State from, Opening.State to, Instant at) {
+    return db.sql(
+            "UPDATE audit_openings SET state = ?, ended_at = ? WHERE id = ? AND state = ?"
+                + " RETURNING "
+                + COLUMNS)
+        .params(to.stored(), Timestamp.from(at), id, from.stored())
+        .query(OpeningRepository::read)
+        .single();
+  }
+
+  /**
+   * Every opening whose time ran out by {@code now} ended in the state {@link Opening#stateAt}
+   * gives it, {@code lapsed} or {@code expired}, ended at {@code now}. The rule is {@link
+   * #STATE_NOW}'s, the list's: a row a step holds is waited for and judged again as that step left
+   * it, so a request approved meanwhile does not lapse, and two runs at once end each row once.
+   *
+   * @return the rows ended, as stored, by id
+   */
+  public List<Opening> endDue(Instant now, Duration lapse) {
+    // To the microsecond the table keeps, as the list's
+    Instant at = now.truncatedTo(ChronoUnit.MICROS);
+    Timestamp cut = Timestamp.from(at.minus(lapse));
+    Timestamp instant = Timestamp.from(at);
+    List<Opening> ended =
+        db.sql(
+                "UPDATE audit_openings SET state = "
+                    + STATE_NOW
+                    + ", ended_at = ? WHERE "
+                    + STATE_NOW
+                    + " <> state RETURNING "
+                    + COLUMNS)
+            .params(cut, instant, instant, cut, instant)
+            .query(OpeningRepository::read)
+            .list();
+    return ended.stream().sorted(Comparator.comparingLong(Opening::id)).toList();
+  }
+
   public Optional<Opening> find(long id) {
     return db.sql("SELECT " + COLUMNS + " FROM audit_openings WHERE id = ?")
+        .param(id)
+        .query(OpeningRepository::read)
+        .optional();
+  }
+
+  /**
+   * The row, locked against every other step on it until the transaction ends: a second step waits,
+   * then reads the row as the first left it.
+   */
+  public Optional<Opening> lock(long id) {
+    return db.sql("SELECT " + COLUMNS + " FROM audit_openings WHERE id = ? FOR UPDATE")
+        .param(id)
+        .query(OpeningRepository::read)
+        .optional();
+  }
+
+  /**
+   * The row, shared until the transaction ends: reads under it run together, and a step that would
+   * end it waits for them. A step committed before it is read as it left the row.
+   */
+  public Optional<Opening> lockShared(long id) {
+    return db.sql("SELECT " + COLUMNS + " FROM audit_openings WHERE id = ? FOR SHARE")
         .param(id)
         .query(OpeningRepository::read)
         .optional();

@@ -27,10 +27,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Who may call what, GitLab's group model: andrew is the admin; in roles-lab jasmine is a
  * developer; in roles-other jasmine is only a user; the auditor reads the audit and develops none;
- * the approver decides requests to read a person's audit text and reads no audit line; guest has no
- * role, develops none and is a builder of roles-lab, which opens the building endpoints to them and
- * nothing else. Bodies are empty, so an allowed call fails its own checks (400, 404) and changes
- * nothing: only the guard's 403 counts.
+ * the approver decides requests to read a person's audit text and reads no audit line;
+ * auditor-approver holds both of those roles; guest has no role, develops none and is a builder of
+ * roles-lab, which opens the building endpoints to them and nothing else. Bodies are empty, so an
+ * allowed call fails its own checks (400, 404) and changes nothing: only the guard's 403 counts.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -173,7 +173,31 @@ class AccessIntegrationTest {
     "approver,   GET,    /v1/audit/openings/verify,           true",
     "andrew,     GET,    /v1/audit/openings/verify,           true",
     "jasmine,    GET,    /v1/audit/openings/verify,           false",
-    "guest,      GET,    /v1/audit/openings/verify,           false"
+    "guest,      GET,    /v1/audit/openings/verify,           false",
+    // Deciding a request is the approver's, whoever else they are, and never the admin's;
+    // withdrawing and closing are the auditor's, who requests
+    "approver,   POST,   /v1/audit/openings/999999999/approve,  true",
+    "auditor-approver, POST, /v1/audit/openings/999999999/approve, true",
+    "auditor,    POST,   /v1/audit/openings/999999999/approve,  false",
+    "andrew,     POST,   /v1/audit/openings/999999999/approve,  false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/approve,  false",
+    "guest,      POST,   /v1/audit/openings/999999999/approve,  false",
+    "approver,   POST,   /v1/audit/openings/999999999/deny,     true",
+    "auditor-approver, POST, /v1/audit/openings/999999999/deny, true",
+    "auditor,    POST,   /v1/audit/openings/999999999/deny,     false",
+    "andrew,     POST,   /v1/audit/openings/999999999/deny,     false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/deny,     false",
+    "guest,      POST,   /v1/audit/openings/999999999/deny,     false",
+    "auditor,    POST,   /v1/audit/openings/999999999/withdraw, true",
+    "approver,   POST,   /v1/audit/openings/999999999/withdraw, false",
+    "andrew,     POST,   /v1/audit/openings/999999999/withdraw, false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/withdraw, false",
+    "guest,      POST,   /v1/audit/openings/999999999/withdraw, false",
+    "auditor,    POST,   /v1/audit/openings/999999999/close,    true",
+    "approver,   POST,   /v1/audit/openings/999999999/close,    false",
+    "andrew,     POST,   /v1/audit/openings/999999999/close,    false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/close,    false",
+    "guest,      POST,   /v1/audit/openings/999999999/close,    false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {
