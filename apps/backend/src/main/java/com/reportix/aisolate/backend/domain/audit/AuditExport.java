@@ -33,9 +33,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The audit export's PDF and XBRL (docs/api.md): the lines {@link AuditService#all} found, as a
- * plain report to read and as the AIsolate Audit XBRL report. A sealed line's question, answer and
- * tool arguments are in either only when the export's opening opened it; every other sealed line
- * says it is sealed, as without an opening.
+ * plain report to read and as the AIsolate Audit XBRL report. Both report an airlock's exchanges
+ * and refusals, which the taxonomy and the layout are made for: a gateway's lines are left out of
+ * them, with an opening or without, and the JSON export holds them as stored. A sealed line's
+ * question, answer and tool arguments are in either only when the export's opening opened it; every
+ * other sealed line says it is sealed, as without an opening.
  */
 @Service
 public class AuditExport {
@@ -80,7 +82,7 @@ public class AuditExport {
   public byte[] xbrl(
       List<AuditRepository.Row> rows, Map<Long, Opened> opened, String from, String to) {
     List<com.reportix.aisolate.auditreport.AuditLine> lines = new ArrayList<>();
-    for (AuditRepository.Row row : rows) {
+    for (AuditRepository.Row row : reported(rows)) {
       Opened covered = opened.get(row.id());
       try {
         // An opened line is reported from what it was before sealing, so its question and answer
@@ -123,11 +125,13 @@ public class AuditExport {
   }
 
   /**
-   * The lines as they come, one block each: plain text on A4, a new page when one is full.
+   * An airlock's lines as they come, one block each: plain text on A4, a new page when one is full.
+   * {@code Events} counts the blocks.
    *
    * @param opened what the export's opening opened, by line id; empty without an opening
    */
   public byte[] pdf(List<AuditRepository.Row> rows, Map<Long, Opened> opened, Heading heading) {
+    List<AuditRepository.Row> shown = reported(rows);
     try (Pdf pdf = new Pdf()) {
       pdf.title("AIsolate audit report");
       if (!blank(heading.space())) pdf.field("Space", heading.space());
@@ -135,8 +139,8 @@ public class AuditExport {
       pdf.field("Period", period(heading.from(), heading.to()));
       if (heading.opening() != null) pdf.field("Opening", String.valueOf(heading.opening()));
       pdf.field("Generated", UTC.format(heading.generated()) + " by " + heading.by());
-      pdf.field("Events", String.valueOf(rows.size()));
-      for (AuditRepository.Row row : rows) {
+      pdf.field("Events", String.valueOf(shown.size()));
+      for (AuditRepository.Row row : shown) {
         AuditLine.Columns c = row.columns();
         Opened covered = opened.get(row.id());
         boolean open = covered != null && covered.isOpened();
@@ -186,6 +190,14 @@ public class AuditExport {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * The lines the PDF and the XBRL report hold: all but a gateway's. An export within an opening
+   * reads these alone for either, so its record names no gateway line the file leaves out.
+   */
+  public static List<AuditRepository.Row> reported(List<AuditRepository.Row> rows) {
+    return rows.stream().filter(row -> !AuditLine.isGateway(row.columns().event())).toList();
   }
 
   private static boolean blank(String s) {

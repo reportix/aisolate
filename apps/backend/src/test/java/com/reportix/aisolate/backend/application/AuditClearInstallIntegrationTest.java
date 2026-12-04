@@ -110,6 +110,44 @@ class AuditClearInstallIntegrationTest {
   }
 
   @Test
+  void
+      givenAClearInstall_whenAGatewaysTwoClearLinesAreIngested_thenStoredClearAndReadWithTheirText() {
+    // Arrange: a gateway's request and answer lines as its pod writes them in this install
+    Map<String, Object> ours = Map.of("space", space, "airlock", airlock);
+    String request = SealedLines.clearMarked("gateway-request", ours);
+    String answer = SealedLines.clearMarked("gateway-answer", ours);
+
+    // Act
+    HttpResponse<String> requestStored = ingest(request);
+    HttpResponse<String> answerStored = ingest(answer);
+
+    // Assert: each read with its own text in place, listed with its model and no key, and
+    // chained; the trace pairs the two
+    assertThat(requestStored.statusCode()).as(requestStored.body()).isEqualTo(201);
+    assertThat(answerStored.statusCode()).as(answerStored.body()).isEqualTo(201);
+    JsonNode requestEvent =
+        get("/v1/audit/events/" + JSON.readTree(requestStored.body()).path("id").asLong())
+            .path("event");
+    JsonNode answerEvent =
+        get("/v1/audit/events/" + JSON.readTree(answerStored.body()).path("id").asLong())
+            .path("event");
+    assertThat(requestEvent.path("text").asString()).isEqualTo("clear");
+    assertThat(requestEvent.path("request")).isEqualTo(JSON.readTree(request).path("request"));
+    assertThat(answerEvent.path("text").asString()).isEqualTo("clear");
+    assertThat(answerEvent.path("answer")).isEqualTo(JSON.readTree(answer).path("answer"));
+    JsonNode listed = get("/v1/audit/events?space=" + space).path("events");
+    assertThat(listed.size()).isEqualTo(2);
+    for (JsonNode summary : listed) {
+      assertThat(summary.path("text").asString()).isEqualTo("clear");
+      assertThat(summary.path("key_id").isNull()).isTrue();
+      assertThat(summary.path("model_id").asString()).isEqualTo("qwen");
+    }
+    JsonNode verification = get("/v1/audit/verify?space=" + space + "&airlock=" + airlock);
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+  }
+
+  @Test
   void givenAClearInstall_whenTheTextModeIsAsked_thenClear() {
     // Arrange: a person of no role, who reads no audit line: the mode is anyone's signed in
     String guest = Tokens.forOperator("guest", "password");

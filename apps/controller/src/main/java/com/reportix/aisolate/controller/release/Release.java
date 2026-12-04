@@ -108,6 +108,8 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
    * @param crossRegion the install's {@code platform.llms.bedrock.crossRegion}: a version that sees
    *     a Bedrock model it does not admit is held back
    * @param otlpEndpoint where the pods send traces, blank for nowhere; its host must be reachable
+   * @param backend the install has AIsolate's backend, its audit ingest: a gateway is held back
+   *     without it
    */
   public static Release of(
       String space,
@@ -117,7 +119,8 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       List<AirlockVersion> versions,
       ControllerProperties.Egress egress,
       BedrockModels.CrossRegion crossRegion,
-      String otlpEndpoint) {
+      String otlpEndpoint,
+      boolean backend) {
     Optional<Space> self = spaces.stream().filter(s -> name(s).equals(space)).findFirst();
     if (self.isEmpty()) {
       return new Release(null, Map.of());
@@ -139,7 +142,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       if (v.getSpec() != null && mineByName.contains(v.getSpec().airlock())) {
         AirlockVersionDocument version =
             new AirlockVersionDocument(new Metadata(name(v)), v.getSpec());
-        List<String> lost = lostMainLlm(version, documents, served, egress, crossRegion);
+        List<String> lost = lostLlms(version, documents, served, egress, crossRegion);
         if (lost.isEmpty()) {
           documents.add(version);
         } else {
@@ -155,7 +158,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       Configuration configuration = null;
       try {
         configuration = ConfigurationLoader.parse(files);
-        found = check(configuration, egress, crossRegion, otlpEndpoint);
+        found = check(configuration, egress, crossRegion, otlpEndpoint, backend);
       } catch (ConfigurationException invalid) {
         found = attribute(invalid, files);
       }
@@ -189,17 +192,38 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
   }
 
   /**
-   * Why the version's main LLM is gone, a host the admin did not map first; none when the global
-   * entry it resolves to was not left out, or a nearer level defines that id. The loader would only
-   * say it resolves to nothing.
+   * Why an LLM the version needs is gone: a chat version's main LLM, or each model a gateway
+   * serves. The loader would only say the id resolves to nothing.
    */
-  private static List<String> lostMainLlm(
+  private static List<String> lostLlms(
       AirlockVersionDocument version,
       List<Object> documents,
       ServedGlobal served,
       ControllerProperties.Egress egress,
       BedrockModels.CrossRegion crossRegion) {
-    String id = version.spec().llm();
+    if (!version.isGateway()) {
+      return lostLlm(version, "llm", version.spec().llm(), documents, served, egress, crossRegion);
+    }
+    List<String> lines = new ArrayList<>();
+    for (String id : version.spec().gateway().models().stream().distinct().toList()) {
+      lines.addAll(lostLlm(version, "gateway.models", id, documents, served, egress, crossRegion));
+    }
+    return lines;
+  }
+
+  /**
+   * Why the LLM {@code id}, which the version names in {@code field}, is gone, a host the admin did
+   * not map first; none when the global entry it resolves to was not left out, or a nearer level
+   * defines that id.
+   */
+  private static List<String> lostLlm(
+      AirlockVersionDocument version,
+      String field,
+      String id,
+      List<Object> documents,
+      ServedGlobal served,
+      ControllerProperties.Egress egress,
+      BedrockModels.CrossRegion crossRegion) {
     Predicate<List<Llm>> defines =
         llms -> llms.stream().anyMatch(llm -> Objects.equals(llm.id(), id));
     Optional<Llm> leftOut =
@@ -219,7 +243,7 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
         return List.of();
       }
     }
-    String at = "AirlockVersion " + version.name() + ": llm " + id + ": ";
+    String at = "AirlockVersion " + version.name() + ": " + field + " " + id + ": ";
     List<String> lines = new ArrayList<>();
     String unmapped = unmappedHost(leftOut.get().url(), egress);
     if (unmapped != null) {
@@ -288,10 +312,11 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
       Configuration release,
       ControllerProperties.Egress egress,
       BedrockModels.CrossRegion crossRegion,
-      String otlpEndpoint) {
+      String otlpEndpoint,
+      boolean backend) {
     Map<String, List<String>> problems = new LinkedHashMap<>();
     for (AirlockVersionDocument version : release.airlockVersions().values()) {
-      checkVersion(problems, release, version, egress, crossRegion);
+      checkVersion(problems, release, version, egress, crossRegion, backend);
     }
     // Every version's pods would send there: the admin's setting, so no single resource's problem.
     String otlpHost = blank(otlpEndpoint) ? null : Urls.host(otlpEndpoint);
@@ -307,24 +332,37 @@ public record Release(Configuration configuration, Map<String, List<String>> pro
   }
 
   /**
-   * The data sources and the models as resolved: wherever one is defined, this version's pods are
-   * the ones that connect, so the version is told. A model's host comes before its residency.
+   * The data sources and the models its pods are given ({@link Renderer#selectDataSources}, {@link
+   * Renderer#selectLlms}): wherever one is defined, this version's pods are the ones that connect,
+   * so the version is told; a gateway's pod is given only the models it serves, so it is told of
+   * those alone. A model's host comes before its residency.
    */
   private static void checkVersion(
       Map<String, List<String>> problems,
       Configuration release,
       AirlockVersionDocument version,
       ControllerProperties.Egress egress,
-      BedrockModels.CrossRegion crossRegion) {
+      BedrockModels.CrossRegion crossRegion,
+      boolean backend) {
     String key = "AirlockVersion/" + version.name();
     String at = "AirlockVersion " + version.name() + ": ";
-    for (DataSource dataSource : release.dataSourcesOf(version.name())) {
+    // The stdout copy of a gateway's line holds digests in place of the request and the answer:
+    // only the backend keeps the line whole.
+    if (version.isGateway() && !backend) {
+      add(
+          problems,
+          key,
+          at
+              + "a gateway needs AIsolate's backend, which keeps its audit lines whole; this"
+              + " install has none");
+    }
+    for (DataSource dataSource : Renderer.selectDataSources(release, version.name())) {
       String field = at + "dataSources[" + dataSource.id() + "]";
       require(problems, key, field + ".url", dataSource.url());
       require(problems, key, field + ".secretRef", dataSource.secretRef());
       checkHost(problems, key, field + ".url", dataSource.url(), egress);
     }
-    for (Llm llm : release.llmsOf(version.name())) {
+    for (Llm llm : Renderer.selectLlms(release, version.name())) {
       String field = at + "llms[" + llm.id() + "]";
       checkHost(problems, key, field + ".url", llm.url(), egress);
       String refused = refused(llm, crossRegion);

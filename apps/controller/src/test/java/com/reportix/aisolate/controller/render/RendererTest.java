@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.fail;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.config.AuditText;
@@ -12,6 +13,7 @@ import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.config.Llm;
+import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.config.Names;
 import com.reportix.aisolate.config.SpaceDocument;
 import com.reportix.aisolate.controller.support.TestResources;
@@ -36,6 +38,7 @@ import io.fabric8.kubernetes.client.utils.Serialization;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -50,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -68,12 +72,17 @@ class RendererTest {
   private static final String AUDIT_TEXT = "AISOLATE_AUDIT_TEXT";
   private static final String CONVERSATIONS_URL =
       "http://backend.aisolate.svc:8085/v1/conversations";
+  private static final String GW = "hr-assistant-gw";
+  private static final String GW_POD = "hr-acme-hr-assistant-gw-airlock";
+  private static final String NOVA_SECRET = "hr-acme-hr-assistant-llm-nova-d4e5f6";
+  private static final String GPT_SECRET = "hr-acme-hr-assistant-llm-gpt-s1t2u3";
 
   static final Owners OWNERS =
       new Owners(
           Map.of(
               "AirlockVersion/" + HR_V1, owner(HR_V1, "uid-v1"),
-              "AirlockVersion/" + FF_V1, owner(FF_V1, "uid-v2")));
+              "AirlockVersion/" + FF_V1, owner(FF_V1, "uid-v2"),
+              "AirlockVersion/" + GW, owner(GW, "uid-gw")));
 
   private final Renderer renderer = new Renderer(TestSettings.SETTINGS);
 
@@ -635,6 +644,22 @@ class RendererTest {
   }
 
   @ParameterizedTest
+  @EnumSource(AuditText.class)
+  void givenEachMode_whenAGatewayIsRendered_thenItsPodIsToldItBesideTheIngest(AuditText text) {
+    // Arrange: a gateway's pod always has the ingest, which its lines go to
+    Renderer install = new Renderer(TestSettings.withAuditText(TestSettings.SETTINGS, text));
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    List<HasMetadata> objects = install.render(release, GW, OWNERS);
+
+    // Assert: told as an airlock pod is, so it seals or writes in clear as the install does
+    Deployment gateway = findDeployment(objects, GW_POD);
+    assertThat(findEnv(gateway, AUDIT_TEXT)).isEqualTo(text.json());
+    assertThat(findEnv(gateway, "AISOLATE_AUDIT_URL")).isNotBlank();
+  }
+
+  @ParameterizedTest
   @CsvSource({"java, aisolate/airlock:dev", "python, aisolate/airlock-python:dev"})
   void givenConversationsUrlAndAuditIngest_whenRendered_thenOnlyTheAirlockContainerIsToldIt(
       String language, String airlockImage) throws IOException {
@@ -738,6 +763,273 @@ class RendererTest {
   }
 
   @Test
+  void givenGateway_whenRendered_thenItsAirlockPodHoldsItsModelsAloneInIdOrderAndNoOtherSecret() {
+    // Arrange: written qwen then nova; its airlock also sees granite, gpt (an API key in its
+    // Secret) and nomic, and reads three data sources with their logins
+    Configuration release = withGateway(withCatalogue(RELEASE), List.of("qwen", "nova"));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, GW, OWNERS);
+    List<HasMetadata> sibling = renderer.render(release, HR_V1, OWNERS);
+
+    // Assert: nova then qwen, nova's keys from its Secret; no main model; every Secret the pod
+    // reads is nova's or its own audit token's, while the chat version beside it reads gpt's key
+    Deployment gateway = findDeployment(objects, GW_POD);
+    assertThat(listEnvNames(gateway))
+        .filteredOn(name -> name.startsWith("AISOLATE_LLM"))
+        .containsExactly(
+            "AISOLATE_LLM_0_ID",
+            "AISOLATE_LLM_0_PROVIDER",
+            "AISOLATE_LLM_0_URL",
+            "AISOLATE_LLM_0_MODEL",
+            "AISOLATE_LLM_0_ACCESS_KEY_ID",
+            "AISOLATE_LLM_0_SECRET_ACCESS_KEY",
+            "AISOLATE_LLM_1_ID",
+            "AISOLATE_LLM_1_PROVIDER",
+            "AISOLATE_LLM_1_URL",
+            "AISOLATE_LLM_1_MODEL");
+    assertThat(findEnv(gateway, "AISOLATE_LLM_0_ID")).isEqualTo("nova");
+    assertThat(findEnv(gateway, "AISOLATE_LLM_0_PROVIDER")).isEqualTo("bedrock");
+    assertThat(findEnv(gateway, "AISOLATE_LLM_1_ID")).isEqualTo("qwen");
+    assertThat(listSecretKeys(gateway))
+        .containsExactly(NOVA_SECRET + "/accessKeyId", NOVA_SECRET + "/secretAccessKey");
+    assertThat(secretVolumes(gateway)).containsExactly("hr-acme-hr-assistant-gw-audit");
+    assertThat(listEnvNames(gateway)).noneMatch(name -> name.startsWith("AISOLATE_DATASOURCE_"));
+    assertThat(listSecretKeys(findDeployment(sibling, HR_POD)))
+        .contains(GPT_SECRET + "/apiKey", NOVA_SECRET + "/accessKeyId");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"qwen;nova, ''", "nomic;nova, 192.168.49.1/32:11434"})
+  void givenGatewayModels_whenRendered_thenItsEgressReachesTheirHostsAndNoOtherModelOrDatabase(
+      String models, String modelPeer) {
+    // Arrange: qwen and nova behind the egress proxy, nomic on a host the admin maps to a peer
+    Configuration release = withGateway(withCatalogue(RELEASE), List.of(models.split(";")));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, GW, OWNERS);
+    List<HasMetadata> sibling = renderer.render(release, HR_V1, OWNERS);
+
+    // Assert: the cluster's DNS, the trace collector, the backend's ingest, the identity provider
+    // and the proxy, plus the named models' peers; the chat version beside it reaches nomic's
+    // host and the database
+    List<String> expected =
+        new ArrayList<>(
+            List.of(
+                "k8s-app=kube-dns:53",
+                "app=tempo:4318",
+                "app=backend:" + Renderer.AUDIT_INGEST_PORT,
+                "app=keycloak:8080",
+                "aisolate.dev/role=egress-proxy:3128"));
+    if (!modelPeer.isEmpty()) {
+      expected.add(modelPeer);
+    }
+    assertThat(egressPeers(findPolicy(objects, GW_POD)))
+        .containsExactlyInAnyOrderElementsOf(expected);
+    assertThat(egressPeers(findPolicy(sibling, HR_POD)))
+        .contains("192.168.49.1/32:11434", "app=acme-db:5432");
+  }
+
+  static Stream<Arguments> gatewaySettings() {
+    return Stream.of(
+        Arguments.of("absent: the defaults", null, "1048576", "1048576", "268435456", "402653184"),
+        Arguments.of(
+            "set",
+            new ControllerProperties.Gateway(2048, 4096, 1000),
+            "2048",
+            "4096",
+            "1000",
+            "8389608"),
+        Arguments.of(
+            "the buffer at the chart's floor",
+            new ControllerProperties.Gateway(1048576L, null, 1048576L),
+            "1048576",
+            "1048576",
+            "1048576",
+            "12757856"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("gatewaySettings")
+  void givenGatewaySettings_whenAGatewayRendered_thenItsPodGetsTheLimitsAndALargerAuditBuffer(
+      String setting,
+      ControllerProperties.Gateway gateway,
+      String maxRequestBytes,
+      String maxAnswerBytes,
+      String auditBufferBytes,
+      String sizeLimit) {
+    // Arrange
+    Renderer limited = new Renderer(TestSettings.withGateway(TestSettings.SETTINGS, gateway));
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    Deployment pod = findDeployment(limited.render(release, GW, OWNERS), GW_POD);
+    Deployment chat = findDeployment(limited.render(release, HR_V1, OWNERS), HR_POD);
+
+    // Assert: plain numbers of bytes; the buffer's volume its bound and room beyond for what
+    // admitted calls still write (ControllerPropertiesTest); a chat version's 96Mi stays as it was
+    assertThat(findEnv(pod, "AISOLATE_GATEWAY_MAX_REQUEST_BYTES")).isEqualTo(maxRequestBytes);
+    assertThat(findEnv(pod, "AISOLATE_GATEWAY_MAX_ANSWER_BYTES")).isEqualTo(maxAnswerBytes);
+    assertThat(findEnv(pod, "AISOLATE_AUDIT_BUFFER_MAX")).isEqualTo(auditBufferBytes);
+    assertThat(findVolume(pod, "audit-buffer").getEmptyDir().getSizeLimit()).hasToString(sizeLimit);
+    assertThat(listEnvNames(chat))
+        .doesNotContain(
+            "AISOLATE_GATEWAY_MAX_REQUEST_BYTES",
+            "AISOLATE_GATEWAY_MAX_ANSWER_BYTES",
+            "AISOLATE_AUDIT_BUFFER_MAX");
+    assertThat(findVolume(chat, "audit-buffer").getEmptyDir().getSizeLimit())
+        .hasToString(Renderer.AUDIT_BUFFER_SIZE_LIMIT);
+  }
+
+  @Test
+  void givenGateway_whenRendered_thenOneJavaAirlockPodWithNoMcpServerNoCodeAndNoConversations() {
+    // Arrange: the install keeps conversations at the backend, as the chat version beside it shows
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, GW, OWNERS);
+    List<HasMetadata> sibling = renderer.render(release, HR_V1, OWNERS);
+
+    // Assert: a gateway keeps no conversations and runs no code or tool
+    assertThat(names(objects, "Deployment")).containsExactly(GW_POD);
+    assertThat(names(objects, "NetworkPolicy")).containsExactly(GW_POD);
+    assertThat(names(objects, "Service")).containsExactly(GW_POD);
+    assertThat(names(objects, "Secret")).containsExactly("hr-acme-hr-assistant-gw-audit");
+    Deployment gateway = findDeployment(objects, GW_POD);
+    assertThat(gateway.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage())
+        .isEqualTo(TestSettings.SETTINGS.images().airlock());
+    assertThat(listEnvNames(gateway))
+        .doesNotContain(
+            "AISOLATE_TOOL_SERVER_URL",
+            "AISOLATE_CODE_URL",
+            "AISOLATE_CODE_DIGEST",
+            "AISOLATE_CODE_TOKEN_FILE",
+            "AISOLATE_LLM");
+    assertThat(findConversationsUrls(objects, sibling))
+        .isEqualTo(
+            Map.of(
+                GW_POD + "/airlock",
+                Optional.empty(),
+                HR_POD + "/airlock",
+                Optional.of(CONVERSATIONS_URL),
+                HR_MCP + "/tools",
+                Optional.empty()));
+  }
+
+  @ParameterizedTest(name = "maxRequestBytes {0}")
+  @CsvSource(
+      value = {"null, 2097152", "2048, 4096"},
+      nullValues = "null")
+  void givenGatewayMaxRequestBytes_whenRendered_thenItsIngressLetsTwiceThatThroughAndAChatsNone(
+      Long maxRequestBytes, String bodySize) {
+    // Arrange: the default, or a configured limit
+    Renderer limited =
+        new Renderer(
+            TestSettings.withGateway(
+                TestSettings.SETTINGS,
+                new ControllerProperties.Gateway(maxRequestBytes, null, null)));
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    Ingress gateway = of(limited.render(release, GW, OWNERS), Ingress.class).getFirst();
+    Ingress chat = of(limited.render(release, HR_V1, OWNERS), Ingress.class).getFirst();
+
+    // Assert: up to twice the limit the pod refuses with its own 413 and refusal line; beyond it
+    // the ingress-controller's 413 answers, no line and no model reached. A chat version's stays
+    // under the controller's default.
+    assertThat(gateway.getMetadata().getAnnotations())
+        .containsExactly(
+            Map.entry("nginx.ingress.kubernetes.io/proxy-body-size", bodySize),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-buffering", "off"),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-read-timeout", "600"));
+    assertThat(chat.getMetadata().getAnnotations())
+        .containsExactly(
+            Map.entry("nginx.ingress.kubernetes.io/proxy-buffering", "off"),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-read-timeout", "600"));
+  }
+
+  static Stream<Arguments> changesBesideTheChatVersions() {
+    return Stream.of(
+        Arguments.of(
+            "the gateway settings",
+            TestSettings.withGateway(
+                TestSettings.SETTINGS, new ControllerProperties.Gateway(2048, 4096, 1000)),
+            RELEASE),
+        Arguments.of(
+            "a gateway added to their airlock",
+            TestSettings.SETTINGS,
+            withGateway(RELEASE, List.of("qwen"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("changesBesideTheChatVersions")
+  void givenAGatewayChangeBeside_whenTheChatVersionsRendered_thenTheirObjectsAreAsBefore(
+      String change, ControllerProperties settings, Configuration release) {
+    // Arrange
+    Renderer changed = new Renderer(settings);
+
+    // Act
+    String before = renderYaml(renderer, RELEASE, HR_V1, FF_V1);
+    String after = renderYaml(changed, release, HR_V1, FF_V1);
+
+    // Assert: byte for byte, so no chat pod restarts
+    assertThat(after).isEqualTo(before);
+  }
+
+  private static String renderYaml(Renderer renderer, Configuration release, String... versions) {
+    return Stream.of(versions)
+        .flatMap(version -> renderer.render(release, version, OWNERS).stream())
+        .map(Serialization::asYaml)
+        .collect(Collectors.joining());
+  }
+
+  /**
+   * The release with hr-assistant's catalogue grown by nova, a Bedrock model whose keys are in its
+   * Secret, and gpt, an OpenAI-compatible model whose API key is in its own: both behind the egress
+   * proxy.
+   */
+  private static Configuration withCatalogue(Configuration release) {
+    AirlockDocument hr = release.airlocks().get("hr-assistant");
+    List<Llm> llms =
+        Stream.concat(
+                hr.spec().llms().stream(),
+                Stream.of(
+                    new Llm(
+                        "nova",
+                        "bedrock",
+                        "https://" + TestSettings.BEDROCK_HOST,
+                        "eu.amazon.nova-micro-v1:0",
+                        NOVA_SECRET),
+                    new Llm(
+                        "gpt",
+                        "openai",
+                        "https://" + TestSettings.PROXIED_HOST + "/v1",
+                        "gpt-oss-20b",
+                        GPT_SECRET)))
+            .toList();
+    Map<String, AirlockDocument> airlocks = new LinkedHashMap<>(release.airlocks());
+    airlocks.put(
+        hr.name(), new AirlockDocument(hr.metadata(), TestResources.withLlms(hr.spec(), llms)));
+    return new Configuration(
+        release.revision(),
+        release.global(),
+        release.spaces(),
+        airlocks,
+        release.airlockVersions());
+  }
+
+  /** The release with hr-assistant-gw, a gateway of hr-assistant serving {@code models}. */
+  private static Configuration withGateway(Configuration release, List<String> models) {
+    Map<String, AirlockVersionDocument> versions = new LinkedHashMap<>(release.airlockVersions());
+    versions.put(
+        GW,
+        new AirlockVersionDocument(
+            new Metadata(GW), TestResources.gateway("hr-assistant", "gw", models)));
+    return new Configuration(
+        release.revision(), release.global(), release.spaces(), release.airlocks(), versions);
+  }
+
+  @Test
   void givenAToolCallLimitAndReplicas_whenRendered_thenOnlyAnAirlockPodWithToolCallersIsToldBoth()
       throws IOException {
     // Arrange: hr-assistant names tool callers, founders-finance none; neither the default limit
@@ -770,6 +1062,23 @@ class RendererTest {
         .isEqualTo(Map.of(HR_POD + "/airlock", List.of(), HR_MCP + "/tools", List.of()));
     // A door's pod writes lines as any airlock pod with an ingest does: it is told the mode too
     assertThat(findEnv(findDeployment(hr, HR_POD), AUDIT_TEXT)).isEqualTo("sealed");
+  }
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenRendered_thenItsPodIsToldNoDoor()
+      throws IOException {
+    // Arrange: hr-assistant names tool callers; its gateway runs no tool and no MCP server
+    Configuration release = withGateway(parseWithToolCallers(), List.of("qwen"));
+    Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
+
+    // Act
+    List<HasMetadata> gateway = limited.render(release, GW, OWNERS);
+    List<HasMetadata> chat = limited.render(release, HR_V1, OWNERS);
+
+    // Assert: the chat version's pod is told the door's limit, the gateway's nothing of it
+    assertThat(findToolsEnv(gateway)).containsEntry(GW_POD + "/airlock", List.of());
+    assertThat(findToolsEnv(chat).get(HR_POD + "/airlock"))
+        .containsExactly("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3");
   }
 
   @Test
@@ -1248,5 +1557,21 @@ class RendererTest {
 
   private static List<String> listEnvNames(Deployment deployment) {
     return listEnv(deployment).stream().map(EnvVar::getName).toList();
+  }
+
+  /** {@code <secret>/<key>} of every variable read from a Secret, in env order. */
+  private static List<String> listSecretKeys(Deployment deployment) {
+    return listEnv(deployment).stream()
+        .filter(e -> e.getValueFrom() != null && e.getValueFrom().getSecretKeyRef() != null)
+        .map(e -> e.getValueFrom().getSecretKeyRef())
+        .map(ref -> ref.getName() + "/" + ref.getKey())
+        .toList();
+  }
+
+  private static Volume findVolume(Deployment deployment, String name) {
+    return deployment.getSpec().getTemplate().getSpec().getVolumes().stream()
+        .filter(v -> v.getName().equals(name))
+        .findFirst()
+        .orElseThrow();
   }
 }

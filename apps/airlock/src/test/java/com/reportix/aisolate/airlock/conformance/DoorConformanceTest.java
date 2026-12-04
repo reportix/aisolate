@@ -467,7 +467,8 @@ class DoorConformanceTest {
         "",
         TestAirlocks.NO_HANDLERS,
         false,
-        c.has("testers") ? strings(c.path("testers")) : null);
+        c.has("testers") ? strings(c.path("testers")) : null,
+        null);
   }
 
   /** The tool server's answers with the case's laid over them, tool by tool. */

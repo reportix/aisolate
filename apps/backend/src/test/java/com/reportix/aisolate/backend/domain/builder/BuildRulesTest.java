@@ -36,6 +36,7 @@ class BuildRulesTest {
   private static final String NO_CODE =
       "opened: a version without code cannot be opened for building";
   private static final String BUILT = "opened: a built version cannot be opened for building";
+  private static final String GATEWAY = "opened: a gateway cannot be opened for building";
 
   private static final JarInspector.Contents CODE =
       new JarInspector.Contents(
@@ -54,7 +55,32 @@ class BuildRulesTest {
         arguments(named("a draft", row(null, built(Built.State.DRAFT))), List.of(BUILT)),
         arguments(
             named("a published built version", row(null, built(Built.State.PUBLISHED))),
-            List.of(BUILT)));
+            List.of(BUILT)),
+        // It has no code either; that it is a gateway is what keeps it closed: a builder chooses
+        // a model, a prompt and tools, and a gateway has none of them
+        arguments(named("a gateway", gateway()), List.of(GATEWAY)));
+  }
+
+  /** A gateway of the airlock, as its developer created it in the AIsolate UI. */
+  private static Row gateway() {
+    return new Row(
+        "hr-assistant",
+        "hr-space",
+        "models",
+        "",
+        1,
+        "jasmine",
+        null,
+        null,
+        null,
+        JSON.readTree(
+            """
+            {"llm":"","prompt":"","tools":[],"context_preparators":[],"memory_handlers":[],
+             "verifiers":[],"llms":[],"gateway":{"models":["granite"],"on_behalf_of":[]}}
+            """),
+        null,
+        false,
+        null);
   }
 
   @ParameterizedTest

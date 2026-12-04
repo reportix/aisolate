@@ -17,6 +17,7 @@ const trace: TraceSummary = {
   user: "eric@example.com",
   outcome: "answered",
   reason: null,
+  status: null,
   model: "granite",
   model_calls: 2,
   tool_calls: 1,

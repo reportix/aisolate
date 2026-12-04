@@ -384,7 +384,8 @@ class ConversationHistoryConformanceTest {
         "You answer questions about contracts.",
         TestAirlocks.NO_HANDLERS,
         c.path("keep").asBoolean(),
-        testers);
+        testers,
+        null);
   }
 
   private static boolean is(JsonNode node, String word) {

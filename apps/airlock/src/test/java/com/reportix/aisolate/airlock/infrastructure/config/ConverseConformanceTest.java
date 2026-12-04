@@ -128,7 +128,7 @@ class ConverseConformanceTest {
     // Arrange: the answer format's schema, ANSWER_FORMAT_SCHEMA, read from the prompts' file
 
     // Act
-    String closed = BedrockChat.closedSchema(ANSWER_FORMAT_SCHEMA);
+    String closed = BedrockClient.closedSchema(ANSWER_FORMAT_SCHEMA);
 
     // Assert
     assertThat(FILE.has("adapted_schema")).as("no adapted_schema; Java closed %s", closed).isTrue();

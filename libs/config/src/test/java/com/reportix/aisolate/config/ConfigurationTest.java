@@ -145,6 +145,60 @@ class ConfigurationTest {
     assertThat(sales).containsExactly("ceo", "hr");
   }
 
+  static Stream<Arguments> gatewayModels() {
+    return Stream.of(
+        // The pod's env indexes them in id order, whatever order the gateway lists them in
+        arguments(
+            named("two, listed out of id order", List.of("version", "global")),
+            List.of("global", "version")),
+        arguments(named("one", List.of("space")), List.of("space")),
+        // The loader refuses an id the airlock does not see; past it, nothing is invented
+        arguments(
+            named("one the airlock does not see", List.of("airlock", "nova")), List.of("airlock")),
+        arguments(named("a chat version", null), List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("gatewayModels")
+  void givenGatewayOverTheCatalogue_whenItsLlmsAreLookedUp_thenOnlyThoseItNamesInIdOrder(
+      List<String> models, List<String> expected) {
+    // Arrange: every level defines a model of its own; models null is a chat version
+    Configuration catalogue =
+        buildConfiguration(level -> List.of(llm(level, level)), level -> List.of());
+    AirlockVersionDocument.Spec chat = catalogue.airlockVersions().get("hr-assistant-v1").spec();
+    Configuration configuration =
+        new Configuration(
+            "rev",
+            catalogue.global(),
+            catalogue.spaces(),
+            catalogue.airlocks(),
+            Map.of(
+                "hr-assistant-v1",
+                new AirlockVersionDocument(
+                    new Metadata("hr-assistant-v1"),
+                    new AirlockVersionDocument.Spec(
+                        "hr-assistant",
+                        "v1",
+                        null,
+                        null,
+                        models == null ? chat.llm() : null,
+                        models == null ? chat.prompt() : null,
+                        null,
+                        null,
+                        chat.llms(),
+                        null,
+                        null,
+                        models == null
+                            ? null
+                            : new AirlockVersionDocument.Gateway(models, null)))));
+
+    // Act
+    List<Llm> llms = configuration.gatewayLlmsOf("hr-assistant-v1");
+
+    // Assert: the entries llmsOf resolves, whole
+    assertThat(llms).containsExactlyElementsOf(expected.stream().map(id -> llm(id, id)).toList());
+  }
+
   static Stream<Arguments> lookupsOfUnknownNames() {
     Function<Configuration, Object> spaceOf = configuration -> configuration.spaceOf("nowhere");
     Function<Configuration, Object> airlockOf =
@@ -209,6 +263,7 @@ class ConfigurationTest {
                     null,
                     llms.apply("version"),
                     null,
+                    null,
                     null))));
   }
 
@@ -221,7 +276,8 @@ class ConfigurationTest {
     return new AirlockVersionDocument(
         new Metadata(airlock + "-" + version),
         new AirlockVersionDocument.Spec(
-            airlock, version, null, null, "granite", "Answer.", null, null, null, null, null));
+            airlock, version, null, null, "granite", "Answer.", null, null, null, null, null,
+            null));
   }
 
   private static Llm llm(String id, String owner) {

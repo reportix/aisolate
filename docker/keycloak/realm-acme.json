@@ -130,6 +130,11 @@
         "employee",
         "founder"
       ]
+    },
+    {
+      "username": "service-account-reporting",
+      "enabled": true,
+      "serviceAccountClientId": "reporting"
     }
   ],
   "clients": [
@@ -261,6 +266,29 @@
         "roles",
         "basic",
         "email",
+        "aisolate"
+      ]
+    },
+    {
+      "clientId": "reporting",
+      "name": "Test client: a reporting system that asks a gateway as itself or for a person it names (client credentials, no e-mail)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "reporting-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
         "aisolate"
       ]
     }

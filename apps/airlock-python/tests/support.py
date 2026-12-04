@@ -708,8 +708,8 @@ def line_key(line: dict, private_key_pkcs8: bytes) -> bytes:
 
 def open_sealed(line: dict, private_key_pkcs8: bytes) -> dict[str, str]:
     """``SealOpener.open``: opens a sealed audit line with the person's private key, which no pod ever holds. Each
-    part's plain JSON text by its name: ``question``, ``answer``, ``grounding``, ``tools[0].args``, … A part the line
-    does not have has no entry. ``DoesNotOpen`` when the wrapped key or any part does not open.
+    part's plain JSON text by its name: ``question``, ``answer``, ``grounding``, ``request``, ``tools[0].args``, … A
+    part the line does not have has no entry. ``DoesNotOpen`` when the wrapped key or any part does not open.
 
     Written from the scheme and sharing nothing with the code that seals, so a line it opens was sealed as the scheme
     says."""
@@ -727,7 +727,7 @@ def open_sealed(line: dict, private_key_pkcs8: bytes) -> dict[str, str]:
             raise DoesNotOpen(name) from None
 
     parts = sealed["parts"]
-    text = {name: opened(parts[name], name) for name in ("question", "answer", "grounding") if name in parts}
+    text = {name: opened(parts[name], name) for name in ("question", "answer", "grounding", "request") if name in parts}
     for call, part in enumerate(parts["tools"]):
         if part is not None:
             text[f"tools[{call}].args"] = opened(part, f"tools[{call}].args")

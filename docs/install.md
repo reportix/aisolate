@@ -48,7 +48,7 @@ imported before this role existed does not gain it: create it in the admin conso
 
 A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`) admits everyone who holds a token: never list one in `access.roles`.
 
-The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients. Both are complete examples. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
+The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients and the machine client `reporting` (client credentials, a token without an e-mail), which a gateway's `onBehalfOf` may list so that it names the person it asks for ([API](api.md#the-gateway-endpoints)). Both are complete examples. The chart's demo cast (`platform.keycloak.demoUsers`) creates `reporting` in the users realm too, its secret the install's Keycloak Secret's `reporting-secret`; no gateway lists it until its `onBehalfOf` names it. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
 
 Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation or asks for their history (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
@@ -345,9 +345,9 @@ is what each opening needs.
 
 ## A development install
 
-`platform.audit.text` is `sealed`, the default, or `clear`. With `clear` the airlock pods write the text of every audit
-line (the question, the answer, the grounding and each tool call's arguments) in clear, to stdout, to their buffer and to
-the backend, and ask for no key: the admin, the auditors and each space's developers read it, and the key directory and the
+`platform.audit.text` is `sealed`, the default, or `clear`. With `clear` the airlock pods, gateways' included, write the
+text of every audit line (the question, the answer, the grounding and each tool call's arguments, and a gateway's request
+and answer) in clear, to stdout, to their buffer and to the backend, and ask for no key: the admin, the auditors and each space's developers read it, and the key directory and the
 openings stay unused ([Audit, A development install](audit.md#a-development-install)). **Never set it on an install that
 answers real people.** The chart refuses any value but exactly `sealed` or `clear` (`Clear`, `CLEAR`, ` clear` and `plain` among
 them), headless installs included, so an unset or mistyped value never makes an install clear; the backend, the controller
@@ -395,7 +395,11 @@ builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's
 `running_since`) and the table `version_events`, the record of building
 ([Security](security.md#the-record-of-building)); every version that exists keeps what it was. For conversations they
 add the tables `conversations`, `conversation_exchanges` and `conversation_events`
-([Security](security.md#conversations)), after builders' own.
+([Security](security.md#conversations)), after builders' own. For gateways they add the column `model_id` to the audit
+table and replace its checks on `event` and `outcome` in one statement, which holds the audit table and each of its
+partitions under an exclusive lock while PostgreSQL checks every stored line against the new checks: until that scan
+ends the backend does not start, and no line is written or read (the pods keep theirs in their buffers). On a large
+trail, upgrade at a quiet hour.
 
 **On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
 installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still
@@ -432,6 +436,15 @@ Naming the first tool callers on an airlock gives its version's airlock pods `AI
 `AISOLATE_TOOLS_PODS`, which restarts them once (`Recreate`: the airlock answers nothing meanwhile), and so does a later
 change of the limit or of `platform.airlock.replicas`; the pods of a version whose airlock names no tool callers are
 untouched.
+
+**With the chart's Keycloak and its demo cast, chart 0.2.20 adds the demo machine client `reporting`** to the users
+realm, for a gateway's on-behalf-of opt-in, its secret the key `reporting-secret` of Keycloak's Secret. The Secret
+`keycloak` the chart generates gains the key on the upgrade; an install that names `platform.keycloak.existingSecret`
+with `platform.keycloak.demoUsers` adds `reporting-secret` to its Secret before it upgrades, or Keycloak's pod cannot
+start. Keycloak imports a realm only when it does not exist yet, so an install whose users realm is already imported
+does not gain the client from the upgrade: create `reporting` in Keycloak's admin console (confidential, client
+credentials alone with a service account, the `aisolate` client scope among its defaults) and set its secret to the
+Secret's `reporting-secret`, or delete the claim `keycloak` to import the realms again.
 
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
 and a backend older than the release that brought builders does not know built versions: it applies every one of them,

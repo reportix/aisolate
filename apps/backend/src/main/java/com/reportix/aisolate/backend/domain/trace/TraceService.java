@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.domain.trace;
 
 import com.reportix.aisolate.backend.domain.audit.AuditException;
+import com.reportix.aisolate.backend.domain.audit.AuditLine;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.infrastructure.tracing.JaegerClient;
@@ -20,6 +21,10 @@ import tools.jackson.databind.node.MissingNode;
  * Monitoring's traces (docs/observability.md): the list is the audit trail's exchanges, scoped as
  * the audit is; a trace is its audit line and the spans the trace store holds for it. Without a
  * trace store every call is 404, as if the endpoints did not exist.
+ *
+ * <p>A gateway call is one trace with two lines, its request line and, when the call ended, its
+ * answer line: listed once, as its answer line, or as its request line with {@link #NO_ANSWER}
+ * while no answer line is stored; read as its request line with its answer line beside it.
  */
 @Service
 @Slf4j
@@ -27,6 +32,12 @@ public class TraceService {
 
   /** The exchange span's trace id; nothing else reaches the trace store's path. */
   private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
+
+  /**
+   * The outcome of a gateway call whose answer line is not stored: its pod stopped mid-call, or the
+   * call has not ended yet.
+   */
+  public static final String NO_ANSWER = "no_answer";
 
   private final AuditService audit;
   private final Optional<JaegerClient> store;
@@ -39,11 +50,21 @@ public class TraceService {
   }
 
   /**
-   * @param model the main LLM's name; null on a refusal
-   * @param modelCalls every model request of the exchange, failed ones included
+   * @param event the line that stands for the trace: an exchange's or a refusal's; of a gateway
+   *     call, its answer line, or its request line while no answer line is stored
+   * @param outcome the line's; {@link #NO_ANSWER} on a gateway's request line
+   * @param model the main LLM's name, or the gateway's model's; null on a refusal
+   * @param modelCalls every model request of the exchange, failed ones included; null on a
+   *     gateway's lines, which make one
+   * @param status the HTTP status a gateway's caller got, on its answer line; null otherwise
    */
   public record Summary(
-      AuditRepository.Row event, String model, Integer modelCalls, Integer toolCalls) {}
+      AuditRepository.Row event,
+      String outcome,
+      String model,
+      Integer modelCalls,
+      Integer toolCalls,
+      Integer status) {}
 
   public record Page(List<Summary> traces, String nextCursor) {}
 
@@ -60,22 +81,27 @@ public class TraceService {
       String cursor,
       int limit) {
     store();
-    AuditService.Page page =
-        audit.list(
-            space, spaces, airlock, version, null, null, null, null, null, from, to, cursor, limit);
+    AuditService.Page page = audit.traces(space, spaces, airlock, version, from, to, cursor, limit);
+    // Each summary reads readable fields alone: a gateway's sealed part can pass a megabyte
     Map<Long, String> bodies =
-        audit.bodies(page.events().stream().map(AuditRepository.Row::id).toList());
+        audit.readable(page.events().stream().map(AuditRepository.Row::id).toList());
     return new Page(
         page.events().stream().map(row -> summary(row, bodies.get(row.id()))).toList(),
         page.nextCursor());
   }
 
   /**
+   * @param event its line: of a gateway call, its request line
+   * @param answer a gateway call's answer line; null when none is stored, and on any other trace
    * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace; {@code
    *     unavailable} when it did not answer
    * @param steps the span tree; null unless held
    */
-  public record Trace(AuditRepository.Row event, String spansStatus, List<TraceTree.Step> steps) {}
+  public record Trace(
+      AuditRepository.Row event,
+      AuditRepository.Row answer,
+      String spansStatus,
+      List<TraceTree.Step> steps) {}
 
   /**
    * @param spaces the only spaces whose traces the caller reads; null for every space
@@ -84,21 +110,27 @@ public class TraceService {
   public Trace get(String traceId, List<String> spaces) {
     JaegerClient jaeger = store();
     if (!TRACE_ID.matcher(traceId).matches()) throw unknown();
-    AuditRepository.Row listed =
+    // A pod gives each request a trace of its own: two lines at most, a gateway call's.
+    List<AuditRepository.Row> lines =
         audit
-            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, null, 1)
-            .events()
-            .stream()
-            .findFirst()
-            .orElseThrow(TraceService::unknown);
+            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, null, 2)
+            .events();
+    if (lines.isEmpty()) throw unknown();
+    AuditRepository.Row listed =
+        lines.stream().filter(TraceService::isRequest).findFirst().orElse(lines.getFirst());
+    AuditRepository.Row answered =
+        isRequest(listed)
+            ? lines.stream().filter(line -> isAnswerTo(line, listed)).findFirst().orElse(null)
+            : null;
     AuditRepository.Row event = audit.find(listed.id());
+    AuditRepository.Row answer = answered == null ? null : audit.find(answered.id());
     List<TraceTree.Span> spans;
     try {
       spans = jaeger.spans(traceId).orElse(null);
     } catch (JaegerClient.UnavailableException e) {
-      return new Trace(event, "unavailable", null);
+      return new Trace(event, answer, "unavailable", null);
     }
-    if (spans == null) return new Trace(event, "gone", null);
+    if (spans == null) return new Trace(event, answer, "gone", null);
     String space = event.columns().space();
     // A pod writes its own audit lines: one naming another space's trace id gets no span of it.
     if (!spans.stream()
@@ -106,9 +138,23 @@ public class TraceService {
         .filter(Objects::nonNull)
         .allMatch(space::equals)) {
       log.warn("trace {}: spans of another space than its audit line's, {}", traceId, space);
-      return new Trace(event, "gone", null);
+      return new Trace(event, answer, "gone", null);
     }
-    return new Trace(event, "held", TraceTree.of(spans));
+    return new Trace(event, answer, "held", TraceTree.of(spans));
+  }
+
+  private static boolean isRequest(AuditRepository.Row line) {
+    return AuditLine.GATEWAY_REQUEST.equals(line.columns().event());
+  }
+
+  /** The answer line of that request line: written by the pod of the same version. */
+  private static boolean isAnswerTo(AuditRepository.Row line, AuditRepository.Row request) {
+    AuditLine.Columns c = line.columns();
+    AuditLine.Columns r = request.columns();
+    return AuditLine.GATEWAY_ANSWER.equals(c.event())
+        && c.space().equals(r.space())
+        && c.airlock().equals(r.airlock())
+        && Objects.equals(c.version(), r.version());
   }
 
   private JaegerClient store() {
@@ -120,15 +166,24 @@ public class TraceService {
     return new AuditException(HttpStatus.NOT_FOUND, "unknown trace");
   }
 
+  /**
+   * @param body the line's readable part, as {@link AuditService#readable} gives it
+   */
   private Summary summary(AuditRepository.Row row, String body) {
     // The body was parsed when it was stored.
     JsonNode line = body == null ? MissingNode.getInstance() : json.readTree(body);
     JsonNode model = line.path("model");
     JsonNode tools = line.path("tools");
+    JsonNode status = line.path("status");
+    // Listed as itself, a request line has no answer line stored (AuditService#traces).
     return new Summary(
         row,
+        isRequest(row) ? NO_ANSWER : row.columns().outcome(),
         model.path("name").isString() ? model.path("name").asString() : null,
         model.path("calls").isIntegralNumber() ? model.path("calls").asInt() : null,
-        tools.isArray() ? tools.size() : null);
+        tools.isArray() ? tools.size() : null,
+        AuditLine.GATEWAY_ANSWER.equals(row.columns().event()) && status.isIntegralNumber()
+            ? status.asInt()
+            : null);
   }
 }

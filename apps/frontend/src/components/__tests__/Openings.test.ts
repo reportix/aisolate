@@ -1,4 +1,4 @@
-import { createElement, type ComponentProps } from "react";
+import { createElement, type ComponentProps, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
@@ -7,6 +7,7 @@ import type { AuditSummary } from "@/lib/audit";
 import type { Opening, OpeningEventBody, OpeningRecordEntry, OpeningsChain } from "@/lib/openings";
 import { AuditTable } from "../AuditTable";
 import { OpeningRequestForm, requestFromAddress } from "../OpeningForm";
+import { ExportItems, ExportMenu } from "../ExportMenu";
 import { LinesView, OpeningLines, exportLines, readLines } from "../OpeningLines";
 import { OpeningRecord } from "../OpeningRecord";
 import { OpeningTable } from "../OpeningTable";
@@ -408,6 +409,43 @@ describe("an approved opening lists its lines with their questions for its reque
 
     // Assert: nothing, so nothing that would ask for them is mounted
     expect(html).toBe("");
+  });
+});
+
+describe("the lines' export says what the PDF and the XBRL report leave out", () => {
+  it("givenTheLinesView_whenItsExportMenuIsMade_thenPdfAndXbrlEachSayNoGatewayLines", () => {
+    // Arrange / Act: the view's own element tree, whose menu items show only once it is open
+    const view = LinesView({
+      opening: approved,
+      lines: { items: [LINE], next: null },
+      problem: null,
+      more: false,
+      onMore: async () => undefined,
+      exporting: false,
+      onExport: noop,
+    }) as ReactElement<{ children: ReactElement<{ action: ReactElement<{ hints?: object }> }>[] }>;
+    const menu = view.props.children[0].props.action;
+
+    // Assert
+    expect(menu.type).toBe(ExportMenu);
+    expect(menu.props.hints).toEqual({ pdf: "no gateway lines", xbrl: "no gateway lines" });
+  });
+
+  it("givenHints_whenTheItemsAreShown_thenEachBesideItsFormatAndNoneBesideJson", () => {
+    // Arrange / Act
+    const html = renderToStaticMarkup(
+      createElement(ExportItems, {
+        formats: undefined,
+        hints: { pdf: "no gateway lines", xbrl: "no gateway lines" },
+        onPick: noop,
+      }),
+    );
+
+    // Assert
+    expect(html.match(/no gateway lines/g)).toHaveLength(2);
+    expect(html).toMatch(/PDF<span[^>]*>no gateway lines<\/span>/);
+    expect(html).toMatch(/XBRL<span[^>]*>no gateway lines<\/span>/);
+    expect(html).toMatch(/JSON<\/span><\/button>/);
   });
 });
 

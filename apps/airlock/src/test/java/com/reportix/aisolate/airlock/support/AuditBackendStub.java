@@ -47,6 +47,7 @@ public final class AuditBackendStub implements AutoCloseable {
   private volatile int keysStatus = 200;
   private volatile String keysBody = keyAnswer(KEY_ID, publicKey(), AuditSeal.ALGORITHM);
   private volatile int keysFailFrom = Integer.MAX_VALUE;
+  private volatile int keysFailStatus = 503;
   private volatile int ingestStatus = 201;
   private volatile boolean keysPerPerson;
   private HttpServer server;
@@ -119,7 +120,13 @@ public final class AuditBackendStub implements AutoCloseable {
 
   /** From the n-th request to the key endpoint on, counted from 1, it answers 503. */
   public AuditBackendStub failKeysFrom(int request) {
+    return failKeysFrom(request, 503);
+  }
+
+  /** From the n-th request to the key endpoint on, counted from 1, it answers this status. */
+  public AuditBackendStub failKeysFrom(int request, int status) {
     keysFailFrom = request;
+    keysFailStatus = status;
     return this;
   }
 
@@ -145,6 +152,7 @@ public final class AuditBackendStub implements AutoCloseable {
     keysStatus = 200;
     keysBody = keyAnswer(KEY_ID, publicKey(), AuditSeal.ALGORITHM);
     keysFailFrom = Integer.MAX_VALUE;
+    keysFailStatus = 503;
     ingestStatus = 201;
     keysPerPerson = false;
   }
@@ -200,7 +208,7 @@ public final class AuditBackendStub implements AutoCloseable {
               AuditSeal.ALGORITHM));
       return;
     }
-    answer(exchange, failing ? 503 : keysStatus, failing ? "" : keysBody);
+    answer(exchange, failing ? keysFailStatus : keysStatus, failing ? "" : keysBody);
   }
 
   private void events(HttpExchange exchange) throws IOException {

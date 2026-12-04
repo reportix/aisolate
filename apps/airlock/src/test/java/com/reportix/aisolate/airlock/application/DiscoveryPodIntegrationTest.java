@@ -67,7 +67,11 @@ class DiscoveryPodIntegrationTest {
         prompt: You answer through the door.
       """;
 
-  /** One space's file, as the controller projects it into the mount. */
+  /**
+   * One space's file, as the controller projects it into the mount: the fixture's airlocks, tools
+   * desk with its door, and a gateway of hr-assistant beside its v1. hr-assistant keeps
+   * conversations.
+   */
   static final class Pod implements ApplicationContextInitializer<ConfigurableApplicationContext> {
     @Override
     public void initialize(ConfigurableApplicationContext context) {
@@ -87,6 +91,17 @@ class DiscoveryPodIntegrationTest {
         }
         Files.writeString(documents.resolve("tools-desk.yaml"), TOOLS_DESK);
         Files.writeString(
+            documents.resolve("hr-assistant-gateway.yaml"),
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: hr-assistant-gateway}
+            spec:
+              airlock: hr-assistant
+              version: gateway
+              gateway: {models: [qwen, nomic]}
+            """);
+        Files.writeString(
             mount.resolve("hr-acme.json"),
             DiscoveredAirlock.toJson(DiscoveredAirlock.of(ConfigurationLoader.load(documents))));
         TestPropertyValues.of("aisolate.config.discovery-dir=" + mount).applyTo(context);
@@ -96,10 +111,10 @@ class DiscoveryPodIntegrationTest {
     }
   }
 
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
-
-  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String nora = Tokens.forUser("nora", "password");
 
@@ -136,6 +151,47 @@ class DiscoveryPodIntegrationTest {
             "\"description\":\"Answers people, pay and HR document questions.\","
                 + "\"conversations\":true")
         .contains("\"name\":\"Founders finance\",\"description\":\"\",\"conversations\":false");
+  }
+
+  @Test
+  void givenAChatVersionAndAGateway_whenListAirlocks_thenEachWithItsKindAndOnlyWhatItServes() {
+    // Arrange
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/airlocks")).GET();
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, nora).build());
+
+    // Assert: a gateway's endpoint is the base URL an OpenAI client is given, and it lists its
+    // models where a chat version lists its tools; neither carries the other's field, so a reader
+    // that knows chat versions alone reads one as before
+    assertThat(response.statusCode()).isEqualTo(200);
+    JsonNode versions =
+        JSON.readTree(response.body())
+            .valueStream()
+            .filter(airlock -> airlock.path("id").asString().equals("hr-assistant"))
+            .findFirst()
+            .orElseThrow()
+            .path("versions");
+    assertThat(versions.size()).isEqualTo(2);
+    JsonNode gateway = versions.get(0);
+    assertThat(gateway.path("version").asString()).isEqualTo("gateway");
+    assertThat(gateway.path("kind").asString()).isEqualTo("gateway");
+    assertThat(gateway.path("endpoint").asString())
+        .isEqualTo(
+            "http://localhost:8080/v1/spaces/hr-acme/airlocks/hr-assistant/versions/gateway/openai/v1");
+    assertThat(gateway.path("models").valueStream().map(JsonNode::asString))
+        .containsExactly("qwen", "nomic");
+    assertThat(gateway.has("tools")).isFalse();
+    JsonNode chat = versions.get(1);
+    assertThat(chat.path("version").asString()).isEqualTo("v1");
+    assertThat(chat.path("kind").asString()).isEqualTo("chat");
+    assertThat(chat.path("endpoint").asString())
+        .isEqualTo(
+            "http://localhost:8080/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat");
+    assertThat(chat.path("tools").valueStream().map(JsonNode::asString))
+        .containsExactly("read_records", "aggregate_records");
+    assertThat(chat.has("models")).isFalse();
   }
 
   @Test

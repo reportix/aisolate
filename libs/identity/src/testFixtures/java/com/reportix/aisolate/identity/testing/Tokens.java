@@ -27,15 +27,32 @@ public final class Tokens {
   }
 
   public static String forUser(String issuer, String clientId, String username, String password) {
-    String form =
+    return token(
+        issuer,
         Map.of(
-                "grant_type", "password",
-                "client_id", clientId,
-                "username", username,
-                "password", password,
-                "scope", "openid profile email")
-            .entrySet()
-            .stream()
+            "grant_type", "password",
+            "client_id", clientId,
+            "username", username,
+            "password", password,
+            "scope", "openid profile email"));
+  }
+
+  /**
+   * A machine client's own token, by the client credentials grant: no person behind it, so no
+   * e-mail, and its service account's {@code sub}.
+   */
+  public static String forClient(String issuer, String clientId, String secret) {
+    return token(
+        issuer,
+        Map.of(
+            "grant_type", "client_credentials",
+            "client_id", clientId,
+            "client_secret", secret));
+  }
+
+  private static String token(String issuer, Map<String, String> grant) {
+    String form =
+        grant.entrySet().stream()
             .map(e ->
                 URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8)
                     + "="

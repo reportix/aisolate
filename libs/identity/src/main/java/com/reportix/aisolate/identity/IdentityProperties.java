@@ -31,6 +31,16 @@ public record IdentityProperties(
   }
 
   /**
+   * The OpenAI base URL of one gateway: an OpenAI client is given it and appends {@code
+   * /chat/completions} and {@code /models}.
+   *
+   * @param version the gateway's label within the airlock
+   */
+  public String gatewayEndpoint(String spaceId, String airlockId, String version) {
+    return versionUrl(spaceId, airlockId, version) + SecurityConfig.OPENAI_BASE_PATH;
+  }
+
+  /**
    * The door of one airlock version: the URL an MCP client lists and calls its tools at, beside its
    * chat endpoint, so the version's own Ingress rule routes both.
    *

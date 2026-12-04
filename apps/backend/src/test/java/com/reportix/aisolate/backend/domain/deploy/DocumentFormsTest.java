@@ -268,6 +268,21 @@ class DocumentFormsTest {
                 PROJECT.replace(
                     "  version: v1\n", "  version: v1\n  jar: {digest: \"sha256:cd\"}\n")),
             "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.jar is the deploy's to set"),
+        // A deploy brings code, which a gateway never runs
+        arguments(
+            named(
+                "a gateway block",
+                PROJECT.replace(
+                    "  version: v1\n", "  version: v1\n  gateway: {models: [granite]}\n")),
+            "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.gateway: a gateway takes no code;"
+                + " create it in the AIsolate UI or through the API"),
+        // The key alone makes a gateway, to the loader as here
+        arguments(
+            named(
+                "an empty gateway block",
+                PROJECT.replace("  version: v1\n", "  version: v1\n  gateway:\n")),
+            "aisolate.yaml: AirlockVersion hr-assistant-v1: spec.gateway: a gateway takes no code;"
+                + " create it in the AIsolate UI or through the API"),
         arguments(
             named(
                 "an airlock of another name",

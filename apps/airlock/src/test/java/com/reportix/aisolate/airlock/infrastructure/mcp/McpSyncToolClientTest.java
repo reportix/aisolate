@@ -105,6 +105,7 @@ class McpSyncToolClientTest {
                         List.of(),
                         null,
                         null,
+                        null,
                         null),
                     JSON);
   }

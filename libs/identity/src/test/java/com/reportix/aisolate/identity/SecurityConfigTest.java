@@ -12,6 +12,9 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerProperties;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -90,6 +93,54 @@ class SecurityConfigTest {
 
     // Assert
     assertThat(hasErrors).isEqualTo(refused);
+  }
+
+  static Stream<Arguments> unauthorizedRequests() {
+    String version = "/v1/spaces/acme/airlocks/models/versions/v1";
+    String problem = "{\"status\":401,\"title\":\"Unauthorized\"}";
+    String openAi =
+        "{\"error\":{\"message\":\"unauthorized\",\"type\":\"invalid_request_error\","
+            + "\"param\":null,\"code\":\"invalid_api_key\"}}";
+    // JSON is UTF-8: a servlet container names ISO-8859-1 for a writer given no charset
+    String json = "application/json;charset=UTF-8";
+    String problemJson = "application/problem+json;charset=UTF-8";
+    return Stream.of(
+        Arguments.of(version + "/openai/v1/models", json, openAi),
+        Arguments.of(version + "/openai/v1/chat/completions", json, openAi),
+        // The base URL itself, which an OpenAI client is given
+        Arguments.of(version + "/openai/v1", json, openAi),
+        // Encoded, routed as decoded: %6F is o
+        Arguments.of(version + "/%6Fpenai/v1/models", json, openAi),
+        Arguments.of(version + "/chat", problemJson, problem),
+        Arguments.of("/v1/airlocks", problemJson, problem),
+        Arguments.of("/v1/spaces/acme", problemJson, problem),
+        // The backend's paths of an airlock named openai and its version v1: no gateway's route
+        Arguments.of("/v1/spaces/acme/build/versions/openai/v1/ask", problemJson, problem),
+        Arguments.of("/v1/code/acme/openai/v1/sha256:9f2c", problemJson, problem));
+  }
+
+  @ParameterizedTest
+  @MethodSource("unauthorizedRequests")
+  void givenARequestWithoutAUsableToken_whenRefused_thenItsPathsFormatAndTheSameChallenge(
+      String path, String contentType, String body) throws Exception {
+    // Arrange: an OpenAI client reads its error from OpenAI's format, every other caller from the
+    // problem document
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+    request.setRequestURI(path);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    // Act
+    SecurityConfig.unauthorized("https://aisolate.example")
+        .commence(request, response, new BadCredentialsException("no token"));
+
+    // Assert: whichever body, the status and the challenge that names the discovery document
+    assertThat(response.getStatus()).isEqualTo(401);
+    assertThat(response.getHeader("WWW-Authenticate"))
+        .isEqualTo(
+            "Bearer"
+                + " resource_metadata=\"https://aisolate.example/.well-known/oauth-protected-resource\"");
+    assertThat(response.getContentType()).isEqualTo(contentType);
+    assertThat(response.getContentAsString()).isEqualTo(body);
   }
 
   @Test

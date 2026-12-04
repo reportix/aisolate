@@ -88,6 +88,8 @@ class AuditSealTest {
 
   private static final String ANSWER = "Your gross salary is 78,000 EUR.";
   private static final String ARGUMENT = "hr.compensation";
+  private static final String PROMPT = "Which meeting room is free on Friday afternoon?";
+  private static final String CALLERS_TOOL = "find_free_rooms";
 
   private static final Map<String, Object> GROUNDING =
       Map.of(
@@ -267,6 +269,152 @@ class AuditSealTest {
     assertThat(opened.keySet())
         .containsExactly("question", "answer", "grounding", "tools[0].args", "tools[2].args");
     assertThat(opened.get("tools[2].args")).isEqualTo("{}");
+  }
+
+  @Test
+  void givenARequestLine_whenSealed_thenNoRequestIsReadableAndThePartOpens() throws Exception {
+    // Arrange
+    ObjectNode line = gatewayRequest();
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line, key, FRESH);
+
+    // Assert: the readable fields stay in their order, text after client, the body in sealed alone
+    assertThat(names(sealed))
+        .containsExactly(
+            "ts",
+            "event",
+            "trace_id",
+            "space",
+            "airlock",
+            "version",
+            "revision",
+            "user",
+            "client",
+            "text",
+            "asserted_by",
+            "model",
+            "stream",
+            "message_count",
+            "tool_count",
+            "request_bytes",
+            "sealed");
+    assertThat(sealed.get("text").asString()).isEqualTo("sealed");
+    JsonNode parts = sealed.get("sealed").get("parts");
+    assertThat(names(parts)).containsExactly("request", "tools");
+    assertThat(parts.get("tools").isArray()).isTrue();
+    assertThat(parts.get("tools")).isEmpty();
+    // The caller's words and the names it chose, a tool's among them
+    assertThat(JSON.writeValueAsString(sealed)).doesNotContain(PROMPT, CALLERS_TOOL);
+    Map<String, String> opened = SealOpener.open(sealed, person.getPrivate().getEncoded());
+    assertThat(opened.keySet()).containsExactly("request");
+    assertThat(JSON.readTree(opened.get("request"))).isEqualTo(line.get("request"));
+  }
+
+  @Test
+  void givenARequestPart_whenCopiedToAnswer_thenItDoesNotOpen() throws Exception {
+    // Arrange: the line opens as sealed; the copy keeps its line key and every readable field, so
+    // only the name its place gives it can stop it
+    ObjectNode sealed = AuditSeal.seal(gatewayRequest(), key, FRESH);
+    byte[] privateKey = person.getPrivate().getEncoded();
+    assertThat(SealOpener.open(sealed, privateKey)).containsOnlyKeys("request");
+    ObjectNode parts = (ObjectNode) sealed.get("sealed").get("parts");
+    parts.set("answer", parts.get("request").deepCopy());
+
+    // Act
+    Throwable thrown = catchThrowable(() -> SealOpener.open(sealed, privateKey));
+
+    // Assert: refused by the cipher
+    assertThat(thrown).isInstanceOf(BadPaddingException.class);
+  }
+
+  @Test
+  void
+      givenALineWithEveryPart_whenSealed_thenTheRequestsNonceFollowsTheGroundingsAndPrecedesArgs() {
+    // Arrange: no line has a request beside a chat line's text, but the order is the scheme's and
+    // both runtimes keep it
+    ObjectNode line = exchange();
+    line.set("request", gatewayRequest().get("request"));
+    List<String> given = new ArrayList<>();
+    IntFunction<byte[]> recorded =
+        size -> {
+          byte[] bytes = FRESH.apply(size);
+          given.add(Base64.getEncoder().encodeToString(bytes));
+          return bytes;
+        };
+
+    // Act
+    JsonNode parts = AuditSeal.seal(line, key, recorded).get("sealed").get("parts");
+
+    // Assert: the line key first, then one nonce per part, in this order
+    assertThat(names(parts)).containsExactly("question", "answer", "grounding", "request", "tools");
+    assertThat(given.subList(1, given.size()))
+        .containsExactly(
+            parts.get("question").get("n").asString(),
+            parts.get("answer").get("n").asString(),
+            parts.get("grounding").get("n").asString(),
+            parts.get("request").get("n").asString(),
+            parts.get("tools").get(0).get("n").asString());
+  }
+
+  @Test
+  void givenASealedLine_whenDigested_thenEachPartIsTheSha256OfItsCiphertextAsStored()
+      throws Exception {
+    // Arrange: every kind of part, a failed call's null among them
+    ObjectNode sealed =
+        AuditSeal.seal(
+            line(
+                "4bf92f3577b34da6a3ce929d0e0e4736",
+                ANSWER,
+                GROUNDING,
+                List.of(ran(Map.of("entity", ARGUMENT)), failed(), ran(Map.of()))),
+            key,
+            FRESH);
+    String before = JSON.writeValueAsString(sealed);
+
+    // Act
+    ObjectNode digested = AuditSeal.digested(sealed);
+
+    // Assert: the sealed line left as it was; the copy is that line but for its parts, each in its
+    // place, a null staying null
+    assertThat(JSON.writeValueAsString(sealed)).isEqualTo(before);
+    JsonNode parts = sealed.get("sealed").get("parts");
+    JsonNode digestedParts = digested.get("sealed").get("parts");
+    assertThat(names(digested)).isEqualTo(names(sealed));
+    assertThat(names(digested.get("sealed"))).isEqualTo(names(sealed.get("sealed")));
+    assertThat(names(digestedParts)).isEqualTo(names(parts));
+    for (String name : List.of("question", "answer", "grounding")) {
+      assertThat(digestedParts.get(name)).isEqualTo(digestOf(parts.get(name)));
+    }
+    assertThat(digestedParts.get("tools").get(0)).isEqualTo(digestOf(parts.get("tools").get(0)));
+    assertThat(digestedParts.get("tools").get(1).isNull()).isTrue();
+    assertThat(digestedParts.get("tools").get(2)).isEqualTo(digestOf(parts.get("tools").get(2)));
+    ObjectNode expected = sealed.deepCopy();
+    ((ObjectNode) expected.get("sealed")).set("parts", digestedParts);
+    assertThat(digested).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> notSealedLines() {
+    // A method source runs after @BeforeAll, so the key is made
+    ObjectNode withoutCiphertext = AuditSeal.seal(exchange(), key, FRESH);
+    ((ObjectNode) withoutCiphertext.get("sealed").get("parts").get("answer")).remove("c");
+    return Stream.of(
+        arguments(named("a clear line", AuditSeal.clear(exchange())), "the line is not sealed"),
+        arguments(named("a part without its ciphertext", withoutCiphertext), "a part has no c"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("notSealedLines")
+  void givenWhatIsNoSealedLine_whenDigested_thenRefusedNamingWhat(ObjectNode line, String message) {
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditSeal.digested(line));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessage(message);
+  }
+
+  private static JsonNode digestOf(JsonNode part) throws Exception {
+    return JSON.createObjectNode().put("sha256", GatewayLineTest.sha256(part.get("c").asString()));
   }
 
   static Stream<String> tampers() {
@@ -668,6 +816,26 @@ class AuditSealTest {
             grounding,
             null,
             6114));
+  }
+
+  /**
+   * A gateway's request line as the pod builds it, before it says what its text is: the readable
+   * fields in the order they are written, the request body as received last.
+   */
+  private static ObjectNode gatewayRequest() {
+    return (ObjectNode)
+        JSON.readTree(
+            """
+            {"ts":"2026-12-04T09:30:12.345Z","event":"gateway_request",\
+            "trace_id":"9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c","space":"acme","airlock":"models",\
+            "version":"v1","revision":"4c8e2a6f0b3d","user":"elena@example.com",\
+            "client":"acme-notebook","asserted_by":null,\
+            "model":{"id":"qwen","name":"qwen3.6:27b-q4_K_M","provider":"ollama"},\
+            "stream":false,"message_count":1,"tool_count":1,"request_bytes":214,\
+            "request":{"model":"qwen","messages":[{"role":"user","content":"%s"}],\
+            "tools":[{"type":"function","function":{"name":"%s","parameters":{"type":"object"}}}]}}
+            """
+                .formatted(PROMPT, CALLERS_TOOL));
   }
 
   private static AuditEvent.Tool ran(Map<String, Object> args) {

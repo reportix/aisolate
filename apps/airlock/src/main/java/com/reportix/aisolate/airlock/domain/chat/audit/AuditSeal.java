@@ -2,8 +2,11 @@ package com.reportix.aisolate.airlock.domain.chat.audit;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.spec.MGF1ParameterSpec;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
@@ -22,8 +25,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * What an audit line says of its text: sealed under the asker's key, or clear. The text is the
- * question, the answer, the grounding and each tool call's arguments; every other field stays
- * readable.
+ * question, the answer, the grounding, the request a gateway received and each tool call's
+ * arguments; every other field stays readable.
  *
  * <p>A sealed line has one random AES-256-GCM key, which seals each part under a nonce of its own
  * and is itself wrapped with the person's RSA key. A part's additional authenticated data names its
@@ -44,7 +47,8 @@ public final class AuditSeal {
   private static final int TAG_BITS = 128;
 
   /** The parts that are fields of the line, in the order they are sealed and written. */
-  private static final List<String> TEXT_FIELDS = List.of("question", "answer", "grounding");
+  private static final List<String> TEXT_FIELDS =
+      List.of("question", "answer", "grounding", "request");
 
   /**
    * The readable fields every part's additional authenticated data names, in that order, which a
@@ -93,16 +97,17 @@ public final class AuditSeal {
 
   /**
    * The sealed line: {@code "text":"sealed"} where {@link #clear} puts its text, no {@code
-   * question}, {@code answer} or {@code grounding}, no {@code args} in a tool entry, and {@code
-   * sealed} last, so the readable fields stay together at the front. {@code sealed.parts} holds a
-   * part for each of the three the line has (null is not having it) and {@code tools}, one entry
-   * per tool call, null where the call recorded no arguments.
+   * question}, {@code answer}, {@code grounding} or {@code request}, no {@code args} in a tool
+   * entry, and {@code sealed} last, so the readable fields stay together at the front. {@code
+   * sealed.parts} holds a part for each of the four the line has (null is not having it) and {@code
+   * tools}, one entry per tool call, null where the call recorded no arguments: empty on a line
+   * without {@code tools}.
    *
    * @param line the line as AuditLog builds it, the grounding stripped, without {@code text}; it is
    *     left as it is
    * @param random answers that many fresh random bytes; it is asked for the line key (32) first,
    *     then for one nonce (12) per part the line has, in the order question, answer, grounding,
-   *     tools[0].args, tools[1].args, …
+   *     request, tools[0].args, tools[1].args, …
    * @throws IllegalStateException before any randomness is asked, a key whose id, size or exponent
    *     {@link SealingKey} would refuse now, a line {@link #clear} would refuse, one whose space,
    *     airlock, version or ts is missing or no text (the additional authenticated data would bind
@@ -155,6 +160,52 @@ public final class AuditSeal {
     }
   }
 
+  /**
+   * The stdout copy of a sealed line: the line with each part's {@code n} and {@code c} replaced by
+   * {@code {"sha256": "<hex>"}}, the SHA-256 of the part's {@code c} as the line holds it (the
+   * bytes of its base64 text), as 64 lower-case hex digits; a {@code null} in {@code parts.tools}
+   * stays null. It ties a SIEM's entry to the stored line and, unlike a hash of the plain text,
+   * confirms no guess of what was said. Every other field, {@code wrapped_key} included, is copied
+   * as it is.
+   *
+   * @param sealedLine as {@link #seal} wrote it; left as it is
+   * @throws IllegalStateException a line without {@code sealed.parts}, or a part without its {@code
+   *     c} as text; the message names which, never a value
+   */
+  public static ObjectNode digested(ObjectNode sealedLine) {
+    JsonNode parts = sealedLine.path("sealed").path("parts");
+    if (!parts.isObject()) throw new IllegalStateException("the line is not sealed");
+    ObjectNode digests = NODES.objectNode();
+    for (Map.Entry<String, JsonNode> part : parts.properties()) {
+      if (part.getValue().isArray()) {
+        ArrayNode calls = digests.putArray(part.getKey());
+        for (JsonNode call : part.getValue()) {
+          if (call.isNull()) calls.addNull();
+          else calls.add(digest(call));
+        }
+      } else {
+        digests.set(part.getKey(), digest(part.getValue()));
+      }
+    }
+    ObjectNode copy = sealedLine.deepCopy();
+    // Replaced in place, so parts stays where seal put it
+    ((ObjectNode) copy.get("sealed")).set("parts", digests);
+    return copy;
+  }
+
+  private static ObjectNode digest(JsonNode part) {
+    JsonNode ciphertext = part.path("c");
+    if (!ciphertext.isString()) throw new IllegalStateException("a part has no c");
+    try {
+      byte[] hash =
+          MessageDigest.getInstance("SHA-256")
+              .digest(ciphertext.asString().getBytes(StandardCharsets.UTF_8));
+      return NODES.objectNode().put("sha256", HexFormat.of().formatHex(hash));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is missing from the JVM", e);
+    }
+  }
+
   /** The line without its text, saying so where {@link #clear} would. */
   private static ObjectNode readable(ObjectNode line) {
     String followed = textFollows(line);
@@ -194,10 +245,13 @@ public final class AuditSeal {
   }
 
   /**
-   * Written as text and then encoded, by the generator AuditLog writes the line with: Jackson's
+   * A part's plain text, which is sealed: the UTF-8 of {@code value}'s JSON with the keys sorted at
+   * every depth. A gateway's answer line measures its {@code answer} part by it.
+   *
+   * <p>Written as text and then encoded, by the generator AuditLog writes the line with: Jackson's
    * generator to bytes has a setting of its own for a character outside the basic plane.
    */
-  private static byte[] canonical(JsonNode value) {
+  public static byte[] canonical(JsonNode value) {
     return CANONICAL
         .writeValueAsString(CANONICAL.treeToValue(value, Object.class))
         .getBytes(StandardCharsets.UTF_8);
@@ -215,9 +269,9 @@ public final class AuditSeal {
 
   /**
    * The field {@code text} goes after: {@code conversation}, which follows {@code client}, so the
-   * readable names of who asked stay together; {@code client} on a line without one, as a line
-   * written before the field. Without {@code client} there is no place for it, and a line that
-   * already has one was marked before.
+   * readable names of who asked stay together; {@code client} on a line without one: a line written
+   * before the field, or a gateway's, whose lines have no {@code conversation}. Without {@code
+   * client} there is no place for it, and a line that already has one was marked before.
    */
   private static String textFollows(ObjectNode line) {
     if (!line.has("client")) {

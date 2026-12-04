@@ -23,6 +23,8 @@ CONVERSATION = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"
 ANSWER = "Your gross salary is 78,000 EUR."
 ARGUMENT = "hr.compensation"
 GROUNDING = {"segments": [{"text": ANSWER}], "figures": [], "tables": [], "quotes": []}
+PROMPT = "Which meeting room is free on Friday afternoon?"
+CALLERS_TOOL = "find_free_rooms"
 
 
 class Person(NamedTuple):
@@ -81,6 +83,19 @@ def _ran(args: dict) -> dict:
 def _failed() -> dict:
     return {"name": "read_my_records", "args": None, "data_source": "hr", "rows": None, "rule_version": None,
             "rules": None, "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": "login_refused"}
+
+
+def _gateway_request() -> dict:
+    """A gateway's request line as the pod builds it, before it says what its text is: the readable fields in the
+    order they are written, the request body as received last."""
+    return {"ts": "2026-12-04T09:30:12.345Z", "event": "gateway_request",
+            "trace_id": "9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c", "space": "acme", "airlock": "models", "version": "v1",
+            "revision": "4c8e2a6f0b3d", "user": "elena@example.com", "client": "acme-notebook", "asserted_by": None,
+            "model": {"id": "qwen", "name": "qwen3.6:27b-q4_K_M", "provider": "ollama"}, "stream": False,
+            "message_count": 1, "tool_count": 1, "request_bytes": 214,
+            "request": {"model": "qwen", "messages": [{"role": "user", "content": PROMPT}],
+                        "tools": [{"type": "function",
+                                   "function": {"name": CALLERS_TOOL, "parameters": {"type": "object"}}}]}}
 
 
 def _parts(sealed: dict) -> list[dict]:
@@ -191,6 +206,61 @@ def test_given_a_failed_call_between_two_when_sealed_then_its_entry_is_null(pers
     opened = open_sealed(sealed, person.pkcs8)
     assert list(opened) == ["question", "answer", "grounding", "tools[0].args", "tools[2].args"]
     assert opened["tools[2].args"] == "{}"
+
+
+def test_given_a_request_line_when_sealed_then_no_request_is_readable_and_the_part_opens(person, key):
+    # Arrange
+    line = _gateway_request()
+
+    # Act
+    sealed = seal.seal(line, key)
+
+    # Assert: the readable fields stay in their order, text after client, the body in sealed alone
+    assert list(json.loads(jsonw.dumps(sealed))) == [
+        "ts", "event", "trace_id", "space", "airlock", "version", "revision", "user", "client", "text", "asserted_by",
+        "model", "stream", "message_count", "tool_count", "request_bytes", "sealed"]
+    assert sealed["text"] == "sealed"
+    assert list(sealed["sealed"]["parts"]) == ["request", "tools"]
+    assert sealed["sealed"]["parts"]["tools"] == []
+    # The caller's words and the names it chose, a tool's among them
+    written = jsonw.dumps(sealed)
+    assert PROMPT not in written and CALLERS_TOOL not in written
+    opened = open_sealed(sealed, person.pkcs8)
+    assert list(opened) == ["request"]
+    assert json.loads(opened["request"]) == line["request"]
+
+
+def test_given_a_request_part_when_copied_to_answer_then_it_does_not_open(person, key):
+    # Arrange: the line opens as sealed; the copy keeps its line key and every readable field, so only the name its
+    # place gives it can stop it
+    sealed = seal.seal(_gateway_request(), key)
+    assert list(open_sealed(sealed, person.pkcs8)) == ["request"]
+    parts = sealed["sealed"]["parts"]
+    parts["answer"] = dict(parts["request"])
+
+    # Act / Assert: refused by the cipher
+    with pytest.raises(DoesNotOpen):
+        open_sealed(sealed, person.pkcs8)
+
+
+def test_given_a_line_with_every_part_when_sealed_then_the_requests_nonce_follows_the_groundings_and_precedes_args(
+        key):
+    # Arrange: no line has a request beside a chat line's text, but the order is the scheme's and both runtimes keep it
+    line = {**_exchange(), "request": _gateway_request()["request"]}
+    given = []
+
+    def recorded(size: int) -> bytes:
+        fresh = os.urandom(size)
+        given.append(base64.b64encode(fresh).decode("ascii"))
+        return fresh
+
+    # Act
+    parts = seal.seal(line, key, recorded)["sealed"]["parts"]
+
+    # Assert: the line key first, then one nonce per part, in this order
+    assert list(parts) == ["question", "answer", "grounding", "request", "tools"]
+    assert given[1:] == [parts[name]["n"] for name in ("question", "answer", "grounding", "request")] + [
+        parts["tools"][0]["n"]]
 
 
 def test_given_keys_outside_the_basic_plane_when_sealed_then_its_text_sorts_them_by_utf16_code_unit(person, key):

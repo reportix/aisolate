@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -190,6 +191,23 @@ class AirlockAdmissionServiceTest {
         draft: {testers: [eric@example.com]}
       """;
 
+  /**
+   * A gateway of hr-assistant, beside its v1: callers send it their own messages for the models it
+   * names, a global one after the space's.
+   */
+  private static final String HR_ASSISTANT_GATEWAY =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: hr-assistant-gateway}
+      spec:
+        airlock: hr-assistant
+        version: gateway
+        description: The models, for the HR team's own tools.
+        gateway: {models: [qwen, nomic]}
+      """;
+
   @TempDir Path dir;
 
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
@@ -230,6 +248,31 @@ class AirlockAdmissionServiceTest {
     // Assert
     assertThat(thrown).isInstanceOf(AirlockNotFoundException.class);
     assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ceo", "intern"})
+  void givenAGateway_whenItsChatPathIsAsked_thenNotFoundAsAnUnknownVersionAndNoKeyOrLine(
+      String role) throws Exception {
+    // Arrange: ceo is admitted by hr-assistant, intern refused; neither gets past the version
+    AirlockAdmissionService service =
+        service(sealing(sink(1024, true), true), HR_ASSISTANT_GATEWAY);
+    Jwt asker = jwt(token("u@example.com", role));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            service.admit(
+                "hr-acme", "hr-assistant", "gateway", asker, "What does Eric earn?", null));
+
+    // Assert: a gateway answers on its OpenAI paths alone; its chat path is no version, so
+    // nothing is admitted, refused or written
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/hr-assistant/gateway");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
   }
 
   static Stream<Arguments> persons() {
@@ -399,6 +442,28 @@ class AirlockAdmissionServiceTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"ceo", "intern"})
+  void givenAGateway_whenAHistoryRequestIsAdmitted_thenNotFoundAsAnUnknownVersion(String role)
+      throws Exception {
+    // Arrange: ceo is admitted by hr-assistant, intern refused; neither gets past the version
+    AirlockAdmissionService service =
+        service(sealing(sink(1024, true), true), HR_ASSISTANT_GATEWAY);
+    Jwt asker = jwt(token("u@example.com", role));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admitToHistory("hr-acme", "hr-assistant", "gateway", asker));
+
+    // Assert: a gateway keeps no conversations; its history path is no version, like its chat
+    // path, so nothing is admitted or refused, and no key asked
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/hr-assistant/gateway");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @ParameterizedTest
   @CsvSource({"hr-acme, no-such, v1", "hr-acme, hr-assistant, v9", "other-space, hr-assistant, v1"})
   void givenAnUnknownVersion_whenAHistoryRequestIsAdmitted_thenNotFound(
       String space, String airlock, String version) {
@@ -500,9 +565,45 @@ class AirlockAdmissionServiceTest {
                     new AirlockSummaryDTO.Version(
                         "v1",
                         "First version of the HR assistant.",
+                        "chat",
                         "https://aisolate.example/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat",
                         List.of("read_records", "aggregate_records"),
+                        null,
                         null))));
+  }
+
+  @Test
+  void givenAChatVersionAndAGateway_whenListed_thenEachWithItsKindEndpointAndWhatItServes() {
+    // Arrange: eric holds hr-assistant's own role, which admits him to both of its versions
+    AirlockAdmissionService admission = service(HR_ASSISTANT_GATEWAY);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(token("eric@example.com", "employee"));
+
+    // Assert: the chat version's chat path and tools; the gateway's OpenAI base URL, which a
+    // caller's client appends its paths to, and its models in their order, no tools
+    assertThat(airlocks)
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .isEqualTo(
+            List.of(
+                new AirlockSummaryDTO.Version(
+                    "gateway",
+                    "The models, for the HR team's own tools.",
+                    "gateway",
+                    "https://aisolate.example/v1/spaces/hr-acme/airlocks/hr-assistant/versions/gateway/openai/v1",
+                    null,
+                    null,
+                    List.of("qwen", "nomic")),
+                new AirlockSummaryDTO.Version(
+                    "v1",
+                    "First version of the HR assistant.",
+                    "chat",
+                    "https://aisolate.example/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat",
+                    List.of("read_records", "aggregate_records"),
+                    null,
+                    null)));
   }
 
   @ParameterizedTest
@@ -849,6 +950,88 @@ class AirlockAdmissionServiceTest {
         draft: {testers: [eric@example.com]}
       """;
 
+  /** A gateway of tools desk, an airlock that names tool callers. */
+  private static final String TOOLS_DESK_GATEWAY =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: tools-desk-models}
+      spec:
+        airlock: tools-desk
+        version: models
+        gateway: {models: [qwen]}
+      """;
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenAToolCallerKnocks_thenNotFoundAndNoKeyNorLine()
+      throws Exception {
+    // Arrange: eric holds tools desk's role and comes through agents, one of its tool callers; the
+    // version he names is a gateway, which runs no tool and no MCP server
+    AirlockAdmissionService service =
+        service(sealing(sink(1024, true), true), TOOLS_DESK, TOOLS_DESK_GATEWAY);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> service.admitToTools("hr-acme", "tools-desk", "models", eric, TOOLS_LIST));
+
+    // Assert: unknown here, as a version without a door is: no key asked, no line
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/tools-desk/models");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenATokenTheDoorAloneAdmitsLists_thenNotListed() {
+    // Arrange: agents is a tool caller of tools desk and none of its callers, so its door admits
+    // eric through agents and its chat does not; a gateway has no door
+    AirlockAdmissionService admission = service(TOOLS_DESK, TOOLS_DESK_GATEWAY);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(person("agents", "eric@example.com", "employee"));
+
+    // Assert: tools desk's chat versions with their door, and no gateway
+    assertThat(airlocks)
+        .filteredOn(airlock -> airlock.id().equals("tools-desk"))
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .asInstanceOf(InstanceOfAssertFactories.list(AirlockSummaryDTO.Version.class))
+        .extracting(AirlockSummaryDTO.Version::version)
+        .doesNotContain("models")
+        .contains("v1");
+  }
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenATokenItsChatAdmitsLists_thenListedWithNoDoor() {
+    // Arrange: studio is both a caller and a tool caller of tools desk
+    AirlockAdmissionService admission = service(TOOLS_DESK, TOOLS_DESK_GATEWAY);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(person("studio", "eric@example.com", "employee"));
+
+    // Assert: the gateway with its OpenAI base URL and no door's endpoint; the chat version's door
+    // named beside it
+    List<AirlockSummaryDTO.Version> versions =
+        airlocks.stream()
+            .filter(airlock -> airlock.id().equals("tools-desk"))
+            .findFirst()
+            .orElseThrow()
+            .versions();
+    AirlockSummaryDTO.Version gateway =
+        versions.stream().filter(v -> v.version().equals("models")).findFirst().orElseThrow();
+    assertThat(gateway.kind()).isEqualTo(AirlockSummaryDTO.Version.GATEWAY);
+    assertThat(gateway.toolsEndpoint()).isNull();
+    assertThat(versions.stream().filter(v -> v.version().equals("v1")).findFirst().orElseThrow())
+        .extracting(AirlockSummaryDTO.Version::toolsEndpoint)
+        .isNotNull();
+  }
+
   private static final DoorRequest TOOLS_LIST =
       new DoorRequest(1, "tools/list", null, null, false, null);
 
@@ -1059,9 +1242,11 @@ class AirlockAdmissionServiceTest {
             new AirlockSummaryDTO.Version(
                 version,
                 "",
+                AirlockSummaryDTO.Version.CHAT,
                 chatOfToolsDesk(version),
                 List.of(),
-                door ? doorOfToolsDesk(version) : null))
+                door ? doorOfToolsDesk(version) : null,
+                null))
         .toList();
   }
 

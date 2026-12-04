@@ -40,6 +40,7 @@ public class TraceController {
       String traceId,
       String user,
       String outcome,
+      Integer status,
       String reason,
       String model,
       Integer modelCalls,
@@ -59,7 +60,8 @@ public class TraceController {
           c.version(),
           c.traceId(),
           c.user(),
-          c.outcome(),
+          s.outcome(),
+          s.status(),
           c.reason(),
           s.model(),
           s.modelCalls(),
@@ -75,13 +77,17 @@ public class TraceController {
 
   /**
    * {@code event} is the audit line as stored, its text sealed (in clear on a line stored before
-   * sealing): a trace's text comes from the line alone, never from a span.
+   * sealing): a trace's text comes from the line alone, never from a span. Of a gateway call it is
+   * the request line, and {@code answer_event} its answer line as stored; null when no answer line
+   * is stored, and on any other trace.
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record TraceDTO(
       String traceId,
       long eventId,
       @JsonRawValue String event,
+      Long answerEventId,
+      @JsonRawValue String answerEvent,
       String spansStatus,
       List<TraceTree.Step> steps) {}
 
@@ -107,6 +113,12 @@ public class TraceController {
   public TraceDTO get(@PathVariable String traceId) {
     TraceService.Trace trace = traces.get(traceId, access.developedSpaces());
     return new TraceDTO(
-        traceId, trace.event().id(), trace.event().body(), trace.spansStatus(), trace.steps());
+        traceId,
+        trace.event().id(),
+        trace.event().body(),
+        trace.answer() == null ? null : trace.answer().id(),
+        trace.answer() == null ? null : trace.answer().body(),
+        trace.spansStatus(),
+        trace.steps());
   }
 }

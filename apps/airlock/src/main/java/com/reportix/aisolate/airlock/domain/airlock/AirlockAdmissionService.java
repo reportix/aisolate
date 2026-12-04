@@ -44,7 +44,8 @@ public class AirlockAdmissionService {
    * In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the
    * token's roles and client, then a draft's testers (403). The key is asked once the version is
    * known, since a 404 writes no line, and before the roles, since a refusal's line is sealed for
-   * its asker too.
+   * its asker too. A gateway is no version of the chat path: it answers on its OpenAI paths alone,
+   * so here it is 404 as an unknown version is, before anything is admitted, refused or written.
    *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
@@ -55,7 +56,7 @@ public class AirlockAdmissionService {
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
    *     nothing is admitted, a refusal included. Its buffer is full, or it seals and cannot have
    *     the asker's key
-   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
    * @throws ForbiddenException the airlock admits none of the token's roles or not the calling
    *     client, or the version is a draft and the token not one of its testers (403); one {@code
    *     refusal} line is written to the audit trail first
@@ -102,8 +103,8 @@ public class AirlockAdmissionService {
    *
    * @param request the request as the door read it, for the line of a refusal; never read otherwise
    * @throws AuditUnavailableException as {@link #admit}
-   * @throws AirlockNotFoundException no such airlock version in this space, or its airlock names no
-   *     tool caller (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, its airlock names no
+   *     tool caller, or the version is a gateway, which runs no tool (404)
    * @throws ForbiddenException the door does not admit the token (403), after its line
    */
   public Admitted admitToTools(
@@ -135,18 +136,16 @@ public class AirlockAdmissionService {
   /** The chat and the door, the one sequence: which versions open, whom they let in. */
   private enum Entrance {
     CHAT {
+      // A gateway answers on its OpenAI paths alone: neither a question nor a history read
+      // reaches it
       @Override
       boolean opens(AirlockDefinition airlock) {
-        return true;
+        return airlock.gateway() == null;
       }
 
       @Override
       Optional<Principal.AdmissionFailure> failure(Principal user, AirlockDefinition airlock) {
-        return user.admissionFailure(
-            airlock.access().roles(),
-            airlock.access().callers(),
-            airlock.access().clients(),
-            airlock.testers());
+        return failureOf(airlock, user);
       }
 
       @Override
@@ -156,9 +155,11 @@ public class AirlockAdmissionService {
       }
     },
     DOOR {
+      // A gateway runs no tool and no MCP server, so its version has no door whatever its airlock
+      // names
       @Override
       boolean opens(AirlockDefinition airlock) {
-        return !airlock.access().toolCallers().isEmpty();
+        return airlock.gateway() == null && !airlock.access().toolCallers().isEmpty();
       }
 
       @Override
@@ -227,7 +228,7 @@ public class AirlockAdmissionService {
     }
     Optional<Principal.AdmissionFailure> failure = entrance.failure(user, airlock);
     if (failure.isPresent()) {
-      String reason = failure.get().name().toLowerCase(Locale.ROOT);
+      String reason = reasonOf(failure.get());
       span.refused(reason);
       auditLog.record(
           refusalLine.of(
@@ -249,11 +250,12 @@ public class AirlockAdmissionService {
    * chat's entrance, never the door's, since a call at the door belongs to no conversation. No
    * audit key is asked, no line written and the audit buffer not looked at (decision 2): the audit
    * trail records exchanges, and reading one's own history is none, so a trail that cannot keep a
-   * line does not keep a person from their history.
+   * line does not keep a person from their history. A gateway keeps no conversations: it is 404
+   * here as an unknown version is, before anything is admitted.
    *
    * @param userToken the validated bearer token of the person, as Spring Security decoded it
    * @return the version asked, its airlock's settings with it
-   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
    * @throws ForbiddenException the airlock does not admit the token, or the version is a draft and
    *     the token not one of its testers (403)
    */
@@ -270,7 +272,7 @@ public class AirlockAdmissionService {
 
   /**
    * The version this pod serves under that label, in that space, with that entrance, else 404: a
-   * version without the entrance is unknown here.
+   * version without the entrance is unknown here, a gateway at the chat and at the door among them.
    */
   private AirlockDefinition served(
       String spaceId, String airlockId, String version, Entrance entrance) {
@@ -279,6 +281,24 @@ public class AirlockAdmissionService {
         .filter(found -> found.spaceId().equals(spaceId))
         .filter(entrance::opens)
         .orElseThrow(() -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
+  }
+
+  /**
+   * The airlock's own admission of a token, for a question, a history read and a gateway alike: its
+   * space's roles and its own, its callers, its machine clients and a draft's testers ({@link
+   * Principal#admissionFailure}). Empty when it admits the token.
+   */
+  static Optional<Principal.AdmissionFailure> failureOf(AirlockDefinition airlock, Principal user) {
+    return user.admissionFailure(
+        airlock.access().roles(),
+        airlock.access().callers(),
+        airlock.access().clients(),
+        airlock.testers());
+  }
+
+  /** As a refusal's line names it: {@code role}, {@code client} or {@code tester}. */
+  static String reasonOf(Principal.AdmissionFailure failure) {
+    return failure.name().toLowerCase(Locale.ROOT);
   }
 
   /** The refusal's reason for the pod's log, which names the airlock and never the person. */
@@ -300,10 +320,13 @@ public class AirlockAdmissionService {
   /**
    * The airlocks this token may use, each with the versions it may use, by label: an airlock or a
    * version is listed when its chat or its door admits the token, and a draft to its testers alone.
-   * Every listed version has the endpoint a chat client posts to, and the door's where the door
-   * admits the token, so a token learns of a door only when it may open it. An airlock that refuses
-   * the token at both stays hidden, like an unknown one, and so does one whose every version is a
-   * draft the token does not test; one before its first deploy is listed with none.
+   * Every listed chat version has the endpoint a chat client posts to, and the door's where the
+   * door admits the token, so a token learns of a door only when it may open it. A gateway is
+   * listed as a version of its airlock to whoever its airlock admits as at the chat, with its
+   * OpenAI base URL and its models, and no door: a token only the door admits does not see it. An
+   * airlock that refuses the token at both stays hidden, like an unknown one, and so does one whose
+   * every version is a draft the token does not test; one before its first deploy is listed with
+   * none.
    */
   public List<AirlockSummaryDTO> listAdmittedAirlocks(Map<String, Object> claims) {
     Principal user = Principal.of(claims, properties.rolesClaim());
@@ -321,11 +344,22 @@ public class AirlockAdmissionService {
         || Entrance.DOOR.admits(user, airlock, testers);
   }
 
+  /**
+   * A chat version at either entrance; a gateway, which has no door, as its OpenAI paths admit: the
+   * chat's rule ({@link #failureOf}).
+   */
+  private static boolean admitsVersion(
+      Principal user, DiscoveredAirlock airlock, DiscoveredAirlock.Version version) {
+    return version.models() != null
+        ? Entrance.CHAT.admits(user, airlock, version.testers())
+        : admits(user, airlock, version.testers());
+  }
+
   /** Empty when the airlock has versions and the token may ask none of them. */
   private Optional<AirlockSummaryDTO> summarize(DiscoveredAirlock airlock, Principal user) {
     List<AirlockSummaryDTO.Version> versions =
         airlock.versions().stream()
-            .filter(version -> admits(user, airlock, version.testers()))
+            .filter(version -> admitsVersion(user, airlock, version))
             .map(version -> summarize(airlock, version, user))
             .toList();
     if (versions.isEmpty() && !airlock.versions().isEmpty()) {
@@ -342,18 +376,32 @@ public class AirlockAdmissionService {
   }
 
   /**
-   * The chat's endpoint whichever entrance admits the token, as every version had it before the
+   * A gateway by its models, which the projection carries for it alone: a version listed without
+   * them, by a controller older than gateways among others, is a chat version. A chat version has
+   * the chat's endpoint whichever entrance admits the token, as every version had it before the
    * door: a client reads one shape, and the chat's own admission still decides a question.
    */
   private AirlockSummaryDTO.Version summarize(
       DiscoveredAirlock airlock, DiscoveredAirlock.Version version, Principal user) {
+    if (version.models() != null) {
+      return new AirlockSummaryDTO.Version(
+          version.version(),
+          version.description(),
+          AirlockSummaryDTO.Version.GATEWAY,
+          properties.gatewayEndpoint(airlock.space(), airlock.id(), version.version()),
+          null,
+          null,
+          version.models());
+    }
     return new AirlockSummaryDTO.Version(
         version.version(),
         version.description(),
+        AirlockSummaryDTO.Version.CHAT,
         properties.chatEndpoint(airlock.space(), airlock.id(), version.version()),
         version.tools(),
         Entrance.DOOR.admits(user, airlock, version.testers())
             ? properties.toolsEndpoint(airlock.space(), airlock.id(), version.version())
-            : null);
+            : null,
+        null);
   }
 }

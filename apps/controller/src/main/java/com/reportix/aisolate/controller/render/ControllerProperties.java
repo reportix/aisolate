@@ -31,6 +31,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *     every pod rendered; none: the scheduler's choice
  * @param llms the chart's {@code platform.llms}, by provider: the Bedrock models a version may see,
  *     whether defined on the Global, a space, an airlock or the version
+ * @param gateway the chart's {@code platform.gateway}, the limits of every gateway's pod; absent:
+ *     the defaults
  * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
  *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
  */
@@ -50,11 +52,13 @@ public record ControllerProperties(
     Conversations conversations,
     Scheduling scheduling,
     Llms llms,
+    Gateway gateway,
     @DefaultValue Tools tools) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
     llms = llms == null ? new Llms(null) : llms;
+    gateway = gateway == null ? new Gateway(null, null, null) : gateway;
     // Each airlock pod of a version admits its share of the limit and at least one call: with
     // fewer calls than pods, the pods together would admit more than the figure the refusal names
     if (tools != null && airlockPods != null && tools.callsPerMinute() < airlockPods.replicas()) {
@@ -275,6 +279,71 @@ public record ControllerProperties(
     @ConstructorBinding
     public Bedrock(String crossRegion) {
       this(crossRegion == null ? null : BedrockModels.CrossRegion.of(crossRegion));
+    }
+  }
+
+  /**
+   * What a gateway's pod is held to, in bytes: the chart's {@code platform.gateway}. A value the
+   * settings leave out takes its default, so an install whose settings predate gateways keeps
+   * working.
+   *
+   * @param maxRequestBytes the largest request body a gateway takes
+   * @param maxAnswerBytes the largest answer it relays
+   * @param auditBufferBytes its pod's buffer of unsent audit lines: a line holds a whole request or
+   *     answer, so it is larger than an airlock's 64 MB
+   */
+  public record Gateway(long maxRequestBytes, long maxAnswerBytes, long auditBufferBytes) {
+
+    public static final long DEFAULT_MAX_REQUEST_BYTES = 1_048_576;
+    public static final long DEFAULT_MAX_ANSWER_BYTES = 1_048_576;
+    public static final long DEFAULT_AUDIT_BUFFER_BYTES = 268_435_456;
+
+    public Gateway {
+      atLeastOne("maxRequestBytes", maxRequestBytes);
+      atLeastOne("maxAnswerBytes", maxAnswerBytes);
+      atLeastOne("auditBufferBytes", auditBufferBytes);
+    }
+
+    /** As the settings bind it: each value left out takes its default. */
+    @ConstructorBinding
+    public Gateway(Long maxRequestBytes, Long maxAnswerBytes, Long auditBufferBytes) {
+      this(
+          maxRequestBytes == null ? DEFAULT_MAX_REQUEST_BYTES : maxRequestBytes,
+          maxAnswerBytes == null ? DEFAULT_MAX_ANSWER_BYTES : maxAnswerBytes,
+          auditBufferBytes == null ? DEFAULT_AUDIT_BUFFER_BYTES : auditBufferBytes);
+    }
+
+    /**
+     * The size limit of the emptyDir the buffer is kept in, in bytes: the buffer's bound and,
+     * beyond it, room for what admitted calls still write once it is full, which failing closed the
+     * pod keeps: half the buffer, as an airlock's 96Mi is to its 64 MB, or {@value #LINES_BEYOND}
+     * of the largest lines the backend takes, whichever is more. At a small buffer half of it holds
+     * less than one call's two lines, and an emptyDir past its limit gets the pod evicted, its
+     * buffered lines lost with it.
+     */
+    public long auditBufferSizeLimit() {
+      return auditBufferBytes + Math.max(auditBufferBytes / 2, LINES_BEYOND * largestLine());
+    }
+
+    /** Four calls admitted as the buffer filled, each its request line and its answer line. */
+    static final int LINES_BEYOND = 8;
+
+    /**
+     * The largest line the backend takes for these limits, as its {@code AuditService.maxLine}
+     * computes it: base64 of the larger part with its 16-byte tag, 64 KiB for the readable part,
+     * and never below 1 MiB.
+     */
+    long largestLine() {
+      long part = Math.max(maxRequestBytes, maxAnswerBytes) + 16;
+      return Math.max(1024 * 1024, 4 * Math.ceilDiv(part, 3) + 65536);
+    }
+
+    // Below one byte a gateway would refuse every request, cut every answer or keep no line.
+    private static void atLeastOne(String key, long value) {
+      if (value < 1) {
+        throw new IllegalArgumentException(
+            "platform.gateway." + key + " must be at least 1, not " + value);
+      }
     }
   }
 

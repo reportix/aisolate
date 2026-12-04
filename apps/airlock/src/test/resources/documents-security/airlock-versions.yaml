@@ -46,3 +46,12 @@ spec:
   version: v1
   llm: scripted
   prompt: You answer no one.
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: acme-hr-gateway}
+spec:
+  airlock: acme-hr
+  version: gateway
+  # Answers on its OpenAI paths alone: its chat path is no version.
+  gateway: {models: [scripted]}

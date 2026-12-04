@@ -195,7 +195,9 @@ class SealingConformanceTest {
    */
   private static Map<String, JsonNode> parts(ObjectNode line) {
     Map<String, JsonNode> parts = new LinkedHashMap<>();
-    for (String field : List.of("question", "answer", "grounding")) {
+    // A gateway's line has none of a chat line's text, a chat line no request, and a tool_call
+    // line no question: missing is not having it, as null is
+    for (String field : List.of("question", "answer", "grounding", "request")) {
       JsonNode value = line.path(field);
       if (!value.isNull() && !value.isMissingNode()) parts.put(field, value);
     }

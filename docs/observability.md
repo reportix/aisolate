@@ -81,6 +81,29 @@ the conversation itself, under no span of its own.
   its trace there, so a caller can neither choose the `trace_id` the audit line and the answer carry nor sample
   an exchange out of the trace store.
 
+### What a gateway's request shows
+
+A request to a gateway ([Concepts](concepts.md#gateways)) is a trace of its own, rooted in the observation
+`aisolate.trace.gateway` instead of `exchange`:
+
+```
+http post /v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions
+└── gateway acme/models                         aisolate.client (the token's azp), aisolate.airlock, .version, .revision
+    ├── admission                               aisolate.admitted, aisolate.reason on a refusal
+    └── chat granite4.1:8b                      one per request: aisolate.llm (the gateway's model id), gen_ai.request.model,
+                                                gen_ai.usage.input_tokens, gen_ai.usage.output_tokens
+```
+
+A request the gateway refuses is the HTTP span, `gateway` and `admission`, with no model span; `GET …/models` is the
+HTTP span, `gateway` and `admission`. The model span has no child: the call to the model's server is not instrumented.
+It is made from counts alone: its prompt holds no message, its options the
+catalogue's model name only, and its answer the server's token counts. A caller's own `traceparent` is ignored as for an
+exchange. What never goes into a span holds here too, and for the request's body in particular: no prompt, answer, tool
+argument or JSON key the caller chose, and no `AIsolate-On-Behalf-Of` subject or token. The audit lines, not the spans,
+hold the person: a gateway call's two lines share its `trace_id`, and **Monitoring > Tracing** lists one row per call,
+with the outcome `no_answer` while no answer line is stored within the period; the trace page shows the request line
+and the answer line side by side, and an answer line stored alone as the answer, with **No request recorded**.
+
 ### What never goes into a span
 
 No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, e-mail, user,
@@ -147,11 +170,12 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; a gateway's also `on_behalf_of_unlisted`, `on_behalf_of_person`, `on_behalf_of_invalid`, `invalid`, `field`, `unsupported`, `model` and `size` ([Audit, Gateway lines](audit.md#gateway-lines)); at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
 | `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |
-| `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used: `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |
+| `aisolate_gateway_requests_total` | `airlock`, `version`, `model`, `outcome` | Gateway pods: the requests that reached a model, counted when their answer line is written: `answered`, `upstream_error`, `cut`, `aborted` or `timeout`, as the line says. `model` is the gateway's id of the model, a closed set; the series is counted whether or not the buffer kept the line |
+| `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used, a gateway's included, from the counts its model's server reported (none when it reported none): `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |
 | `aisolate_tool_queries_total` | `airlock`, `version`, `tool`, `outcome` | Tool server calls: `rows`, `empty`, `denied`, `invalid` or `error`; `airlock` and `version` are `none` when the call named no version the tool server serves |
 | `aisolate_conversation_opens_total` | `airlock`, `version`, `result` | Airlock pods: the opens of a conversation, for an airlock that keeps conversations at a backend: `opened`, `refused` (the backend answered 401) or `unavailable` (anything else) |
 | `aisolate_conversation_appends_total` | `airlock`, `version`, `result` | Airlock pods: the appends of every exchange that was answered, "I don't know" included, to its conversation, once each whatever the attempts: `stored` or `failed` |
@@ -176,7 +200,9 @@ call's failure: AIsolate writes no line for it, Reactor logs it at WARN and the 
 with its message and its trace, and the airlock gets HTTP 500 without the message. In Python, an exit or a
 cancellation is not caught either.
 
-The airlock pod counts from its audit lines, so the metrics and the trail agree; the two conversation series are the
+A gateway's refusal counts in `aisolate_refusals_total` and `aisolate_exchanges_total` (`refused`) as an airlock's
+does, and its answered requests in `aisolate_gateway_requests_total` alone. The airlock pod counts from its audit
+lines, so the metrics and the trail agree; the two conversation series are the
 exception, counted where the pod calls the backend. Every label comes from a
 closed set: the names the documents give, the tools a version lists, the outcomes and reasons above. Spring AI's
 tool series (`spring_ai_tool_seconds`) name a tool the model invents `unknown`. No

@@ -205,6 +205,121 @@ class TraceIntegrationTest {
     assertThat(page.path("traces")).hasSize(2);
   }
 
+  @Test
+  void givenAnExchangeAndTwoGatewayCalls_whenListedOneAtATime_thenOneRowPerTrace() {
+    // Arrange: newest last; one call answered, one whose pod stopped before its answer line
+    String exchange = ingest("hr-acme");
+    String answered = ingestGateway("hr-acme", true);
+    String unanswered = ingestGateway("hr-acme", false);
+
+    // Act: a page per row, so a request line and its answer line could fall on two pages
+    List<JsonNode> listed = new ArrayList<>();
+    String cursor = null;
+    do {
+      JsonNode page =
+          get(
+              "/v1/traces?airlock="
+                  + airlock
+                  + "&limit=1"
+                  + (cursor == null ? "" : "&cursor=" + cursor));
+      page.path("traces").forEach(listed::add);
+      cursor = page.path("next_cursor").isNull() ? null : page.path("next_cursor").asString();
+    } while (cursor != null);
+
+    // Assert: the answered call as its answer line, the other as its request line, no answer
+    assertThat(listed.stream().map(t -> t.path("trace_id").asString()))
+        .containsExactly(unanswered, answered, exchange);
+    JsonNode open = listed.get(0);
+    assertThat(open.path("event").asString()).isEqualTo("gateway_request");
+    assertThat(open.path("outcome").asString()).isEqualTo("no_answer");
+    assertThat(open.path("status").isNull()).isTrue();
+    assertThat(open.path("model").asString()).isEqualTo("qwen3.6:27b-q4_K_M");
+    assertThat(open.path("duration_ms").isNull()).isTrue();
+    JsonNode done = listed.get(1);
+    assertThat(done.path("event").asString()).isEqualTo("gateway_answer");
+    assertThat(done.path("outcome").asString()).isEqualTo("answered");
+    assertThat(done.path("status").asInt()).isEqualTo(200);
+    assertThat(done.path("model").asString()).isEqualTo("qwen3.6:27b-q4_K_M");
+    assertThat(done.path("input_tokens").asInt()).isEqualTo(214);
+    assertThat(done.path("output_tokens").asInt()).isEqualTo(38);
+    assertThat(done.path("duration_ms").asLong()).isEqualTo(1657);
+    // An exchange as it always was: its own outcome, no status
+    JsonNode chat = listed.get(2);
+    assertThat(chat.path("event").asString()).isEqualTo("exchange");
+    assertThat(chat.path("outcome").asString()).isEqualTo("answered");
+    assertThat(chat.path("status").isNull()).isTrue();
+    assertThat(chat.path("model_calls").asInt()).isEqualTo(2);
+  }
+
+  /**
+   * The vectors' call: its request line at 09:30:12.345, its answer line at 09:30:14.002. Listed to
+   * an end between the two, the answer line is outside the period, so the request line stands for
+   * the call: it is not hidden behind an answer line that is not listed.
+   */
+  @Test
+  void givenAGatewayCallAnsweredAfterThePeriodsEnd_whenListed_thenItsRequestLineStandsForIt() {
+    // Arrange
+    String traceId = ingestGateway("hr-acme", true);
+
+    // Act
+    JsonNode within = get("/v1/traces?airlock=" + airlock + "&to=2026-12-04T09:30:13Z");
+    JsonNode whole = get("/v1/traces?airlock=" + airlock + "&to=2026-12-04T09:30:15Z");
+
+    // Assert
+    assertThat(within.path("traces")).hasSize(1);
+    assertThat(within.path("traces").path(0).path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(within.path("traces").path(0).path("event").asString()).isEqualTo("gateway_request");
+    assertThat(within.path("traces").path(0).path("outcome").asString()).isEqualTo("no_answer");
+    assertThat(whole.path("traces")).hasSize(1);
+    assertThat(whole.path("traces").path(0).path("event").asString()).isEqualTo("gateway_answer");
+  }
+
+  @Test
+  void givenAnAnsweredGatewayCall_whenItsTraceIsRead_thenItsRequestLineWithItsAnswerLine() {
+    // Arrange
+    String traceId = ingestGateway("hr-acme", true);
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert: both lines as stored, sealed
+    assertThat(trace.path("event").path("event").asString()).isEqualTo("gateway_request");
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("event").path("text").asString()).isEqualTo("sealed");
+    assertThat(trace.path("answer_event").path("event").asString()).isEqualTo("gateway_answer");
+    assertThat(trace.path("answer_event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("answer_event_id").asLong())
+        .isGreaterThan(trace.path("event_id").asLong());
+    assertThat(trace.path("spans_status").asString()).isEqualTo("held");
+  }
+
+  @Test
+  void givenAGatewayRequestWithoutItsAnswer_whenItsTraceIsRead_thenTheRequestLineAlone() {
+    // Arrange: the pod stopped mid-call
+    String traceId = ingestGateway("hr-acme", false);
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("event").asString()).isEqualTo("gateway_request");
+    assertThat(trace.path("answer_event").isNull()).isTrue();
+    assertThat(trace.path("answer_event_id").isNull()).isTrue();
+  }
+
+  @Test
+  void givenAnExchange_whenItsTraceIsRead_thenNoAnswerLineBesideIt() {
+    // Arrange
+    String traceId = ingest("hr-acme");
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("event").asString()).isEqualTo("exchange");
+    assertThat(trace.path("answer_event").isNull()).isTrue();
+  }
+
   // Helpers
 
   /**
@@ -213,9 +328,28 @@ class TraceIntegrationTest {
    */
   private String ingest(String space) {
     String traceId = UUID.randomUUID().toString().replace("-", "");
-    String line =
+    store(
+        space,
         SealedLines.sealed(
-            "exchange", Map.of("trace_id", traceId, "space", space, "airlock", airlock));
+            "exchange", Map.of("trace_id", traceId, "space", space, "airlock", airlock)));
+    return traceId;
+  }
+
+  /**
+   * Stores a gateway call of this test's airlock in {@code space}: its request line, then its
+   * answer line when {@code answered}; returns its trace id.
+   */
+  private String ingestGateway(String space, boolean answered) {
+    String traceId = UUID.randomUUID().toString().replace("-", "");
+    Map<String, Object> readable = Map.of("trace_id", traceId, "space", space, "airlock", airlock);
+    store(space, SealedLines.sealed("gateway-request", readable));
+    if (answered) {
+      store(space, SealedLines.sealed("gateway-answer", readable));
+    }
+    return traceId;
+  }
+
+  private void store(String space, String line) {
     HttpResponse<String> response =
         Http.send(
             Http.bearer(
@@ -229,7 +363,6 @@ class TraceIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString(line))
                 .build());
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
-    return traceId;
   }
 
   private static List<String> kinds(JsonNode steps) {

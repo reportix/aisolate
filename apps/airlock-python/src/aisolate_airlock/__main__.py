@@ -54,6 +54,10 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
     v = configuration.version(airlock_id, label)
     if v is None:
         raise ValueError(f"AISOLATE_AIRLOCK {airlock_id} with AISOLATE_VERSION {label} is no served version")
+    if v.gateway is not None:
+        # The gateway's endpoint is built once, in the Java airlock; mapped here it would be a chat version without a
+        # model, and the start would fail without saying why
+        raise ValueError("AISOLATE_VERSION names a gateway, which runs on the Java airlock's image")
     return Airlock(space=v.space, id=v.airlock, version=v.label, revision=configuration.revision,
                    model=v.main_llm.provider, roles=tuple(v.access.roles), callers=tuple(v.access.callers),
                    tools=tuple(v.tools), data_sources=tuple(d.id for d in v.data_sources), system_prompt=v.prompt,

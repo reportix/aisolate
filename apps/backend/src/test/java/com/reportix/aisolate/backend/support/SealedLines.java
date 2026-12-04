@@ -21,7 +21,7 @@ import tools.jackson.databind.node.ObjectNode;
  * Audit lines for the tests, from the vectors both airlock runtimes share ({@code
  * conformance/cases/audit/sealing.json}): a case's line as a pod seals it, and the same line in
  * clear, which a sealing install's ingest refuses and a development install's takes when it says
- * so.
+ * so; and a gateway's request line for a request of a test's own.
  */
 public final class SealedLines {
 
@@ -50,7 +50,7 @@ public final class SealedLines {
   /** The ids of the vectors' cases, in the file's order. */
   public static List<String> cases() {
     List<String> ids = new ArrayList<>();
-    file().path("cases").forEach(c -> ids.add(c.path("id").asString()));
+    for (JsonNode c : file().path("cases")) ids.add(c.path("id").asString());
     return ids;
   }
 
@@ -91,6 +91,46 @@ public final class SealedLines {
   }
 
   /**
+   * The gateway-request case's line, its readable fields replaced, for a request of a test's own:
+   * the request's canonical text sealed as a pod seals it, under the vectors' line key, a nonce of
+   * its own and the additional authenticated data of the line it is on (conformance/README.md).
+   *
+   * @param request the request's canonical text: compact, its keys sorted at every depth
+   */
+  public static String sealedRequest(String request, Map<String, Object> readable) {
+    ObjectNode line = (ObjectNode) JSON.readTree(sealed("gateway-request", readable));
+    String aad =
+        String.join(
+            "|",
+            "aisolate-audit-seal/v1",
+            line.path("space").asString(),
+            line.path("airlock").asString(),
+            line.path("version").asString(),
+            line.path("ts").asString(),
+            line.path("trace_id").asString(""),
+            line.path("sealed").path("key_id").asString(),
+            "request");
+    byte[] nonce = new byte[12];
+    new SecureRandom().nextBytes(nonce);
+    try {
+      Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+      gcm.init(
+          Cipher.ENCRYPT_MODE,
+          new SecretKeySpec(Base64.getDecoder().decode(file().path("line_key").asString()), "AES"),
+          new GCMParameterSpec(128, nonce));
+      gcm.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
+      byte[] sealed = gcm.doFinal(request.getBytes(StandardCharsets.UTF_8));
+      ((ObjectNode) line.path("sealed").path("parts"))
+          .putObject("request")
+          .put("n", Base64.getEncoder().encodeToString(nonce))
+          .put("c", Base64.getEncoder().encodeToString(sealed));
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+    return JSON.writeValueAsString(line);
+  }
+
+  /**
    * The case's sealed line with these readable fields replaced, and each part sealed again for them
    * under the vectors' line key, with a nonce of its own: a line of a test's own space, airlock,
    * version, time or trace id that still opens with the vectors' key, which one of {@link
@@ -102,7 +142,7 @@ public final class SealedLines {
     SecretKeySpec lineKey =
         new SecretKeySpec(Base64.getDecoder().decode(file().path("line_key").asString()), "AES");
     ObjectNode parts = (ObjectNode) after.path("sealed").path("parts");
-    for (String name : List.of("question", "answer", "grounding")) {
+    for (String name : List.of("question", "answer", "grounding", "request")) {
       if (parts.get(name) instanceof ObjectNode part) {
         parts.set(name, reseal(part, lineKey, aad(before, name), aad(after, name)));
       }
@@ -165,17 +205,18 @@ public final class SealedLines {
 
   /**
    * The case's line as a pod of a development install writes it: its text in clear, {@code "text":
-   * "clear"} in its place after the conversation, and these fields replaced, its question among
-   * them.
+   * "clear"} in its place after the conversation (after the client on a gateway's line, which has
+   * none), and these fields replaced, its question or its request among them.
    */
   public static String clearMarked(String caseId, Map<String, Object> fields) {
+    JsonNode written = caseOf(file(), caseId).path("line");
+    String followed = written.has("conversation") ? "conversation" : "client";
     ObjectNode line = JSON.createObjectNode();
-    caseOf(file(), caseId)
-        .path("line")
+    written
         .properties()
         .forEach(field -> {
           line.set(field.getKey(), field.getValue().deepCopy());
-          if (field.getKey().equals("conversation")) line.put("text", "clear");
+          if (field.getKey().equals(followed)) line.put("text", "clear");
         });
     fields.forEach((field, value) -> {
       if (!line.has(field)) {

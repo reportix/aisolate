@@ -23,6 +23,7 @@ import org.springframework.util.unit.DataSize;
  *     one by id
  * @param audit where the audit lines go besides stdout
  * @param conversations where an airlock that keeps conversations keeps them
+ * @param gateway what a gateway's pod is held to; a chat version's pod reads none of it
  * @param tools the door to the version's tools: how many calls a person may make through it
  */
 @ConfigurationProperties("aisolate")
@@ -35,7 +36,34 @@ public record AirlockProperties(
     @DefaultValue List<DataSourceLogin> datasource,
     @DefaultValue Audit audit,
     @DefaultValue Conversations conversations,
+    @DefaultValue Gateway gateway,
     @DefaultValue Tools tools) {
+
+  /**
+   * The controller renders both as plain numbers of bytes, from the chart's {@code
+   * platform.gateway}.
+   *
+   * @param maxRequestBytes the largest request body a gateway takes: past it, 413 and no model
+   *     reached
+   * @param maxAnswerBytes the largest answer it relays: past it, the answer is cut
+   */
+  public record Gateway(
+      @DefaultValue("1048576") long maxRequestBytes, @DefaultValue("1048576") long maxAnswerBytes) {
+
+    public Gateway {
+      atLeastOne("max-request-bytes", maxRequestBytes);
+      atLeastOne("max-answer-bytes", maxAnswerBytes);
+    }
+
+    // Below one byte a gateway would refuse every request or cut every answer, as the controller
+    // refuses such a setting too.
+    private static void atLeastOne(String key, long value) {
+      if (value < 1) {
+        throw new IllegalArgumentException(
+            "aisolate.gateway." + key + " must be at least 1, not " + value);
+      }
+    }
+  }
 
   /**
    * @param url the backend's ingest, whose port also answers the askers' audit keys, so the pod
@@ -43,7 +71,8 @@ public record AirlockProperties(
    *     the lines go to stdout alone, in clear
    * @param tokenFile the version's ingest token, mounted from its Secret
    * @param bufferDir unsent lines, on the pod's emptyDir
-   * @param bufferMax the buffer's bound
+   * @param bufferMax the buffer's bound; a plain number is bytes, as the controller renders a
+   *     gateway's
    * @param failClosed when the buffer is full or the asker's key cannot be had, the pod refuses new
    *     questions; off, it answers them and drops their lines
    * @param stdout each line printed to stdout too, for a SIEM

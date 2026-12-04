@@ -1,10 +1,22 @@
 "use client";
 
-import { CpuIcon, DatabaseIcon, DotIcon, WrenchIcon, cx, tableFrame } from "@aisolate/ui";
-import { useState } from "react";
-import type { AuditLine } from "@/lib/audit";
+import { CpuIcon, DatabaseIcon, DotIcon, Section, WrenchIcon, cx, tableFrame } from "@aisolate/ui";
+import Link from "next/link";
+import { type ReactNode, useState } from "react";
+import { type AuditLine, type GatewayLine, outcomeOf } from "@/lib/audit";
+import { number } from "@/lib/text";
 import { CopyButton } from "./CopyButton";
-import { type Io, type Look, type Row, detailsOf, duration, extentOf } from "@/lib/trace";
+import {
+  type Io,
+  type Look,
+  type Row,
+  type TraceDetail,
+  detailsOf,
+  duration,
+  extentOf,
+  gatewayIoOf,
+  gatewayLinesOf,
+} from "@/lib/trace";
 
 const ICON = { model: CpuIcon, tool: WrenchIcon, data: DatabaseIcon, step: DotIcon };
 
@@ -56,7 +68,7 @@ function place(row: Row, extent: { start: number; total: number }, min: number) 
   };
 }
 
-type Props = { rows: Row[]; event: AuditLine };
+type Props = { rows: Row[]; event: AuditLine | GatewayLine };
 
 /** The steps as a tree beside the selected one's details, or on a time axis. */
 export function TraceSteps({ rows, event }: Props) {
@@ -187,6 +199,62 @@ function StepDetails({
     </div>
   );
 }
+
+/**
+ * A gateway call's request with its answer beside it, each a link to its audit event; "No answer
+ * recorded" when the pod stopped mid-call, "No request recorded" when only its answer line is
+ * stored; then what the audit record holds of their text. A count a line does not hold is a dash.
+ */
+export function GatewayCall({ detail }: { detail: TraceDetail }) {
+  const call = gatewayLinesOf(detail);
+  if (!call) return null;
+  const { request, requestId, answer, answerId } = call;
+  const count = (n: number | undefined) => (n == null ? "—" : number(n));
+  return (
+    <Section title="Request and answer">
+      <div className="grid gap-4 px-4 py-3">
+        <dl className="grid gap-3 text-sm sm:grid-cols-2">
+          <Half label="Request">
+            {request && requestId !== null ? (
+              <>
+                <EventLink id={requestId} />
+                {` · ${request.model.id} · ${count(request.message_count)} messages · ${count(request.request_bytes)} bytes`}
+              </>
+            ) : (
+              <span className="text-ink-tertiary">No request recorded</span>
+            )}
+          </Half>
+          <Half label="Answer">
+            {answer && answerId !== null ? (
+              <>
+                <EventLink id={answerId} />
+                {` · ${outcomeOf(answer.outcome ?? null)} · status ${answer.status ?? "—"}`}
+              </>
+            ) : (
+              <span className="text-ink-tertiary">No answer recorded</span>
+            )}
+          </Half>
+        </dl>
+        <ExchangeIo io={gatewayIoOf(request, answer)} />
+      </div>
+    </Section>
+  );
+}
+
+function Half({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-0.5 rounded-lg border border-hairline px-3.5 py-2.5">
+      <dt className="text-xs text-ink-tertiary">{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+const EventLink = ({ id }: { id: number }) => (
+  <Link href={`/audit/${id}`} className="font-medium text-ink hover:underline">
+    {`Event ${id}`}
+  </Link>
+);
 
 /** The exchange's inputs and outputs as JSON, as MLflow shows a root span's, and where they come from. */
 export function ExchangeIo({ io }: { io: Io }) {

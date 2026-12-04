@@ -21,10 +21,11 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
-| `cases/audit/` | The audit line, of each kind (an exchange, a refusal at the chat or at the door, a call the door relayed): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `ToolCallLine`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `RowsHash.of` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`, and checks each case's tool entries as the Java runner does) |
+| `cases/audit/` | An airlock's audit line (`audit-event.schema.json` and its examples), of each kind (an exchange, a refusal at the chat or at the door, a call the door relayed): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `ToolCallLine`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `RowsHash.of` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/gateway-line.schema.json` | A gateway's two lines, `gateway_request` and `gateway_answer`: their fields and key order, the stored line's sealed part and the stdout copy's digest of it | `GatewayLine`, `AuditLog`, `AuditSeal.digested` | `apps/airlock` `GatewayLineConformanceTest`, which validates the lines the airlock writes, stored and printed, sealed and a development install's in clear | `apps/airlock-python/tests/conformance/test_sealing.py`, which validates the sealed lines of `sealing.json`'s gateway cases against it; the Python airlock writes no gateway line, as its pod refuses a gateway |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against its event's schema: `audit-event.schema.json` for `exchange`, `refusal` and `tool_call`, `gateway-line.schema.json` for `gateway_request` and `gateway_answer`; and checks each case's tool entries as the Java runner does) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
-| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig` | `apps/airlock` `AuditTextConformanceTest` | `apps/airlock-python/tests/conformance/test_audit_text.py` |
+| `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig`, `GatewayAdmission` | `apps/airlock` `AuditTextConformanceTest`; `GatewayAuditTextConformanceTest` runs every case on a gateway's pod | `apps/airlock-python/tests/conformance/test_audit_text.py`; no gateway case, as the Python pod refuses a gateway |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
 | `cases/delivery/fetch.json` | A pod's start: the code fetched from the backend, its sha256 checked; a mismatch or a refused fetch fails the start | `libs/plugins` `CodeFetch` | `libs/plugins` `CodeFetchConformanceTest` | `libs/runtime-python/tests/conformance/test_fetch.py` |
@@ -37,6 +38,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer and the answer document it sends within the open's limit (H2, H3), when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/history.json` | A person's history on the version's pod (H4): its checks in their order and the status of each, the history request it sends the backend (H5), what it relays of the answer (H6), `no-store` on every answer, the log line of a 503; no handler, no audit line, no model | `ConversationHistoryController`, `AirlockAdmissionService.admitToHistory`, `BackendConversations.history`, `GlobalExceptionHandler` | `apps/airlock` `ConversationHistoryConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
+| `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 
@@ -350,6 +352,21 @@ arguments' refusal: answered to the model, not logged.
   refusal at the door turned away has `null` for both, as no tool server saw it. Both are readable on a clear and on a
   sealed line alike: neither is in a part of the seal or in its additional authenticated data. The chat's `evidence`
   event carries `rules` and never `obligations_hash`, which is the audit line's alone, as `rows_hash` is.
+- `gateway-line.schema.json`: the two lines of one request to a gateway, each line's fields in `$defs` under its
+  event: `gateway_request`, in the pod's buffer before the model is called, and `gateway_answer`, when the call ends.
+  Their text is `request`, the body as received, and `answer`, the assistant's message as delivered: `clear` or
+  `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. A gateway's pod writes
+  them to the backend or not at all: a pod without an ingest drops them and counts the drop. It seals them, but in a
+  development install, whose pod writes them in clear, the same line in the buffer and on stdout. Every field of the
+  line's kind is always present, null when it has nothing (`status` when the caller left before any status was sent),
+  and the keys go in the order of the event's `properties`, `text` after `client`, since a gateway's lines have no
+  `conversation`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
+  `request` or `answer`. The answer line's `ts` is at least one millisecond after its request line's, which shares its
+  trace id and key, so a part's additional authenticated data differs between the two. A part is `part` (`n` and `c`)
+  in the stored line, which the backend takes, and `digested_part` in the pod's stdout copy of that line, which is the
+  stored line with each part's `n` and `c` replaced by `sha256`: the SHA-256 of the part's `c` as stored, the bytes of
+  its base64 text, as 64 lower-case hex digits. A request the gateway turns away writes `audit-event.schema.json`'s
+  `refusal` line instead.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `refusal-door.json` (the door refusing a call to a tool the version does not serve: `reason` `tool`, `question`
   null, the call with its `args`), `error.json`, `tool-error.json` (a call whose data source refused the login),
@@ -374,11 +391,20 @@ failed call, and a refusal whose `question` is null by the door's refusal builde
 ends with that answer or failure) and compares the line it writes. It also records each example's event on a pod
 with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above.
 
+The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
+and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
+the schema, each of its parts against `part` and not `digested_part`, and the line printed on stdout against the
+schema, each of its parts against `digested_part` and not `part`; for both, the keys are the event's properties
+without its text, holding the keys the line requires, and `sealed` and `parts` follow the schema's order. On a
+development install's pod (an ingest, `AISOLATE_AUDIT_TEXT=clear`, no key) it records the same lines and finds one clear
+line, the same in the buffer and on stdout, valid against the schema, its keys the event's properties without
+`sealed`, holding the keys a clear line requires. No Python runner writes a gateway line.
+
 ## audit/sealing.json
 
 An audit line's text sealed inside the pod with the asker's public key (`AuditSeal.seal`), and what does not open
-afterwards. The text is `question`, `answer`, `grounding` and each tool call's `args`: the parts. Every other field
-stays readable.
+afterwards. The text is `question`, `answer`, `grounding`, `request` (on a gateway's request line) and each tool
+call's `args`: the parts. Every other field stays readable.
 
 Shared inputs: `key`, the asker's key pair, and `other_key`, another person's, each as `key_id`, `public_key` (base64
 of the DER `SubjectPublicKeyInfo`) and `private_key` (base64 of the DER PKCS#8), RSA-3072; `line_key`, the 32 bytes
@@ -405,26 +431,27 @@ The scheme:
 - **A part's additional authenticated data** is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>` as UTF-8: the line's own
   values, `<ts>` exactly as the line writes it, a null `trace_id` as the empty string, `<key_id>` the key's, and
-  `<part>` one of `question`, `answer`, `grounding` and `tools[<i>].args`, `<i>` counting from 0. So a part opens
-  only on its own line and in its own place.
+  `<part>` one of `question`, `answer`, `grounding`, `request` and `tools[<i>].args`, `<i>` counting from 0. So a part
+  opens only on its own line and in its own place.
 - **A character UTF-8 cannot encode**, an unpaired surrogate, is written as `?` in a part's plain text and in its
   additional authenticated data, the byte Java's `String.getBytes` writes for it: the question `hi` followed by a
   space and one is sealed as `"hi ?"`.
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `conversation` (after `client` on a `tool_call` line, which has
-  no `conversation`), no `question`, `answer` or `grounding`, no `args` in its tool entries, and `sealed` last: `v`
-  (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer` and `grounding`, each only when the line has
-  it (a null or absent field has no part: a `tool_call` line and a refusal at the door have none of the three), then
-  `tools`, always there: one entry per tool call in call order, `null` where the call's `args` is null. No readable
-  field changes. `conversation` is a readable field like `client`, and no part's additional authenticated data names
-  it, so the lines of this file carry it, `null`, and their parts are those they had before the field existed. So are
-  a tool entry's `rules` and `obligations_hash`: each line of this file carries them, in `line` and in `expect.line`
-  alike, and every `n` and `c` is what it was before they existed.
+- **The sealed line** has `"text": "sealed"` after `conversation` (after `client` on a line without one, as a
+  `tool_call` line and a gateway's lines are), no `question`, `answer`, `grounding` or `request`, no `args` in its
+  tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`,
+  `grounding` and `request`, each only when the line has it (a null or absent field has no part: a `tool_call` line and
+  a refusal at the door have none of the first three), then `tools`, always there: one entry per tool call in call
+  order, `null` where the call's `args` is null, and `[]` on a line without `tools`, as a gateway's lines are. No
+  readable field changes. `conversation` is a readable field like `client`, and no part's additional authenticated
+  data names it, so the chat lines of this file carry it, `null`, and their parts are those they had before the field
+  existed. So are a tool entry's `rules` and `obligations_hash`: each line of this file with tool entries carries them,
+  in `line` and in `expect.line` alike, and every `n` and `c` is what it was before they existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
-  has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
-  have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
+  has, in the order `question`, `answer`, `grounding`, `request`, `tools[0].args`, `tools[1].args`, …; a part the line
+  does not have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
 
 A key is taken only when its id is `pk_` and 16 lower-case hex digits and its bytes are the DER
 `SubjectPublicKeyInfo` of an RSA key of at least 3,072 bits with the public exponent 65537 (`SealingKey.of`); each
@@ -442,6 +469,8 @@ tests hold its `sealing_key` to that.
 | `awkward-text` | The question `a\|b`, a newline, a tab, U+001F and `é 日本 😀 "\`; the arguments of the example above: nested, keys unsorted, a decimal |
 | `tool-call` | The values of `tool-call.json`: a `tool_call` line, so `text` follows `client` and `parts` is `tools` alone, the call's arguments bound as `tools[0].args` |
 | `refusal-door` | The values of `refusal-door.json`: `question` null, so no part of it, and the refused call's arguments a part, `tools[0].args` |
+| `gateway-request` | A gateway's request line (`gateway-line.schema.json`), its identity asserted by a machine client: `request` a chat completion request with a tool, keys unsorted, a decimal and U+1F4C5 in a user message, so `parts` is `request` and `tools: []` |
+| `gateway-answer` | The answer line of the same request, its `ts` later than the request line's: `answer` an assistant message with text and one tool call, whose `arguments` is JSON in a string, so `parts` is `answer` and `tools: []` |
 
 A runner, for each case:
 
@@ -454,9 +483,9 @@ A runner, for each case:
    two wraps are never equal: each runtime opens the other's instead.
 
 The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03;
-`wrapped_keys.python` by the Python airlock (`seal.py`), the same day. The `tool-call` and `refusal-door` cases were
-added on 2026-12-04, sealed by the Java airlock with the same `line_key` and nonces of their own, so both wraps open
-them.
+`wrapped_keys.python` by the Python airlock (`seal.py`), the same day. The `tool-call`, `refusal-door`,
+`gateway-request` and `gateway-answer` cases were added on 2026-12-04, sealed by the Java airlock with the same
+`line_key` and nonces of their own, so both wraps open them.
 
 The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
 After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the
@@ -530,9 +559,22 @@ with too (Java `AuditText.of`, Python `audit.text_mode`). With an ingest and `se
 stdout, its buffer and the backend alike. Without an ingest the lines are clear, on stdout alone, whatever the variable
 says. A pod is never made with keys that do not go with its mode (`AuditLog`): keys exactly with an ingest and `sealed`.
 
+A gateway follows the install's mode exactly as an airlock pod does. The Java airlock's second runner,
+`GatewayAuditTextConformanceTest`, runs every case on a gateway's pod, against the same stub and a model server whose
+answer holds `marker` too: a person the gateway admits asks the case's question as a chat completion, one it refuses
+asks, and with the ingest away the first asks again. A case that refuses the start refuses a gateway's pod's start with
+the same sentence. With an ingest, the two calls' request and answer lines and the refusal line (five on stdout, three
+taken, two buffered) each say the case's `text`, a clear gateway line holds its `request` or `answer` in place and a
+sealed one does not, the pod asks for the askers' keys exactly as `key_asked` says, and the marker is found exactly
+where `question_in` says (that a development install's gateway asks for no key for a person a client names either is
+`GatewayAdmissionTest`'s). Without an ingest a gateway differs, by design: it
+needs the backend, so it answers 503 and writes no line whatever the variable says, reaching no model. It is Java's
+alone, since the Python pod refuses a gateway; the shared file has no means for a case of one runtime, so the gateway
+reads the same cases from a test of its own.
+
 The backend's side, that a sealing install refuses a clear line 400 `text: sealed is required` while a development
-install takes both kinds, is tested in the backend itself (`AuditLineTest`, `AuditClearInstallIntegrationTest`): there
-is one backend, so it has no second runner.
+install takes both kinds, a gateway's clear line holding its own text alone, is tested in the backend itself
+(`AuditLineTest`, `AuditClearInstallIntegrationTest`): there is one backend, so it has no second runner.
 
 ## delivery/fetch.json
 
@@ -973,6 +1015,39 @@ escapes.
 
 Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
 Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
+
+## documents/gateway.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
+`AirlockVersion`'s file, whose text ends inside its `spec` after `airlock` and `version`. A case: `fragment`, YAML as
+it stands in that document, its indentation included, and `expect`. The runner appends the fragment to the version's
+text, writes every file and loads the directory. `expect` is one of three: `gateway`, what the loader reads for
+`AirlockVersion llm-gateway-v1`, `{"models", "onBehalfOf"}` compared as JSON (`null` for a chat version); `problems`,
+the loader's exact lines in any order, each as many times as it is told (a model listed three times is one line);
+or `refused: true`, where the loader refuses the document and each language says so in its own parser's words (a
+`gateway`, a `models` or an `onBehalfOf` of another shape, a null entry, an unknown or repeated key).
+
+Pinned: a version is a chat version or a gateway. Beside a `gateway` block, `llm`, `prompt` (present, even blank),
+`tools`, a handler list under `preLLM` or `postLLM`, and `jar` are each told as `spec.gateway with spec.<field>: a
+version is a chat version or a gateway`; an empty list is no field, since the backend writes `tools: []` and empty
+handler lists on every version. A gateway is never a draft, and a draft beside one still gets the draft's own lines
+(`draft: {}` also gives `spec.draft.testers is required`); so do the names every version's tools and handlers are
+held to (`spec.tools "read records" has a space in it`). Its `models` are at least one, ids under the rule of model
+ids, the whole id (one ending in a line break is against it), from the catalogue its airlock sees (the global
+models, its space's, its airlock's and its own, as `llm/catalog.json` merges them), each told once when listed
+twice, and kept as written, in their order. `onBehalfOf` is an airlock's machine clients' rule: exact client ids, so
+`*` is refused, never read as any client; absent or with nothing under it, it is the empty list. The key makes the
+gateway, as it makes a draft: `gateway` with nothing under it, `{}`, or `models` with nothing under it is a gateway
+without its models, never a chat version.
+
+A number among the `models` or the `onBehalfOf` clients is read as written, as Java's reader reads any scalar where a
+string stands: `onBehalfOf: [7]` is the client `7` (`on-behalf-of-a-number`), `models: [7]` the id `7`, looked up
+(`model-a-number`). The Python loader keeps a whole number's text, so `010`, `0x1F`, `1_000`, `+7` and `1:30` read
+as written in both. Other scalars Java also reads as text, `true`, `yes`, `1.50` (Java: `1.5`) and `~`, which this
+reader's YAML 1.1 reads as a boolean, a decimal or null, the Python loader refuses: a client list the two read
+differently would let a client name the person in one runtime only. Not every such scalar is refused: `1e3` is text
+to the Python loader and `1000.0` to Java's, and `-0` keeps its text in Python while Java reads `0`, so those two
+still read differently. A Python pod refuses a gateway, so no admission reads these lists. No case pins those.
 
 ## documents/tool-callers.json
 

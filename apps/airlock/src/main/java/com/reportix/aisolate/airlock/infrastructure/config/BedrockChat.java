@@ -18,9 +18,6 @@ import org.springframework.util.StringUtils;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.SdkClientException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Spring AI's Converse model as the loop and a handler read it, as {@code OpenAiLlm}'s wrapper does
@@ -30,21 +27,6 @@ import tools.jackson.databind.node.ObjectNode;
  * refused schema, and never kept: it can quote the conversation.
  */
 final class BedrockChat implements ChatModel {
-
-  private static final JsonMapper JSON = JsonMapper.builder().build();
-
-  /**
-   * The key or the signature not recognised. A Region the account has not enabled says the same.
-   */
-  private static final Set<String> CREDENTIALS =
-      Set.of(
-          "UnrecognizedClientException",
-          "InvalidSignatureException",
-          "SignatureDoesNotMatch",
-          "IncompleteSignatureException",
-          "MissingAuthenticationTokenException",
-          "InvalidClientTokenId",
-          "ExpiredTokenException");
 
   private static final Set<String> TRANSIENT =
       Set.of(
@@ -94,27 +76,6 @@ final class BedrockChat implements ChatModel {
     return converse.getOptions();
   }
 
-  /**
-   * The schema with {@code additionalProperties: false} at the end of every object: Claude on
-   * Bedrock accepts a schema only so, and the answer format's sets it nowhere. Compact, so that
-   * both runtimes send the same bytes.
-   */
-  static String closedSchema(String schema) {
-    JsonNode root = JSON.readTree(schema);
-    close(root);
-    return JSON.writeValueAsString(root);
-  }
-
-  private static void close(JsonNode node) {
-    node.values().forEach(BedrockChat::close);
-    if (node instanceof ObjectNode object
-        && object.path("type").isString()
-        && "object".equals(object.path("type").stringValue())) {
-      object.remove("additionalProperties");
-      object.put("additionalProperties", false);
-    }
-  }
-
   /** The output schema closed, or none once this model has refused one. */
   private ChatOptions adapted(ChatOptions options) {
     if (!(options instanceof StructuredOutputChatOptions structured)
@@ -123,7 +84,8 @@ final class BedrockChat implements ChatModel {
     }
     return structured
         .mutate()
-        .outputSchema(refusesSchema.get() ? null : closedSchema(structured.getOutputSchema()))
+        .outputSchema(
+            refusesSchema.get() ? null : BedrockClient.closedSchema(structured.getOutputSchema()))
         .build();
   }
 
@@ -166,17 +128,17 @@ final class BedrockChat implements ChatModel {
     AwsErrorDetails details = refused.awsErrorDetails();
     return sent instanceof StructuredOutputChatOptions structured
         && structured.getOutputSchema() != null
-        && "ValidationException".equals(code(refused))
+        && "ValidationException".equals(BedrockClient.errorCode(refused))
         && details.errorMessage() != null
         && details.errorMessage().contains("outputConfig");
   }
 
   private RuntimeException classified(AwsServiceException refused) {
-    String code = code(refused);
-    if (CREDENTIALS.contains(code)) {
+    String code = BedrockClient.errorCode(refused);
+    if (BedrockClient.CREDENTIALS_REFUSED.contains(code)) {
       return CatalogLlm.credentialsRefused(entry);
     }
-    if ("AccessDeniedException".equals(code)) {
+    if (BedrockClient.ACCESS_DENIED.equals(code)) {
       return CatalogLlm.accessDenied(entry);
     }
     int status = refused.statusCode();
@@ -184,15 +146,5 @@ final class BedrockChat implements ChatModel {
     return status == 408 || status == 429 || status >= 500 || TRANSIENT.contains(code)
         ? new TransientAiException(kind)
         : new NonTransientAiException(kind);
-  }
-
-  /**
-   * The AWS error code, empty without one. The SDK reads it as the other runtime does: {@code
-   * x-amzn-ErrorType} up to its first {@code :}, otherwise the body's {@code __type} after its last
-   * {@code #}.
-   */
-  private static String code(AwsServiceException refused) {
-    AwsErrorDetails details = refused.awsErrorDetails();
-    return details == null || details.errorCode() == null ? "" : details.errorCode();
   }
 }

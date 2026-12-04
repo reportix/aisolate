@@ -3,6 +3,7 @@ package com.reportix.aisolate.airlock.domain.airlock;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition.HandlerSelection;
+import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import java.util.List;
@@ -63,6 +64,92 @@ class AirlockDefinitionTest {
     assertThat(airlock.tools()).isEmpty();
     assertThat(airlock.dataSources()).isEmpty();
     assertThat(airlock.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
+    assertThat(airlock.gateway()).isNull();
+  }
+
+  @Test
+  void givenAGateway_whenMapped_thenItsModelsAndClientsAndNothingAChatVersionRuns() {
+    // Arrange: a gateway of a global model and the space's, whose airlock keeps conversations and
+    // reads a data source, and a chat version beside it
+    Configuration configuration =
+        parse(
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Global
+            metadata: {name: aisolate}
+            spec:
+              llms: [{id: gpt, provider: openai, url: https://api.openai.example/v1, model: gpt-4o-mini}]
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Space
+            metadata: {name: hr-acme}
+            spec:
+              access: {roles: [employee]}
+              llms: [{id: granite, provider: ollama, url: http://localhost:11434, model: m}]
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: models}
+            spec:
+              space: hr-acme
+              displayName: Models
+              access: {roles: [analyst], callers: ["*"], clients: [reporting]}
+              conversations: {keep: true}
+              dataSources:
+                - {id: payroll, url: "jdbc:postgresql://db.example.com:5432/payroll", secretRef: s4}
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: models-v1}
+            spec:
+              airlock: models
+              version: v1
+              description: The models, for the reporting tools.
+              gateway:
+                models: [granite, gpt]
+                onBehalfOf: [reporting]
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: models-chat}
+            spec:
+              airlock: models
+              version: chat
+              llm: granite
+              prompt: p
+            """);
+
+    // Act
+    AirlockDefinition gateway =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("models-v1"));
+    AirlockDefinition chat =
+        AirlockDefinition.from(configuration, configuration.airlockVersions().get("models-chat"));
+
+    // Assert: its airlock's identity and admission, its models as written, in their order; no
+    // model that answers, prompt, tool, data source, handler or conversation of its own
+    assertThat(gateway.id()).isEqualTo("models");
+    assertThat(gateway.version()).isEqualTo("v1");
+    assertThat(gateway.description()).isEqualTo("The models, for the reporting tools.");
+    assertThat(gateway.revision()).isEqualTo(configuration.revision());
+    assertThat(gateway.spaceId()).isEqualTo("hr-acme");
+    assertThat(gateway.name()).isEqualTo("Models");
+    assertThat(gateway.access().roles()).containsExactly("employee", "analyst");
+    assertThat(gateway.access().clients()).containsExactly("reporting");
+    assertThat(gateway.gateway())
+        .isEqualTo(
+            new AirlockVersionDocument.Gateway(List.of("granite", "gpt"), List.of("reporting")));
+    assertThat(gateway.model()).isNull();
+    assertThat(gateway.systemPrompt()).isNull();
+    assertThat(gateway.tools()).isEmpty();
+    assertThat(gateway.dataSources()).isEmpty();
+    assertThat(gateway.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
+    assertThat(gateway.keepsConversations()).isFalse();
+    assertThat(gateway.testers()).isNull();
+    // The chat version beside it is mapped as before
+    assertThat(chat.gateway()).isNull();
+    assertThat(chat.model()).isEqualTo("ollama");
+    assertThat(chat.dataSources()).containsExactly("payroll");
+    assertThat(chat.keepsConversations()).isTrue();
   }
 
   @Test

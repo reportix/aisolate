@@ -8,8 +8,10 @@ import com.reportix.aisolate.backend.infrastructure.crypto.AuditTextOpener;
 import com.reportix.aisolate.backend.support.SealedLines;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -23,14 +25,22 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The PDF names who asked, a person by e-mail and a machine client by its client id, names the
  * event of a line that is no exchange, and prints the text of a line stored before sealing from its
  * body. A sealed line's text is printed and reported only when the export's opening opened it. The
- * XBRL report holds exchanges and refusals alone.
+ * XBRL report holds exchanges and refusals alone. The PDF and the XBRL report are an airlock's: a
+ * gateway's lines are in the JSON export alone, with an opening or without.
  */
 class AuditExportTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** The person the vectors' gateway lines are about, a subject an identity was asserted for. */
+  private static final String GATEWAY_USER =
+      JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
 
   private final AuditExport export =
       new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32", ""));
@@ -141,6 +151,77 @@ class AuditExportTest {
     assertThat(facts(xbrl, "Outcome")).hasSize(3);
     assertThat(facts(xbrl, "Question")).containsExactly("What is my gross salary?");
     assertThat(facts(xbrl, "Answer")).containsExactly("Your gross salary is 78,000 EUR.");
+  }
+
+  @Test
+  void givenAPeriodHoldingAGatewaysTwoLines_whenPdfExported_thenTheyAreLeftOutAndNotCounted()
+      throws IOException {
+    // Arrange: newest first, as the export reads them
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+
+    // Act
+    byte[] pdf = export.pdf(rows, Map.of(), heading("acme", null));
+
+    // Assert: the exchange's block alone; a gateway's lines name the person by subject
+    assertThat(text(pdf))
+        .contains("Events 1", "acme / hr / v1", "User eric@example.com")
+        .doesNotContain("/ models /", GATEWAY_USER);
+  }
+
+  @Test
+  void givenAPeriodHoldingAGatewaysTwoLines_whenXbrlExported_thenTheReportHoldsTheExchangeAlone() {
+    // Arrange
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+
+    // Act
+    String xbrl =
+        new String(export.xbrl(rows, Map.of(), "2026-10-01", "2026-12-31"), StandardCharsets.UTF_8);
+
+    // Assert: the gateway's lines share a trace id and a person no exchange has
+    JsonNode exchange = JSON.readTree(SealedLines.sealed("exchange"));
+    JsonNode gateway = JSON.readTree(SealedLines.sealed("gateway-request"));
+    assertThat(xbrl)
+        .contains(exchange.path("trace_id").asString())
+        .doesNotContain(gateway.path("trace_id").asString(), GATEWAY_USER);
+  }
+
+  @Test
+  void givenAGatewaysTwoLinesOpenedByTheExportsOpening_whenPdfExported_thenStillLeftOut()
+      throws Exception {
+    // Arrange: the opening opened all three lines, as a read within it serves them
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+    Map<Long, Opened> opened =
+        Map.of(1L, opened("gateway-answer"), 2L, opened("gateway-request"), 3L, opened("exchange"));
+
+    // Act
+    byte[] pdf = export.pdf(rows, opened, heading("acme", 7L));
+
+    // Assert: the exchange opened, and nothing of the gateway's lines, their request and answer
+    // included
+    assertThat(text(pdf))
+        .contains("Opening 7", "Events 1", "Question What is my gross salary?")
+        .doesNotContain("/ models /", GATEWAY_USER, "room");
+  }
+
+  @Test
+  void givenAGatewaysTwoLinesOpenedByTheExportsOpening_whenXbrlExported_thenTheExchangeAlone()
+      throws Exception {
+    // Arrange
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+    Map<Long, Opened> opened =
+        Map.of(1L, opened("gateway-answer"), 2L, opened("gateway-request"), 3L, opened("exchange"));
+
+    // Act
+    byte[] xbrl = export.xbrl(rows, opened, "2026-10-01", "2026-12-31");
+
+    // Assert: one line reported, the exchange, with its question; none of a gateway's text
+    assertThat(facts(xbrl, "Outcome")).hasSize(1);
+    assertThat(facts(xbrl, "Question")).containsExactly("What is my gross salary?");
+    assertThat(new String(xbrl, StandardCharsets.UTF_8))
+        .doesNotContain(
+            JSON.readTree(SealedLines.sealed("gateway-request")).path("trace_id").asString(),
+            GATEWAY_USER,
+            "room");
   }
 
   @Test
@@ -269,7 +350,7 @@ class AuditExportTest {
         Base64.getDecoder()
             .decode(SealedLines.vectors().path("key").path("private_key").asString());
     Map<String, JsonNode> parts = AuditTextOpener.open(line, AuditTextOpener.privateKey(pkcs8));
-    return new Opened("opened", null, null, null, null, AuditTextOpener.clear(line, parts));
+    return new Opened("opened", null, null, null, null, null, AuditTextOpener.clear(line, parts));
   }
 
   /** The PDF's text, its whitespace one space: a value the PDF wraps reads as one line. */
@@ -277,6 +358,13 @@ class AuditExportTest {
     try (PDDocument document = Loader.loadPDF(pdf)) {
       return new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
     }
+  }
+
+  /** The cases' sealed lines as stored rows, in this order, their ids from 1. */
+  private static List<AuditRepository.Row> rows(String... caseIds) {
+    List<AuditRepository.Row> rows = new ArrayList<>();
+    for (String caseId : caseIds) rows.add(row(rows.size() + 1, caseId));
+    return rows;
   }
 
   /** The texts of the report's facts of that concept, in document order. */

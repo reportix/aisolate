@@ -37,4 +37,17 @@ public record AuditProperties(
   public AuditText textMode() {
     return AuditText.of(text);
   }
+
+  /**
+   * A gateway's limits ({@code aisolate.gateway.*}), the values the controller gives the gateway
+   * pods: a gateway's line holds a whole request or answer sealed, so the largest line the trail
+   * takes follows them.
+   *
+   * @param maxRequestBytes the largest request body a gateway takes, in bytes
+   * @param maxAnswerBytes the largest answer a gateway delivers, in bytes of its line's answer part
+   */
+  @ConfigurationProperties("aisolate.gateway")
+  public record Gateway(
+      @DefaultValue("1048576") long maxRequestBytes,
+      @DefaultValue("1048576") long maxAnswerBytes) {}
 }

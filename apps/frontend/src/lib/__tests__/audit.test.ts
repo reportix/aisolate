@@ -9,10 +9,25 @@ import {
   auditSearch,
   eventsQuery,
   exportFormatsOf,
+  isDoorRefusal,
+  outcomeCell,
   outcomeLabel,
+  outcomeOf,
+  pairOf,
   traceLink,
 } from "../audit";
-import { broken, detail, intact, openedDetail, sealedDetail, summary } from "./audit.fixture";
+import {
+  broken,
+  detail,
+  gatewayAnswerDetail,
+  gatewayAnswerSummary,
+  gatewayRequestDetail,
+  gatewayRequestSummary,
+  intact,
+  openedDetail,
+  sealedDetail,
+  summary,
+} from "./audit.fixture";
 import { approved } from "./openings.fixture";
 
 vi.mock("../auth", () => ({ forgetAndLogin: vi.fn(async () => {}) }));
@@ -224,7 +239,7 @@ describe("a line read under an opening keeps its text in opened", () => {
     const [url] = fetch.mock.calls[0] as unknown as [string];
     expect(url).toBe("http://backend.test/v1/audit/events/1043?opening=12");
     expect(read.event.sealed).toEqual(sealedDetail.event.sealed);
-    expect(read.event.question).toBeUndefined();
+    expect("question" in read.event).toBe(false);
     expect(read.opened).toEqual({
       status: "opened",
       question: "What is my gross salary?",
@@ -273,4 +288,144 @@ describe("a line read under an opening keeps its text in opened", () => {
       undefined,
     ]);
   });
+});
+
+describe("a gateway's lines in words", () => {
+  it.each([
+    ["answered", "Answered"],
+    ["upstream_error", "Model server error"],
+    ["cut", "Cut at the answer limit"],
+    ["aborted", "Caller left"],
+    ["timeout", "Timed out"],
+  ] as const)("givenAGatewayAnswersOutcome_%s_whenSaid_then_%s", (outcome, word) => {
+    // Arrange / Act
+    const said = outcomeOf(outcome);
+
+    // Assert
+    expect(said).toBe(word);
+  });
+
+  // In lower case, as the airlock's reasons beside them: "Refused · no listed role"
+  it.each([
+    ["on_behalf_of_unlisted", "on-behalf-of client not listed"],
+    ["on_behalf_of_person", "on-behalf-of header beside a person's token"],
+    ["on_behalf_of_invalid", "invalid on-behalf-of subject"],
+    ["invalid", "malformed request"],
+    ["field", "field not allowed"],
+    ["unsupported", "field the model cannot honour"],
+    ["model", "unknown model"],
+    ["size", "request too large"],
+  ])("givenARefusalOfTheGateway_%s_whenLabelled_thenRefusedWith_%s", (reason, words) => {
+    // Arrange / Act
+    const said = outcomeLabel({ outcome: "refused", reason });
+
+    // Assert
+    expect(said).toBe(`Refused · ${words}`);
+  });
+
+  it.each([
+    ["ARequestLine", gatewayRequestSummary, "Request · qwen"],
+    ["AnAnswerLine", gatewayAnswerSummary, "Answer · qwen · Answered"],
+    [
+      "AnAnswerLineCut",
+      { ...gatewayAnswerSummary, outcome: "cut" as const },
+      "Answer · qwen · Cut at the answer limit",
+    ],
+    // A line stored before the list named its model.
+    ["ARequestLineWithoutItsModel", { ...gatewayRequestSummary, model_id: null }, "Request"],
+    ["AnExchange", summary, "Answered"],
+    [
+      "ARefusal",
+      { ...summary, event: "refusal" as const, outcome: "refused" as const, reason: "model" },
+      "Refused",
+    ],
+  ])("given%s_whenListed_thenItsOutcomeCellReads", (_, line, cell) => {
+    // Arrange / Act
+    const said = outcomeCell(line);
+
+    // Assert
+    expect(said).toBe(cell);
+  });
+
+  it.each([
+    ["ARequestLine", gatewayRequestDetail, ["json"]],
+    ["AnAnswerLine", gatewayAnswerDetail, ["json"]],
+    ["AnExchange", detail, ["pdf", "json", "xbrl"]],
+  ])("given%s_whenExportedAlone_thenTheFormatsThatHoldIt", (_, d, formats) => {
+    // Arrange / Act: the PDF and the XBRL report leave a gateway's lines out
+    const offered = exportFormatsOf(d.event);
+
+    // Assert
+    expect(offered).toEqual(formats);
+  });
+});
+
+describe("a gateway line's pair, by its trace id", () => {
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("givenARequestLine_whenItsTraceIsListed_thenTheListIsAskedForItsTraceAirlockAndVersion", async () => {
+    // Arrange
+    const fetch = vi.fn(async () =>
+      Response.json({ events: [gatewayAnswerSummary, gatewayRequestSummary], next_cursor: null }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    // Act
+    const page = await api.audit.trace("token", gatewayRequestDetail.event);
+
+    // Assert
+    const [url] = fetch.mock.calls[0] as unknown as [string];
+    expect(url).toBe(
+      "http://backend.test/v1/audit/events?trace_id=9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c&space=acme&airlock=models&version=v1",
+    );
+    expect(pairOf(gatewayRequestDetail.event, page.events)).toEqual(gatewayAnswerSummary);
+  });
+
+  it.each([
+    ["ARequestLineAndItsAnswer", gatewayRequestDetail, [gatewayAnswerSummary], 2002],
+    ["AnAnswerLineAndItsRequest", gatewayAnswerDetail, [gatewayRequestSummary], 2001],
+    // The pod stopped mid-call: the trace holds the request line alone.
+    ["ARequestLineAlone", gatewayRequestDetail, [gatewayRequestSummary], null],
+  ])("given%s_whenPaired_thenThePairOrNone", (_, d, events, id) => {
+    // Arrange / Act
+    const pair = pairOf(d.event, events);
+
+    // Assert
+    expect(pair?.id ?? null).toBe(id);
+  });
+});
+
+describe("a refusal with no question: at the door, or at a gateway", () => {
+  const refusal = (reason: string) => ({
+    event: "refusal" as const,
+    question: null,
+    reason,
+    tools: [],
+  });
+
+  it.each(["invalid", "field", "unsupported", "model", "size", "on_behalf_of_unlisted"])(
+    "givenAGatewaysRefusalFor_%s_whenAsked_thenNoDoorRefusal",
+    (reason) => {
+      // Arrange / Act: a reason only a gateway gives
+      const door = isDoorRefusal(refusal(reason));
+
+      // Assert
+      expect(door).toBe(false);
+    },
+  );
+
+  it.each(["tool", "limit", "role", "client", "tester"])(
+    "givenARefusalFor_%s_whenAsked_thenItMayBeTheDoors",
+    (reason) => {
+      // Arrange / Act: the door's own reasons, and admission's, which a gateway gives too
+      const door = isDoorRefusal(refusal(reason));
+
+      // Assert
+      expect(door).toBe(true);
+    },
+  );
 });

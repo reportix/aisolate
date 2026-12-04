@@ -98,7 +98,8 @@ class PolicySourceTest {
                 null,
                 null,
                 null,
-                new AirlockVersionDocument.Draft(null))));
+                new AirlockVersionDocument.Draft(null),
+                null)));
     Configuration broken =
         new Configuration(
             CONFIGURATION.revision(),

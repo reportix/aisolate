@@ -61,6 +61,20 @@ class ArchitectureTest {
                   "org.springframework.security..", "com.reportix.aisolate.identity..");
 
   /**
+   * A gateway's service and its routes to the models never see Spring Security's types, the token
+   * among them, so the caller's token cannot reach a model's server: admission, which reads the
+   * token, hands them who asks, never the token itself.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenTheCallersTokenCannotReachAModelRoute =
+      noClasses()
+          .that()
+          .resideInAnyPackage("..airlock.domain.gateway..", "..airlock.infrastructure.gateway..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("org.springframework.security..");
+
+  /**
    * The MCP SDK's server is the door's alone: built and answered behind its transport, so the
    * door's controller keeps its own order of checks and nothing else serves MCP.
    */

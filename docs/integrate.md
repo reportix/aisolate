@@ -4,7 +4,13 @@ A workflow tool such as n8n or KNIME, or a script, asks an airlock the way a cha
 question and reads the answer. Nothing else is installed on either side. This page is the contract the ready-made
 integrations in the [`aisolate-integrations`](https://github.com/reportix/aisolate-integrations) repository rely
 on: an n8n community node (also an AI Agent tool) and an n8n workflow, a KNIME workflow and a KNIME extension whose
-AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask.
+AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask. Discovery lists
+gateways too, as versions with `kind: gateway` and `models` in place of `tools`: an integration that asks airlocks
+leaves those versions out, as the sample chat does, since a gateway has no chat path.
+
+A system that speaks OpenAI's chat completions API asks a **gateway** instead, with OpenAI's own client: [Point an
+OpenAI
+client at a gateway](#point-an-openai-client-at-a-gateway).
 
 ## The JSON answer
 
@@ -141,6 +147,75 @@ The templates sign in as a person to keep a demonstration short. A workflow that
 - Keep the question text in the workflow, not in a column it receives from outside, so a source system cannot
   steer what the model is asked.
 
+## Point an OpenAI client at a gateway
+
+A gateway ([Concepts](concepts.md#gateways)) is a version that answers OpenAI's chat completions API for the models its
+airlock offers, so a system that already speaks that API needs a base URL and a key, and nothing else installed:
+
+- **The base URL** is the gateway's `endpoint` in discovery (`GET /v1/airlocks`, `kind: gateway`), or the base URL the
+  AIsolate UI shows on the version: `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`. The
+  client
+  appends `/chat/completions` and `/models`.
+- **The API key is the person's token**, signed in as on this page's [Sign in](#sign-in) (the same token as for a
+  chat, the
+  same admission: a role the space or the airlock lists, a caller the airlock admits). A token lives for minutes, so a
+  long-running system renews the key, as it renews any bearer token.
+- **The `model` is one of the gateway's models**, the ids discovery lists as `models` and `GET …/models` returns (`gpt`
+  below). Any other is 404 `model_not_found`.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=token,            # the person's access token from the identity provider
+)
+
+answer = client.chat.completions.create(
+    model="gpt",
+    messages=[{"role": "user", "content": "Summarise the notice period in two sentences."}],
+)
+print(answer.choices[0].message.content)
+```
+
+`stream=True`, tools (the client's own: the gateway runs none, the model's call comes back to the client to run) and
+`response_format` work as OpenAI defines them, within [what a gateway admits](api.md#the-gateway-endpoints); a field it
+does not admit is 400, never dropped, and a field the model's provider cannot honour is 400 for that model.
+
+**A system that asks for many people.** A product that asks with one identity of its own for every user cannot hand
+each person's token to the gateway, and no fixed key is taken either. Register it as a machine client at the identity
+provider, list it in the gateway's `spec.gateway.onBehalfOf` ([Documents](documents.md#a-gateways-document)), and have
+it get its own short-lived token by the client-credentials grant, renew it before it expires (OpenAI's client sends the
+key it was given, so a renewed token goes in a new client, or `client.with_options(api_key=…)`), and name the person on
+every request in the header `AIsolate-On-Behalf-Of`, with the person's subject (`sub`) as the identity provider issues
+it:
+
+```python
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=client_credentials_token,                 # the machine client's own token: no e-mail
+    default_headers={"AIsolate-On-Behalf-Of": person_sub},   # or extra_headers=… on one call
+)
+```
+
+The audit lines then name that person as `user`, are sealed with that person's key (in clear on a development install)
+and record the client as `asserted_by`. AIsolate has not seen that person's token, so the line is as good as the system that names the person
+([Security, Gateways](security.md#gateways)). The header from a client that is not listed is 403; beside a person's own
+token it is 400. A listed client that sends no header asks as itself, and needs a place in the airlock's
+`access.clients` for it.
+
+**Retries.** OpenAI's Python client retries by default (`max_retries` is 2) a 408, a 409, a 429 and any 5xx, the 503
+included. That is safe against a gateway for the status it matters most
+for: a 503 `audit unavailable` means the pod could not keep the request's audit line, so **it wrote no line and reached
+no model**, and the retry is the first attempt as far as the trail and the model are concerned. Every other retried
+status is a request that left lines: a 502 or a 504 is a `gateway_request` line and a `gateway_answer` line with the
+outcome `upstream_error`, `timeout` or, for a 502 `answer_too_large`, `cut`, and a retry leaves a second pair. A
+system that wants one pair of lines per call sets `max_retries=0` and decides itself which failures to repeat.
+
+A request is at most `platform.gateway.maxRequestBytes` (1 MiB by default): a longer history is 413, and the
+system sends less of it. The same token and key rules apply to `GET …/models`, which a client reads to list the
+models: it writes no audit line when admitted, and a `refusal` line when refused at admission.
+
 ## An agent's own tools
 
 An agent that speaks MCP can use an airlock's tools itself, with no model of the airlock in between: it signs in,
@@ -152,7 +227,7 @@ The door is closed until the airlock opens it. Name the agent's OAuth client in 
 (the **Tool callers** list on the airlock's page in the AIsolate UI, or [`toolCallers`](documents.md#the-project-file)
 in the project file): its `azp`, exactly, with no `*`. An airlock that names none has no door, and a request to it is
 404. A version is its own door: it answers for its own tools, so every version of an airlock that names tool callers
-has one.
+has one, but a gateway, which runs no tool.
 
 The endpoint is the version's, beside its chat:
 

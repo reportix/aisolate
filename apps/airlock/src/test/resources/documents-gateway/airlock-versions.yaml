@@ -1,0 +1,36 @@
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: team-models-v1}
+spec:
+  airlock: team-models
+  version: v1
+  # Not in the catalogue's order: the model list answers in this one.
+  gateway: {models: [qwen, granite], onBehalfOf: [reporting]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: report-models-v1}
+spec:
+  airlock: report-models
+  version: v1
+  # No client may name the person here.
+  gateway: {models: [qwen]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: forward-models-v1}
+spec:
+  airlock: forward-models
+  version: v1
+  # One model per provider a gateway forwards to, and one whose server is not listening; reporting
+  # may name the person.
+  gateway: {models: [gpt, granite, phi], onBehalfOf: [reporting]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: bedrock-models-v1}
+spec:
+  airlock: bedrock-models
+  version: v1
+  # A Bedrock model, and one whose endpoint is not listening.
+  gateway: {models: [nova, nova-down]}
