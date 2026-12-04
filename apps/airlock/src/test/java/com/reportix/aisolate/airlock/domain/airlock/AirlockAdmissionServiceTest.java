@@ -427,6 +427,7 @@ class AirlockAdmissionServiceTest {
                 "hr-acme",
                 "Acme HR assistant",
                 "Answers people, pay and HR document questions.",
+                false,
                 List.of(
                     new AirlockSummaryDTO.Version(
                         "v1",

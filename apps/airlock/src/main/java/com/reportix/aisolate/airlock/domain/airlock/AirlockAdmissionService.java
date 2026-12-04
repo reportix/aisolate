@@ -167,7 +167,12 @@ public class AirlockAdmissionService {
     }
     return Optional.of(
         new AirlockSummaryDTO(
-            airlock.id(), airlock.space(), airlock.name(), airlock.description(), versions));
+            airlock.id(),
+            airlock.space(),
+            airlock.name(),
+            airlock.description(),
+            airlock.conversations(),
+            versions));
   }
 
   private AirlockSummaryDTO.Version summarize(
