@@ -42,7 +42,8 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "postLLM": {"answerVerifier": _HANDLERS},
         "llms": _LLMS,
         "jar": {"digest": str, "tools": [str], "language": str},
-        "draft": {"testers": [str]}}},
+        "draft": {"testers": [str]},
+        "gateway": {"models": [str], "onBehalfOf": [str]}}},
 }
 # Blank and a space as Java tells them (``String.isBlank``, the pattern ``\s``), which are not
 # ``str.strip()`` and Python's ``\s``: a no-break space is neither to Java and both to Python, and a
@@ -100,6 +101,17 @@ class Code:
 
 
 @dataclass(frozen=True, slots=True)
+class Gateway:
+    """``spec.gateway``: callers send it their own messages for the models it names. It runs on the Java airlock's
+    image alone, so a Python pod reads it only to refuse it."""
+
+    models: tuple[str, ...]
+    """Ids from the catalogue its airlock sees, as written, in their order."""
+    on_behalf_of: tuple[str, ...]
+    """The machine clients that may name the person; none when absent."""
+
+
+@dataclass(frozen=True, slots=True)
 class Version:
     """One served AirlockVersion with everything resolved."""
 
@@ -111,12 +123,13 @@ class Version:
     """``spec.version``, for example ``v1``: what ``_meta.version`` and the chat path carry."""
     description: str | None
     prompt: str
+    """``spec.prompt``; ``""`` for a gateway, which has none."""
     tools: tuple[str, ...]
     """``spec.tools``: the tools the model may call."""
     handlers: Mapping[Stage, tuple[str, ...]]
     """Handler names per stage, every stage present (empty when none)."""
     llm: str
-    """``spec.llm``: the id of the LLM that answers, one of ``llms``."""
+    """``spec.llm``: the id of the LLM that answers, one of ``llms``; ``""`` for a gateway, which has no main LLM."""
     llms: tuple[Llm, ...]
     """Every LLM it sees: the Global's, its space's, its airlock's, its own; a nearer id replacing; by id."""
     data_sources: tuple[DataSource, ...]
@@ -127,6 +140,8 @@ class Version:
     testers: tuple[str, ...] | None
     """``spec.draft.testers`` as written: of those its airlock admits, the only ones a draft answers; none
     for a draft nobody can ask. None for a version that is no draft, which is why it has no default."""
+    gateway: Gateway | None = None
+    """None for a chat version."""
 
     @property
     def main_llm(self) -> Llm:
@@ -186,6 +201,8 @@ def load(config_dir: str | Path | None, revision: str | None) -> Configuration:
                 problems.append(f"{where}: already defined in {file_of[f'{kind}/{name}']}")
             else:
                 body = {k: v for k, v in node.items() if k not in ("apiVersion", "kind")}
+                if kind == "AirlockVersion":
+                    _numbers_as_written(_get(body, "spec"))
                 found = _check(body, _SCHEMAS[kind], "")
                 problems += [f"{where}: {p}" for p in found]
                 if not found:
@@ -245,7 +262,21 @@ class _StrictLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+class _WrittenInt(int):
+    """A whole number that keeps its text, for the lists that read a number as Java's reader does
+    (:func:`_numbers_as_written`)."""
+
+    written: str
+
+
+def _construct_int(loader: _StrictLoader, node: yaml.ScalarNode) -> _WrittenInt:
+    number = _WrittenInt(loader.construct_yaml_int(node))
+    number.written = node.value
+    return number
+
+
 _StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _StrictLoader.construct_mapping)
+_StrictLoader.add_constructor("tag:yaml.org,2002:int", _construct_int)
 # No timestamps, as Java's YAML 1.2 reads: a version named 2026-10-26 is text, and Java writes it unquoted.
 _StrictLoader.yaml_implicit_resolvers = {
     first: [r for r in resolvers if r[0] != "tag:yaml.org,2002:timestamp"]
@@ -276,6 +307,17 @@ def _get(node: Any, *path: str) -> Any:
 
 def _blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
+
+
+def _numbers_as_written(spec: Any) -> None:
+    """A whole number among a gateway's models or clients is read as written, as Java's reader reads a scalar where a
+    string stands: ``onBehalfOf: [7]`` is the client ``7``, ``[010]`` the client ``010``. Any other scalar stays
+    refused: this reader's YAML 1.1 reads ``yes`` or ``1.50`` otherwise than Java's YAML 1.2, and a list the two
+    read differently would let a client name the person in one runtime only."""
+    gateway = _get(spec, "gateway")
+    for key in ("models", "onBehalfOf"):
+        if isinstance(entries := _get(gateway, key), list):
+            gateway[key] = [e.written if isinstance(e, _WrittenInt) else e for e in entries]
 
 
 def _llm_problems(entries: list[dict[str, Any]] | None, at: str) -> list[str]:
@@ -317,6 +359,15 @@ def _client_problems(clients: list[str | None] | None) -> list[str]:
     return problems + (["* is no wildcard: list each client id"] if "*" in named else [])
 
 
+def _name_problems(noun: str, names: tuple[str | None, ...]) -> list[str]:
+    """Java's ``Names.problems``, for a version's tools and handlers: none blank or with a space, which would never
+    match, and none twice, which would run a handler twice. Blank and a space as Java tells them."""
+    named = [n for n in names if isinstance(n, str) and n.strip(_JAVA_WHITESPACE)]
+    problems = [f"must not contain a blank {noun}"] if len(named) < len(names) else []
+    problems += [f'"{n}" has a space in it' for n in dict.fromkeys(named) if _JAVA_SPACE.search(n)]
+    return problems + [f"lists {n} twice" for n in dict.fromkeys(named) if named.count(n) > 1]
+
+
 def _role_problems(roles: list[str | None] | None) -> list[str]:
     """Java's ``Names.roleProblems``: matched exactly, so none blank, with a space, twice or ``*``."""
     named = [r for r in roles or () if not _blank(r)]
@@ -353,6 +404,50 @@ def _testers(spec: dict[str, Any], where: str, problems: list[str]) -> tuple[str
     return tuple(testers)
 
 
+def _gateway(spec: dict[str, Any], tools: tuple[str, ...], handlers: Mapping[Stage, tuple[str, ...]],
+             catalogue: set[str] | None, nowhere: str, where: str, problems: list[str]) -> Gateway | None:
+    """``spec.gateway``; None only when ``spec`` has no ``gateway`` at all (Java: ``validateGateway``). The key makes
+    the gateway, as it makes a draft: with nothing under it, or under its models, it is a gateway without its models,
+    refused, never read as a chat version. A version is a chat version or a gateway, so each field of a chat version
+    beside the block is told: one written is a field even blank, as the resource's rule tells it, and an empty list is
+    none, the backend writes one on every version. A gateway is never a draft: a tester is an e-mail, which an
+    identity a client names does not have.
+
+    ``catalogue``: the model ids its airlock sees, None when its space is unknown, which is told already;
+    ``nowhere``: the end of the line for a model not among them."""
+    if "gateway" not in spec:
+        return None
+    fields = {"llm": spec.get("llm") is not None, "prompt": spec.get("prompt") is not None, "tools": bool(tools),
+              "preLLM": bool(handlers[Stage.CONTEXT_PREPARATOR] or handlers[Stage.CONVERSATION_MEMORY]),
+              "postLLM": bool(handlers[Stage.ANSWER_VERIFIER]), "jar": spec.get("jar") is not None}
+    problems += [f"{where}: spec.gateway with spec.{field}: a version is a chat version or a gateway"
+                 for field, written in fields.items() if written]
+    if "draft" in spec:
+        problems.append(f"{where}: spec.gateway with spec.draft: a gateway is never a draft")
+    models = _get(spec, "gateway", "models") or []
+    if not models:
+        problems.append(f"{where}: spec.gateway.models needs at least one model")
+    seen: set[str] = set()
+    repeated: dict[str, None] = {}
+    for i, model in enumerate(models):
+        if not isinstance(model, str):
+            # A null entry, which Java's reader refuses and the schema check lets through
+            problems.append(f"{where}: spec.gateway.models[{i}] must be a string")
+        elif model in seen:
+            repeated[model] = None  # told once, however many times, and never looked up again
+        else:
+            seen.add(model)
+            # fullmatch: Java's matches() takes the whole id, where $ would also take one ending in a line break
+            if not LLM_ID.fullmatch(model):
+                problems.append(f"{where}: spec.gateway.models {model}: {LLM_ID_RULE}")
+            elif catalogue is not None and model not in catalogue:
+                problems.append(f"{where}: spec.gateway.models {model} {nowhere}")
+    problems += [f"{where}: spec.gateway.models {model} is listed twice" for model in repeated]
+    on_behalf_of = _get(spec, "gateway", "onBehalfOf") or []
+    problems += [f"{where}: spec.gateway.onBehalfOf {p}" for p in _client_problems(on_behalf_of)]
+    return Gateway(tuple(models), tuple(on_behalf_of))
+
+
 def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], problems: list[str]) -> dict[str, Version]:
     """The references the pods must not serve without, and every version resolved."""
     spaces, airlocks = documents["Space"], documents["Airlock"]
@@ -387,8 +482,9 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         airlock_spec = airlock.get("spec") or {}
         space_id = airlock_spec.get("space")
         space = spaces.get(space_id) or {}
-        prompt = spec.get("prompt")
-        if _blank(prompt):
+        prompt, llm = spec.get("prompt"), spec.get("llm")
+        # A chat version names its prompt and its llm; a gateway neither (Java: validateVersion)
+        if "gateway" not in spec and _blank(prompt):
             problems.append(f"{where}: spec.prompt is required")
         testers = _testers(spec, where, problems)
         tools = tuple(spec.get("tools") or ())
@@ -397,27 +493,35 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
             Stage.CONVERSATION_MEMORY: tuple(_get(spec, "preLLM", "conversationMemory", "handlers") or ()),
             Stage.ANSWER_VERIFIER: tuple(_get(spec, "postLLM", "answerVerifier", "handlers") or ()),
         }
-        jar = spec.get("jar")
-        code = None
-        if jar is None:
-            if tools or any(handlers.values()):
-                problems.append(f"{where}: lists tools or handlers but has no jar")
-        else:
-            if not jar.get("digest"):
-                problems.append(f"{where}: spec.jar.digest is required")
-            code = Code(jar.get("digest") or "", tuple(jar.get("tools") or ()), jar.get("language") or "java")
-            missing = [t for t in tools if t not in code.tools]
-            if missing:
-                problems.append(f"{where}: spec.tools {', '.join(missing)} not in the code")
+        # Every version's names, a gateway's too: a name with a space never matches, a handler listed twice runs twice
+        for at, names in (("spec.preLLM.contextPreparator.handlers", handlers[Stage.CONTEXT_PREPARATOR]),
+                          ("spec.preLLM.conversationMemory.handlers", handlers[Stage.CONVERSATION_MEMORY]),
+                          ("spec.tools", tools),
+                          ("spec.postLLM.answerVerifier.handlers", handlers[Stage.ANSWER_VERIFIER])):
+            problems += [f"{where}: {at} {p}" for p in _name_problems("name", names)]
         levels = (global_spec, _get(space, "spec") or {}, airlock_spec, spec)
         llms = {e["id"]: Llm(e["id"], e.get("provider"), e.get("url"), e.get("model"), e.get("secretRef"))
                 for level in levels for e in level.get("llms") or () if e and not _blank(e.get("id"))}
-        llm = spec.get("llm")
-        if _blank(llm):
-            problems.append(f"{where}: spec.llm is required")
-        elif llm not in llms:
-            problems.append(f"{where}: llm {llm} is no model of it, of Airlock {airlock_id}, of Space {space_id} "
-                            "or of AIsolate")
+        nowhere = f"is no model of it, of Airlock {airlock_id}, of Space {space_id} or of AIsolate"
+        # A gateway runs no code and has no main LLM: its own rule replaces the code's and the main LLM's
+        gateway = _gateway(spec, tools, handlers, set(llms) if space_id in spaces else None, nowhere, where, problems)
+        code = None
+        if gateway is None:
+            jar = spec.get("jar")
+            if jar is None:
+                if tools or any(handlers.values()):
+                    problems.append(f"{where}: lists tools or handlers but has no jar")
+            else:
+                if not jar.get("digest"):
+                    problems.append(f"{where}: spec.jar.digest is required")
+                code = Code(jar.get("digest") or "", tuple(jar.get("tools") or ()), jar.get("language") or "java")
+                missing = [t for t in tools if t not in code.tools]
+                if missing:
+                    problems.append(f"{where}: spec.tools {', '.join(missing)} not in the code")
+            if _blank(llm):
+                problems.append(f"{where}: spec.llm is required")
+            elif llm not in llms:
+                problems.append(f"{where}: llm {llm} {nowhere}")
         data_sources = {ds.get("id") or "": DataSource(ds.get("id"), ds.get("url"), ds.get("secretRef"))
                         for level in levels[:3] for ds in level.get("dataSources") or () if ds}
         roles = list(_get(space, "spec", "access", "roles") or ()) + list(_get(airlock_spec, "access", "roles") or ())
@@ -426,6 +530,6 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         versions[name] = Version(
             name, space_id, airlock_id, label, spec.get("description"), prompt or "", tools, handlers, llm or "",
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
-            testers,
+            testers, gateway,
         )
     return versions
