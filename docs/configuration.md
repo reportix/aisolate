@@ -26,14 +26,20 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_AUDIT_KEYS_PROVIDER` | `secret` | The key service that wraps a person's keys. `secret`: the backend itself, under `AISOLATE_AUDIT_KEY`. Any other value stops the backend at start |
 | `AISOLATE_CREDENTIALS_REVEAL_CLIENTS` | `aisolate-ui` | The OIDC clients (`azp`) whose tokens may reveal a credential, comma-separated; any other client, the CLI included, is 403 `not from the AIsolate UI` |
 | `AISOLATE_CREDENTIALS_REVEAL_MAX_AGE` | `PT5M` | The oldest login, by the token's `auth_time`, that may reveal a credential; an older one is 403 `sign in again to reveal` |
-| `AISOLATE_AUDIT_INGEST_PORT` | `8085` | The pods' port: the airlock pods hand their audit lines over on it, both pods fetch their airlock's code there; it answers `POST /v1/audit/events` and `GET /v1/code/…` alone |
+| `AISOLATE_AUDIT_INGEST_PORT` | `8085` | The pods' port: the airlock pods hand their audit lines over on it and open and append a person's conversation there, both pods fetch their airlock's code there; it answers `POST /v1/audit/events`, `POST /v1/conversations/open`, `POST /v1/conversations/exchanges` and `GET /v1/code/…` alone |
 | `AISOLATE_MAX_ARTIFACT_SIZE` | empty | The largest artifact a deploy may bring (`500MB`, `2GB`); larger is refused before anything is stored. Empty: no limit (the chart's `platform.backend.maxArtifactSize`) |
 | `AISOLATE_AUDIT_RETENTION_MONTHS` | `84` | Whole months of the audit trail kept before the current one; older ones are dropped, at start and every six hours (`AISOLATE_AUDIT_RETENTION_INTERVAL`, `PT6H`) |
 | `AISOLATE_AUDIT_ENTITY` | empty | The organisation the audit export's XBRL report is of ([Audit](audit.md#export)): its LEI, or an identifier scheme and the identifier (`<scheme>:<id>`). Empty: the install itself, `<AISOLATE_PUBLIC_URL>:aisolate`. A value that is neither stops the backend at start |
 | `AISOLATE_METRICS_QUERY_URL` | empty | Prometheus's HTTP API in the cluster, for Monitoring's charts (`http://prometheus.monitoring.svc:9090`). Empty: no Metrics tab, `/v1/metrics` is 404 (the chart's `platform.metrics.queryUrl`) |
+| `AISOLATE_USERS_ISSUER_URI` | `http://localhost:8180/realms/acme` | The users' identity provider, the one the airlock pods trust: the backend checks a person's token against it when a pod opens their conversation, and nowhere else; the API keeps the operators' (`AISOLATE_ISSUER_URI`). The token must name this issuer exactly, hold the audience `aisolate` and be signed RS256. The chart sets it from `platform.identity.issuerUri`. The backend starts while the provider is away: its keys are fetched at the first token, within 2 s to connect and 3 s to read |
+| `AISOLATE_USERS_JWK_SET_URI` | empty | Where the users' keys are fetched. Empty: discovered from the issuer |
+| `AISOLATE_CONVERSATIONS_RETENTION_DAYS` | `30` | Days a conversation may be idle, since its last exchange, before it is removed, for an airlock whose `spec.conversations.retentionDays` names none ([Documents](documents.md#the-project-file)) |
+| `AISOLATE_CONVERSATIONS_MAX_RETENTION_DAYS` | `90` | The most days any airlock's retention may be, and the install's own: an airlock's `retentionDays` has no bound where it is written, and this one applies when retention runs. Retention runs at the backend's start and every six hours, and removes every conversation of an airlock that keeps none as well |
+| `AISOLATE_CONVERSATIONS_MAX_EXCHANGES` | `200` | The exchanges a conversation keeps: an append beyond them removes the oldest |
+| `AISOLATE_CONVERSATIONS_MAX_PER_PERSON` | `500` | The conversations a person keeps in one airlock: a new one beyond them removes the one idle the longest |
 | `AISOLATE_TRACING_QUERY_URL` | empty | The trace store's query API in the cluster, for Monitoring's trace page: Jaeger's (`http://jaeger.monitoring.svc:16686`). Empty: no Monitoring, `/v1/traces` is 404 (the chart's `platform.tracing.queryUrl`) |
 
-A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
+A value of any of the four `AISOLATE_CONVERSATIONS_` bounds below 1 stops the backend at start. A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
 
 ## Airlock pod
 
@@ -62,7 +68,7 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 | `AISOLATE_AUDIT_BUFFER_DIR` | `/var/lib/aisolate/audit` | The lines not yet handed over, one file each, on the pod's `emptyDir`; at most 64 MB (`aisolate.audit.buffer-max`) |
 | `AISOLATE_AUDIT_FAIL_CLOSED` | `true` | With the buffer full, refuse new questions with 503 `audit unavailable`; `false` answers on and drops the lines that do not fit |
 | `AISOLATE_AUDIT_STDOUT` | `true` | Print every audit line to stdout too, for a SIEM; always on without an ingest |
-| `AISOLATE_CONVERSATIONS_URL` | empty | The backend's conversation endpoints, `http://backend.<namespace>.svc:8085/v1/conversations`, where an airlock that keeps conversations keeps them: the pod adds `/open` and `/exchanges` and calls both with the ingest token of `AISOLATE_AUDIT_TOKEN_FILE`, so a URL without that file refuses the start. The controller sets it from its `conversations.url` when the audit ingest is on too. Empty (headless): the pod's own memory, which a restart empties |
+| `AISOLATE_CONVERSATIONS_URL` | empty | The backend's conversation endpoints, `http://backend.<namespace>.svc:8085/v1/conversations`, where an airlock that keeps conversations keeps them: the pod adds `/open` and `/exchanges` and calls both with the ingest token of `AISOLATE_AUDIT_TOKEN_FILE`, so a URL without that file refuses the start. The controller sets it from its `conversations.url` when the audit ingest is on too. Empty (headless): an airlock that keeps conversations keeps them in the pod's own memory, at most 1,000 conversations of 20 questions for each airlock the pod serves, the one idle longest dropped first; a restart empties it and replicas do not share it. The call to the backend goes to this URL alone: the pod's client follows no redirect and uses no proxy, and the Python pod's ignores `SSL_CERT_FILE` too, whatever the environment says |
 
 ## MCP server
 
@@ -128,10 +134,10 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 
 The controller derives both tokens from the install's ingest key (`AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, the chart's
 Secret `audit-ingest`),
-so each admits one version's lines and conversations, or one version's code, and nothing else. The controller sets
-`AISOLATE_CONVERSATIONS_URL` on the airlock pod's `airlock` container alone, and only when its `conversations.url` is
-set and the audit ingest is on: the pod calls the conversation endpoints with the audit token, and refuses to start
-given the URL without `AISOLATE_AUDIT_TOKEN_FILE`. A pod only reads the file. An
+so each admits one version's lines and conversations, or one version's code, and nothing else. A pod only reads the
+file. The controller sets `AISOLATE_CONVERSATIONS_URL` on the airlock pod's `airlock` container alone, and only when
+its `conversations.url` is set and the audit ingest is on: the pod calls the conversation endpoints with the audit
+token, and refuses to start given the URL without `AISOLATE_AUDIT_TOKEN_FILE`. An
 `openai` LLM's API key, a `bedrock` LLM's two keys and a data source's login reach the pods as variables from
 their own Secrets, never as files: `AISOLATE_LLM_<i>_API_KEY` from the Secret's `apiKey`;
 `AISOLATE_LLM_<i>_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from its `accessKeyId` and `secretAccessKey`;
@@ -196,6 +202,9 @@ through; the airlock pods' replicas and the runtime class of every pod; CORS ori
 their traces; `audit.url`, `audit.failClosed` and `audit.stdout`, where and how the airlock pods hand over their
 audit lines (an empty URL without the AIsolate UI); `code.url`, the backend's code endpoint the pods fetch an
 airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
+`conversations.url`, the backend's conversation endpoints the airlock pods keep conversations at
+(`http://backend.<namespace>.svc:8085/v1/conversations`, empty without the AIsolate UI; the pods are given none
+either when the audit ingest is off, since the ingest token that authorises their calls comes with it);
 `llms.bedrock.crossRegion`, the chart's `platform.llms.bedrock.crossRegion`, the Bedrock models a version may see,
 whether defined on the `Global`, a space, an airlock or the version: `any` (the default, also when the key is
 absent), `geography` (model ids and geography profiles, such as `eu.…`) or `none` (model ids alone). A version that
