@@ -15,7 +15,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
-| `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
+| `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `ObligationsHash`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
+| `cases/rules/obligations-hash.json` | The fingerprint of the restrictions a governed query applied: its canonical text and its SHA-256 | `ObligationsHash` | `apps/tool-server` `ObligationsHashConformanceTest` | `apps/tool-server-python/tests/conformance/test_obligations_hash.py` |
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
@@ -119,10 +120,10 @@ the `tools/call`; `null` for none), `tool`, and `expect`: `admitted: true` (the 
 `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment of
 `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
-(`entity` `""`, `rule_version` `""` without a policy, the served one with it), never an error; the metric's
-airlock and version are the served policy's, `none` without one, so a caller cannot invent a label; nothing is looked up or
-queried for a refused call; a draft's policy refuses whoever its testers do not list, the airlock's machine client
-included, in the same way.
+(`entity` `""`, `rule_version` `""` without a policy, the served one with it, `obligations_hash` `""`), never an
+error; the metric's airlock and version are the served policy's, `none` without one, so a caller cannot invent a
+label; nothing is looked up or queried for a refused call; a draft's policy refuses whoever its testers do not
+list, the airlock's machine client included, in the same way.
 
 ## rules/compensation.json, rules/vitals.json
 
@@ -149,14 +150,49 @@ runner adds `sub` and `email` to the attributes, as the token does), `query` (`a
 - `{"obligations": {…}, "sql": "…", "params": […], "sql_hash": "…", "result": {…}}`: `obligations` as
   `all_rows`, `rows` (`column`, `value`), `hidden`, `masked`, `min_group_size`, `matched_rules` (in rule-set order);
   `result` the tool result JSON before `data_source` (`entity`, `row_count`, `columns`, `rows`, `rule_version`,
-  `rules`, `sql_hash`, `labels`).
+  `rules`, `sql_hash`, `labels`, `obligations_hash`). `obligations_hash` is the fingerprint of `obligations` under
+  the fixture's `rule_version` (`rules/obligations-hash.json`); a denied query's empty result carries `""`.
 
 The order is the Java one and part of the contract: the SDK shapes the raw arguments inside the tool first (an
 unknown `op` or `function` is an error even for a denied user), then the rules are evaluated (a denied user gets the
 empty result even for a filter on a hidden column), then the arguments are checked against the columns the user may
 see, then the statement is built. A runner without a database checks `error`, `obligations`, `sql`, `params` and
-the result's `columns`, `rules` and `labels`; with Postgres (Testcontainers, `postgres:17`) it also runs `sql` with
-`params` on the seeded table and compares `rows`.
+the result's `columns`, `rules`, `labels` and `obligations_hash`; with Postgres (Testcontainers, `postgres:17`) it
+also runs `sql` with `params` on the seeded table and compares `rows`.
+
+## rules/obligations-hash.json
+
+A case: `rule_version`, `obligations` as the rules cases write them (`all_rows`, `rows` of `column` and `value`,
+`hidden`, `masked`, `min_group_size`, `matched_rules`), and `expect`: `canonical`, the exact text hashed, and
+`obligations_hash`. The runner builds the obligations from the case, a number with a fraction read as a decimal and
+one without as a whole number, and checks both. Unlike the other files, the texts were written by hand from the rule
+below and each hash taken of its text with `sha256sum`, so the file holds the Java code to the rule, not to itself.
+
+The rule: `obligations_hash` is the lower-case hex SHA-256 of the UTF-8 bytes of the canonical text of
+`{"all_rows", "hidden", "masked", "min_group_size", "rows", "rule_version"}`, keys in that (sorted) order, written
+compact:
+
+- `rows`: the bound predicates `{"column", "value"}` (keys in that order), each once, ordered by the UTF-8 bytes of
+  their own canonical text; `[]` when `all_rows` is true, since a rule granting every row makes them moot;
+- `hidden` and `masked`: sorted, by their UTF-8 bytes too; `min_group_size`: a whole number or `null`;
+  `rule_version`: the policy's revision;
+- a value: a string as a JSON string; a boolean; a whole number as its digits; a decimal as a JSON number in plain
+  notation with its fraction's trailing zeros removed (`2.50` → `2.5`, `100.00` → `100`); any other type (a UUID, a
+  date) as its text. The matched rules' names are not in it: the result's `rules` carries them;
+- non-ASCII characters unescaped, control characters as `audit/rows-hash.json` writes them (`\u001F`).
+
+So two people whose calls applied the same restrictions get the same fingerprint, whatever the rules' order or names,
+and two whose row filter bound different values do not: a filter binding the asker's own identity gives each person a
+fingerprint of their own, which is intended. Pinned: a decimal's scale (`decimal-2-50`, `decimal-2-5` and
+`decimal-2-500` share one hash), plain notation (`whole-decimal`), byte order (`astral-after-bmp`: U+FFFF before
+U+1F600, where Java's `String.compareTo`, which orders UTF-16 units, puts U+1F600 first; Python's string order is
+the byte order), a predicate two rules grant counted once (`repeated-predicate`), and neither the rules' names nor
+the order the obligations come in (`reordered`, `unsorted-columns-and-predicates`). Python's `json.dumps` writes
+`\u001f` in lower case; the Python runtime must produce Java's text. A `\uXXXX` in the file's JSON is the file's own
+escape except in `control-character`'s `canonical`, which spells `\\u001F`: there it is the text's.
+
+The tool result carries the fingerprint after `labels` (`rules/compensation.json`). A denied query's empty result
+carries `""`, and so does a result a tool built itself, unless it copies one from a governed query's result.
 
 ## rules/rule-set-load.json
 

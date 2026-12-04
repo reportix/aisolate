@@ -1,0 +1,293 @@
+{
+  "description" : "obligations_hash of a governed query's result (ObligationsHash): sha256, lower-case hex, of the UTF-8 bytes of the canonical text of {all_rows, hidden, masked, min_group_size, rows, rule_version}, keys in that order, written compact. rows: each bound predicate {column, value} once, ordered by the UTF-8 bytes of its own canonical text, [] when all_rows is true. hidden and masked sorted by their UTF-8 bytes. min_group_size a whole number or null. A value: a string as a JSON string, a boolean, a whole number as its digits, a decimal as a JSON number in plain notation without its fraction's trailing zeros ('2.50' -> 2.5, '100.00' -> 100), any other type as its text. matched_rules are not in it. Non-ASCII characters unescaped, control characters escaped as Jackson writes them (\\t \\n \\r \\b \\f short, the rest \\u00XX with UPPER-case hex). Each case's obligations are written as the rules cases write them; parse them keeping decimals exact (Java USE_BIG_DECIMAL_FOR_FLOATS, Python parse_float=Decimal), a number with a fraction a decimal, one without a whole number. A \\uXXXX in this file is the file's own JSON escape, so the text holds the character itself, except where the canonical spells \\\\u001F: that is the text's escape of U+001F.",
+  "cases" : [ {
+    "id" : "own-row",
+    "description" : "an employee's own row: the identity join bound 2",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 2
+      } ],
+      "hidden" : [ "internal_notes" ],
+      "masked" : [ "iban" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-record" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"internal_notes\"],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"employee_id\",\"value\":2}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
+    }
+  }, {
+    "id" : "another-person",
+    "description" : "the same rule for another person binds another value: another fingerprint, as intended",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 3
+      } ],
+      "hidden" : [ "internal_notes" ],
+      "masked" : [ "iban" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-record" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"internal_notes\"],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"employee_id\",\"value\":3}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "85517955c10aeffe6c99b96245f4dce682f28cece1d6d6c5d3594f223907d91f"
+    }
+  }, {
+    "id" : "decimal-2-50",
+    "description" : "a decimal bound value: its scale is not part of the fingerprint",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "pay_band",
+        "value" : 2.50
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-band" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"pay_band\",\"value\":2.5}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "c5eca95df057911e4046b5b764e72c21700051cf6cd03d8ba024974a62553bef"
+    }
+  }, {
+    "id" : "decimal-2-5",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "pay_band",
+        "value" : 2.5
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-band" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"pay_band\",\"value\":2.5}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "c5eca95df057911e4046b5b764e72c21700051cf6cd03d8ba024974a62553bef"
+    }
+  }, {
+    "id" : "decimal-2-500",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "pay_band",
+        "value" : 2.500
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-band" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"pay_band\",\"value\":2.5}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "c5eca95df057911e4046b5b764e72c21700051cf6cd03d8ba024974a62553bef"
+    }
+  }, {
+    "id" : "whole-decimal",
+    "description" : "a decimal without a fraction is written as its digits, in plain notation, never 1E+2",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "pay_band",
+        "value" : 100.00
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-band" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"pay_band\",\"value\":100}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "1462bcf8953da2cd8dda4571cf385e8a346a60b767bfa4d5095c4e79f92c3920"
+    }
+  }, {
+    "id" : "non-ascii",
+    "description" : "non-ASCII characters are written as they are, never escaped",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "full_name",
+        "value" : "Zoë"
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-name" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"full_name\",\"value\":\"Zoë\"}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "2844858c1589390f1e180bdde2dc0109973a1b66377c886259570cb36df18beb"
+    }
+  }, {
+    "id" : "control-character",
+    "description" : "U+001F is escaped with upper-case hex, as Jackson writes it",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "full_name",
+        "value" : "a\u001Fb"
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-name" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"full_name\",\"value\":\"a\\u001Fb\"}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "20d2161261f58d44ae6652dab82440bc94411cc6d21c8bf30a50b3fd886629e7"
+    }
+  }, {
+    "id" : "astral-after-bmp",
+    "description" : "two predicates on one column, U+1F600 given first: U+FFFF comes first by UTF-8 bytes (EF BF BF before F0 9F 98 80), where Java's UTF-16 order would put U+1F600 (D83D DE00) first",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "nickname",
+        "value" : "😀"
+      }, {
+        "column" : "nickname",
+        "value" : "￿"
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-nickname", "former-nickname" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"nickname\",\"value\":\"￿\"},{\"column\":\"nickname\",\"value\":\"😀\"}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "a281b6132c758aaecf2f2dbfbd68ac456ab71128fefbf069dde466c9c73d5968"
+    }
+  }, {
+    "id" : "repeated-predicate",
+    "description" : "two rules granting the same predicate: it is listed once, so the fingerprint is own-row's",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 2
+      }, {
+        "column" : "employee_id",
+        "value" : 2
+      } ],
+      "hidden" : [ "internal_notes" ],
+      "masked" : [ "iban" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-record", "own-payslip" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"internal_notes\"],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"employee_id\",\"value\":2}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
+    }
+  }, {
+    "id" : "reordered",
+    "description" : "own-row's predicates, hidden and masked columns, given in another order and by other rules: the rules' names are not part of the fingerprint",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "masked" : [ "iban" ],
+      "hidden" : [ "internal_notes" ],
+      "rows" : [ {
+        "value" : 2,
+        "column" : "employee_id"
+      } ],
+      "min_group_size" : null,
+      "all_rows" : false,
+      "matched_rules" : [ "self-service", "payroll-self" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"internal_notes\"],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"employee_id\",\"value\":2}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
+    }
+  }, {
+    "id" : "unsorted-columns-and-predicates",
+    "description" : "several predicates, hidden and masked columns, none given in order: each list is written sorted",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 3
+      }, {
+        "column" : "department",
+        "value" : "engineering"
+      } ],
+      "hidden" : [ "internal_notes", "bonus" ],
+      "masked" : [ "iban", "gross_salary" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-record", "department-peers" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"bonus\",\"internal_notes\"],\"masked\":[\"gross_salary\",\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"department\",\"value\":\"engineering\"},{\"column\":\"employee_id\",\"value\":3}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "31e5c0ea712205bb4ea4d2655db02f3a115cde9cd67a27a71b7087f696a8513b"
+    }
+  }, {
+    "id" : "all-rows",
+    "description" : "a rule granting every row makes the other rules' predicates moot: rows is empty",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : true,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 1
+      } ],
+      "hidden" : [ ],
+      "masked" : [ "iban" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "leadership", "own-record" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":true,\"hidden\":[],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "ebfe27dbd8e6cf92e889ba60e40427c08d431184f63de2a53473c2c4205111c7"
+    }
+  }, {
+    "id" : "group-size",
+    "description" : "a minimum group size is written as a whole number",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : true,
+      "rows" : [ ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : 5,
+      "matched_rules" : [ "aggregates-only" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":true,\"hidden\":[],\"masked\":[],\"min_group_size\":5,\"rows\":[],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "7003ae04d75962b375e99f711f9d89a12a64e35b3b1bf1f2558a021513f31340"
+    }
+  }, {
+    "id" : "other-revision",
+    "description" : "own-row's obligations under another revision of the rules: another fingerprint",
+    "rule_version" : "fedcba987654",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "employee_id",
+        "value" : 2
+      } ],
+      "hidden" : [ "internal_notes" ],
+      "masked" : [ "iban" ],
+      "min_group_size" : null,
+      "matched_rules" : [ "own-record" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[\"internal_notes\"],\"masked\":[\"iban\"],\"min_group_size\":null,\"rows\":[{\"column\":\"employee_id\",\"value\":2}],\"rule_version\":\"fedcba987654\"}",
+      "obligations_hash" : "0dc00960df55580eee371e6ac00d04b0b872aaa87bbaabc3e791408225a6d56e"
+    }
+  } ]
+}

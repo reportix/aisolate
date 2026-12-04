@@ -11,6 +11,7 @@ import com.reportix.aisolate.sdk.Result;
 import com.reportix.aisolate.sdk.Tool;
 import com.reportix.aisolate.sdk.ToolPlugin;
 import com.reportix.aisolate.toolserver.domain.rules.Obligations;
+import com.reportix.aisolate.toolserver.domain.rules.ObligationsHash;
 import com.reportix.aisolate.toolserver.domain.rules.RulesEvaluator;
 import com.reportix.aisolate.toolserver.domain.sql.CompiledQuery;
 import com.reportix.aisolate.toolserver.domain.sql.SqlCompiler;
@@ -299,7 +300,8 @@ public class GovernedQueryService {
           policy.ruleVersion(),
           obligations.matchedRules(),
           query.sqlHash(),
-          query.labels());
+          query.labels(),
+          ObligationsHash.of(policy.ruleVersion(), obligations));
     }
 
     private static ToolArgs buildArgs(Entity entity, Obligations obligations) {

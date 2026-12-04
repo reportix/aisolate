@@ -312,7 +312,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
       }
     }
   }, {
@@ -436,7 +437,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -556,7 +558,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "8d3ba578abad0b3c034e6f3ae32abc05e0326c4fd78070a5eee8d2f22050f202"
       }
     }
   }, {
@@ -583,7 +586,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -610,7 +614,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -642,7 +647,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -671,7 +677,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -700,7 +707,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -729,7 +737,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -762,7 +771,8 @@
         "rule_version" : "0123456789ab",
         "rules" : [ ],
         "sql_hash" : "",
-        "labels" : null
+        "labels" : null,
+        "obligations_hash" : ""
       }
     }
   }, {
@@ -848,7 +858,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
       }
     }
   }, {
@@ -968,7 +979,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -1059,7 +1071,8 @@
           },
           "masked" : [ "iban" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -1126,7 +1139,8 @@
           "decimals" : { },
           "masked" : [ "bonus" ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "50fc9f8f91f1fe97188d0711e74c35db311bac210c88ad331795723fb386f921"
       }
     }
   }, {
@@ -1210,7 +1224,8 @@
           },
           "masked" : [ ],
           "function" : null
-        }
+        },
+        "obligations_hash" : "053c191d61836cf24957863b23929ed18811fb9f6494529ddc086f932adcb0f1"
       }
     }
   }, {
@@ -1266,7 +1281,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "avg"
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -1322,7 +1338,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "avg"
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -1376,7 +1393,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "sum"
-        }
+        },
+        "obligations_hash" : "9ca1d57dcba87fe14c14cccef34ae0ea1f34d8399a15e7d1095f645206e92bc4"
       }
     }
   }, {
@@ -1453,7 +1471,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "avg"
-        }
+        },
+        "obligations_hash" : "4d2f340a43ea8069960b7db1d0c723a6bd1a5c501bda5b53451236b2d6cf25ae"
       }
     }
   }, {
@@ -1515,7 +1534,8 @@
           "decimals" : { },
           "masked" : [ ],
           "function" : "avg"
-        }
+        },
+        "obligations_hash" : "d6b9a4049d536f01c14a6d2999ee1ea7722bb8b4c73ab5d504786148f27980b6"
       }
     }
   } ]
