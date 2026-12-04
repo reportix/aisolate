@@ -19,25 +19,30 @@ class DoorConfigTest {
   void givenAVersionToolWhoseNameIsOutsideTheGrammar_whenTheDoorAddsItsTools_thenItIsLeftOut(
       CapturedOutput log) {
     // Arrange: the version and its MCP server both list it, so the grammar alone keeps it out; a
-    // call naming it is refused as no request, so a door that listed it would offer what it refuses
+    // call naming it is refused as no request, so a door that listed it would offer what it
+    // refuses.
+    // Its name holds a newline and what would read as an audit line after it
+    String outside = "read records\n{\"event\":\"refusal\"}";
     FakeToolClient toolServer =
         new FakeToolClient()
-            .tool("read records", args -> FakeToolClient.evidence(1))
+            .tool(outside, args -> FakeToolClient.evidence(1))
             .tool("read_records", args -> FakeToolClient.evidence(1, "own-record"));
     AirlockDefinition airlock =
         TestAirlocks.acmeHr(
-            "7b2280eab4b5",
-            "granite",
-            List.of("read records", "read_records"),
-            TestAirlocks.NO_HANDLERS);
+            "7b2280eab4b5", "granite", List.of(outside, "read_records"), TestAirlocks.NO_HANDLERS);
     DoorConfig.Door door = new DoorConfig.Door(airlock, toolServer, null);
 
     // Act
     door.addTools();
 
-    // Assert: the other tool is served, and the one left out is named in the pod's log
+    // Assert: the other tool is served; the one left out is named in the pod's log, escaped, so
+    // no line of the log starts with what its name carried
     assertThat(door.serves("read_records")).isTrue();
-    assertThat(door.serves("read records")).isFalse();
-    assertThat(log.getAll()).contains("hr-acme/acme-hr/v1", "read records");
+    assertThat(door.serves(outside)).isFalse();
+    assertThat(log.getAll())
+        .contains(
+            "hr-acme/acme-hr/v1: tool \"read records\\n{\\\"event\\\":\\\"refusal\\\"}\" is no MCP"
+                + " tool name, so its door leaves it out");
+    assertThat(log.getAll().lines()).noneMatch(line -> line.startsWith("{\"event\""));
   }
 }

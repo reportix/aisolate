@@ -324,9 +324,12 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                      message.tool, message.arguments, door_span)
             try:
                 response = await tools_door.answer(caller, message, request)
-            except Exception as broken:
+            except Exception as broken:  # noqa: BLE001 - a door that broke its contract: a bug
+                # The bug shows here, by its class alone, as at the chat: its message could quote what the call held
+                log.error("the door of %s/%s/%s failed: %s", airlock.space, airlock.id, airlock.version,
+                          type(broken).__name__)
                 end(500, broken)
-                raise
+                return problem(500, None, path)
             end(response.status_code)
             return response
         finally:

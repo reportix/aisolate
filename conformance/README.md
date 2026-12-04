@@ -830,8 +830,9 @@ instead of `POST`, a `GET` or a `DELETE` without a body; and `expect`:
   server's (`result`, `tools`, `call`) carries the request's `id`.
 - `relayed`: the one `tools/call` the MCP server received while the request ran, its `name`, `arguments` and `_meta`
   compared as values; absent when it received none.
-- `line`: the one audit line the request left, clear (the pod has no ingest), without `ts`, `trace_id` and
-  `duration_ms`, compared in wire order; absent when it left none.
+- `line`: the one audit line the request left, clear (the pod has no ingest), as the pod prints it, in UTF-8, where
+  an unpaired surrogate is `?`; without `ts`, `trace_id` and `duration_ms`, compared in wire order; absent when it left
+  none.
 
 Numbers compare as decimals throughout. Each runner also checks that no model was asked, and that each relayed call
 carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod whose clock it
@@ -856,8 +857,11 @@ What is pinned:
   whose `params` is no object with a string `name` and an absent or object `arguments` (`null` included): `-32602
   Invalid params`; so is a `name` outside MCP's tool-name grammar, `[A-Za-z0-9_.-]{1,128}`, ASCII alone and matched
   against the whole name (Python `re.fullmatch`, never `\w`), so a caller's text that is no tool name never reaches a
-  line in clear, while a name within it goes on, the longest included. An `MCP-Protocol-Version` header the door does not speak is refused before the body is parsed
-  (`protocol-header-first`): `-32600 Unsupported protocol version: <value>`; one it speaks lets the request on.
+  line in clear, while a name within it goes on, the longest included. The reader's limits are Jackson's
+  (`reader-limits`): 501 levels of objects and lists, the outermost counted, or a number of 1,001 digits is `-32700`;
+  500 levels holding a number of 1,000 digits are read. An `MCP-Protocol-Version` header the door does not speak is
+  refused before the body is parsed (`protocol-header-first`): `-32600 Unsupported protocol version: <value>`; one it
+  speaks lets the request on.
 - **Admission**, by `admission/airlock.json`'s door rules: an airlock that names no tool caller has no door (404, no
   line); a refused request, whatever its method, a handshake and a notification included, is 403 with one `refusal`
   line, `tools` `[]`, or for a call its `name` and `args` alone.
@@ -877,7 +881,9 @@ What is pinned:
   requests share one instant: a call made exactly 60 seconds before no longer counts, one 59.999 seconds before does
   (Java `DoorLimitTest`, Python `test_door_limit.py`).
 - **The relay**: `_meta` is the version's pin, `airlock`, `version` and `revision`, with `"door": true`; `arguments`
-  are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's.
+  are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's. An unpaired surrogate sent
+  as its escape, which UTF-8 cannot hold, is relayed as `?`, the byte Java's `String.getBytes` writes, and the line
+  holds the same `?`, printed and sealed alike (`a-lone-surrogate-in-the-arguments`): it says what the server ran.
 - **The answer**: the server's text byte for byte as the one content, its parse as `structuredContent`, `isError:
   false`, and nothing of the result's `_meta`, which the server's answer to `read_records` carries for that reason.
   The server's error result: its text, `isError: true`, and nothing of its `_meta` (`failed-call`). The server

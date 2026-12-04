@@ -246,7 +246,9 @@ class Door:
             for name in self.airlock.tools:
                 spec = listed.get(name)
                 if not is_tool_name(name):
-                    log.warning("%s: tool %r is no MCP tool name, so its door leaves it out", self._key, name)
+                    # Escaped as a JSON string, as the Java pod logs it: a newline in it would start a line of its own
+                    log.warning("%s: tool %s is no MCP tool name, so its door leaves it out", self._key,
+                                jsonw.dumps(name))
                 elif spec is None:
                     log.warning("%s: its MCP server does not list tool %s, so its door leaves it out", self._key, name)
                 else:

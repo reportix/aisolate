@@ -123,7 +123,10 @@ class ToolServer:
             # ponytail: a client per call; one shared AsyncClient if connection setup ever shows up in traces.
             async with httpx2.AsyncClient(timeout=self.timeout, transport=self._transport) as http:
                 with tracing.span("http post"):
-                    response = await http.post(self.url, content=body.encode("utf-8"), headers=headers)
+                    # As the Java pod sends a String: a lone surrogate, which UTF-8 cannot hold, is ?, the byte the
+                    # line's text is written and sealed with too, so the line says what the server ran
+                    response = await http.post(self.url, content=jsonw.utf8_text(body).encode("utf-8"),
+                                               headers=headers)
             if response.status_code in (401, 403):
                 raise ToolCallFailedException(REJECTED)
             response.raise_for_status()

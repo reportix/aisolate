@@ -28,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import tools.jackson.core.io.JsonStringEncoder;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -142,8 +143,12 @@ public class DoorConfig {
         for (String name : airlock.tools()) {
           McpToolClient.ToolSpec spec = listed.get(name);
           if (!DoorRequest.isToolName(name)) {
-            // A call naming it is refused as no request: the door never lists what it would refuse
-            log.warn("{}: tool '{}' is no MCP tool name, so its door leaves it out", key(), name);
+            // A call naming it is refused as no request: the door never lists what it would refuse.
+            // Escaped as a JSON string: a newline in it would start a line of its own on stdout
+            log.warn(
+                "{}: tool \"{}\" is no MCP tool name, so its door leaves it out",
+                key(),
+                new String(JsonStringEncoder.getInstance().quoteAsCharArray(name)));
             continue;
           }
           if (spec == null) {

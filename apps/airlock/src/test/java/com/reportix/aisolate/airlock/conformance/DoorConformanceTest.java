@@ -324,7 +324,10 @@ class DoorConformanceTest {
       return;
     }
     assertThat(lines).as(step + ": one line").hasSize(1);
-    ObjectNode line = (ObjectNode) JSON.readTree(lines.getFirst());
+    // As the pod prints it, in UTF-8: an unpaired surrogate, which UTF-8 cannot hold, is ?
+    String printed =
+        new String(lines.getFirst().getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+    ObjectNode line = (ObjectNode) JSON.readTree(printed);
     VARYING.forEach(field -> assertThat(line.has(field)).as(step + ": " + field).isTrue());
     VARYING.forEach(line::remove);
     assertSame(step + ": line", line, expect.path("line"), true);

@@ -53,6 +53,7 @@ LISTED = (ToolSpec("aggregate_records", "Totals", AGGREGATE_SCHEMA),
           ToolSpec("read_all_records", "Every record", '{"type":"object","properties":{}}'),
           ToolSpec("read_my_records", "Read my records", READ_SCHEMA))
 EVIDENCE = jsonw.dumps({**SALARY, "rules": ["own-row"]})
+SECRET = "eyJhbGciOiJSUzI1NiJ9.a-persons-token"
 
 
 def _call(name: str, arguments: str | None = '{"entity":"hr.compensation"}') -> str:
@@ -566,19 +567,49 @@ async def test_given_the_tool_servers_first_listing_fails_when_the_next_request_
 
 
 async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each_is_left_out_and_logged(caplog):
-    # Arrange: one its MCP server does not list, one whose name is outside MCP's grammar, which its server lists
-    airlock = dataclasses.replace(DOOR_AIRLOCK, tools=("count_records", "read records", "read_my_records"))
-    listed = (*Tools().listed, ToolSpec("read records", "A name outside the grammar", "{}"))
+    # Arrange: one its MCP server does not list; one whose name is outside MCP's grammar, which its server lists, a
+    # newline in it and what would read as an audit line after it
+    outside = 'read records\n{"event":"refusal"}'
+    airlock = dataclasses.replace(DOOR_AIRLOCK, tools=("count_records", outside, "read_my_records"))
+    listed = (*Tools().listed, ToolSpec(outside, "A name outside the grammar", "{}"))
     async with door_pod(Tools(listed=listed), verifier=People(), airlock=airlock) as (client, _):
 
         # Act
         with caplog.at_level(logging.WARNING, logger="aisolate_airlock.door"):
             response = await _post(client, LIST)
 
-    # Assert
+    # Assert: the name escaped as a JSON string, as the Java pod logs it, so no line of the log starts with what it
+    # carried
     assert [t["name"] for t in response.json()["result"]["tools"]] == ["read_my_records"]
     assert "acme/hr/v1: its MCP server does not list tool count_records, so its door leaves it out" in caplog.text
-    assert "acme/hr/v1: tool 'read records' is no MCP tool name, so its door leaves it out" in caplog.text
+    assert ('acme/hr/v1: tool "read records\\n{\\"event\\":\\"refusal\\"}" is no MCP tool name, so its door '
+            "leaves it out") in caplog.text
+    assert not [line for line in caplog.text.splitlines() if line.startswith('{"event"')]
+
+
+async def test_given_the_door_breaks_unexpectedly_when_a_tool_caller_calls_then_500_and_the_failure_s_type_alone(
+        caplog):
+    # Arrange: a bug past admission, whose message quotes what it held
+    class Broken(door.DoorLimit):
+        def try_acquire(self, subject):
+            raise RuntimeError(f"no window for {SECRET}")
+
+    SPANS.clear()
+    async with door_pod(Tools(EVIDENCE), verifier=People(), limit=Broken(30, 1)) as (client, out):
+
+        # Act
+        with caplog.at_level(logging.DEBUG):
+            response = await _post(client, CALL)
+
+    # Assert: the problem 500, as at the chat; the pod's log names the type alone, with no traceback
+    assert response.status_code == 500
+    assert response.json() == {"type": "about:blank", "title": "Internal Server Error", "status": 500,
+                               "instance": DOOR_PATH}
+    assert "the door of acme/hr/v1 failed: RuntimeError" in caplog.text
+    assert SECRET not in caplog.text and SECRET not in response.text
+    assert all(record.exc_info is None for record in caplog.records)
+    server = next(s for s in SPANS.get_finished_spans() if s.name == "http post " + door.DOOR_ROUTE)
+    assert (server.attributes["http.response.status_code"], server.status.status_code.name) == (500, "ERROR")
 
 
 async def test_given_a_version_with_a_preparator_a_memory_and_a_verifier_when_a_tool_caller_calls_then_none_runs():

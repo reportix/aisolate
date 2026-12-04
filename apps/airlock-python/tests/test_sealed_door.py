@@ -9,12 +9,14 @@ import json
 import logging
 import time
 
+import httpx2
 import pytest
-from support import SALARY, AuditBackend, DoesNotOpen, People, Tools, door_pod, open_sealed, person
+from support import SCHEMA, SALARY, AuditBackend, DoesNotOpen, People, Tools, door_pod, open_sealed, person
 
 from aisolate_airlock import audit, jsonw
 from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
 from aisolate_airlock.door import DoorLimit
+from aisolate_airlock.mcp_client import ToolServer
 
 pytestmark = pytest.mark.anyio
 
@@ -66,7 +68,7 @@ def sealed(backend, tmp_path):
     sender runs. One call a minute per person. Its sink and its key client are closed at the end."""
 
     @contextlib.asynccontextmanager
-    async def pod(tools: Tools):
+    async def pod(tools):
         token = tmp_path / "token"
         token.write_text("the-ingest-token\n")
         sink = audit.AuditSink(backend.ingest_url, str(token), str(tmp_path / "buffer"), 1 << 20, True, 0.01, 0.05,
@@ -244,3 +246,34 @@ async def test_given_the_mcp_client_throws_quoting_a_token_and_a_statement_when_
     assert (line["outcome"], line["tools"][0]["error"], line["tools"][0]["data_source"]) == ("error", "failed", None)
     assert "args" not in line["tools"][0]
     assert line["sealed"]["parts"]["tools"] == [None]
+
+
+async def test_given_a_lone_surrogate_in_a_calls_arguments_when_relayed_then_server_and_sealed_line_get_the_same_value(
+        backend, sealed):
+    # Arrange: the real MCP client, over a transport that answers as the version's MCP server and keeps what it got. A
+    # lone surrogate's escape is read as Jackson reads it, one UTF-16 unit UTF-8 cannot hold: the Java pod sends ? for
+    # it, the byte String.getBytes writes, and seals the same ?
+    sent = []
+
+    def server(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if body["method"] == "tools/list":
+            result = {"tools": [{"name": "read_my_records", "description": "", "inputSchema": json.loads(SCHEMA)}]}
+        else:
+            sent.append(body["params"]["arguments"])
+            result = {"content": [{"type": "text", "text": EVIDENCE}], "isError": False}
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    tools = ToolServer("http://localhost:8081/mcp", transport=httpx2.MockTransport(server))
+    async with sealed(tools) as pod:
+
+        # Act
+        response = await pod.call(ERIC, "read_my_records", '{"note":"hr.\\ud800x"}')
+
+        # Assert: answered; what the server ran is what the line seals
+        assert response.json()["result"]["isError"] is False
+        [received] = await _received(backend, 1)
+    line = json.loads(received)
+    assert sent == [{"note": "hr.?x"}]
+    assert line["outcome"] == "answered"
+    assert json.loads(open_sealed(line, AuditBackend.private_key())["tools[0].args"]) == {"note": "hr.?x"}
