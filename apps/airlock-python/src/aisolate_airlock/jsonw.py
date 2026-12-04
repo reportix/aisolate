@@ -1,10 +1,13 @@
 """JSON written as the Java airlock's Jackson writes it: compact, keys in insertion order, non-ASCII
-unescaped, control characters as upper-case ``\\u00XX``, a decimal as ``BigDecimal.toString``.
+unescaped, control characters as upper-case ``\\u00XX``, a decimal as ``BigDecimal.toString``; and read as
+Jackson 3.3 reads it, within its reader's limits.
 
 Every line the two runtimes must agree on byte for byte (the audit line, ``rows_hash``, the SSE
-frames, what the model is shown) goes through :func:`dumps`.
+frames, what the model is shown) goes through :func:`dumps`. What the Java airlock reads with Jackson, the
+chat request and the open's answer, goes through :func:`read_request` and :func:`read_answer`.
 """
 
+import codecs
 import decimal
 import json
 import math
@@ -65,3 +68,153 @@ def dumps(value, sort_keys: bool = False) -> str:
 def loads(text: str):
     """As the airlock reads a tool result: exact decimals, never floats."""
     return json.loads(text, parse_float=decimal.Decimal)
+
+
+def utf8_text(text: str) -> str:
+    """The text as Java writes a String as UTF-8 (``String.getBytes``, its logger, ``BodyPublishers.ofString``): a lone
+    surrogate, which UTF-8 cannot hold, becomes ``?``."""
+    return _SURROGATE.sub("?", text)
+
+
+def utf8_body(value) -> bytes:
+    """A request body as Jackson's UTF-8 generator writes it: compact, non-ASCII as UTF-8, and a lone surrogate, which
+    UTF-8 cannot hold, as its escape (``\\uD800``)."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return _SURROGATE.sub(lambda m: "\\u%04X" % ord(m.group()), text).encode("utf-8")
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+# The limits of Jackson 3.3.0's reader (StreamReadConstraints' defaults, which neither Java reader changes): no limit
+# on a document's length or its tokens. Each was measured on the Java airlock's chat request and on the answer
+# BackendConversations reads.
+MAX_DEPTH = 500
+"""Levels of objects and lists, the outermost one counted."""
+MAX_NUMBER_DIGITS = 1_000
+"""A number's digits, of its integer, its fraction and its exponent; its sign, dot and e are not counted."""
+MAX_NAME = 50_000
+"""A name, decoded: in UTF-8 bytes where Jackson reads bytes (the request), in UTF-16 units where it reads text (the
+open's answer)."""
+MAX_STRING = 100_000_000
+"""A string, decoded, in UTF-16 units: checked where Jackson reads it, so not in the request, whose ignored keys
+Jackson skips unread."""
+
+# What a number's source text holds beside its digits.
+_NOT_DIGITS = str.maketrans("", "", "+-.eE")
+
+
+def read_request(body: bytes):
+    """The chat request as the Java airlock's Jackson reads it: ValueError for a body it refuses (no JSON, NaN or
+    Infinity, or past one of the reader's limits), every number as its source text, as Jackson coerces a scalar into a
+    String field. UTF-8, -16 or -32, with a byte-order mark or without, as json.loads detects it and as Jackson
+    detects it; decoded strictly, since Jackson refuses bytes that are no UTF-8 wherever they stand, an encoded
+    surrogate and an ignored value's too. Strictly in UTF-16 as well, where Jackson does not: an unpaired surrogate
+    there is refused here and replaced by U+FFFD in Java, a difference conformance/README.md records."""
+    value = _parse(body.decode(json.detect_encoding(body)), _digits)
+    _walk(value, _utf8_length, strings=False)
+    return value
+
+
+class Number:
+    """A number of the open's answer, as its source text: never a ``str``, so that it is never mistaken for one, and
+    never converted, since Jackson's reader takes a value that neither a ``Decimal`` nor a float holds
+    (``1e9999999999999999999``), and a conversion would refuse the answer for it."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        return f"Number({self.text})"
+
+
+def read_answer(content: bytes):
+    """The open's answer as ``BackendConversations`` reads it: decoded from UTF-8 with what Java replaces replaced,
+    ValueError for an answer Jackson refuses, every number as its source text, a :class:`Number`."""
+    value = _parse(java_text(content), lambda text: Number(_digits(text)))
+    _walk(value, _utf16_length, strings=True)
+    return value
+
+
+def java_text(data: bytes) -> str:
+    """UTF-8 decoded as Java decodes it (``new String(bytes, UTF_8)``, ``BodyHandlers.ofString``): a malformed sequence
+    replaced, never refused, and a byte-order mark kept."""
+    return data.decode("utf-8", _JAVA_REPLACE)
+
+
+def _parse(text: str, number):
+    """The C parser, each number through ``number``. Its own depth, the interpreter's C recursion limit (9,992 levels
+    where the pod reads a request), is far past the reader's 500, which the walk enforces: a body that passes it is
+    refused as one past 500."""
+    try:
+        return json.loads(text, parse_int=number, parse_float=number, parse_constant=_not_a_number)
+    except RecursionError:
+        raise ValueError("nested deeper than the reader takes") from None
+
+
+def _digits(text: str) -> str:
+    """A number's source text, refused past the reader's limit on its digits."""
+    if len(text.translate(_NOT_DIGITS)) > MAX_NUMBER_DIGITS:
+        raise ValueError("a number longer than the reader takes")
+    return text
+
+
+def _walk(value, name_length, strings: bool) -> None:
+    """One pass over what the parser gave, iterative so that no depth of the value can exhaust the stack: ValueError
+    at a 501st level, at a name longer than ``name_length`` allows or holding a lone surrogate, which Jackson takes in
+    a value but not in a name, and with ``strings`` at a string past the limit. A name given twice is seen once, its
+    last value: the parser keeps no other (conformance/README.md)."""
+    pending = [(value, 1)] if isinstance(value, (dict, list)) else []
+    while pending:
+        node, depth = pending.pop()
+        if depth > MAX_DEPTH:
+            raise ValueError("nested deeper than the reader takes")
+        if isinstance(node, dict):
+            for name in node:
+                try:
+                    too_long = name_length(name) > MAX_NAME
+                except UnicodeEncodeError:
+                    raise ValueError("a name with a lone surrogate, which the reader refuses") from None
+                if too_long:
+                    raise ValueError("a name longer than the reader takes")
+            node = node.values()
+        for child in node:
+            if isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
+            elif strings and isinstance(child, str) and _string_over(child):
+                raise ValueError("a string longer than the reader takes")
+
+
+def _string_over(text: str) -> bool:
+    """Past the string limit in UTF-16 units; one that cannot be, at two units a character at most, is not encoded."""
+    return 2 * len(text) > MAX_STRING and len(text.encode("utf-16-le", "surrogatepass")) // 2 > MAX_STRING
+
+
+def _utf8_length(name: str) -> int:
+    """A request's name in UTF-8 bytes; UnicodeEncodeError for a lone surrogate."""
+    return len(name.encode("utf-8"))
+
+
+def _utf16_length(name: str) -> int:
+    """An answer's name in UTF-16 units; UnicodeEncodeError for a lone surrogate."""
+    return len(name.encode("utf-16-le")) // 2
+
+
+def _not_a_number(constant: str):
+    raise ValueError(f"{constant} is no JSON number")
+
+
+def _java_replacement(error: UnicodeDecodeError) -> tuple[str, int]:
+    """Java's UTF-8 decoder, as ``BodyHandlers.ofString`` decodes: one U+FFFD for each malformed sequence, as Python's
+    ``replace``, except that Java takes an encoded surrogate (``ED`` then ``A0`` to ``BF``) as one sequence of three
+    bytes, or of two when cut short, where Python replaces each byte. Measured alike on 200,529 byte strings of one
+    to six bytes."""
+    data, start = error.object, error.start
+    if data[start] == 0xED and start + 1 < len(data) and 0xA0 <= data[start + 1] <= 0xBF:
+        return "\ufffd", start + 3 if start + 2 < len(data) and 0x80 <= data[start + 2] <= 0xBF else start + 2
+    return "\ufffd", error.end
+
+
+_JAVA_REPLACE = "aisolate.java-replace"
+codecs.register_error(_JAVA_REPLACE, _java_replacement)

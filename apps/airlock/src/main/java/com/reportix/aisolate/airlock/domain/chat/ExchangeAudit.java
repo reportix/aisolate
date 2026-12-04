@@ -37,6 +37,10 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   private final AirlockDefinition airlock;
   private final String user;
   private final String client;
+
+  /** The conversation the request named; null when it named none. */
+  private final String conversation;
+
   private final String question;
 
   /** The tool calls by call id, in order; the evidence of a call fills in its rows. */
@@ -61,10 +65,12 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   private Integer inputTokens;
   private Integer outputTokens;
 
-  ExchangeAudit(AirlockDefinition airlock, String user, String client, String question) {
+  ExchangeAudit(
+      AirlockDefinition airlock, String user, String client, String conversation, String question) {
     this.airlock = airlock;
     this.user = user;
     this.client = client;
+    this.conversation = conversation;
     this.question = question;
   }
 
@@ -181,6 +187,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         airlock.revision(),
         user,
         client,
+        conversation,
         question,
         said,
         outcome,

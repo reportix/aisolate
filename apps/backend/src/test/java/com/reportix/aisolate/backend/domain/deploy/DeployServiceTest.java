@@ -1,9 +1,11 @@
 package com.reportix.aisolate.backend.domain.deploy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.space.Space;
@@ -12,9 +14,12 @@ import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Metadata;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
@@ -184,6 +189,73 @@ class DeployServiceTest {
                 + " requests are processed in one of the Regions of its geography, eu.");
   }
 
+  static Stream<Arguments>
+      givenAMemoryHandlerAndAnAirlockThatKeepsNone_whenDeployed_thenTheNoticeSaysSo() {
+    String prefix =
+        "conversationMemory: Airlock hr keeps no conversations (spec.conversations.keep),";
+    return Stream.of(
+        arguments(
+            List.of("SessionMemory"),
+            false,
+            List.of(prefix + " so SessionMemory will remember nothing")),
+        arguments(
+            List.of("SessionMemory", "TopicMemory"),
+            false,
+            List.of(prefix + " so SessionMemory, TopicMemory will remember nothing")),
+        arguments(List.of("SessionMemory"), true, List.of()),
+        arguments(List.of(), false, List.of()));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void givenAMemoryHandlerAndAnAirlockThatKeepsNone_whenDeployed_thenTheNoticeSaysSo(
+      List<String> memoryHandlers, boolean keep, List<String> expected) {
+    // Arrange: no Bedrock model anywhere, so no other notice
+    GlobalDocument global =
+        new GlobalDocument(
+            new Metadata("aisolate"),
+            new GlobalDocument.Spec(
+                List.of(new Llm("granite", "ollama", "http://ollama:11434", "granite4.1:8b")),
+                List.of()));
+    Space space =
+        new Space(
+            "acme", "Acme", "", List.of(), List.of(), List.of(), List.of(), List.of(), "seed", null,
+            null, null, null);
+    Airlock airlock =
+        new Airlock(
+            "hr",
+            "acme",
+            1,
+            1,
+            "seed",
+            null,
+            null,
+            null,
+            STORED.form().withConversations(new ConversationsFormDTO(keep, null)));
+    AirlockVersionDocument version =
+        new AirlockVersionDocument(
+            new Metadata("hr-v1"),
+            new AirlockVersionDocument.Spec(
+                "hr",
+                "v1",
+                null,
+                new AirlockVersionDocument.PreLlm(
+                    null, new AirlockVersionDocument.ConversationMemory(memoryHandlers)),
+                "granite",
+                "You are the HR assistant.",
+                List.of(),
+                null,
+                List.of(),
+                null,
+                null));
+
+    // Act
+    List<String> notices = DeployService.notices(version, global, space, airlock);
+
+    // Assert: the handlers would run and recall nothing, which the deploy alone can say
+    assertThat(notices).isEqualTo(expected);
+  }
+
   /** The airlock as stored: one role, any caller, one data source with its Secret. */
   private static final Airlock STORED =
       new Airlock(
@@ -205,7 +277,8 @@ class DeployServiceTest {
               List.of(),
               List.of(
                   new DataSourceFormDTO(
-                      "hr", "jdbc:postgresql://db:5432/hr", "acme-hr-ds-hr-ab12cd", null, null))));
+                      "hr", "jdbc:postgresql://db:5432/hr", "acme-hr-ds-hr-ab12cd", null, null)),
+              null));
 
   @ParameterizedTest
   @CsvSource({

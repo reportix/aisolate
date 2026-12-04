@@ -6,6 +6,7 @@ import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
 import com.reportix.aisolate.sdk.AnswerVerifier;
 import com.reportix.aisolate.sdk.ContextPreparator;
+import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.ConversationMemory;
 import com.reportix.aisolate.sdk.Evidence;
 import com.reportix.aisolate.sdk.Exchange;
@@ -100,6 +101,13 @@ final class ChatExchange implements Exchange {
           + " reply exactly: I don't know.";
 
   private final AirlockDefinition airlock;
+
+  /**
+   * The person's conversation as the pod opened it, before this exchange: what {@link
+   * #conversation()} hands the handlers.
+   */
+  private final Conversation conversation;
+
   private final McpToolClient toolServer;
   private final JsonMapper jsonMapper;
   private final Consumer<ChatEvent> eventSink;
@@ -114,7 +122,7 @@ final class ChatExchange implements Exchange {
   /** Each tool's argument names as its input schema declares them: all a caption may show. */
   private final Map<String, Set<String>> declaredArguments = new HashMap<>();
 
-  private final List<Message> conversation = new ArrayList<>();
+  private final List<Message> messages = new ArrayList<>();
 
   /** Every evidence as the browser was told of it, in order: what gate 6 and done count. */
   private final List<ChatEvent.Evidence> browserEvidence = new ArrayList<>();
@@ -178,8 +186,8 @@ final class ChatExchange implements Exchange {
 
   /**
    * Asks the tool server which tools it serves, keeps the airlock's, runs the context-preparation
-   * stage (the developer's handlers, then the memory recalls) and opens the conversation the model
-   * will see: the preamble and the airlock's prompt as the system message, then the handlers'
+   * stage (the developer's handlers, then the memory recalls) and writes the first messages the
+   * model will see: the preamble and the airlock's prompt as the system message, then the handlers'
    * context and passages under evidence ids as a user-role {@code <context>} message, then the
    * question. No identity goes into it from AIsolate: not a token, a subject, an e-mail or a role.
    *
@@ -188,7 +196,7 @@ final class ChatExchange implements Exchange {
    * anything. A tool server that cannot be listed fails the exchange: better no answer than one
    * without its tools. An airlock without tools asks no server at all: none is rendered for it.
    *
-   * @return the conversation to send
+   * @return the messages to send
    * @throws ExchangeDeadlineExceededException the budget went while the tools were being listed
    */
   List<Message> open(String userMessage, Handlers handlers, AIsolateManager manager) {
@@ -205,7 +213,7 @@ final class ChatExchange implements Exchange {
     // The model is about to be told the context: whatever comes later would never reach it.
     sealed = true;
     // The answer format is the platform's: every airlock's model answers in it.
-    conversation.add(
+    messages.add(
         new SystemMessage(
             PLATFORM_PREAMBLE
                 + "\n\n"
@@ -225,10 +233,10 @@ final class ChatExchange implements Exchange {
     if (!context.isEmpty()) {
       // A document holding the delimiter would close the block, its rest read as the user's words.
       String data = CONTEXT_TAG.matcher(context).replaceAll("[context]");
-      conversation.add(new UserMessage("<context>" + data + "\n</context>"));
+      messages.add(new UserMessage("<context>" + data + "\n</context>"));
     }
-    conversation.add(new UserMessage(userMessage));
-    return requireConversationWithinBudget();
+    messages.add(new UserMessage(userMessage));
+    return requireMessagesWithinBudget();
   }
 
   // ── context preparation stage: the handlers enrich this exchange, failures are theirs alone ──
@@ -300,6 +308,11 @@ final class ChatExchange implements Exchange {
   @Override
   public String question() {
     return question;
+  }
+
+  @Override
+  public Conversation conversation() {
+    return conversation;
   }
 
   @Override
@@ -394,20 +407,20 @@ final class ChatExchange implements Exchange {
   }
 
   /**
-   * Adds the one push towards the tools and returns the conversation to send. The model's own
-   * answer is kept in the transcript so the dialogue stays a valid one.
+   * Adds the one push towards the tools and returns the messages to send. The model's own answer is
+   * kept in the transcript so the dialogue stays a valid one.
    *
    * @throws ExchangeDeadlineExceededException the budget is already spent
    */
   List<Message> nudgeTowardsTools(String reply) {
-    conversation.add(new AssistantMessage(reply == null ? "" : reply));
-    conversation.add(new UserMessage(USE_TOOLS_NUDGE));
-    return requireConversationWithinBudget();
+    messages.add(new AssistantMessage(reply == null ? "" : reply));
+    messages.add(new UserMessage(USE_TOOLS_NUDGE));
+    return requireMessagesWithinBudget();
   }
 
   /**
-   * The budget of tool calls is spent: the conversation to answer from, with every tool result of
-   * this exchange repeated as the model saw it, since the rounds the advisor ran are not in the
+   * The budget of tool calls is spent: the messages to answer from, with every tool result of this
+   * exchange repeated as the model saw it, since the rounds the advisor ran are not in the
    * transcript; the documents are in it already. The model gets no tool callbacks for this round.
    *
    * @throws ExchangeDeadlineExceededException the budget is already spent
@@ -416,8 +429,8 @@ final class ChatExchange implements Exchange {
     StringBuilder text = new StringBuilder(ANSWER_NOW);
     toolResultsForModel.forEach(
         (id, result) -> text.append("\n\n[").append(id).append("] ").append(result));
-    conversation.add(new UserMessage(text.toString()));
-    return requireConversationWithinBudget();
+    messages.add(new UserMessage(text.toString()));
+    return requireMessagesWithinBudget();
   }
 
   /**
@@ -446,19 +459,19 @@ final class ChatExchange implements Exchange {
     if (asWritten.figures().isEmpty() && !fromRows) {
       return asWritten;
     }
-    conversation.add(new AssistantMessage(said));
+    messages.add(new AssistantMessage(said));
     StringBuilder ask = new StringBuilder(AnswerFormat.ANSWER_IN_FORMAT);
     toolResultsForModel.forEach(
         (id, result) -> ask.append("\n\n[").append(id).append("] ").append(result));
-    conversation.add(new UserMessage(ask.toString()));
-    String formatted = askInFormat.apply(requireConversationWithinBudget());
+    messages.add(new UserMessage(ask.toString()));
+    String formatted = askInFormat.apply(requireMessagesWithinBudget());
     grounded = groundInFormat(grounding, formatted);
     if (grounded != null) {
       return grounded;
     }
-    conversation.add(new AssistantMessage(formatted == null ? "" : formatted));
-    conversation.add(new UserMessage(AnswerFormat.RETRY.formatted(formatProblem(formatted))));
-    grounded = groundInFormat(grounding, askInFormat.apply(requireConversationWithinBudget()));
+    messages.add(new AssistantMessage(formatted == null ? "" : formatted));
+    messages.add(new UserMessage(AnswerFormat.RETRY.formatted(formatProblem(formatted))));
+    grounded = groundInFormat(grounding, askInFormat.apply(requireMessagesWithinBudget()));
     if (grounded != null) {
       return grounded;
     }
@@ -760,11 +773,11 @@ final class ChatExchange implements Exchange {
     }
   }
 
-  private List<Message> requireConversationWithinBudget() {
+  private List<Message> requireMessagesWithinBudget() {
     if (outOfTime()) {
       throw new ExchangeDeadlineExceededException();
     }
-    return List.copyOf(conversation);
+    return List.copyOf(messages);
   }
 
   private boolean outOfTime() {

@@ -21,6 +21,7 @@ const form = (
   initial: Identity,
   id: "new" | "fixed",
   url = { label: "Space URL", path: "/spaces/" },
+  errors: string[] = [],
 ) =>
   renderToStaticMarkup(
     createElement(IdentityForm, {
@@ -28,7 +29,7 @@ const form = (
       id,
       url,
       label: "Save",
-      errors: [],
+      errors,
       busy: false,
       onSubmit: () => undefined,
       onCancel: () => undefined,
@@ -215,5 +216,85 @@ describe("IdentityForm of a version", () => {
     expect(labels(html)).toEqual(["Name", "Description"]);
     const nameInput = html.match(/<input[^>]*value="v1"[^>]*>/)?.[0] ?? "";
     expect(nameInput.toLowerCase()).toContain("readonly");
+  });
+});
+
+describe("IdentityForm of an airlock's conversations", () => {
+  const AIRLOCK_URL = { label: "Airlock URL", path: "/spaces/acme/airlocks/" };
+  const airlockForm = (initial: Identity, errors: string[] = []) =>
+    form(initial, "fixed", AIRLOCK_URL, errors);
+
+  it("givenNoConversationsSetting_whenRendered_thenNoSuchFieldShows", () => {
+    // Arrange
+    const initial = { id: "acme", name: "Acme", description: "" };
+
+    // Act
+    const html = airlockForm(initial);
+
+    // Assert
+    expect(labels(html)).toEqual(["Name", "Airlock URL", "Description"]);
+    expect(html).not.toContain("checkbox");
+  });
+
+  it("givenAnAirlockThatKeepsNone_whenRendered_thenTheBoxIsClearAndTheDaysDisabled", () => {
+    // Arrange
+    const initial = {
+      id: "hr",
+      name: "HR",
+      description: "",
+      conversations: { keep: false, retention_days: null },
+    };
+
+    // Act
+    const html = airlockForm(initial);
+
+    // Assert
+    expect(labels(html)).toEqual([
+      "Name",
+      "Airlock URL",
+      "Description",
+      "Keep conversations",
+      "Remove after idle days",
+    ]);
+    expect(html).toContain("the install&#x27;s default");
+    expect(html).not.toMatch(/<input[^>]*type="checkbox"[^>]*checked/);
+    expect(html).toMatch(/<input[^>]*type="text"[^>]*disabled/);
+  });
+
+  it("givenAnAirlockThatKeeps30Days_whenRendered_thenTheBoxIsCheckedAndTheDaysShow", () => {
+    // Arrange
+    const initial = {
+      id: "hr",
+      name: "HR",
+      description: "",
+      conversations: { keep: true, retention_days: 30 },
+    };
+
+    // Act
+    const html = airlockForm(initial);
+
+    // Assert
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*checked/);
+    expect(html).toMatch(/<input[^>]*type="text"[^>]*value="30"/);
+    expect(html).not.toMatch(/<input[^>]*type="text"[^>]*disabled/);
+  });
+
+  it("givenTheBackendRefusesTheDays_whenRendered_thenTheProblemShowsUnderTheDaysField", () => {
+    // Arrange
+    const initial = {
+      id: "hr",
+      name: "HR",
+      description: "",
+      conversations: { keep: true, retention_days: 0 },
+    };
+
+    // Act
+    const html = airlockForm(initial, ["conversations.retention_days: at least 1"]);
+
+    // Assert
+    const days = html.indexOf('id="field-conversations.retention_days"');
+    expect(days).toBeGreaterThan(-1);
+    expect(html.indexOf("at least 1", days)).toBeGreaterThan(days);
+    expect(html).toContain("1 problem");
   });
 });

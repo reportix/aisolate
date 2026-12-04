@@ -18,6 +18,8 @@ KEY_ID = "pk_3f9c1e7a52b04d18"
 ANOTHER_KEY_ID = "pk_00000000000000b2"
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 QUESTION = "What is my gross salary?"
+# The id a chat request named, C1's.
+CONVERSATION = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"
 ANSWER = "Your gross salary is 78,000 EUR."
 ARGUMENT = "hr.compensation"
 GROUNDING = {"segments": [{"text": ANSWER}], "figures": [], "tables": [], "quotes": []}
@@ -60,7 +62,7 @@ def key(person) -> seal.SealingKey:
 def _line(trace_id, answer, grounding, tools) -> dict:
     """The line as the airlock builds it from an exchange, before it says what its text is."""
     return audit._line(datetime.fromisoformat("2026-10-16T20:58:38.434+00:00"), "exchange", trace_id, "acme", "hr",
-                       "v1", "7b2280eab4b5", "eric@example.com", "acme-chat", QUESTION, answer,
+                       "v1", "7b2280eab4b5", "eric@example.com", "acme-chat", None, QUESTION, answer,
                        "error" if answer is None else "answered", "llm_unavailable" if answer is None else None,
                        tools, [], [], None, grounding, None, 6114)
 
@@ -117,14 +119,29 @@ def test_given_a_line_when_sealed_then_its_keys_are_in_wire_order(key):
 
     # Assert: the readable fields together at the front, as a SIEM reads the line
     assert list(written) == ["ts", "event", "trace_id", "space", "airlock", "version", "revision", "user", "client",
-                             "text", "outcome", "reason", "tools", "evidence", "verifiers", "figures", "model",
-                             "duration_ms", "sealed"]
+                             "conversation", "text", "outcome", "reason", "tools", "evidence", "verifiers", "figures",
+                             "model", "duration_ms", "sealed"]
     assert list(written["tools"][0]) == ["name", "data_source", "rows", "rule_version", "sql_hash", "rows_hash",
                                          "error"]
     # The shared vectors leave wrapped_key out of their lines, so its place is held here alone
     assert list(written["sealed"]) == ["v", "key_id", "wrapped_key", "parts"]
     assert list(written["sealed"]["parts"]) == ["question", "answer", "grounding", "tools"]
     assert list(written["sealed"]["parts"]["question"]) == ["n", "c"]
+
+
+def test_given_a_line_naming_a_conversation_when_sealed_then_the_id_stays_readable_before_text_and_is_no_part(
+        person, key):
+    # Arrange
+    line = {**_exchange(), "conversation": CONVERSATION}
+
+    # Act
+    sealed = seal.seal(line, key)
+
+    # Assert: read as the client is, in clear on the line; the seal holds the four texts alone
+    names = list(sealed)
+    assert names[names.index("client"):names.index("client") + 3] == ["client", "conversation", "text"]
+    assert sealed["conversation"] == CONVERSATION
+    assert list(open_sealed(sealed, person.pkcs8)) == ["question", "answer", "grounding", "tools[0].args"]
 
 
 def test_given_a_line_when_sealed_twice_then_nothing_repeats(key):
@@ -233,17 +250,25 @@ def test_given_a_sealed_line_when_tampered_then_it_does_not_open(tamper, person,
         open_sealed(changed, opener.pkcs8)
 
 
-def test_given_a_line_when_marked_clear_then_text_follows_client_and_the_rest_is_untouched():
+def _without_conversation() -> dict:
+    """A line as one written before the field existed."""
+    return {name: value for name, value in _exchange().items() if name != "conversation"}
+
+
+@pytest.mark.parametrize(("built", "followed"), [(_exchange, "conversation"), (_without_conversation, "client")],
+                         ids=["a line as the airlock builds it", "a line without a conversation"])
+def test_given_a_line_when_marked_clear_then_text_follows_its_conversation_or_client_and_the_rest_is_untouched(
+        built, followed):
     # Arrange
-    line = _exchange()
-    as_built = _exchange()
+    line = built()
+    as_built = built()
 
     # Act
     clear = seal.clear(line)
 
     # Assert: the text stays in its place, tool arguments included
     expected = list(as_built)
-    expected.insert(expected.index("client") + 1, "text")
+    expected.insert(expected.index(followed) + 1, "text")
     assert list(clear) == expected
     assert clear["text"] == "clear"
     assert all(clear[name] == as_built[name] for name in as_built)

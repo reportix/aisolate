@@ -54,18 +54,20 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(canonical_rows(rows).encode("utf-8")).hexdigest()
 
 
-def _line(ts, event, trace_id, space, airlock, version, revision, user, client, question, answer,
+def _line(ts, event, trace_id, space, airlock, version, revision, user, client, conversation, question, answer,
           outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms) -> dict:
+    """Every field always present, in the schema's order; ``conversation`` the id the request named, None for none."""
     return {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
-            "version": version, "revision": revision, "user": user, "client": client, "question": question,
-            "answer": answer, "outcome": outcome, "reason": reason, "tools": tools, "evidence": evidence,
-            "verifiers": verifiers, "figures": figures, "grounding": grounding, "model": model,
+            "version": version, "revision": revision, "user": user, "client": client, "conversation": conversation,
+            "question": question, "answer": answer, "outcome": outcome, "reason": reason, "tools": tools,
+            "evidence": evidence, "verifiers": verifiers, "figures": figures, "grounding": grounding, "model": model,
             "duration_ms": duration_ms}
 
 
-def refusal(ts, trace_id, space, airlock, version, revision, user, client, question, reason, duration_ms) -> dict:
-    return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, question, None,
-                 "refused", reason, [], [], [], None, None, None, duration_ms)
+def refusal(ts, trace_id, space, airlock, version, revision, user, client, conversation, question, reason,
+            duration_ms) -> dict:
+    return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, conversation, question,
+                 None, "refused", reason, [], [], [], None, None, None, duration_ms)
 
 
 _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERROR_NO_MODEL_ENDPOINT: "no_model_endpoint"}
@@ -74,10 +76,11 @@ _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERRO
 class ExchangeAudit:
     """What one exchange's line is made of, gathered from its events and its model calls."""
 
-    def __init__(self, airlock, user: str | None, client: str | None, question: str):
+    def __init__(self, airlock, user: str | None, client: str | None, conversation: str | None, question: str):
         self.airlock = airlock
         self.user = user
         self.client = client
+        self.conversation = conversation
         self.question = question
         self.tools: dict[str, dict] = {}
         self.arguments: dict[str, dict] = {}
@@ -145,7 +148,7 @@ class ExchangeAudit:
         error = outcome == "error"
         a = self.airlock
         return _line(began, "exchange", trace_id, a.space, a.id, a.version, a.revision, self.user, self.client,
-                     self.question, said, outcome, (self.failure or "internal") if error else None,
+                     self.conversation, self.question, said, outcome, (self.failure or "internal") if error else None,
                      list(self.tools.values()), self._cited(said), self.verifiers,
                      None if error else self.figures, None if error else self.grounding,
                      {"provider": a.model, "name": self.model_name, "calls": self.model_calls,
@@ -393,7 +396,9 @@ class AuditLog:
             else:
                 if line.get("grounding") is not None:
                     line = {**line, "grounding": strip_row_values(line["grounding"])}
-                text = jsonw.dumps(seal.seal(line, key) if self.sink.enabled else seal.clear(line))
+                # As the Java pod prints and buffers it: a lone surrogate, in a clear line's question or in any
+                # readable field, is a ?.
+                text = jsonw.utf8_text(jsonw.dumps(seal.seal(line, key) if self.sink.enabled else seal.clear(line)))
                 if self.stdout:
                     with self._lock:
                         self.out.write(text + "\n")

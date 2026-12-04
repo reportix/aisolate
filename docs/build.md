@@ -51,7 +51,9 @@ and so is any text you write (the prompt, the description, a tool, a tester, a n
 
 You choose the prompt, the model and the tools, and nothing else. The handlers (the context preparators, the
 conversation memory and the verifiers), the rules, the data sources and who may ask the airlock stay the opened
-version's and the airlock's: nothing in a built version names a role, a caller or a data source.
+version's and the airlock's: nothing in a built version names a role, a caller or a data source. Whether the airlock
+keeps conversations, and for how long, stays the airlock's too: a version you build keeps them exactly when the
+airlock does.
 
 A built version has no code of its own. It runs the opened version's current code and rules, every time. When a
 developer tightens a rule, the version you built gives the tighter result at once: it restarts on the new code. So
@@ -74,6 +76,13 @@ longer one of its testers, the sample chat says so and answers nothing until you
 first question it moves to the airlock's newest version instead, and only the version shown beside the airlock's name
 where you type says so, so look at it before you ask. Once it took a link, it takes the link out of the address, so a
 reload does not open a new chat.
+
+When the airlock keeps conversations, what a tester asks your draft is remembered as anything asked of the airlock is:
+the question, never the answer, under that person and the conversation their chat names, which in the sample chat is
+always their `default` one. It belongs to the airlock, not to your draft: its other versions, a later one and the
+published one included, recall it, and your draft recalls what the person asked them in that conversation. Stopping or
+withdrawing the draft removes none of it: a conversation goes once it has sat idle for the airlock's retention days, or
+when the admin erases it ([Concepts](concepts.md#vocabulary)).
 
 **Counts** on a row show what the version's exchanges came to: how many exchanges it had, how many ended in "I don't
 know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an answer, and

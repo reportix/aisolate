@@ -143,13 +143,37 @@ public final class TestResources {
 
   public static AirlockDocument.Spec withLlms(AirlockDocument.Spec s, List<Llm> llms) {
     return new AirlockDocument.Spec(
-        s.space(), s.displayName(), s.description(), s.access(), llms, s.dataSources());
+        s.space(),
+        s.displayName(),
+        s.description(),
+        s.access(),
+        llms,
+        s.dataSources(),
+        s.conversations());
   }
 
   public static AirlockDocument.Spec withDataSources(
       AirlockDocument.Spec s, List<DataSource> dataSources) {
     return new AirlockDocument.Spec(
-        s.space(), s.displayName(), s.description(), s.access(), s.llms(), dataSources);
+        s.space(),
+        s.displayName(),
+        s.description(),
+        s.access(),
+        s.llms(),
+        dataSources,
+        s.conversations());
+  }
+
+  public static AirlockDocument.Spec withConversations(
+      AirlockDocument.Spec s, AirlockDocument.Conversations conversations) {
+    return new AirlockDocument.Spec(
+        s.space(),
+        s.displayName(),
+        s.description(),
+        s.access(),
+        s.llms(),
+        s.dataSources(),
+        conversations);
   }
 
   public static Global global(GlobalDocument.Spec spec) {

@@ -349,3 +349,30 @@ def test_given_provider_when_body_built_then_only_ollama_carries_temperature(mod
     # Assert
     sent = body.get("options", body).get("temperature")
     assert sent == temperature
+
+
+@pytest.mark.parametrize(("make", "reply"), [
+    (lambda transport: llm.Ollama("qwen", "http://ollama:11434", "qwen", transport=transport),
+     {"message": {"role": "assistant", "content": "hi"}}),
+    (lambda transport: llm.OpenAi("gpt", "https://api.openai.example/v1", "gpt-4o-mini", api_key="sk-test",
+                                  transport=transport),
+     {"choices": [{"message": {"role": "assistant", "content": "hi"}}]})], ids=["ollama", "openai"])
+async def test_given_a_question_with_a_lone_surrogate_when_asked_then_sent_as_its_escape_as_jackson_writes_it(
+        make, reply):
+    # Arrange: what UTF-8 cannot hold, Jackson's UTF-8 generator writes as an escape
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        return httpx2.Response(200, json=reply)
+
+    model = make(httpx2.MockTransport(answer))
+
+    # Act
+    answered = await model.chat([{"role": "user", "content": "Is my \ud800 notice period three months?"}])
+
+    # Assert
+    assert answered.text == "hi"
+    assert b"Is my \\uD800 notice" in sent[0].content
+    assert json.loads(sent[0].content)["messages"][-1]["content"] == "Is my \ud800 notice period three months?"
+    assert sent[0].headers["content-type"] == "application/json"

@@ -10,14 +10,14 @@ import tools.jackson.databind.annotation.JsonNaming;
 /**
  * One airlock as the AIsolate UI shows it: who may ask it besides its space's roles (its own roles,
  * the clients they may call from, and the machine clients it admits without an e-mail), the LLMs
- * and data sources its versions see beside the space's and the global ones, how many versions it
- * has, and the form the UI edits. The airlock runs nothing itself; each of its versions does, on
- * its own endpoint. {@code revision} counts its saves.
+ * and data sources its versions see beside the space's and the global ones, whether it keeps
+ * conversations, how many versions it has, and the form the UI edits. The airlock runs nothing
+ * itself; each of its versions does, on its own endpoint. {@code revision} counts its saves.
  *
- * <p>The {@code form} holds the name, description, roles, callers, clients, LLMs and data sources
- * once; the record answers them from there ({@link #name()} and the like; the id stays a record
- * component beside {@code form.id()}) and the JSON repeats them at the top level beside {@code
- * form}, as the AIsolate UI reads them, in the order the UI has always had.
+ * <p>The {@code form} holds the name, description, roles, callers, clients, LLMs, data sources and
+ * conversations setting once; the record answers them from there ({@link #name()} and the like; the
+ * id stays a record component beside {@code form.id()}) and the JSON repeats them at the top level
+ * beside {@code form}, as the AIsolate UI reads them, in the order the UI has always had.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonPropertyOrder({
@@ -30,6 +30,7 @@ import tools.jackson.databind.annotation.JsonNaming;
   "clients",
   "llms",
   "data_sources",
+  "conversations",
   "revision",
   "versions",
   "created_by",
@@ -87,5 +88,11 @@ public record Airlock(
   @JsonProperty
   public List<DataSourceFormDTO> dataSources() {
     return form.dataSources();
+  }
+
+  /** Whether it keeps conversations, and for how long: never null, {@code OFF} unless said. */
+  @JsonProperty
+  public ConversationsFormDTO conversations() {
+    return form.conversations();
   }
 }

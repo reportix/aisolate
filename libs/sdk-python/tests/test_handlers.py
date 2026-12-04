@@ -43,14 +43,36 @@ def test_given_data_sources_not_a_list_of_ids_when_marked_then_type_error(data_s
         context_preparator(data_sources=data_sources)
 
 
-@pytest.mark.parametrize(("decorator", "missing"), [(context_preparator, "prepare"), (memory, "recall, remember"), (verifier, "verify")])
+@pytest.mark.parametrize(("decorator", "missing"), [(context_preparator, "prepare"), (memory, "recall"), (verifier, "verify")])
 def test_given_class_without_stage_method_when_marked_then_type_error(decorator, missing: str) -> None:
     # Arrange
     class Empty: ...
 
     # Act / Assert
-    with pytest.raises(TypeError, match=f"without {missing}"):
+    with pytest.raises(TypeError, match=rf"without {missing}\(\)"):
         decorator()(Empty)
+
+
+def test_given_a_memory_with_recall_only_when_marked_then_accepted() -> None:
+    # Arrange
+    class RecallOnly:
+        def recall(self, exchange, aisolate): ...
+
+    # Act
+    marked = memory()(RecallOnly)
+
+    # Assert
+    assert marked is RecallOnly
+
+
+def test_given_a_memory_without_recall_when_marked_then_refused() -> None:
+    # Arrange: remember alone does not make a memory
+    class RememberOnly:
+        def remember(self, exchange, answer, aisolate): ...
+
+    # Act / Assert
+    with pytest.raises(TypeError, match=r"without recall\(\)"):
+        memory()(RememberOnly)
 
 
 def test_given_handler_of_one_stage_when_marked_for_another_then_type_error() -> None:

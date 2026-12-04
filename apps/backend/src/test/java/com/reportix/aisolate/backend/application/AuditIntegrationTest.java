@@ -50,6 +50,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -256,26 +257,61 @@ class AuditIntegrationTest {
     assertThat(rows()).isEqualTo(before);
   }
 
-  @Test
-  void givenTheIngestPath_whenPostedToTheApiPort_then404() {
+  /**
+   * Each a pod's call, by its method and path ({@code SPACE} the space under test), and the bearer
+   * sent for a line of that space.
+   */
+  static Stream<Arguments> ingestPathsOnTheApiPort() {
+    UnaryOperator<String> admin = s -> admin();
+    return Stream.of(
+        arguments(
+            "POST", "/v1/audit/events", named("the version's ingest token", tokenFor("hr", "v1"))),
+        arguments("POST", "/v1/audit/events", named("an admin's token", admin)),
+        arguments(
+            "POST", "/v1/audit/keys", named("the version's ingest token", tokenFor("hr", "v1"))),
+        // what the handlers' mapping decodes to the ingest path, the key endpoint's and the code
+        // fetch's
+        arguments("POST", "/v1/audit/%65vents", named("an admin's token", admin)),
+        arguments("POST", "/v1/audit/%6Beys", named("an admin's token", admin)),
+        arguments("GET", "/v1/%63ode/SPACE/hr/v1/sha256:00", named("an admin's token", admin)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("ingestPathsOnTheApiPort")
+  void givenAnIngestPath_whenAskedOnTheApiPort_then404(
+      String method, String path, UnaryOperator<String> token) {
     // Arrange
-    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/audit/events"))
-            .header("Authorization", "Bearer " + token)
+        HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + path.replace("SPACE", space)))
+            .header("Authorization", "Bearer " + token.apply(space))
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(line(space, airlock, "q")))
+            .method(
+                method,
+                "GET".equals(method)
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(line(space, airlock, "q")))
             .build();
 
     // Act
     HttpResponse<String> response = Http.send(request);
 
     // Assert
-    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(404);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"/v1/spaces", "/v1/audit/events"})
+  @ValueSource(
+      strings = {
+        "/v1/spaces",
+        "/v1/audit/events",
+        "/v1/audit/keys",
+        // the API's conversations, and the open's path asked as no open is
+        "/v1/conversations",
+        "/v1/conversations/open",
+        // the building routes
+        "/v1/build/spaces"
+      })
   void givenAUsersToken_whenTheApiIsAskedOnTheIngestPort_then404(String path) {
     // Arrange: a pod holds its users' tokens; the ingest port must not lead it to the API
     HttpRequest request =
@@ -535,6 +571,26 @@ class AuditIntegrationTest {
     assertThat(body).contains("\"event\":" + stored);
     assertThat(read.path("hash").asString())
         .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenASealedLineNamingAConversationOrNone_whenIngestedAndRead_thenTheApiHandsItBack(
+      String conversation) {
+    // Arrange: the line as a pod with an ingest writes it, the conversation between client and text
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    String line = withConversation(line(space, airlock, "named"), conversation);
+
+    // Act
+    HttpResponse<String> stored = ingest(token, line);
+    JsonNode read = event(JSON.readTree(stored.body()).path("id").asLong());
+
+    // Assert: the line as stored holds it, an id and null alike; no column does
+    assertThat(stored.statusCode()).as(stored.body()).isEqualTo(201);
+    JsonNode named = read.path("event").path("conversation");
+    assertThat(named.isMissingNode()).isFalse();
+    assertThat(named.isNull() ? null : named.asString()).isEqualTo(conversation);
   }
 
   static Stream<String> cases() {
@@ -886,6 +942,14 @@ class AuditIntegrationTest {
             "airlock", airlock,
             "version", version,
             "user", user));
+  }
+
+  /** The line naming the conversation a request named, in its place right after client. */
+  private static String withConversation(String line, String conversation) {
+    ObjectNode named = (ObjectNode) JSON.readTree(line);
+    // the vectors' lines carry the field, null, where a pod writes it: put keeps that place
+    named.put("conversation", conversation);
+    return JSON.writeValueAsString(named);
   }
 
   /** A sealed exchange that called no tool. */

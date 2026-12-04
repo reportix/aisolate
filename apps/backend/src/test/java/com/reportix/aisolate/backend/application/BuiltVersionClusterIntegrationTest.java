@@ -129,6 +129,15 @@ class BuiltVersionClusterIntegrationTest {
           .withNamespaced(true)
           .build();
 
+  private static final ResourceDefinitionContext AIRLOCKS =
+      new ResourceDefinitionContext.Builder()
+          .withGroup("aisolate.dev")
+          .withVersion("v1")
+          .withKind("Airlock")
+          .withPlural("airlocks")
+          .withNamespaced(true)
+          .build();
+
   /** Where the backend asks the API server to try an AirlockVersion's create and not store it. */
   private static final String TRIED =
       "/apis/aisolate.dev/v1/namespaces/aisolate/airlockversions?dryRun=All";
@@ -686,6 +695,58 @@ class BuiltVersionClusterIntegrationTest {
     assertThat(saved.statusCode()).isEqualTo(400);
     assertThat(errors(saved)).containsExactly(wouldLoseQwen(airlock));
     assertThat(modelsOf(lab.get(jasmine, path))).contains("qwen");
+  }
+
+  // Whether an airlock keeps conversations, and for how long, is the airlock's and none of its
+  // versions': a developer's save of it changes no built version's row and rechecks none, which
+  // only a deploy or a save of the version it follows does. The built version's pods read it from
+  // the Airlock, as every version's do.
+  @Test
+  void
+      givenBuiltVersions_whenTheirAirlockIsSavedToKeepConversations_thenTheirRowsAndRecordStayAndTheAirlockKeeps() {
+    // Arrange: summer runs; autumn holds a reason a recheck would find gone, and so repair
+    String airlock = lab.openedAirlock();
+    lab.built(guest, form(airlock, "summer"));
+    lab.built(guest, form(airlock, "autumn"));
+    lab.setInvalid(airlock, "autumn", PAYSLIPS_GONE);
+    AirlockVersionRepository.Row summer = versions.find(airlock, "summer").orElseThrow();
+    AirlockVersionRepository.Row autumn = versions.find(airlock, "autumn").orElseThrow();
+    List<VersionEvent> recorded = events(airlock, "autumn");
+
+    // Act
+    HttpResponse<String> saved =
+        lab.put(
+            jasmine,
+            SPACE + "/airlocks/" + airlock,
+            """
+            {"id":"%s","name":"HR assistant","callers":["*"],
+             "llms":[{"id":"qwen","provider":"ollama","url":"http://ollama:11434","model":"qwen3.6:27b-q4_K_M"},
+                     {"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:3b"}],
+             "conversations":{"keep":true,"retention_days":30}}
+            """
+                .formatted(airlock));
+
+    // Assert: both rows as they were, nothing recorded, and the Airlock keeps conversations while
+    // summer runs in the cluster as the draft it was
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(versions.find(airlock, "summer")).contains(summer);
+    assertThat(versions.find(airlock, "autumn")).contains(autumn);
+    assertThat(events(airlock, "autumn")).isEqualTo(recorded);
+    assertThat(events(airlock, "summer"))
+        .extracting(VersionEvent::action)
+        .containsExactly(VersionEvents.Action.BUILT);
+    Map<String, Object> kept =
+        client
+            .genericKubernetesResources(AIRLOCKS)
+            .inNamespace("aisolate")
+            .withName(airlock)
+            .get()
+            .get("spec", "conversations");
+    assertThat(kept).isEqualTo(Map.of("keep", true, "retentionDays", 30));
+    GenericKubernetesResource draft = inCluster(airlock, "summer");
+    Map<String, Object> spec = draft.get("spec");
+    assertThat(names(draft, "spec", "draft", "testers")).containsExactly(GUEST, "eric@example.com");
+    assertThat(spec).doesNotContainKey("conversations");
   }
 
   // What a deploy makes Invalid leaves the cluster in the deploy's own sync, even when that sync

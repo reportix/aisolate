@@ -45,7 +45,8 @@ import tools.jackson.databind.JsonNode;
  * data source whose credentials the file carries. The file and the jar must agree: what the file
  * lists, the code carries; the loader and the version's own checks refuse otherwise, each once.
  * Everything or nothing: one transaction, the airlock's save included. The result says where each
- * Bedrock model the version sees processes its requests.
+ * Bedrock model the version sees processes its requests, and when its conversation memory handlers
+ * will remember nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -229,7 +230,9 @@ public class DeployService {
   /**
    * Where each Bedrock model the version sees processes its requests, as far as its id tells
    * ({@link BedrockModels.Residency}): one line per model, by id, over the catalogue its pods
-   * resolve. The AIsolate UI's model form says the same of one model.
+   * resolve. The AIsolate UI's model form says the same of one model. Then one line when the
+   * version lists conversation memory handlers and its airlock keeps no conversations: they run and
+   * recall nothing, which is no error, so nothing else would say it.
    */
   static List<String> notices(
       AirlockVersionDocument version, GlobalDocument global, Space space, Airlock airlock) {
@@ -240,15 +243,25 @@ public class DeployService {
             Map.of(space.id(), Documents.toSpace(space)),
             Map.of(airlock.id(), Documents.toAirlock(airlock)),
             Map.of(version.name(), version));
-    return resolved.llmsOf(version.name()).stream()
+    List<String> notices = new ArrayList<>();
+    resolved.llmsOf(version.name()).stream()
         .filter(llm -> AirlockVersionDocument.BEDROCK.equals(llm.provider()))
-        .map(llm ->
-            "model "
-                + llm.id()
-                + ": "
-                + BedrockModels.Residency.of(llm.model())
-                    .notice(llm.model(), BedrockModels.region(llm.url())))
-        .toList();
+        .forEach(llm ->
+            notices.add(
+                "model "
+                    + llm.id()
+                    + ": "
+                    + BedrockModels.Residency.of(llm.model())
+                        .notice(llm.model(), BedrockModels.region(llm.url()))));
+    if (!version.memoryHandlers().isEmpty() && !airlock.conversations().keep()) {
+      notices.add(
+          "conversationMemory: Airlock "
+              + airlock.id()
+              + " keeps no conversations (spec.conversations.keep), so "
+              + String.join(", ", version.memoryHandlers())
+              + " will remember nothing");
+    }
+    return notices;
   }
 
   /** The names a list of the file holds; blank ones are the loader's to refuse. */

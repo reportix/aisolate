@@ -5,6 +5,7 @@ import static com.reportix.aisolate.controller.support.TestResources.NS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.GlobalDocument;
@@ -252,6 +253,29 @@ class AirlockVersionReconcilerTest {
   }
 
   @Test
+  void givenOneAirlockThatKeepsConversations_whenBothVersionsReconciled_thenOnlyItsPodsReadSo() {
+    // Arrange: hr-assistant keeps conversations for 30 days, as the API server holds it;
+    // founders-finance says nothing of them
+    TestResources.applyFixtures(client);
+    TestResources.updateAirlock(
+        client,
+        "hr-assistant",
+        s -> TestResources.withConversations(s, new AirlockDocument.Conversations(true, 30)));
+
+    // Act
+    reconciler.reconcile(get(HR_V1), context());
+    reconciler.reconcile(get(FF_V1), context());
+
+    // Assert: the documents each version's pods mount, loaded as a pod loads them
+    Map<String, String> keeping = documents(HR_CONFIG);
+    assertThat(ConfigurationLoader.parse(keeping).airlockOf(HR_V1).spec().conversations())
+        .isEqualTo(new AirlockDocument.Conversations(true, 30));
+    Map<String, String> silent = documents("hr-acme-founders-finance-v1-config");
+    assertThat(ConfigurationLoader.parse(silent).airlockOf(FF_V1).keepsConversations()).isFalse();
+    assertThat(silent.get("Airlock-founders-finance.yaml")).doesNotContain("conversations");
+  }
+
+  @Test
   void givenVersionBreaksAndARoleLeavesTheSpace_whenBothReconciled_thenNeitherAdmitsItsHolders() {
     // Arrange: both versions run; then founders-finance-v1 breaks and the ceo role leaves the
     // space, the only list that let its holders ask founders-finance
@@ -436,5 +460,10 @@ class AirlockVersionReconcilerTest {
 
   private Deployment deployment(String name) {
     return client.apps().deployments().inNamespace(NS).withName(name).get();
+  }
+
+  /** The documents of a version's ConfigMap, by file name. */
+  private Map<String, String> documents(String configMap) {
+    return client.configMaps().inNamespace(NS).withName(configMap).get().getData();
   }
 }

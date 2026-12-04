@@ -65,7 +65,7 @@ Field by field (every key is required; `null` where the schema allows it):
 | `plugins[]` | each concrete `ToolPlugin` subclass: `name`, `class` (`module.QualName`), `data_source`, `identity_attribute`, its entity and tool names | `ToolPlugin` |
 | `tools[]` | `name`, `description`, `input_schema`, `plugin`, `data_source` (the plugin's) | `Tool` |
 | `entities[]` | `name`, `plugin`, `data_source`, `from`, `row_key`, `subject` (defaulted to `row_key`), `subject_name`, `period`, `columns[]` in declaration order: `name`, `expression`, `type` `text`/`number`, `unit`, `unit_column`, `decimals`, and `fact: true` on a text column marked a fact (absent otherwise) | `Entity`, `Column` |
-| `handlers[]` | `name` (the class's `__name__`, what `aisolate.yaml` lists), `class`, `stage` (`contextPreparator`, `conversationMemory`, `answerVerifier`: the `aisolate.yaml` key that lists it), `order`, `description`, and `data_sources` when it names any | `HandlerCandidate` (`JarScan`) |
+| `handlers[]` | `name` (the class's `__name__`, what `aisolate.yaml` lists), `class`, `stage` (`contextPreparator`, `conversationMemory`, `answerVerifier`: the `aisolate.yaml` key that lists it), `order`, `description`, and `data_sources` when it names any. A `@memory` class needs `recall` alone: `remember` is optional, as Java's `ConversationMemory.remember` does nothing unless overridden ([Develop, Conversations](develop.md#conversations)) | `HandlerCandidate` (`JarScan`) |
 | `rules[]` | the zip's rule files | `RuleSetFiles` |
 | `vendored[]` | `{name, version}` of each distribution under `vendor/` | — |
 

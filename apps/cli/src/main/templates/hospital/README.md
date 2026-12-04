@@ -64,6 +64,12 @@ build.gradle.kts                    copies rules/ to aisolate/rules/ in the buil
 settings.gradle.kts, gradlew, gradle/, libs/aisolate-sdk.jar
 ```
 
+`SessionMemory` recalls the last three questions of the conversation the request names
+(`"conversation"` in the chat request; without one, the person's default conversation), 200
+characters each. AIsolate keeps them, sealed per person, for the airlock's retention; switch
+`conversations.keep` off in `aisolate.yaml` and nothing is kept or recalled. Run without a backend
+they live in the pod's memory and are gone at a restart.
+
 Every entity joins its patient: `patient` (the name, filtered with `ilike`), `patient_id`,
 `national_id` and `age_group` (0-17, 18-39, 40-59, 60-79, 80+, from the birth date), the care
 team, then its own columns. A read returns at most 20 rows, in id order: the prompt has the model

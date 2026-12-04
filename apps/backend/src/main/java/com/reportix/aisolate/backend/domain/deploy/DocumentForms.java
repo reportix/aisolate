@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.deploy;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
@@ -221,12 +222,14 @@ public final class DocumentForms {
   /**
    * The project's Airlock as the AIsolate UI's form saves it, parsed strictly with the stored
    * Space: each field the document writes replaces the stored airlock's, a field it leaves out
-   * keeps it, so roles added in the UI survive a document without roles. A new airlock starts with
-   * its id as its name and the default callers. Each data source lands with the credentials the
-   * split took out; the Secret names are the server's. A Bedrock model keeps the Secret the stored
-   * airlock's model of its id names, as the save keeps any model's ({@link
-   * DataSourceSecrets#keepRefs}), which then asks for the keys again when its provider or its URL
-   * changed; without one the loader refuses it, as the keys are typed in the AIsolate UI alone.
+   * keeps it, so roles added in the UI survive a document without roles, and so does what the
+   * airlock keeps of conversations: written, the document's replaces the stored one whole. A new
+   * airlock starts with its id as its name and the default callers, keeping no conversations. Each
+   * data source lands with the credentials the split took out; the Secret names are the server's. A
+   * Bedrock model keeps the Secret the stored airlock's model of its id names, as the save keeps
+   * any model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
+   * provider or its URL changed; without one the loader refuses it, as the keys are typed in the
+   * AIsolate UI alone.
    *
    * @param stored the airlock in the space; null when the deploy creates it
    * @throws InvalidFormException every loader problem, verbatim
@@ -256,7 +259,7 @@ public final class DocumentForms {
     AirlockFormDTO base =
         stored == null
             ? new AirlockFormDTO(
-                project.airlock(), project.airlock(), "", null, null, null, null, null)
+                project.airlock(), project.airlock(), "", null, null, null, null, null, null)
             : stored.form();
     JsonNode writtenAccess = written.path("access");
     return new AirlockFormDTO(
@@ -269,7 +272,18 @@ public final class DocumentForms {
         written.has("llms") ? rows(parsed.spec().llms()) : base.llms(),
         written.has("dataSources")
             ? rows(project.airlock(), parsed.spec().dataSources(), project.credentials())
-            : base.dataSources());
+            : base.dataSources(),
+        written.has("conversations") ? conversations(parsed) : base.conversations());
+  }
+
+  /**
+   * What the document says of conversations as the form holds it: only {@code keep: true} keeps.
+   */
+  private static ConversationsFormDTO conversations(AirlockDocument airlock) {
+    AirlockDocument.Conversations written = airlock.spec().conversations();
+    return written == null
+        ? ConversationsFormDTO.OFF
+        : new ConversationsFormDTO(airlock.keepsConversations(), written.retentionDays());
   }
 
   /**

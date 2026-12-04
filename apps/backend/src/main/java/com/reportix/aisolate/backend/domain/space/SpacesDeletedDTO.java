@@ -6,10 +6,18 @@ import tools.jackson.databind.annotation.JsonNaming;
 /**
  * What deleting every space removed, counted per table, what the cluster did after, and what went
  * from Monitoring's stores last.
+ *
+ * @param conversations every person's conversations, removed with their exchanges once the cluster
+ *     was cleared
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record SpacesDeletedDTO(
-    int spaces, int airlocks, int versions, Cluster cluster, Monitoring monitoring) {
+    int spaces,
+    int airlocks,
+    int versions,
+    int conversations,
+    Cluster cluster,
+    Monitoring monitoring) {
 
   /**
    * Null when no cluster is configured (the laptop).
@@ -28,11 +36,15 @@ public record SpacesDeletedDTO(
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Monitoring(int auditLines, Boolean metricsCleared, String problem) {}
 
+  public SpacesDeletedDTO withConversations(int conversations) {
+    return new SpacesDeletedDTO(spaces, airlocks, versions, conversations, cluster, monitoring);
+  }
+
   public SpacesDeletedDTO withCluster(Cluster cluster) {
-    return new SpacesDeletedDTO(spaces, airlocks, versions, cluster, monitoring);
+    return new SpacesDeletedDTO(spaces, airlocks, versions, conversations, cluster, monitoring);
   }
 
   public SpacesDeletedDTO withMonitoring(Monitoring monitoring) {
-    return new SpacesDeletedDTO(spaces, airlocks, versions, cluster, monitoring);
+    return new SpacesDeletedDTO(spaces, airlocks, versions, conversations, cluster, monitoring);
   }
 }

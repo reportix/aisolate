@@ -3,24 +3,32 @@ package com.reportix.aisolate.backend.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Slot;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -41,7 +49,13 @@ class AccessIntegrationTest {
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Map<String, String> TOKENS = new ConcurrentHashMap<>();
 
+  /** Who asks airlocks, signed in at the users' identity provider: a draft's testers among them. */
+  private static final Set<String> PEOPLE = Set.of("eric");
+
   @LocalServerPort int port;
+  @Autowired ConversationRepository conversations;
+  @Autowired TransactionOperations transactions;
+  @Autowired JdbcClient db;
 
   @BeforeAll
   void createSpaces() {
@@ -145,7 +159,13 @@ class AccessIntegrationTest {
     "guest,      GET,    /v1/spaces/roles-lab/build/events,   true",
     "auditor,    GET,    /v1/spaces/roles-lab/build/events,   true",
     "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v/counts, false",
-    "jasmine,    GET,    /v1/spaces/roles-other/build/events, false"
+    "jasmine,    GET,    /v1/spaces/roles-other/build/events, false",
+    // A person's conversations erased: the admin's alone, so neither a developer, a builder nor
+    // the auditor. A blank subject, which the admin's call is then refused for (400)
+    "andrew,     DELETE, /v1/conversations?subject=%20,       true",
+    "jasmine,    DELETE, /v1/conversations?subject=%20,       false",
+    "guest,      DELETE, /v1/conversations?subject=%20,       false",
+    "auditor,    DELETE, /v1/conversations?subject=%20,       false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {
@@ -199,6 +219,52 @@ class AccessIntegrationTest {
     assertThat(statuses)
         .as("%s %s %s: %s", caller, method, paths, statuses)
         .allMatch(status -> (status != 401 && status != 403) == allowed);
+  }
+
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource({
+    // jasmine develops roles-lab, where the conversation is, and guest builds there: the erasure
+    // is the admin's alone. eric, a draft's tester as anyone who asks airlocks, holds a person's
+    // token from the users' identity provider, which the API does not take
+    "jasmine,   403",
+    "auditor,   403",
+    "guest,     403",
+    "eric,      401",
+    "anonymous, 401"
+  })
+  void givenNoAdmin_whenAPersonsConversationsAreErased_thenRefusedAndNothingGoes(
+      String caller, int status) {
+    // Arrange: a person's conversation of two exchanges in roles-lab
+    String subject = "s-" + UUID.randomUUID();
+    for (int i = 0; i < 2; i++) {
+      transactions.executeWithoutResult(s -> {
+        Slot slot =
+            conversations.take("roles-lab", "roles-assistant", subject, "default", "pk_test");
+        conversations.insert(
+            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29]);
+      });
+    }
+
+    // Act
+    HttpResponse<String> response =
+        send(caller, "DELETE", "/v1/conversations?subject=" + subject + "&space=roles-lab", "");
+
+    // Assert: nothing removed and nothing recorded
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+    assertThat(
+            db.sql(
+                    "SELECT count(*) FROM conversation_exchanges e JOIN conversations c"
+                        + " ON c.id = e.conversation WHERE c.subject = ?")
+                .param(subject)
+                .query(Long.class)
+                .single())
+        .isEqualTo(2);
+    assertThat(
+            db.sql("SELECT count(*) FROM conversation_events WHERE subject = ?")
+                .param(subject)
+                .query(Long.class)
+                .single())
+        .isZero();
   }
 
   @Test
@@ -320,7 +386,12 @@ class AccessIntegrationTest {
     String token =
         caller.equals("anonymous")
             ? null
-            : TOKENS.computeIfAbsent(caller, user -> Tokens.forOperator(user, "password"));
+            : TOKENS.computeIfAbsent(
+                caller,
+                user ->
+                    PEOPLE.contains(user)
+                        ? Tokens.forUser(user, "password")
+                        : Tokens.forOperator(user, "password"));
     HttpRequest.Builder request =
         HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
     if (method.equals("DEPLOY")) {

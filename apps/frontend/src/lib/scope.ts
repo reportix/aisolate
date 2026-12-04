@@ -12,6 +12,7 @@ import { plainErrors } from "./text";
 import type {
   Airlock,
   AirlockForm,
+  Conversations,
   DataSource,
   DataSourceInput,
   Global,
@@ -45,14 +46,27 @@ export const emptySpaceForm = (): SpaceForm => ({
 
 /**
  * A new airlock: no roles or machine clients of its own, and any client may call it. Every key here
- * is sent on a save, so the clients set in a project file survive a save in the UI.
+ * is sent on a save, so the clients and the conversations setting made by a deploy survive a save
+ * in the UI: a form without `conversations` reads as keeping none.
  */
 export const emptyAirlockForm = (): AirlockForm => ({
   ...emptyParts(),
   roles: [],
   callers: ["*"],
   clients: [],
+  conversations: { keep: false, retention_days: null },
 });
+
+/**
+ * What a save sends for the conversations fields. Unchecked is exactly off, never a leftover
+ * number: the backend does not read `{ keep: false, retention_days: 30 }` as off.
+ */
+export const conversationsOf = (keep: boolean, days: string): Conversations => {
+  const typed = days.trim();
+  return keep && typed !== ""
+    ? { keep: true, retention_days: Number(typed) }
+    : { keep, retention_days: null };
+};
 
 /**
  * What a part's page changes: an airlock's roles, a space's developers, builders and roles,
