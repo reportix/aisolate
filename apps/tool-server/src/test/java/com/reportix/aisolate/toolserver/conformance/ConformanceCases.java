@@ -37,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
 public final class ConformanceCases {
 
   /** {@code 78000.00} stays exact. */
-  static final JsonMapper JSON =
+  public static final JsonMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
   /** The tool result's wire names, as {@code GovernedToolsConfig} writes them. */

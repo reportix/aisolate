@@ -166,11 +166,12 @@ tried.
 
 Shared inputs, `fixture`: the `table` to seed, the plugin's `data_source`, its default `entity` and
 `identity_attribute`, the `rule_set` governing the entity, the caller's `claims`, which the version the runner serves
-admits, and the `tool` called. A case: `entity` and `identity_join` (the plugin's, the e-mail claim bound to its `?`);
-or `returns`, an object the tool returns instead of a `Result`; or `raises`: the plugin's code fails holding
+admits, and the `tool` called. A case: `entity` and `identity_join` (the plugin's, the e-mail claim bound to its
+`?`); or `returns`, an object the tool returns instead of a `Result`; or `raises`: the plugin's code fails holding
 `message`, of `kind` `runtime` (the default: Java `IllegalStateException`, Python `RuntimeError`), `checked` (Java a
-`java.lang.Exception` its handler does not declare, Python a plain `Exception`) or `assertion` (`AssertionError` in
-both), wrapping a database error with `cause.sqlstate` and `cause.message` when given.
+`java.lang.Exception` its handler does not declare, Python a plain `Exception`), `assertion` (`AssertionError` in
+both) or `stack-overflow` (Java `StackOverflowError`, Python `RecursionError`), wrapping a database error with
+`cause.sqlstate` and `cause.message` when given.
 
 `expect`: the result's `error` and `text`, unchanged from `errors/data-source.json`; `log`, per runtime, the
 failure's log record without its frame lines: `tool <name> on <data source> failed: <error>` (` on <data source>`
@@ -188,10 +189,15 @@ The SQLSTATEs come from a wider walk than the printed chain: every cause and, in
 itself is classified by. So a state can show without its database error's type among the lines.
 
 What each runtime's line catches: Java, every `Exception`, a checked one its handler does not declare included, and
-every `Error` but a `VirtualMachineError` other than `StackOverflowError` (out of memory, an internal error), which is
-rethrown and reaches the MCP SDK; Python, every `Exception`, `AssertionError`, `RecursionError` and `MemoryError`
-among them, not a `BaseException` that is no `Exception` (an exit, an interrupt, a cancellation). `IllegalArgumentException`
-(Python: `ValueError`) is the arguments' refusal: answered to the model, not logged.
+every `Error` but a `VirtualMachineError` other than `StackOverflowError`. Such a JVM error (out of memory, an
+internal error) is rethrown, and AIsolate writes no line for it: on the pod's stack, measured with a plugin throwing
+each with a sentence through the MCP endpoint, Reactor logs it at WARN (`reactor.core.Exceptions`, `throwIfFatal
+detected a jvm fatal exception`) and the servlet container at ERROR (Tomcat, `Servlet.service() … threw exception`),
+both with its message and its trace, and the caller gets HTTP 500 with Spring Boot's error body, which holds no
+message. `ToolFailureLogConformanceTest` pins the rethrow and the absent line for both, Java alone. Python, every
+`Exception`, `AssertionError`, `RecursionError` and `MemoryError` among them, not a `BaseException` that is no
+`Exception` (an exit, an interrupt, a cancellation). `IllegalArgumentException` (Python: `ValueError`) is the
+arguments' refusal: answered to the model, not logged.
 
 ## audit/
 

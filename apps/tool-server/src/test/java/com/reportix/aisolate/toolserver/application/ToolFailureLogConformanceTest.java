@@ -1,6 +1,7 @@
 package com.reportix.aisolate.toolserver.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -150,41 +152,8 @@ class ToolFailureLogConformanceTest {
       JsonNode testCase, CapturedOutput output) {
     // Arrange
     String tool = FIXTURE.path("tool").asString();
-    PluginCatalog catalog =
-        new PluginCatalog(
-            List.of(plugin(testCase)), List.of(RuleSet.parse(FIXTURE.path("rule_set").toString())));
-    PolicySource policies =
-        new PolicySource(ConfigurationLoader.load(ToolServerTestConfig.DOCUMENTS));
-    GovernedQueryService governedQuery =
-        new GovernedQueryService(
-            policies,
-            new CustomerDataSources(
-                Map.of(FIXTURE.path("data_source").asString(), JdbcClient.create(pool))),
-            new RulesEvaluator(),
-            new SqlCompiler(),
-            catalog,
-            observations,
-            new SimpleMeterRegistry(),
-            new IdentityProperties(null, Principal.DEFAULT_ROLES_CLAIM, null));
-    SyncToolSpecification served =
-        new GovernedToolsConfig(governedQuery, catalog, policies)
-            .toolSpecifications().stream()
-                .filter(spec -> spec.tool().name().equals(tool))
-                .findFirst()
-                .orElseThrow();
-    signIn(FIXTURE.path("claims"));
-    McpSchema.CallToolRequest request =
-        McpSchema.CallToolRequest.builder(tool)
-            .arguments(Map.of())
-            .meta(
-                Map.of(
-                    "airlock",
-                    "hr-assistant",
-                    "version",
-                    "v1",
-                    "revision",
-                    ToolServerTestConfig.REVISION))
-            .build();
+    SyncToolSpecification served = serve(testCase);
+    McpSchema.CallToolRequest request = request();
     JsonNode expect = testCase.path("expect");
 
     // Act
@@ -233,6 +202,37 @@ class ToolFailureLogConformanceTest {
     }
   }
 
+  /**
+   * A JVM out of memory or broken is not the call's failure: the error leaves the tool as thrown,
+   * for the JVM and the server to handle, and AIsolate writes no line of its own for it. (A {@code
+   * StackOverflowError}, the one {@code VirtualMachineError} a plugin's code causes alone, is the
+   * call's failure: case {@code plugin-stack-overflow}.) Java alone: Python has no such errors.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"out-of-memory", "internal"})
+  void givenJvmErrorInThePluginsCode_whenCalled_thenRethrownAndNoLineOfAIsolates(
+      String kind, CapturedOutput output) {
+    // Arrange
+    SyncToolSpecification served =
+        serve(
+            ConformanceCases.JSON
+                .createObjectNode()
+                .set(
+                    "raises",
+                    ConformanceCases.JSON
+                        .createObjectNode()
+                        .put("kind", kind)
+                        .put("message", "the payslip of Eric Lindholm")));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> served.callHandler().apply(McpTransportContext.EMPTY, request()));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(VirtualMachineError.class);
+    assertThat(output.getAll()).doesNotContain("tool " + FIXTURE.path("tool").asString());
+  }
+
   /** Everything a span carries to the collector besides its name and timings. */
   private static String exposed(SpanData span) {
     String events =
@@ -240,6 +240,48 @@ class ToolFailureLogConformanceTest {
             .map(event -> event.getName() + " " + event.getAttributes())
             .collect(Collectors.joining(" "));
     return span.getAttributes() + " " + events + " " + span.getStatus().getDescription();
+  }
+
+  /** The case's tool as {@code GovernedToolsConfig} serves it, to the case's caller, signed in. */
+  private SyncToolSpecification serve(JsonNode testCase) {
+    String tool = FIXTURE.path("tool").asString();
+    PluginCatalog catalog =
+        new PluginCatalog(
+            List.of(plugin(testCase)), List.of(RuleSet.parse(FIXTURE.path("rule_set").toString())));
+    PolicySource policies =
+        new PolicySource(ConfigurationLoader.load(ToolServerTestConfig.DOCUMENTS));
+    GovernedQueryService governedQuery =
+        new GovernedQueryService(
+            policies,
+            new CustomerDataSources(
+                Map.of(FIXTURE.path("data_source").asString(), JdbcClient.create(pool))),
+            new RulesEvaluator(),
+            new SqlCompiler(),
+            catalog,
+            observations,
+            new SimpleMeterRegistry(),
+            new IdentityProperties(null, Principal.DEFAULT_ROLES_CLAIM, null));
+    signIn(FIXTURE.path("claims"));
+    return new GovernedToolsConfig(governedQuery, catalog, policies)
+        .toolSpecifications().stream()
+            .filter(spec -> spec.tool().name().equals(tool))
+            .findFirst()
+            .orElseThrow();
+  }
+
+  /** The call an airlock pod of this release makes for {@code hr-assistant/v1}. */
+  private static McpSchema.CallToolRequest request() {
+    return McpSchema.CallToolRequest.builder(FIXTURE.path("tool").asString())
+        .arguments(Map.of())
+        .meta(
+            Map.of(
+                "airlock",
+                "hr-assistant",
+                "version",
+                "v1",
+                "revision",
+                ToolServerTestConfig.REVISION))
+        .build();
   }
 
   /** The record from its first line on, up to the next record's first line. */
@@ -290,6 +332,9 @@ class ToolFailureLogConformanceTest {
       case "runtime" -> new IllegalStateException(message, cause(raises));
       case "checked" -> new Exception(message, cause(raises));
       case "assertion" -> new AssertionError(message, cause(raises));
+      case "stack-overflow" -> (Throwable) new StackOverflowError(message).initCause(cause(raises));
+      case "out-of-memory" -> new OutOfMemoryError(message);
+      case "internal" -> new InternalError(message, cause(raises));
       default -> throw new IllegalArgumentException(raises.toString());
     };
   }
