@@ -674,6 +674,72 @@ class ChatEndpointSecurityTest {
     assertThat(audit.lines()).isEmpty();
   }
 
+  static Stream<Arguments> openAiPaths() {
+    return Stream.of(
+        arguments(named("the model list", "GET"), "models"),
+        arguments(named("a completion", "POST"), "chat/completions"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("openAiPaths")
+  void givenAChatVersion_whenAnOpenAiPath_then404NotFoundInOpenAisFormatAndNoLine(
+      String method, String path) {
+    // Arrange: eric's roles admit him to acme-hr, whose v1 answers on its chat path alone
+    String eric = Tokens.forUser("eric", "password");
+
+    // Act
+    HttpResponse<String> response = openAi(method, eric, "v1", path);
+
+    // Assert: OpenAI's error for a path that is no gateway; nothing admitted or refused
+    assertThat(response.statusCode()).isEqualTo(404);
+    JsonNode error = JSON.readTree(response.body()).path("error");
+    assertThat(error.path("type").asString()).isEqualTo("invalid_request_error");
+    assertThat(error.path("code").asString()).isEqualTo("not_found");
+    assertThat(audit.lines()).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("openAiPaths")
+  void givenAGatewayInAPodWithoutAnIngest_whenAnOpenAiPath_then503AuditUnavailableAndNoLine(
+      String method, String path) {
+    // Arrange: this pod has no backend to seal for, and a gateway's lines are sealed or none
+    String eric = Tokens.forUser("eric", "password");
+
+    // Act
+    HttpResponse<String> response = openAi(method, eric, "gateway", path);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(503);
+    JsonNode error = JSON.readTree(response.body()).path("error");
+    assertThat(error.path("type").asString()).isEqualTo("server_error");
+    assertThat(error.path("code").asString()).isEqualTo("audit_unavailable");
+    assertThat(error.path("message").asString()).isEqualTo("audit unavailable");
+    assertThat(audit.lines()).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+  }
+
+  /** One of acme-hr's OpenAI paths; a completion asks the gateway's own model. */
+  private HttpResponse<String> openAi(String method, String bearer, String version, String path) {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://localhost:"
+                        + port
+                        + "/v1/spaces/hr-acme/airlocks/acme-hr/versions/"
+                        + version
+                        + "/openai/v1/"
+                        + path))
+            .header("Content-Type", "application/json")
+            .method(
+                method,
+                method.equals("GET")
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(
+                        "{\"model\":\"scripted\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+    return Http.send(Http.bearer(request, bearer).build());
+  }
+
   @Test
   void givenAnonymousClient_whenProtectedResourceMetadata_thenNamesTheCustomerIdp()
       throws Exception {

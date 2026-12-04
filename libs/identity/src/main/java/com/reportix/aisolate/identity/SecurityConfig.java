@@ -24,6 +24,8 @@ import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -46,6 +48,16 @@ public class SecurityConfig {
 
   /** What a gateway's paths end in, after its version's path: OpenAI's base path. */
   public static final String OPENAI_BASE_PATH = "/openai/v1";
+
+  /**
+   * A gateway's paths, its base URL and all under it, matched as Spring routes a request: on the
+   * path within the process, segment by segment, each decoded. So {@code %6Fpenai} is a gateway's
+   * path as its controller would serve it, and another path that merely holds {@code /openai/v1/},
+   * such as the backend's for an airlock named {@code openai} and its version {@code v1}, is not.
+   */
+  private static final RequestMatcher GATEWAY_PATHS =
+      PathPatternRequestMatcher.pathPattern(
+          "/v1/spaces/*/airlocks/*/versions/*" + OPENAI_BASE_PATH + "/**");
 
   private static final String PROBLEM_UNAUTHORIZED = "{\"status\":401,\"title\":\"Unauthorized\"}";
 
@@ -122,7 +134,7 @@ public class SecurityConfig {
       response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
       // RFC 9728: tell generic clients where the discovery document is.
       response.setHeader("WWW-Authenticate", challenge);
-      if (request.getRequestURI().contains(OPENAI_BASE_PATH + "/")) {
+      if (GATEWAY_PATHS.matches(request)) {
         response.setContentType("application/json");
         response.getWriter().write(OPENAI_UNAUTHORIZED);
       } else {

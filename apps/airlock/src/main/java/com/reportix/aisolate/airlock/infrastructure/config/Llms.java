@@ -54,6 +54,12 @@ public record Llms(CatalogLlm main, Map<String, CatalogLlm> byId) {
     return new Llms(catalog.main() == null ? null : byId.get(catalog.main()), byId);
   }
 
+  /** The provider of the model by this id; null when the catalogue has none by it. */
+  public String providerOf(String id) {
+    CatalogLlm llm = id == null ? null : byId.get(id);
+    return llm == null ? null : llm.provider();
+  }
+
   /** What {@code aisolate.llm(id)} returns. */
   public Llm get(String id) {
     CatalogLlm llm = id == null ? null : byId.get(id);

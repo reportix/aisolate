@@ -152,7 +152,10 @@ public final class ExchangeTracing {
       tag(admission, ADMITTED, "true");
     }
 
-    /** {@code reason}: {@code role}, {@code client} or {@code tester}, as on the audit line. */
+    /**
+     * {@code reason}: {@code role}, {@code client} or {@code tester}, or a gateway's {@code
+     * on_behalf_of_*}, as on the audit line.
+     */
     public void refused(String reason) {
       tag(admission, ADMITTED, "false");
       tag(admission, REASON, reason);

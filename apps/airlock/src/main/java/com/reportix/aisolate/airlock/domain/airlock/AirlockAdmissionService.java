@@ -97,14 +97,9 @@ public class AirlockAdmissionService {
     } catch (AuditKeyUnavailableException unavailable) {
       throw new AuditUnavailableException();
     }
-    Optional<Principal.AdmissionFailure> failure =
-        user.admissionFailure(
-            airlock.access().roles(),
-            airlock.access().callers(),
-            airlock.access().clients(),
-            airlock.testers());
+    Optional<Principal.AdmissionFailure> failure = failureOf(airlock, user);
     if (failure.isPresent()) {
-      String reason = failure.get().name().toLowerCase(Locale.ROOT);
+      String reason = reasonOf(failure.get());
       span.refused(reason);
       auditLog.record(
           AuditEvent.refusal(
@@ -134,6 +129,24 @@ public class AirlockAdmissionService {
               });
     }
     return new Admitted(airlock, key);
+  }
+
+  /**
+   * The airlock's own admission of a token, for a question and for a gateway alike: its space's
+   * roles and its own, its callers, its machine clients and a draft's testers ({@link
+   * Principal#admissionFailure}). Empty when it admits the token.
+   */
+  static Optional<Principal.AdmissionFailure> failureOf(AirlockDefinition airlock, Principal user) {
+    return user.admissionFailure(
+        airlock.access().roles(),
+        airlock.access().callers(),
+        airlock.access().clients(),
+        airlock.testers());
+  }
+
+  /** As a refusal's line names it: {@code role}, {@code client} or {@code tester}. */
+  static String reasonOf(Principal.AdmissionFailure failure) {
+    return failure.name().toLowerCase(Locale.ROOT);
   }
 
   /**

@@ -1,0 +1,17 @@
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata: {name: team-models}
+spec:
+  space: hr-acme
+  displayName: Team models
+  # Its space's roles through any client; no machine client asks it as itself.
+  access: {roles: [], callers: ["*"]}
+---
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata: {name: report-models}
+spec:
+  space: hr-acme
+  displayName: Report models
+  # The reporting system asks it as itself.
+  access: {roles: [], callers: ["*"], clients: [reporting]}

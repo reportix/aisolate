@@ -1,0 +1,11 @@
+apiVersion: aisolate.dev/v1
+kind: Space
+metadata: {name: hr-acme}
+spec:
+  displayName: HR Acme
+  # Inherited by both airlocks: eric (employee) is admitted, ivy (intern) is not.
+  access:
+    roles: [employee, ceo]
+  llms:
+    - {id: granite, provider: ollama, url: http://localhost:11434, model: granite4.1:8b}
+    - {id: qwen, provider: ollama, url: http://localhost:11434, model: qwen3:8b}

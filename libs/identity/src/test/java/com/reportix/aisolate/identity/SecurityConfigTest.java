@@ -91,9 +91,17 @@ class SecurityConfigTest {
     return Stream.of(
         Arguments.of(version + "/openai/v1/models", "application/json", openAi),
         Arguments.of(version + "/openai/v1/chat/completions", "application/json", openAi),
+        // The base URL itself, which an OpenAI client is given
+        Arguments.of(version + "/openai/v1", "application/json", openAi),
+        // Encoded, routed as decoded: %6F is o
+        Arguments.of(version + "/%6Fpenai/v1/models", "application/json", openAi),
         Arguments.of(version + "/chat", "application/problem+json", problem),
         Arguments.of("/v1/airlocks", "application/problem+json", problem),
-        Arguments.of("/v1/spaces/acme", "application/problem+json", problem));
+        Arguments.of("/v1/spaces/acme", "application/problem+json", problem),
+        // The backend's paths of an airlock named openai and its version v1: no gateway's route
+        Arguments.of(
+            "/v1/spaces/acme/build/versions/openai/v1/ask", "application/problem+json", problem),
+        Arguments.of("/v1/code/acme/openai/v1/sha256:9f2c", "application/problem+json", problem));
   }
 
   @ParameterizedTest

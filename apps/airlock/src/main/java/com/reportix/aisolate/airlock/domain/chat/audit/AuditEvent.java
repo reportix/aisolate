@@ -118,6 +118,10 @@ public record AuditEvent(
    * A request the airlock turned away before any exchange: nothing ran, nothing was answered;
    * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}. {@code
    * conversation} is the one the request named, null when it named none, as on an exchange's line.
+   * A gateway's refusal names no conversation and no question, and its reason is also one of the
+   * header's ({@code on_behalf_of_unlisted}, {@code on_behalf_of_person}, {@code
+   * on_behalf_of_invalid}) or the body's ({@code size}, {@code invalid}, {@code field}, {@code
+   * unsupported}, {@code model}).
    */
   public static AuditEvent refusal(
       Instant ts,

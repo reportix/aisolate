@@ -28,14 +28,23 @@ public final class GatewayRefusal extends RuntimeException {
   /** 413: a body past the gateway's limit. */
   public static final String SIZE = "size";
 
+  /** 403: a client the gateway's {@code onBehalfOf} does not list named a person. */
+  public static final String ON_BEHALF_OF_UNLISTED = "on_behalf_of_unlisted";
+
+  /** 400: a person's own token named someone else. */
+  public static final String ON_BEHALF_OF_PERSON = "on_behalf_of_person";
+
+  /** 400: the header names no one subject. */
+  public static final String ON_BEHALF_OF_INVALID = "on_behalf_of_invalid";
+
   /** The closed set of reasons, with the status each answers. */
   private static final Map<String, Integer> STATUS =
       Map.ofEntries(
           Map.entry("role", 403),
           Map.entry("client", 403),
-          Map.entry("on_behalf_of_unlisted", 403),
-          Map.entry("on_behalf_of_person", 400),
-          Map.entry("on_behalf_of_invalid", 400),
+          Map.entry(ON_BEHALF_OF_UNLISTED, 403),
+          Map.entry(ON_BEHALF_OF_PERSON, 400),
+          Map.entry(ON_BEHALF_OF_INVALID, 400),
           Map.entry(INVALID, 400),
           Map.entry(FIELD, 400),
           Map.entry(UNSUPPORTED, 400),
