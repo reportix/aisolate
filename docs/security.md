@@ -15,7 +15,7 @@ One is partly built and one has a known limit; the table says which.
 | 1 | Access control | Who may ask, and what may they see? | The token is validated in the airlock pod and again in the MCP server; the space's and the airlock's roles admit the user; the rules are compiled into the SQL of every tool call ([The gates](#the-gates), [Rules become SQL](#rules-become-sql), [Deny is silent](#deny-is-silent)) | Built. Known limit: an aggregate's minimum group size holds per query, not across queries ([Residual risks](#residual-risks)) |
 | 2 | Isolation | What can the agent reach? | Each airlock is a pod pair of its own, the airlock pod and its MCP server, in a default-deny namespace with one NetworkPolicy per pod; neither pod holds a ServiceAccount token ([Pod isolation](#pod-isolation), [Network policies](#network-policies)) | Built |
 | 3 | Restriction | What crosses between the model and the data? | Only the tools the airlock lists run, with arguments validated against the catalog and at most three calls per exchange; an answer without evidence becomes "I don't know"; only text leaves ([The gates](#the-gates), gates 3, 5 and 6) | Built |
-| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked ([Sealed text](#sealed-text)) | Partly: the three hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
+| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked, except in a development install, which seals nothing ([Sealed text](#sealed-text)) | Partly: the three hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
 | 5 | Entity protection | How exposed is each component? | Images are pinned by digest and hold no shell and no package manager; an airlock's pods run non-root, without capabilities and with a read-only root filesystem, under the restricted Pod Security Standard; an airlock's code is checked against its digest at every start; a sandbox runtime (gVisor, Kata) can be set for every pod ([Pod isolation](#pod-isolation), [Where an airlock's code comes from](#where-an-airlocks-code-comes-from)) | Built |
 | 6 | Secure management | Who can change what runs? | The documents come from a repository through the organisation's review, or from the AIsolate UI; no credential is in a document, and every store, reveal and delete of one is recorded ([Release](release.md), [Credentials](#credentials)) | Built |
 | 7 | Visibility | What happened? | One audit line per exchange and per refusal, append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
@@ -470,7 +470,9 @@ hold is the text of the exchange: the question, the answer, the answer's groundi
 which would make the trail as sensitive as the conversations themselves. A pod with the backend therefore seals that
 text with the public key of the person who asked, and writes a line that holds none of it in clear ([Sealed
 text](#sealed-text)). A pod without the backend (`headless`) has no key to seal with and writes the text in clear:
-there the trail is as sensitive as the conversations.
+there the trail is as sensitive as the conversations. So is a **development install** (`platform.audit.text: clear`,
+[Audit, A development install](audit.md#a-development-install)), whose pods write the text in clear to the backend
+too: the admin, the auditors and each space's developers read it, and the AIsolate UI says so on every page.
 
 Where it goes: AIsolate keeps it. The airlock pod hands every line to the backend, which stores it in an
 append-only table chained per airlock ([Audit](audit.md)); the AIsolate UI's **Audit** page and the API
@@ -485,7 +487,7 @@ the outcome and the tools' names and row counts, and none of the text.
 A sealed line, as a pod with the backend writes it (the `wrapped_key` and the grounding's ciphertext are shortened with `…`):
 
 ```json
-{"ts":"2026-10-16T20:58:38.434Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","space":"acme","airlock":"hr","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"acme-chat","conversation":null,"text":"sealed","outcome":"answered","reason":null,"tools":[{"name":"read_my_records","data_source":"hr","rows":1,"rule_version":"v1.7b2280eab4b5","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"evidence":["ev-1"],"verifiers":[{"name":"FigureVerifier","verdict":"PASS"}],"figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"model":{"provider":"ollama","name":"qwen3.6:27b-q4_K_M","calls":2,"input_tokens":1840,"output_tokens":212},"duration_ms":6114,"sealed":{"v":1,"key_id":"pk_00000000000000a1","wrapped_key":"OG4Zp9yBIE7+e3cSoQ9nCbPs…","parts":{"question":{"n":"35q+d3wU6T1viZyd","c":"trWS83i98+e5YvMmavU2begBdCbMWoDprPg6YHRz9Q6byOLO9Y+o0hxJ"},"answer":{"n":"Xvq7DTDjxGBAM7Cv","c":"qoS5Ni5TS0JiZC3HP9fG8uaeBf5rgnOsyfgiWNQT6H78akgE2whegaOU/eWgW0w7WvI="},"grounding":{"n":"bF+S9w4NfoDpCtj/","c":"rL2B5u78VXY3oWvR4vJCQwCm…"},"tools":[{"n":"wQjSk/LpP0FBuL6M","c":"XqFLbvy2iCaOCOGAeI4PHzlEj0KzKMgqw/RVUccd+jB9sITXJxae9NJNXdQ="}]}}}
+{"ts":"2026-10-16T20:58:38.434Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","space":"acme","airlock":"hr","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"acme-chat","conversation":null,"text":"sealed","outcome":"answered","reason":null,"tools":[{"name":"read_my_records","data_source":"hr","rows":1,"rule_version":"v1.7b2280eab4b5","rules":["own-record"],"obligations_hash":"e5a7c1d94b2f08a63d1c7e9b4f20a8d5c3b61e7f9a04d2c8b5e1f36a7d90c4b2","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"evidence":["ev-1"],"verifiers":[{"name":"FigureVerifier","verdict":"PASS"}],"figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"model":{"provider":"ollama","name":"qwen3.6:27b-q4_K_M","calls":2,"input_tokens":1840,"output_tokens":212},"duration_ms":6114,"sealed":{"v":1,"key_id":"pk_00000000000000a1","wrapped_key":"OG4Zp9yBIE7+e3cSoQ9nCbPs…","parts":{"question":{"n":"35q+d3wU6T1viZyd","c":"trWS83i98+e5YvMmavU2begBdCbMWoDprPg6YHRz9Q6byOLO9Y+o0hxJ"},"answer":{"n":"Xvq7DTDjxGBAM7Cv","c":"qoS5Ni5TS0JiZC3HP9fG8uaeBf5rgnOsyfgiWNQT6H78akgE2whegaOU/eWgW0w7WvI="},"grounding":{"n":"bF+S9w4NfoDpCtj/","c":"rL2B5u78VXY3oWvR4vJCQwCm…"},"tools":[{"n":"wQjSk/LpP0FBuL6M","c":"XqFLbvy2iCaOCOGAeI4PHzlEj0KzKMgqw/RVUccd+jB9sITXJxae9NJNXdQ="}]}}}
 ```
 
 | Field | Holds |
@@ -498,12 +500,12 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `user` | The token's `email`, else its `sub` (a machine client's token has no e-mail); never null |
 | `client` | The token's `azp`, the OAuth client that asked; for a machine client, who asked. The PDF export and the XBRL `User` fact show it where `user` is `null` |
 | `conversation` | The id of the conversation the chat request named ([API](api.md#the-chat-endpoint)), `null` when it named none; the client's own id, up to 64 letters, digits, `-` and `_`, which may spell words: readable on a sealed line as on a clear one, and no part of the seal; no span, series or log line carries it. Always present, on a refusal's line too, and whatever the airlock's `spec.conversations` says: the line records what was asked, not what is kept |
-| `text` | `sealed` on a line a pod with the backend wrote; `clear` on one a headless pod wrote, whose text is in place. A line stored before sealing existed has no `text`, and the backend reports it as `clear` |
+| `text` | `sealed` on a line a pod with the backend wrote; `clear` on one a headless pod or a development install's pod wrote, whose text is in place. A line stored before sealing existed has no `text`, and the backend reports it as `clear` |
 | `question` | Clear lines only: the message as it was sent. On a sealed line it is not there: it is in `sealed.parts` |
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403) or `error` |
 | `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
-| `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. All three `null` when the call failed. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
+| `tools` | One entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
 | `figures` | The answer's figures by provenance, `sourced`, `computed`, `unsourced` and `mismatch`, a table counting once ([Verification](verification.md)): counts, never a value. `null` when nothing was answered |
@@ -545,9 +547,18 @@ which tools ran, without what was said.
   have the asker's key it refuses the request with 503 `audit unavailable`; with `platform.audit.failClosed` off it
   answers and drops the line, counted in `aisolate.audit.dropped`, and an airlock that keeps conversations still
   remembers the exchange ([Audit](audit.md#how-a-line-reaches-the-backend)).
-- **The backend takes sealed lines only.** It refuses with 400 a line whose question, answer, grounding or tool
+- **A sealing install's backend takes sealed lines only.** It refuses with 400 a line whose question, answer, grounding or tool
   arguments are not sealed: one whose `text` is not `sealed`, that still carries one of those parts in clear, or
   whose `sealed` is no seal. It checks no more than that: the readable fields are stored as the pod wrote them. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
+- **A development install seals nothing.** With `platform.audit.text: clear` ([Audit, A development
+  install](audit.md#a-development-install)) none of the layers above holds: its pods ask for no key and write
+  every line in clear, to stdout, to their buffer and to the backend, which takes a clear line (one that says
+  `"text": "clear"` and holds no `sealed`) and still takes a sealed one. The key directory and the openings stay
+  unused, and the admin, the auditors and each space's developers read every question, answer, grounding and
+  tool argument as the line holds them. The setting is the install's alone: no space, airlock or version changes
+  it, and a value that is neither `sealed` nor `clear` stops what starts with it, so an absent or mistyped setting
+  never makes an install clear. The AIsolate UI says so on every page. A sealing install never writes a clear
+  line, in the table, the buffer or stdout.
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
 - **A sealed line opens within an opening, and nowhere else.** Only the person's private key opens it, and neither
@@ -558,12 +569,16 @@ which tools ran, without what was said.
 
 ### Openings
 
-An **opening** is a request by an auditor to read one person's lines for a period and a scope, decided by an approver
+An **opening** is a request by an auditor, or by a developer of a space for that space, to read one person's lines for a period and a scope, decided by an approver
 ([Audit, Openings](audit.md#openings)). Its layers:
 
-- **Two people.** The request is the auditor's (`aisolate-auditor`); an approver (`aisolate-audit-approver`), never
+- **Two people.** The request is the auditor's (`aisolate-auditor`), for any space, or a space's developer's, for
+  that space alone; an approver (`aisolate-audit-approver`), never
   the requester by the token's `sub`, approves or denies it. The approver reads no audit line, and the admin reads
-  what the auditor reads but requests nothing. An install that sets `platform.audit.openings.approvals` to `1`
+  what the auditor reads but requests nothing, even for a space whose list names them. A developer's request names a
+  space they develop and a line in it, so it tells them nothing of the person's lines elsewhere; they read their own
+  requests and their events, never another's, and the text of the lines their opening covers only in the spaces they
+  develop as of the read. An install that sets `platform.audit.openings.approvals` to `1`
   approves a request as it is made, and its record says so.
 - **Bounded.** An opening has a period of at most `platform.audit.openings.maxDays` days and optionally a space or an
   airlock; it stays open for `platform.audit.openings.hours` after its approval, and a request undecided after
@@ -642,9 +657,19 @@ line already names the version that answered, and a draft's refusal is one more 
   off, be answered with their lines dropped; and the keys it made stay in `person_keys`.
 - Who asked which airlock, and when, stays readable on a sealed line: the space, airlock, version and revision, the
   user and the client, the conversation's id, the time and the trace id, the outcome and its reason, the tools'
-  names, data sources, row counts and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
+  names, data sources, row counts, rules, fingerprints and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
   used, how it was judged and what it cost, not its words, which only an opening reads.
+- A development install keeps every question, answer, grounding and tool argument in clear in the audit table, its
+  buffer and the pods' stdout, for every one of its readers: the admin, the auditors and each space's developers, and
+  whoever reads the database or a SIEM's copy. Never use it on an install that answers real people.
+- The fingerprint (`obligations_hash`) hashes values a reader may guess among few candidates: a row filter that binds
+  an identity value (a person's e-mail, an employee number) hashes that value, so a reader who can name the few
+  candidates can test which one it was. It tells no more than they could test, as the readable fields of a line
+  already say whose line it is.
+- The version's code writes the result it returns, its rules and fingerprint included: a tool that builds its own
+  result states its own `rules` and carries no fingerprint unless it copies one from a governed query's result. The
+  fingerprint vouches for the governed query's obligations, not for a tool the developer wrote.
 - While an opening is read, the backend holds one person's private key in memory, for at most five minutes at a time:
   whoever can read the backend's memory in that time reads it.
 - A person's key opens all their lines. The period and the scope of an opening are the backend's to enforce, not

@@ -138,7 +138,10 @@ Every fact comes from an audit event, and nothing else: no row, no prompt, no do
 backend seals the text of its audit lines with the asker's key, and a sealed line reports no Question and no Answer:
 the exchange's other facts are there. A report exported within an opening (`opening=<id>` on the export,
 [Audit, Export](../../docs/audit.md#export)) has the Question fact, and the Answer fact when answered, of the lines the opening covers and opened;
-a covered line that cannot be opened reports as a sealed one does. The report of a line stored before sealing, and the examples below, hold each
+a covered line that cannot be opened reports as a sealed one does. The taxonomy does not change for a development install
+(`platform.audit.text: clear`, [Audit, A development install](../../docs/audit.md#a-development-install)): its lines are in
+clear, so its report has the Question and Answer facts of every line, as the report of a line stored before sealing does.
+The report of a line in clear, and the examples below, hold each
 question and answer as asked and given, so a hospital's holds what its doctors asked about patients and what they
 were told: it stays inside the organisation, read by its own auditors, as the audit trail does.
 

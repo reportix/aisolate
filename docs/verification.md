@@ -191,7 +191,7 @@ jq -c '{jsonrpc: "2.0", id: 1, method: "tools/call",
   | curl -s -X POST http://localhost:8081/mcp -H "Authorization: Bearer $TOKEN" \
       -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d @- \
   | grep -o '{.*' | jq -r '.result.content[0].text' > evidence.json
-jq '{rule_version, sql_hash}' evidence.json
+jq '{rule_version, rules, obligations_hash, sql_hash}' evidence.json
 python3 rows_hash.py < evidence.json
 ```
 
@@ -218,6 +218,13 @@ Compare with the line's tool call: the same `rule_version`, `sql_hash` and hash 
 rules; another `rule_version` or `sql_hash` means the rules or the statement differ, so it is not the same query;
 the same rules and statement with another hash mean the data changed since. A `tools` entry without `args` is a
 call that failed: there is nothing to re-run.
+
+The line's tool call also says which rules the call matched (`rules`) and carries the fingerprint of the restrictions it
+applied (`obligations_hash`), which the re-run's `obligations_hash` repeats when the restrictions are the same. Two lines
+with the same fingerprint for a call read the data under the same restrictions (the same rule version, row filter with its
+bound values, hidden and masked columns and minimum group size), whatever the rules' names; two people whose row filter binds
+their own identity have different ones, which is intended. A call that failed has `null` for both, and a line from
+before the fingerprint has neither field ([Security, Audit trail](security.md#audit-trail)).
 
 ## The golden set
 
