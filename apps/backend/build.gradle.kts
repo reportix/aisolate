@@ -22,6 +22,22 @@ dependencies {
     implementation(libs.json.schema.validator)
     // The audit export's PDF; Apache-2.0, as every dependency's licence must be permissive
     implementation(libs.pdfbox)
+    // The aws-kms key service: KMS's synchronous client on the Apache 4 client, which
+    // AwsKmsKeyService builds with its timeouts. The SDK's Netty client serves only the async
+    // client, which the backend never uses, and its Apache 5 client would ship unused beside the
+    // Apache 4 one.
+    implementation(platform(libs.awssdk.bom))
+    implementation("software.amazon.awssdk:kms") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
+    implementation("software.amazon.awssdk:apache-client")
+    // The default credentials chain loads STS by reflection for web identity (IRSA); without it the
+    // chain passes over web identity, and the cause shows only in the last source's refusal.
+    runtimeOnly("software.amazon.awssdk:sts") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
     runtimeOnly("org.postgresql:postgresql")
     // /actuator/prometheus, for the scraper the chart's NetworkPolicy rule admits
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
