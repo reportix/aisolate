@@ -572,12 +572,13 @@ An **opening** is a request by an auditor to read one person's lines for a perio
 - **Held briefly.** The backend unwraps the person's key on the first read and keeps it in memory for at most five
   minutes at a time, only after the `key_unwrapped` event has committed; it never writes it anywhere. The ending of an
   opening, and a restart, drop it.
-- **Recorded before it is served.** Every step, every unwrap, every read that serves text and every line or key that does not open is an event of the record of openings,
+- **Recorded before it is served.** Every step, every unwrap, every read that serves text and every line or key a read answers `unreadable` is an event of the record of openings,
   `audit_opening_events`: append-only (a role that may only INSERT and SELECT, and a trigger that refuses UPDATE,
-  DELETE and TRUNCATE) and chained in one hash chain for the install, `GET /v1/audit/openings/verify`. If the record
-  cannot be written, the read is refused and no text is served. Each event is printed to stdout as one JSON line for a
-  SIEM. No event holds a question, an answer, a tool argument, a grounding or a key, and neither does a log line or a
-  refusal.
+  DELETE and TRUNCATE) and chained in one hash chain for the install, `GET /v1/audit/openings/verify`. An unwrap whose
+  read the opening's end refused is recorded alone. Only a record that cannot be written leaves one out: the read is
+  refused, no text is served without its record, the key is not kept, and nothing of that read is recorded, its
+  unwrap included. Each event is printed to stdout as one JSON line for a SIEM. No event holds a question, an
+  answer, a tool argument, a grounding or a key, and neither does a log line or a refusal.
 - **Whole or not at all.** A line opens whole or is `unreadable`; never part of its text.
 
 ### What the trail proves, and what it does not

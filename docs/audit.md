@@ -167,8 +167,11 @@ again, and two openings of one person unwrap separately.
 **When it fails.** While the key service refuses or does not answer, a read is 503 `waiting for the key service`,
 and nothing is shown or recorded. A line that does not open comes back `unreadable`, never a part of its text, with an
 `unreadable` event; a key that does not open (another master key, another provider, a damaged row or none) leaves
-every covered line `unreadable`. When the record cannot be written, the read is 503 `the record cannot be written`:
-no text is served without its record, and the key is not kept.
+every covered line `unreadable`. An opening closed, or expired, while a read opens its lines refuses the read as its
+record is written, 409 `the opening is <state>`: nothing is served and the key is not kept, but an unwrap the read made
+is recorded alone, `key_unwrapped`, as the key service's own log shows it. When the record cannot be written, the read
+is 503 `the record cannot be written`: no text is served without its record, the key is not kept, and nothing of the
+read can be recorded, its unwrap included.
 
 **The record.** `audit_opening_events` holds one row per event, protected as `audit_events` is: the backend writes it
 as `aisolate_audit_writer`, which may INSERT and SELECT and nothing else, and a trigger refuses UPDATE, DELETE and

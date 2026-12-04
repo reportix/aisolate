@@ -523,9 +523,9 @@ received. The refusals of a read, in the order the backend decides them:
 | 403 `forbidden` | The caller's token carries no `sub`, or a blank one: no opening can be told to be theirs. Nothing is unwrapped and nothing recorded |
 | 404 `unknown opening` | No such opening |
 | 403 `not your opening` | The opening is another person's |
-| 409 `the opening is <state>` | The opening is not approved as of now: `requested`, `denied`, `withdrawn`, `lapsed`, `closed` or `expired` |
+| 409 `the opening is <state>` | The opening is not approved as of now: `requested`, `denied`, `withdrawn`, `lapsed`, `closed` or `expired`; also when it is closed, or expires, while the read opens its lines: nothing is served, and an unwrap the read made is recorded alone |
 | 503 `waiting for the key service` | The key service refused or did not answer: nothing is served and nothing recorded |
-| 503 `the record cannot be written` | The read's events could not be written: nothing is served and the key is not kept |
+| 503 `the record cannot be written` | The read's events could not be written: nothing is served, the key is not kept, and nothing of the read is recorded, its unwrap included |
 
 A caller whose role the endpoint refuses is told 403 whatever `opening` holds. Every read that serves a line within an opening goes on the
 opening's record ([Audit, Openings](audit.md#openings)): an export is one read.
