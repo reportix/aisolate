@@ -917,7 +917,7 @@ airlock no longer admits reads and deletes nothing.
 | `DELETE <v>/conversations/{id}` | Removes that conversation | 204 |
 | `DELETE <v>/conversations` | Removes all of the person's conversations in this airlock | 204 |
 
-`{id}` is `default` or a conversation id (`[A-Za-z0-9_-]{8,64}`). `limit` is a whole number from 1 to 100, 50 when left out; `cursor` is the `next_cursor` of the page before, which a client never builds. The documents are the backend's, in [The history requests](#the-history-requests), relayed byte for byte with `Content-Type: application/json`. The first check to fail answers:
+`{id}` is `default` or a conversation id (`[A-Za-z0-9_-]{8,64}`). `limit` is a whole number from 1 to 100, 50 when left out; `cursor` is the `next_cursor` of the page before, which a client never builds. A read's page holds up to `limit` exchanges, each answer up to the install's `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` (262,144 bytes by default), so its answers alone can reach `limit` times that: 12.5 MiB for 50 exchanges at the default, 25 MiB for 100. A client that wants smaller pages asks a smaller `limit`. The documents are the backend's, in [The history requests](#the-history-requests), relayed byte for byte with `Content-Type: application/json`. The first check to fail answers:
 
 | Order | Check | Status, `detail` |
 |---|---|---|
