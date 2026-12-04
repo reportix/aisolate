@@ -1,4 +1,4 @@
-import { Muted } from "@aisolate/ui";
+import { DefinitionRow } from "@/components/Definition";
 import { number } from "@/lib/text";
 import { stamp } from "@/lib/time";
 import type { ConversationStats } from "@/lib/types";
@@ -22,26 +22,29 @@ export function ConversationCounts({ keep, stats }: Props) {
   ];
   if (stats.oldest) rows.push(["Idle longest since", stamp(stats.oldest)]);
   return (
-    <div className="grid gap-3">
-      <p className="text-sm font-medium">
+    <div className="grid">
+      <p className="px-4 py-3 text-sm font-medium">
         {keep
           ? `Kept for ${number(stats.retention_days)} idle days`
           : "This airlock keeps no conversations"}
       </p>
       {(keep || held) && (
         <>
-          <dl className="grid max-w-md gap-2">
+          <dl className="divide-y divide-hairline border-t border-hairline">
             {rows.map(([label, value]) => (
-              <div key={label} className="flex justify-between gap-4 text-sm">
-                <dt className="text-ink-secondary">{label}</dt>
-                <dd className="font-medium tabular-nums">{value}</dd>
-              </div>
+              <DefinitionRow key={label} label={label}>
+                <span className="font-medium tabular-nums">{value}</span>
+              </DefinitionRow>
             ))}
           </dl>
-          {!stats.oldest && <Muted>No conversation yet</Muted>}
+          {!stats.oldest && (
+            <p className="px-4 py-3 text-sm text-ink-tertiary">No conversation yet</p>
+          )}
         </>
       )}
-      <Muted>Numbers alone: no question or answer is shown to anyone here.</Muted>
+      <p className="border-t border-hairline px-4 py-3 text-sm text-ink-tertiary">
+        Numbers alone: no question or answer is shown to anyone here.
+      </p>
     </div>
   );
 }

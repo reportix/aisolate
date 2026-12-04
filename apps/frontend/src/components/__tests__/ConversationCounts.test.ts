@@ -17,7 +17,9 @@ const render = (keep: boolean, s: ConversationStats) =>
   renderToStaticMarkup(createElement(ConversationCounts, { keep, stats: s }));
 
 const rows = (html: string) =>
-  [...html.matchAll(/<dt[^>]*>([^<]+)<\/dt><dd[^>]*>([^<]+)<\/dd>/g)].map((m) => [m[1], m[2]]);
+  [...html.matchAll(/<dt[^>]*>([^<]+)<\/dt><dd[^>]*><span[^>]*>([^<]+)<\/span><\/dd>/g)].map(
+    (m) => [m[1], m[2]],
+  );
 
 describe("ConversationCounts", () => {
   it("given_keep_on_when_rendered_then_the_days_and_the_four_figures", () => {
