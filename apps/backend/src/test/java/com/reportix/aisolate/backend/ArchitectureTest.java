@@ -48,6 +48,20 @@ class ArchitectureTest {
           .dependOnClassesThat()
           .resideInAnyPackage("org.springframework.ai..", "io.modelcontextprotocol..");
 
+  /**
+   * KMS is reached through the key service alone: its client carries the timeouts an airlock pod's
+   * wait for a key needs, and its refusals carry neither a key nor AWS's whole answer. A second
+   * caller of the AWS SDK would bring neither.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenOnlyTheKeyServiceUsesTheAwsSdk =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage("..infrastructure.keys..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("software.amazon.awssdk..");
+
   /** No chat code in the backend: the exchange, the agent loop and the handlers live in the pod. */
   @ArchTest
   static final ArchRule givenCodebase_whenAnalyzed_thenNoChatClass =
