@@ -1,7 +1,7 @@
 "use client";
 
 import type { User } from "oidc-client-ts";
-import { ApiError, Banner, UserMenu, Unauthorized, displayName } from "@/ui";
+import { ApiError, Banner, UserMenu, displayName } from "@/ui";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { Composer } from "@/components/Composer";
@@ -42,7 +42,7 @@ import {
 } from "@/lib/chats";
 import { reduce } from "@/lib/events";
 import { messagesFrom, type ConversationPage } from "@/lib/history";
-import { NotConnected, accessToken, signOut, useAIsolateUser } from "@/lib/aisolateAuth";
+import { accessToken, endsSession, signOut, useAIsolateUser } from "@/lib/aisolateAuth";
 import {
   followLink,
   keepLink,
@@ -147,7 +147,7 @@ function ChatShell({ user, settings }: { user: User; settings: Settings }) {
   // A token AIsolate no longer takes ends the session. No banner needed: signing out lands on the
   // identity provider's login page.
   const signedOut = async (e: unknown) => {
-    if (!(e instanceof NotConnected || e instanceof Unauthorized)) return false;
+    if (!endsSession(e)) return false;
     await signOut(settings.aisolateUrl);
     return true;
   };

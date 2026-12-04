@@ -131,7 +131,7 @@ export async function listConversations(
   base: string,
   cursor?: string,
 ): Promise<ConversationPage> {
-  return json<ConversationPage>(
+  return historyJson<ConversationPage>(
     await fetch(withCursor(base, cursor), { method: "GET", headers: authHeaders(token) }),
   );
 }
@@ -146,7 +146,7 @@ export async function readConversation(
   const exchanges: KeptExchange[] = [];
   let cursor: string | undefined;
   do {
-    const page = await json<{ exchanges: KeptExchange[]; next_cursor: string | null }>(
+    const page = await historyJson<{ exchanges: KeptExchange[]; next_cursor: string | null }>(
       await fetch(withCursor(url, cursor), { method: "GET", headers: authHeaders(token) }),
     );
     exchanges.push(...page.exchanges);
@@ -161,9 +161,24 @@ export async function deleteConversation(token: string, base: string, id: string
     method: "DELETE",
     headers: authHeaders(token),
   });
-  if (res.status !== 404) await expectOk(res);
+  if (res.status !== 404) await historyOk(res);
+}
+
+/**
+ * A history request's answer, as `expectOk` passes it but for a 401, which ends no session: the pod
+ * took the person's token before it asked, so a 401 is the backend refusing it (its users' issuer
+ * set apart from the pods', say), and a sign-out would meet it again at every load. A failure of the
+ * history alone; whether a token is still to be had is `accessToken`'s to say.
+ */
+async function historyOk(res: Response): Promise<Response> {
+  if (res.status === 401) throw new ApiError(401, "AIsolate refused to serve your conversations");
+  return expectOk(res);
 }
 
 async function json<T>(res: Response): Promise<T> {
   return (await expectOk(res)).json() as Promise<T>;
+}
+
+async function historyJson<T>(res: Response): Promise<T> {
+  return (await historyOk(res)).json() as Promise<T>;
 }

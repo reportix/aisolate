@@ -1,4 +1,4 @@
-import { Unauthorized } from "@/ui";
+import { ApiError, Unauthorized } from "@/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   deleteConversation,
@@ -8,6 +8,7 @@ import {
   readConversation,
   streamChat,
 } from "../api";
+import { endsSession } from "../aisolateAuth";
 import type { KeptExchange } from "../history";
 import type { StreamEvent } from "../types";
 
@@ -398,24 +399,32 @@ describe("the history requests", () => {
 
   it.each([
     {
-      name: "givenAList_whenAnswered401_thenRejectsWithUnauthorized",
-      act: () => listConversations("expired", BASE),
+      name: "givenAList_whenAnswered401_thenAFailureOfTheHistoryThatEndsNoSession",
+      act: () => listConversations("t1", BASE),
     },
     {
-      name: "givenARead_whenAnswered401_thenRejectsWithUnauthorized",
-      act: () => readConversation("expired", BASE, CONVERSATION),
+      name: "givenARead_whenAnswered401_thenAFailureOfTheHistoryThatEndsNoSession",
+      act: () => readConversation("t1", BASE, CONVERSATION),
     },
     {
-      name: "givenADelete_whenAnswered401_thenRejectsWithUnauthorized",
-      act: () => deleteConversation("expired", BASE, CONVERSATION),
+      name: "givenADelete_whenAnswered401_thenAFailureOfTheHistoryThatEndsNoSession",
+      act: () => deleteConversation("t1", BASE, CONVERSATION),
     },
   ])("$name", async ({ act }) => {
-    // Arrange
+    // Arrange: the pod took the token, so a 401 is the backend refusing it, for instance with its
+    // users' issuer set apart from the pods': signing out would meet it again at every load
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(null, { status: 401 })),
     );
-    // Act / Assert
-    await expect(act()).rejects.toBeInstanceOf(Unauthorized);
+    // Act
+    const failure = await act().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    // Assert
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 401 });
+    expect(endsSession(failure)).toBe(false);
   });
 });

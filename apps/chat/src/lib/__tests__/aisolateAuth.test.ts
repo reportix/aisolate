@@ -190,6 +190,35 @@ describe("signOut", () => {
   });
 });
 
+describe("endsSession", () => {
+  it.each([
+    { name: "givenNoTokenToSend_whenJudged_thenTheSessionEnds", failure: "NotConnected" },
+    {
+      name: "givenAIsolateRefusingTheToken_whenJudged_thenTheSessionEnds",
+      failure: "Unauthorized",
+    },
+  ])("$name", async ({ failure }) => {
+    // Arrange
+    const { NotConnected, endsSession } = await freshModule();
+    const { Unauthorized } = await import("@/ui");
+    const error = failure === "NotConnected" ? new NotConnected() : new Unauthorized();
+    // Act
+    const ends = endsSession(error);
+    // Assert
+    expect(ends).toBe(true);
+  });
+
+  it("givenAnotherFailure_whenJudged_thenTheSessionGoesOn", async () => {
+    // Arrange
+    const { endsSession } = await freshModule();
+    const { ApiError } = await import("@/ui");
+    // Act
+    const ends = endsSession(new ApiError(401, "AIsolate refused to serve your conversations"));
+    // Assert
+    expect(ends).toBe(false);
+  });
+});
+
 describe("connect", () => {
   beforeEach(() => {
     signinRedirect.mockClear();
