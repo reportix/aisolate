@@ -4,7 +4,8 @@ Jackson 3.3 reads it, within its reader's limits.
 
 Every line the two runtimes must agree on byte for byte (the audit line, ``rows_hash``, the SSE
 frames, what the model is shown) goes through :func:`dumps`. What the Java airlock reads with Jackson, the
-chat request and the open's answer, goes through :func:`read_request` and :func:`read_answer`.
+chat request, the open's answer and OpenAI's chat completion request, goes through :func:`read_request`,
+:func:`read_answer` and :func:`read_completion_request`.
 """
 
 import codecs
@@ -146,20 +147,41 @@ def read_answer(content: bytes):
     return value
 
 
+def read_completion_request(text: str):
+    """OpenAI's chat completion request as ``CompletionRequest`` reads it, from the text its strict decoding gave:
+    ValueError for a body its Jackson refuses, every number a :class:`Number`. Read whole into a tree, with
+    ``STRICT_DUPLICATE_DETECTION`` and ``FAIL_ON_TRAILING_TOKENS``: a name given twice at any depth is refused, and so
+    is anything after the one value, and every string is held to the string limit. Read from text, as Java reads it:
+    a byte-order mark is a character before the value, and a name is counted in UTF-16 units."""
+    value = _parse(text, lambda number: Number(_digits(number)), _once)
+    _walk(value, _utf16_length, strings=True)
+    return value
+
+
 def java_text(data: bytes) -> str:
     """UTF-8 decoded as Java decodes it (``new String(bytes, UTF_8)``, ``BodyHandlers.ofString``): a malformed sequence
     replaced, never refused, and a byte-order mark kept."""
     return data.decode("utf-8", _JAVA_REPLACE)
 
 
-def _parse(text: str, number):
-    """The C parser, each number through ``number``. Its own depth, the interpreter's C recursion limit (9,992 levels
-    where the pod reads a request), is far past the reader's 500, which the walk enforces: a body that passes it is
-    refused as one past 500."""
+def _parse(text: str, number, pairs=None):
+    """The C parser, each number through ``number`` and, when ``pairs`` is given, each object's names and values
+    through it. Its own depth, the interpreter's C recursion limit (9,992 levels where the pod reads a request), is far
+    past the reader's 500, which the walk enforces: a body that passes it is refused as one past 500."""
     try:
-        return json.loads(text, parse_int=number, parse_float=number, parse_constant=_not_a_number)
+        return json.loads(text, parse_int=number, parse_float=number, parse_constant=_not_a_number,
+                          object_pairs_hook=pairs)
     except RecursionError:
         raise ValueError("nested deeper than the reader takes") from None
+
+
+def _once(pairs: list[tuple[str, object]]) -> dict:
+    """An object whose every name is given once, as ``STRICT_DUPLICATE_DETECTION`` reads it: a caller could mean one
+    value and the airlock read the other."""
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("a name given twice")
+    return value
 
 
 def _digits(text: str) -> str:

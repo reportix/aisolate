@@ -89,6 +89,40 @@ class CompletionRequestTest {
     assertThat(printed).doesNotContain("notice").doesNotContain("leave").doesNotContain("taken");
   }
 
+  static Stream<Arguments> keysOutsideTheBasicMultilingualPlane() {
+    return Stream.of(arguments(25000, true), arguments(25001, false));
+  }
+
+  /**
+   * The reader counts a key in the UTF-16 units of the text it reads: a character outside the Basic
+   * Multilingual Plane is two, so 25,000 of them reach the limit of 50,000 and one more is past it,
+   * where a count of characters would take both and a count of UTF-8 bytes refuse both. The Python
+   * airlock pins the same.
+   */
+  @ParameterizedTest(name = "{0} characters")
+  @MethodSource("keysOutsideTheBasicMultilingualPlane")
+  void givenAKeyOfCharactersOutsideTheBasicMultilingualPlane_whenRead_thenCountedInUtf16Units(
+      int characters, boolean taken) {
+    // Arrange: under a setting nothing reads, a key of emoji, each four bytes of UTF-8
+    ObjectNode request = JSON.createObjectNode().put("model", AIRLOCK);
+    request.putArray("messages").addObject().put("role", "user").put("content", QUESTION);
+    request.putObject("stop").put("\uD83D\uDE00".repeat(characters), 1);
+    byte[] body = JSON.writeValueAsBytes(request);
+
+    // Act
+    String refusal;
+    try {
+      CompletionRequest.parse(body, AIRLOCK);
+      refusal = null;
+    } catch (CompletionRefusal refused) {
+      refusal = refused.callerMessage();
+    }
+
+    // Assert
+    assertThat(refusal)
+        .isEqualTo(taken ? null : "the body is not one JSON value with each key once");
+  }
+
   static Stream<Arguments> questions() {
     return Stream.of(
         arguments(named("a word", "a")),

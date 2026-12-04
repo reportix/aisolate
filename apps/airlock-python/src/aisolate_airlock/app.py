@@ -25,8 +25,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from aisolate_airlock import audit, jsonw, prompts, tracing
-from aisolate_airlock.answer_format import java_strip
+from aisolate_airlock import audit, jsonw, prompts, question_rule, tracing
 from aisolate_airlock.audit_keys import AuditKeyUnavailable
 from aisolate_airlock.conversations import DEFAULT_ID, ID, Conversations
 from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
@@ -34,7 +33,6 @@ from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.app")
 
-MAX_QUESTION_LENGTH = 4000
 CHAT_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
 _SERVER_SPAN = "http post " + CHAT_ROUTE
 HISTORY_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/conversations"
@@ -98,9 +96,7 @@ def _chat_request(body: bytes) -> tuple[str, str | None]:
     if not isinstance(request, dict):
         raise _BadRequest(MESSAGE_INVALID)
     message, conversation = _as_text(request.get("message")), _as_text(request.get("conversation"))
-    # Java's String.length counts UTF-16 units, a lone surrogate as one.
-    if (not isinstance(message, str) or not java_strip(message)
-            or len(message.encode("utf-16-le", "surrogatepass")) // 2 > MAX_QUESTION_LENGTH):
+    if not isinstance(message, str) or not question_rule.admits(message):
         raise _BadRequest(MESSAGE_INVALID)
     # The whole value, ASCII alone: $ would take a newline at its end.
     if conversation is not None and (not isinstance(conversation, str) or ID.fullmatch(conversation) is None):

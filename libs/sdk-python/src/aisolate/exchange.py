@@ -40,10 +40,11 @@ class AirlockRef:
 @dataclass(frozen=True, slots=True)
 class PastQuestion:
     """One of the person's earlier questions in a conversation: the text as typed, and when it was asked
-    (timezone-aware, UTC). Java: ``PastQuestion``."""
+    (timezone-aware, UTC), None in a conversation the caller carries in its request, as OpenAI's chat completion
+    format does, which says no time. Java: ``PastQuestion``."""
 
     text: str
-    at: datetime
+    at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
