@@ -100,7 +100,8 @@ The backend's database keeps the spaces, the airlocks, the audit trail, the key 
 PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
-The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
+With the `secret` provider, the keys of the key directory open only under the master key in the Secret
+`audit-key`, or in the Secret
 `platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
 keep its backup apart from the database's, since whoever holds both opens every key. A render without cluster access
 (Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
@@ -160,6 +161,11 @@ master key.
   statement (`arn:aws:iam::<account>:root` with `kms:*`), which would let any IAM policy of the account allow
   `kms:Decrypt` on the key. The administrators' statement holds no cryptographic operation and no `kms:CreateGrant`;
   an administrator can still change the policy, and KMS logs that too.
+
+KMS checks a new key policy against whoever applies it, and refuses one that would leave them unable to change it
+again: apply this one as the administrators' role it names (`kms-key-administrators` here). Without the account's
+statement, that role alone changes the policy: keep it, since a key whose administrators' role is lost is left to AWS
+Support.
 
 ```json
 {
@@ -236,9 +242,9 @@ AIsolate opens no audit key yet. Planned: openings, approved under a two-person 
 - **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
   statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
   when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
-  waits for the key service. A grant opens every audit line of that person for as long as it lives: the period and
-  the scope are AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the same people as
-  the realm role `aisolate-audit-approver`.
+  waits for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
+  audit line of that person for as long as it lives: the period and the scope are AIsolate's to enforce, so retire it
+  promptly. The approvers' AWS role belongs to the same people as the realm role `aisolate-audit-approver`.
 
 ```json
     {

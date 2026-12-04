@@ -612,8 +612,9 @@ line already names the version that answered, and a draft's refusal is one more 
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
   used, how it was judged and what it cost, not its words.
 - Until openings exist, AIsolate shows sealed text to nobody: not the person who asked, an auditor or an admin.
-  Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
-  backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
+  Whoever can unwrap a person's keys (with `secret`, the `audit-key` Secret with the database; with `aws-kms`, the
+  backend's AWS role, as far as the key policy lets it; or Java code a deploy runs in the backend, below) can open
+  every line sealed for that person. Lines stored before sealing are in clear in the table
   and in every export, and a headless pod's stdout lines are clear.
 - The airlock pod's log is the stdout a SIEM collects. What AIsolate's own code writes in its log lines is names
   and counts, never the text: an exchange that fails unexpectedly is logged by the type and the frames of each
@@ -659,8 +660,8 @@ line already names the version that answered, and a draft's refusal is one more 
   API. A Java deploy runs the developer's code inside
   the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` (or, with
   `aws-kms`, the backend's AWS credentials) and the database password: a developer who deploys Java code can
-  decrypt every credential of the install and unwrap every person's keys, until deploys stop running code in the
-  backend.
+  decrypt every credential of the install and unwrap every person's keys (with `aws-kms`, as far as the key policy
+  lets the backend's AWS role), until deploys stop running code in the backend.
 - A deploy runs a Java airlock's code in the backend. To list a jar's tools and handlers, the backend loads its
   plugin and handler classes
   inside the backend's process and before any check. That
