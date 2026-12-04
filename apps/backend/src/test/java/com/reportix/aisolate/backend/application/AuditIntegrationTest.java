@@ -267,8 +267,12 @@ class AuditIntegrationTest {
         arguments(
             "POST", "/v1/audit/events", named("the version's ingest token", tokenFor("hr", "v1"))),
         arguments("POST", "/v1/audit/events", named("an admin's token", admin)),
-        // what the handlers' mapping decodes to the ingest path, and to the code fetch's
+        arguments(
+            "POST", "/v1/audit/keys", named("the version's ingest token", tokenFor("hr", "v1"))),
+        // what the handlers' mapping decodes to the ingest path, the key endpoint's and the code
+        // fetch's
         arguments("POST", "/v1/audit/%65vents", named("an admin's token", admin)),
+        arguments("POST", "/v1/audit/%6Beys", named("an admin's token", admin)),
         arguments("GET", "/v1/%63ode/SPACE/hr/v1/sha256:00", named("an admin's token", admin)));
   }
 
@@ -301,6 +305,7 @@ class AuditIntegrationTest {
       strings = {
         "/v1/spaces",
         "/v1/audit/events",
+        "/v1/audit/keys",
         // the API's conversations, and the open's path asked as no open is
         "/v1/conversations",
         "/v1/conversations/open"

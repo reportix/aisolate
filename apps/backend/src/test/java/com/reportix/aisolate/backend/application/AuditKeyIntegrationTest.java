@@ -52,6 +52,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -572,6 +573,27 @@ class AuditKeyIntegrationTest {
     // Assert
     assertThat(api.statusCode()).isEqualTo(404);
     assertThat(get.statusCode()).isEqualTo(404);
+    assertThat(rowsOf(subject)).isZero();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/v1/audit/%6Beys", "/v1/%61udit/keys"})
+  void givenTheKeyPathWrittenOtherwise_whenPostedToTheApiPort_then404AndNoKey(String path) {
+    // Arrange: the version's own token and a request the ingest port answers with a key; the
+    // handlers' mapping decodes the path, so the port's filter must judge it decoded as well
+    HttpRequest onTheApiPort =
+        Http.bearer(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)),
+                token(space, airlock, "v1"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(request(space, airlock, "v1", subject)))
+            .build();
+
+    // Act
+    HttpResponse<String> response = Http.send(onTheApiPort);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(404);
     assertThat(rowsOf(subject)).isZero();
   }
 
