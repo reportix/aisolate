@@ -791,6 +791,38 @@ class OpeningReadIntegrationTest {
   }
 
   @Test
+  void givenAnOpeningOfAGatewaysDay_whenExportedInEachFormat_thenTheJsonExportAloneReadsItsLines()
+      throws Exception {
+    // Arrange: the gateway's two lines, which the PDF and the XBRL report leave out
+    long opening = approved("2026-12-04", "2026-12-04", "acme", "models");
+    String query =
+        EXPORT + "?space=acme&key_id=" + KEY + "&from=2026-12-04&to=2026-12-04&opening=" + opening;
+    long request = lines.get("gateway-request");
+    long answer = lines.get("gateway-answer");
+
+    // Act
+    Map<String, HttpResponse<byte[]>> files = exports(query);
+
+    // Assert
+    files.forEach((format, file) ->
+        assertThat(file.statusCode()).as(format + ": " + utf8(file)).isEqualTo(200));
+    assertThat(pdfText(files.get("pdf").body())).contains("Opening " + opening, "Events 0");
+    assertThat(facts(files.get("xbrl").body(), "Outcome")).isEmpty();
+    Map<Long, JsonNode> json = byId(JSON.readTree(files.get("json").body()));
+    assertThat(opened(json)).containsExactlyInAnyOrder(request, answer);
+    assertThat(json.get(request).path("opened").path("request"))
+        .isEqualTo(clear("gateway-request").path("request"));
+    // One read, the JSON export's, of both lines: the PDF and the XBRL report held neither, and
+    // the record names no line a file left out
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("read", "key_unwrapped", "approved", "requested");
+    JsonNode read = only(recorded, "read");
+    assertThat(read.path("lines").asInt()).isEqualTo(2);
+    assertThat(read.path("first_id").asLong()).isEqualTo(Math.min(request, answer));
+    assertThat(read.path("last_id").asLong()).isEqualTo(Math.max(request, answer));
+  }
+
+  @Test
   void givenAnOpening_whenOneEventIsExported_thenItsText() throws Exception {
     // Arrange
     long opening = approved("2026-10-16", "2026-10-16", "acme", null);

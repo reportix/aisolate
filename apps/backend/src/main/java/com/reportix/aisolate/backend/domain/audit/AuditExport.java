@@ -82,7 +82,7 @@ public class AuditExport {
   public byte[] xbrl(
       List<AuditRepository.Row> rows, Map<Long, Opened> opened, String from, String to) {
     List<com.reportix.aisolate.auditreport.AuditLine> lines = new ArrayList<>();
-    for (AuditRepository.Row row : airlocks(rows)) {
+    for (AuditRepository.Row row : reported(rows)) {
       Opened covered = opened.get(row.id());
       try {
         // An opened line is reported from what it was before sealing, so its question and answer
@@ -131,7 +131,7 @@ public class AuditExport {
    * @param opened what the export's opening opened, by line id; empty without an opening
    */
   public byte[] pdf(List<AuditRepository.Row> rows, Map<Long, Opened> opened, Heading heading) {
-    List<AuditRepository.Row> shown = airlocks(rows);
+    List<AuditRepository.Row> shown = reported(rows);
     try (Pdf pdf = new Pdf()) {
       pdf.title("AIsolate audit report");
       if (!blank(heading.space())) pdf.field("Space", heading.space());
@@ -187,8 +187,11 @@ public class AuditExport {
     }
   }
 
-  /** The lines but for a gateway's. */
-  private static List<AuditRepository.Row> airlocks(List<AuditRepository.Row> rows) {
+  /**
+   * The lines the PDF and the XBRL report hold: all but a gateway's. An export within an opening
+   * reads these alone for either, so its record names no line the file leaves out.
+   */
+  public static List<AuditRepository.Row> reported(List<AuditRepository.Row> rows) {
     return rows.stream().filter(row -> !AuditLine.isGateway(row.columns().event())).toList();
   }
 
