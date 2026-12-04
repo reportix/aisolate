@@ -4,14 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
+import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditCapture;
+import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
+import com.reportix.aisolate.sdk.Verdict;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -22,7 +25,10 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -31,12 +37,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -50,6 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ContextConfiguration(
     initializers = {AirlockTestConfig.class, ChatEndpointSecurityTest.Documents.class})
 @Import(DoorIntegrationTest.Stubs.class)
+@ExtendWith(OutputCaptureExtension.class)
 class DoorIntegrationTest {
 
   private static final String READ_SCHEMA =
@@ -63,6 +73,18 @@ class DoorIntegrationTest {
           + "\"required\":[\"entity\"]}";
 
   private static final String READ_ALL_SCHEMA = "{\"type\":\"object\",\"properties\":{}}";
+
+  /** What the MCP client's failure quotes: the person's token and the statement it ran. */
+  private static final String TOKEN_IN_THE_FAILURE = "eyJhbGciOiJSUzI1NiJ9.a-persons-token";
+
+  private static final String STATEMENT_IN_THE_FAILURE =
+      "SELECT full_name, gross_salary FROM conf.compensation";
+
+  /** How often a handler of the version ran, of any stage. */
+  static final AtomicInteger HANDLERS_RUN = new AtomicInteger();
+
+  /** How often the pod asked for the version's handlers. */
+  static final AtomicInteger HANDLERS_ASKED = new AtomicInteger();
 
   @TestConfiguration
   static class Stubs {
@@ -79,9 +101,47 @@ class DoorIntegrationTest {
     @Primary
     McpToolClient fakeToolClient() {
       return new FakeToolClient()
-          .tool("aggregate_records", AGGREGATE_SCHEMA, args -> FakeToolClient.evidence(1))
+          .tool(
+              "aggregate_records",
+              AGGREGATE_SCHEMA,
+              args -> {
+                if (args.containsKey("boom")) {
+                  // As an MCP client's failure may read: the request it was building, and more
+                  throw new IllegalStateException(
+                      "POST /mcp Authorization: Bearer "
+                          + TOKEN_IN_THE_FAILURE
+                          + " failed while running "
+                          + STATEMENT_IN_THE_FAILURE);
+                }
+                return FakeToolClient.evidence(1);
+              })
           .tool("read_all_records", READ_ALL_SCHEMA, args -> FakeToolClient.evidence(2))
           .tool("read_records", READ_SCHEMA, args -> FakeToolClient.evidence(1, "own-record"));
+    }
+
+    /**
+     * The version's handlers, one of each stage, as its jar would give them: a question to its chat
+     * runs them all, a call through its door must run none.
+     */
+    @Bean
+    @Primary
+    HandlerCatalog countingHandlerCatalog() {
+      FakeHandlerCatalog handlers =
+          new FakeHandlerCatalog()
+              .contextPreparation(
+                  "Preparation", 0, (exchange, aisolate) -> HANDLERS_RUN.incrementAndGet())
+              .memory("Memory", 0, (exchange, aisolate) -> HANDLERS_RUN.incrementAndGet())
+              .verifier(
+                  "Verifier",
+                  0,
+                  (answer, evidence, aisolate) -> {
+                    HANDLERS_RUN.incrementAndGet();
+                    return Verdict.pass("counted");
+                  });
+      return airlock -> {
+        HANDLERS_ASKED.incrementAndGet();
+        return handlers.resolveHandlers(airlock);
+      };
     }
   }
 
@@ -93,6 +153,14 @@ class DoorIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
+  @Autowired McpToolClient toolServer;
+
+  @BeforeEach
+  void reset() {
+    model.reset();
+    HANDLERS_RUN.set(0);
+    HANDLERS_ASKED.set(0);
+  }
 
   @Test
   void givenAToolCaller_whenItConnectsAndLists_thenItGetsTheVersionsToolsAlone() {
@@ -192,6 +260,92 @@ class DoorIntegrationTest {
     assertThat(response.statusCode()).isEqualTo(202);
     assertThat(response.body()).isEmpty();
     assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAToolCaller_whenItCallsAListedTool_thenItGetsTheEvidenceTextAndItsStructuredContent() {
+    // Arrange
+    try (McpSyncClient client = client(agents("eric"))) {
+      client.initialize();
+
+      // Act
+      McpSchema.CallToolResult result =
+          client.callTool(
+              new McpSchema.CallToolRequest("read_records", Map.of("entity", "hr.compensation")));
+
+      // Assert: the server's text as it wrote it, its parse beside it, no _meta passed on
+      String evidence = FakeToolClient.evidence(1, "own-record");
+      assertThat(result.isError()).isFalse();
+      assertThat(result.content())
+          .singleElement()
+          .isInstanceOfSatisfying(
+              McpSchema.TextContent.class, text -> assertThat(text.text()).isEqualTo(evidence));
+      assertThat(JSON.<JsonNode>valueToTree(result.structuredContent()))
+          .isEqualTo(JSON.readTree(evidence));
+      assertThat(result.meta()).isNull();
+      assertThat(audit.events())
+          .singleElement()
+          .satisfies(line -> {
+            assertThat(line.path("event").asString()).isEqualTo("tool_call");
+            assertThat(line.path("outcome").asString()).isEqualTo("answered");
+            assertThat(line.path("tools").path(0).path("rules"))
+                .isEqualTo(JSON.readTree("[\"own-record\"]"));
+          });
+    }
+  }
+
+  @Test
+  void givenTheMcpClientThrowsQuotingATokenAndAStatement_whenAToolCallerCalls_thenAFixedSentence(
+      CapturedOutput log) {
+    // Arrange: the client's failure quotes what it was sending; none of it may leave the pod or
+    // reach its log
+    String call =
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+            + "{\"name\":\"aggregate_records\",\"arguments\":{\"entity\":\"hr\",\"boom\":true}}}";
+
+    // Act
+    HttpResponse<String> response = post(agents("eric"), call);
+
+    // Assert: the caller is told the pod's sentence, the log names the failure's type alone, the
+    // line holds the call as failed
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\","
+                    + "\"text\":\"the tool server could not be reached\"}],\"isError\":true}}"));
+    assertThat(log.getAll()).contains("IllegalStateException");
+    assertThat(List.of(response.body(), log.getAll()))
+        .allSatisfy(text ->
+            assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE, STATEMENT_IN_THE_FAILURE));
+    assertThat(audit.events())
+        .singleElement()
+        .satisfies(line -> {
+          assertThat(line.path("outcome").asString()).isEqualTo("error");
+          assertThat(line.path("tools").path(0).path("error").asString()).isEqualTo("failed");
+          assertThat(line.path("tools").path(0).path("args").isNull()).isTrue();
+        });
+  }
+
+  @Test
+  void
+      givenAVersionWithAPreparatorAMemoryAndAVerifier_whenAToolCallerCalls_thenNoneRunsNorAModel() {
+    // Arrange: the catalog serves the version one handler of each stage
+    try (McpSyncClient client = client(agents("eric"))) {
+      client.initialize();
+
+      // Act
+      McpSchema.CallToolResult result =
+          client.callTool(
+              new McpSchema.CallToolRequest("read_records", Map.of("entity", "hr.compensation")));
+
+      // Assert: the call is the tool's alone; nothing else of an exchange runs
+      assertThat(result.isError()).isFalse();
+      assertThat(((FakeToolClient) toolServer).relays()).isNotEmpty();
+      assertThat(HANDLERS_ASKED.get()).isZero();
+      assertThat(HANDLERS_RUN.get()).isZero();
+      assertThat(model.prompts()).isEmpty();
+    }
   }
 
   @Test

@@ -14,4 +14,9 @@ public record DoorCaller(Admitted admitted, Principal user, Instant began) {
 
   /** Where the transport context holds it. */
   public static final String KEY = "aisolate.door.caller";
+
+  /** The line's user: the e-mail as the token sends it, its sub when it sends none. */
+  public String asker() {
+    return user.email() != null ? user.email() : user.sub();
+  }
 }

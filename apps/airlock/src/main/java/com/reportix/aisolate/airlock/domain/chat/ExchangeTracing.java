@@ -155,9 +155,10 @@ public final class ExchangeTracing {
 
   /**
    * The exchange's outcome on its root, as the audit line names it, and how many of its figures are
-   * sourced, computed, unsourced and mismatched: counts, never a value.
+   * sourced, computed, unsourced and mismatched: counts, never a value. A door's request has no
+   * figures: null.
    */
-  void finished(String outcome, AuditEvent.Figures figures) {
+  public void finished(String outcome, AuditEvent.Figures figures) {
     Observation root = currentExchange();
     tag(root, OUTCOME, outcome);
     if (figures != null) {
@@ -183,11 +184,19 @@ public final class ExchangeTracing {
     span.observe(() -> body.accept(span));
   }
 
-  /** The {@code tool <name>} span around one tool call; the MCP call inside it carries it on. */
-  <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
+  /**
+   * The {@code tool <name>} span around one tool call, the model's or the door's; the MCP call
+   * inside it carries it on.
+   */
+  public <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
     Observation span = start("aisolate.trace.tool", "tool " + toolName, airlock);
     tag(span, TOOL, toolName);
     return span.observe(() -> body.apply(span));
+  }
+
+  /** How many rows a tool call returned, on its span: a count, never a row. */
+  public static void rows(Observation span, int rows) {
+    tag(span, ROWS, rows);
   }
 
   /**

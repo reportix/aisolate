@@ -4,6 +4,9 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.domain.door.DoorCaller;
+import com.reportix.aisolate.airlock.domain.door.DoorCalls;
+import com.reportix.aisolate.airlock.domain.door.DoorLimit;
+import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
@@ -13,12 +16,15 @@ import io.modelcontextprotocol.server.McpStatelessSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.InstantSource;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.DeserializationFeature;
@@ -43,35 +49,40 @@ public class DoorConfig {
       new JacksonMcpJsonMapper(
           JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build());
 
-  /** What a listed tool answers until the door relays calls. */
-  static final BiFunction<McpTransportContext, McpSchema.CallToolRequest, McpSchema.CallToolResult>
-      NOT_RELAYED =
-          (context, request) ->
-              McpSchema.CallToolResult.builder()
-                  .isError(true)
-                  .addTextContent("not relayed yet")
-                  .build();
-
   @Bean
-  Doors doors(McpToolClient toolServer) {
-    return new Doors(toolServer);
+  Doors doors(McpToolClient toolServer, DoorCalls calls) {
+    return new Doors(toolServer, calls);
+  }
+
+  /**
+   * The install's figure and how many pods of the version share it, as the controller renders them;
+   * the system's clock, which a test's replaces.
+   */
+  @Bean
+  DoorLimit doorLimit(AirlockProperties properties, ObjectProvider<InstantSource> clock) {
+    return new DoorLimit(
+        properties.tools().callsPerMinute(),
+        properties.tools().pods(),
+        clock.getIfUnique(InstantSource::system));
   }
 
   /** The door of every version this pod serves, each made at its first admitted request. */
   public static final class Doors {
 
     private final McpToolClient toolServer;
+    private final DoorCalls calls;
     private final Map<String, Door> byVersion = new ConcurrentHashMap<>();
 
-    Doors(McpToolClient toolServer) {
+    Doors(McpToolClient toolServer, DoorCalls calls) {
       this.toolServer = toolServer;
+      this.calls = calls;
     }
 
     /** The version's door; building one does no I/O. */
     public Door of(AirlockDefinition airlock) {
       return byVersion.computeIfAbsent(
           airlock.spaceId() + "/" + airlock.id() + "/" + airlock.version(),
-          key -> new Door(airlock, toolServer));
+          key -> new Door(airlock, toolServer, calls));
     }
   }
 
@@ -80,13 +91,18 @@ public class DoorConfig {
 
     private final AirlockDefinition airlock;
     private final McpToolClient toolServer;
+    private final DoorCalls calls;
     private final DoorTransport transport = new DoorTransport();
     private final McpStatelessSyncServer server;
     private volatile boolean toolsAdded;
 
-    Door(AirlockDefinition airlock, McpToolClient toolServer) {
+    /** The tools added to the server, set once with {@link #toolsAdded}. */
+    private volatile Set<String> served = Set.of();
+
+    Door(AirlockDefinition airlock, McpToolClient toolServer, DoorCalls calls) {
       this.airlock = airlock;
       this.toolServer = toolServer;
+      this.calls = calls;
       this.server =
           McpServer.sync(transport)
               .serverInfo(airlock.spaceId() + "/" + airlock.id(), airlock.version())
@@ -120,6 +136,7 @@ public class DoorConfig {
                 .collect(
                     Collectors.toMap(
                         McpToolClient.ToolSpec::name, Function.identity(), (first, next) -> first));
+        Set<String> added = new LinkedHashSet<>();
         for (String name : airlock.tools()) {
           McpToolClient.ToolSpec spec = listed.get(name);
           if (spec == null) {
@@ -129,6 +146,7 @@ public class DoorConfig {
           }
           try {
             server.addTool(specificationOf(spec));
+            added.add(name);
           } catch (RuntimeException refused) {
             // The SDK refuses a schema it cannot read; the rest of the version's tools stay
             log.warn(
@@ -138,8 +156,18 @@ public class DoorConfig {
                 refused.getClass().getSimpleName());
           }
         }
+        served = Set.copyOf(added);
         toolsAdded = true;
       }
+    }
+
+    /**
+     * Whether the door serves this tool: one its version lists and its MCP server listed. Any other
+     * is unknown here, whether the version lists it or not, as the SDK would otherwise answer it in
+     * words of its own.
+     */
+    public boolean serves(String tool) {
+      return served.contains(tool);
     }
 
     /**
@@ -171,12 +199,20 @@ public class DoorConfig {
       return McpTransportContext.create(Map.of(DoorCaller.KEY, caller));
     }
 
-    private static SyncToolSpecification specificationOf(McpToolClient.ToolSpec spec) {
+    /**
+     * The tool as its server lists it, its calls relayed by {@link DoorCalls}, which never throws:
+     * the SDK would answer an exception with its message.
+     */
+    private SyncToolSpecification specificationOf(McpToolClient.ToolSpec spec) {
       McpSchema.Tool tool =
           McpSchema.Tool.builder(spec.name(), JSON, spec.inputSchema())
               .description(spec.description())
               .build();
-      return new SyncToolSpecification(tool, NOT_RELAYED);
+      return new SyncToolSpecification(
+          tool,
+          (context, request) ->
+              calls.call(
+                  (DoorCaller) context.get(DoorCaller.KEY), request.name(), request.arguments()));
     }
 
     private String key() {

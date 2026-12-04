@@ -19,6 +19,7 @@ import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -273,6 +274,47 @@ class DoorEndpointSecurityTest {
     // Assert
     assertThat(response.statusCode()).isEqualTo(status);
     assertThat(JSON.readTree(response.body())).isEqualTo(JSON.readTree(body));
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  static Stream<Arguments> bytesThatAreNoUtf8() {
+    return Stream.of(
+        arguments(named("a continuation byte alone", new byte[] {(byte) 0x80})),
+        arguments(named("an overlong form", new byte[] {(byte) 0xC0, (byte) 0xAF})),
+        arguments(
+            named("an encoded surrogate", new byte[] {(byte) 0xED, (byte) 0xA0, (byte) 0x80})),
+        arguments(named("a byte that never starts a character", new byte[] {(byte) 0xFF})),
+        arguments(named("a sequence cut short", new byte[] {(byte) 0xE2, (byte) 0x82})));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("bytesThatAreNoUtf8")
+  void givenBytesThatAreNoUtf8InACallsArguments_whenARefusedPersonPostsThem_thenParseErrorNoLine(
+      byte[] notUtf8) {
+    // Arrange: read with a replacement character, a refused call's sealed arguments would not be
+    // what was sent; eric through acme-chat would be refused with a line, so the body is first
+    ByteArrayOutputStream call = new ByteArrayOutputStream();
+    call.writeBytes(
+        ("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+                + "{\"name\":\"read_records\",\"arguments\":{\"entity\":\"hr.")
+            .getBytes(StandardCharsets.UTF_8));
+    call.writeBytes(notUtf8);
+    call.writeBytes("\"}}}".getBytes(StandardCharsets.UTF_8));
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(door(DOOR))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofByteArray(call.toByteArray()));
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, chat("eric")).build());
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,"
+                    + "\"message\":\"Parse error\"}}"));
     assertThat(audit.lines()).isEmpty();
   }
 

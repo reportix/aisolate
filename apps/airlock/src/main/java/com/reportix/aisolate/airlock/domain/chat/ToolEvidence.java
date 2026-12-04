@@ -3,6 +3,9 @@ package com.reportix.aisolate.airlock.domain.chat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What a governed tool returns. {@code rows} go to the model only; the airlock strips them before
@@ -24,9 +27,28 @@ public record ToolEvidence(
     @JsonProperty("data_source") String dataSource,
     Labels labels) {
 
+  /** Exact decimals: 78000.00 stays 78000.00, for the model, every figure and the rows' hash. */
+  private static final JsonMapper EVIDENCE =
+      JsonMapper.builder()
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+          .build();
+
   public ToolEvidence {
     columns = columns == null ? List.of() : columns;
     rows = rows == null ? List.of() : rows;
+  }
+
+  /**
+   * A tool server's result text as evidence, the same whether the model or the door made the call.
+   * A property it does not know is ignored, so a newer tool server's result still reads.
+   *
+   * @return null for the text {@code null}
+   * @throws JacksonException the text is no evidence; its message quotes the text, which holds
+   *     rows, so it is never logged nor passed on
+   */
+  public static ToolEvidence read(String json) {
+    return EVIDENCE.readValue(json, ToolEvidence.class);
   }
 
   public record Labels(

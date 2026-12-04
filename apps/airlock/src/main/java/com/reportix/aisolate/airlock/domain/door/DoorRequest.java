@@ -1,6 +1,10 @@
 package com.reportix.aisolate.airlock.domain.door;
 
 import io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -60,6 +64,25 @@ public record DoorRequest(
 
     public JSONRPCError error() {
       return error;
+    }
+  }
+
+  /**
+   * The body's text: UTF-8, read strictly. Bytes that are no UTF-8 anywhere in it are no JSON text,
+   * never replaced with U+FFFD, so the arguments a refused call's line seals are those sent.
+   *
+   * @throws Malformed 400 with {@link DoorErrors#PARSE_ERROR}
+   */
+  public static String text(byte[] body) {
+    try {
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(body))
+          .toString();
+    } catch (CharacterCodingException notUtf8) {
+      throw new Malformed(400, DoorErrors.PARSE_ERROR);
     }
   }
 

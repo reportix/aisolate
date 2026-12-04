@@ -35,6 +35,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer, when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
+| `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -793,6 +794,89 @@ it`), one listed twice (`lists <id> twice`), and `*` (`* is no wildcard: list ea
 tools to clients nobody named. A client among the machine clients and the tool callers at once is kept in both: each
 list is read on its own. The field is left out of a rendered document when empty (`@JsonInclude(NON_EMPTY)`), so an
 airlock without it renders, and hashes to a revision, as before: the controller's `RendererTest` holds that.
+
+## door/door.json
+
+Shared inputs: `token` (`issuer`, `audience`); `version`, the version the pod serves (`space`, `airlock`, `version`,
+`revision`, `roles`, the space's and the airlock's together, `callers`, `clients`, `toolCallers`, `tools`);
+`tool_server`, the version's MCP server: `tools`, what it lists and in that order, each with `name`, `description` and
+`inputSchema` (one of them, `read_all_records`, the version does not list, and the version lists one, `count_records`,
+that the server does not), and `answers`, per tool its answer to a `tools/call`: `text`, `isError` and `_meta` (`null`:
+none) make the MCP result, or `status` alone makes the server answer the HTTP request with that status and no result;
+`limit` (`callsPerMinute`, `pods`), the pod's two settings.
+
+A case: `claims`, signed into the bearer (RS256 with a key the issuer's JWKS holds, `iss` the issuer, `aud` the audience,
+`iat` now, `exp` five minutes on; roles at `realm_access.roles`); optionally `toolCallers` or `testers`, replacing the
+version's (`testers` makes it a draft), `answers`, laid over the server's tool by tool, and `listing.status`, the HTTP
+status the server answers every `tools/list` with; and `requests`. The requests are posted in order, within one second,
+so no window of the limit moves between them, to `POST /v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp` with
+`Content-Type: application/json`, `Accept: application/json, text/event-stream` and the bearer. A request is its `body`,
+a text sent as its UTF-8 bytes, or `body_base64`, the bytes themselves, which only `not-utf8` uses, since its bytes are
+no text; `headers`, when given, sent besides; and `expect`:
+
+- `status`, always. A 202 has an empty body.
+- `body`: the exact JSON-RPC response the door writes itself, compared in its key order: `jsonrpc`, `id`, `error`
+  (`code`, `message`). Every 400 has `"id": null`, the protocol header's included.
+- `detail`: a problem document's `detail`, `forbidden` (403) or `unknown airlock` (404). The rest of the document is
+  each runtime's: Java writes `title` and `status`, Python `type` and `instance` besides, a difference no case pins.
+- `result`: an `initialize` result, compared as a value; `tools`: the names a `tools/list` answers, in order; `call`: a
+  call's result, its one content's `text` byte for byte, `isError`, and `structured`, true when `structuredContent` is
+  the text's parse, compared as a value, false when it is absent. A result has no `_meta`. An answer of the MCP
+  server's (`result`, `tools`, `call`) carries the request's `id`.
+- `relayed`: the one `tools/call` the MCP server received while the request ran, its `name`, `arguments` and `_meta`
+  compared as values; absent when it received none.
+- `line`: the one audit line the request left, clear (the pod has no ingest), without `ts`, `trace_id` and
+  `duration_ms`, compared in wire order; absent when it left none.
+
+Numbers compare as decimals throughout. Each runner also checks that no model was asked, and the Java one that each
+relayed call carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod
+whose clock it moves a day between cases, so no window of the limit carries over, except a case with `listing`: a
+version's first listing happens once per pod, so each such case gets a pod of its own.
+
+What is pinned:
+
+- **The body first.** Before the version, the person or the buffer are looked at, so a person admission would refuse
+  gets the body's error and no line (`not-a-request`, `invalid-ids`, `id-beyond-a-long`, `invalid-params`, `not-utf8`,
+  `a-byte-order-mark`). Not JSON, an empty body, two messages, bytes that are no UTF-8 anywhere (read strictly, never
+  replaced with U+FFFD, so a refused call's sealed arguments are those sent) and a leading byte-order mark: `-32700
+  Parse error`. Not one request object (a batch, a scalar, no `"jsonrpc": "2.0"`, a `method` that is no string), or an
+  `id` that is present and no string nor integer (`null`, `1.5`, `1.0`, `true`, an object), or an integer beyond a
+  signed 64-bit one: `-32600 Invalid Request`; `9223372036854775807` and `-9223372036854775808` go on. A `tools/call`
+  whose `params` is no object with a string `name` and an absent or object `arguments` (`null` included): `-32602
+  Invalid params`. An `MCP-Protocol-Version` header the door does not speak is refused before the body is parsed
+  (`protocol-header-first`): `-32600 Unsupported protocol version: <value>`; one it speaks lets the request on.
+- **Admission**, by `admission/airlock.json`'s door rules: an airlock that names no tool caller has no door (404, no
+  line); a refused request, whatever its method, a handshake and a notification included, is 403 with one `refusal`
+  line, `tools` `[]`, or for a call its `name` and `args` alone.
+- **The methods**: `initialize`, `tools/list` and `tools/call`; any other is `200 -32601 Method not found: <method>`
+  with no line, `notifications/initialized` sent with an id among them. A notification is 202 with no body; any but
+  `notifications/initialized` is ignored. `tools/list` gives the version's tools in its order, each as its server
+  lists it, a version's tool the server does not list left out.
+- **The tool**, after the method: the door serves the version's tools that its server listed. Any other name, one the
+  version does not list or one its server does not, is `200 -32602 Unknown tool: <name>` with one `refusal` line,
+  reason `tool`, naming the call and its arguments, and nothing relayed (`unlisted-tool`,
+  `version-tool-the-server-does-not-list`).
+- **The limit**, after the tool, by the token's `sub`: the pod admits `max(1, ⌊callsPerMinute / pods⌋)` calls a person
+  made in the 60 seconds before. Past it, `200 -32000 Tool call limit reached: <callsPerMinute> calls per minute`, the
+  install's figure, never the pod's share, with one `refusal` line, reason `limit`. A refused call, by the limit or
+  the tool, does not count; a list is never limited (`limit`). Where the window ends is not a case here, since a case's
+  requests share one instant: a call made exactly 60 seconds before no longer counts, one 59.999 seconds before does
+  (Java `DoorLimitTest`, Python `test_door_limit.py`).
+- **The relay**: `_meta` is the version's pin, `airlock`, `version` and `revision`, with `"door": true`; `arguments`
+  are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's.
+- **The answer**: the server's text byte for byte as the one content, its parse as `structuredContent`, `isError:
+  false`. The server's error result: its text, `isError: true`, and nothing of its `_meta` (`failed-call`). The server
+  answering the call with an HTTP error: the pod's fixed sentence, `the tool server could not be reached`, or `the tool
+  server rejected the request` for a 401 (`tool-server-fails-a-call`, `tool-server-rejects-a-call`). A result that is
+  no evidence: `the tool server's answer could not be read` (`unreadable-answer`). Nothing the server or the transport
+  sent beyond the result reaches the caller.
+- **The line**: one `tool_call` per relayed call, its entry from the evidence (`data_source`, `rows` its `row_count`,
+  `rule_version`, `rules`, `[]` when it names none, `sql_hash`, `rows_hash` of its rows as `audit/rows-hash.json`
+  has it), `args` the arguments relayed; `outcome` `answered`, the server's silent deny included (`silent-deny`), or
+  `error`, its `args` and all but `name`, `data_source` and `error` null: the error result's kind and data source
+  from its `_meta`, `failed` for any other failure, with no data source.
+- **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
+  call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
 
 ## Grounding
 

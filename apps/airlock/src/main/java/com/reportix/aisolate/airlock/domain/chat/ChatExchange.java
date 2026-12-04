@@ -35,7 +35,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.tool.ToolCallback;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -142,13 +141,6 @@ final class ChatExchange implements Exchange {
 
   /** Row handles are numbered across the exchange: a row of another evidence never resolves. */
   private int rowHandles;
-
-  /** Exact decimals: 78000.00 stays 78000.00, for the model and for every figure. */
-  private static final JsonMapper EVIDENCE =
-      JsonMapper.builder()
-          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-          .build();
 
   /** Each tool result as the model was shown it, without the rules behind it, by evidence id. */
   private final Map<String, String> toolResultsForModel = new LinkedHashMap<>();
@@ -613,7 +605,7 @@ final class ChatExchange implements Exchange {
     try {
       // MCP tools/call, authorised as the current user by the client; _meta names the airlock.
       String evidenceJson = toolServer.callTool(toolName, toolArguments, airlock);
-      ToolEvidence returned = EVIDENCE.readValue(evidenceJson, ToolEvidence.class);
+      ToolEvidence returned = ToolEvidence.read(evidenceJson);
       String evidenceId = "ev-" + (browserEvidence.size() + 1);
       ChatEvent.Evidence forBrowser =
           new ChatEvent.Evidence(
