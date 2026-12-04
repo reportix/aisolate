@@ -83,7 +83,7 @@ in a small team a role names one person. A span that failed has status ERROR and
 class (in Python its name, without its module), and no message and no exception event: an exception's message may
 quote any of these.
 The question and the answer are in the audit line
-only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
+only, and there, on a sealing install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
 call that fails other than on its arguments, are logged by the type and the frames of each exception, without the
 messages. An airlock's handler code sees them while the exchange runs and can log them itself, or put them in an
@@ -102,7 +102,7 @@ they develop; the auditor reads the **Audit** pages instead.
 The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
 exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
 and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
-arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. The steps come from the trace store, which the
+arguments; for a line in clear (stored before sealing, or a development install's), the question, the answer and the tool call's arguments. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query
 API, Jaeger's (`http://jaeger.monitoring.svc:16686`) or any store that answers Jaeger's `GET /api/traces/{id}`
 alike, and `platform.tracing.egress` the NetworkPolicy peer the backend reaches it at, that host and port only.

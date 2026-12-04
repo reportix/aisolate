@@ -318,8 +318,8 @@ the line and appends the exchange all the same, so the conversation store can ho
 matches no audit line ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 **What stays readable.** The conversation tables hold no readable question and no usable key, and nor does the audit
-trail beside them for the lines a pod sealed: a pod with the backend seals every line's text for the person who asked,
-and the backend takes no other line ([Sealed text](#sealed-text)). Lines stored before audit sealing keep their
+trail beside them for the lines a pod sealed: on a sealing install a pod with the backend seals every line's text for the person who asked,
+and the backend takes no other line ([Sealed text](#sealed-text)); a development install keeps its text in clear. Lines stored before audit sealing keep their
 question and answer in clear. Of a question the database holds readable who asked it (the line's `user`, the
 conversation's `sub`), in which airlock and version, under which conversation id, when, its trace id and its length:
 a sealed text is as long as the question, in the conversation tables and in the line's sealed part alike. The
@@ -480,9 +480,9 @@ read it back, for admins and the `aisolate-auditor` role, and for a space's deve
 own events alone. The pod also
 prints each line to its stdout (`platform.audit.stdout`, on by default)
 with nothing in front of the object, for a SIEM to collect:
-a line that starts with `{"ts"` is an audit line, and no other line does. On an install with the backend that is the
+a line that starts with `{"ts"` is an audit line, and no other line does. On a sealing install with the backend that is the
 sealed line, the one the backend gets: a SIEM reads who asked which airlock and when, under which conversation id,
-the outcome and the tools' names and row counts, and none of the text.
+the outcome and the tools' names and row counts, and none of the text. On a development install it is the clear line, text included.
 
 A sealed line, as a pod with the backend writes it (the `wrapped_key` and the grounding's ciphertext are shortened with `…`):
 
@@ -538,12 +538,12 @@ which tools ran, without what was said.
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>`, where `<part>` is `question`,
   `answer`, `grounding` or `tools[<i>].args` (`i` counts from 0) and a missing trace id is empty. A part copied to
   another line, to another key or to another place on its own line does not open.
-- **The person is the token's `sub`.** The pod asks the backend for that person's public key at admission
+- **The person is the token's `sub`.** On a sealing install the pod asks the backend for that person's public key at admission
   (`POST /v1/audit/keys`, [API](api.md#post-v1auditkeys)) and seals the line of the exchange with it, whatever the
   outcome: a request the airlock refuses with a 403 is sealed the same way. It keeps at most 10,000 keys, each for
   one hour, in memory. It holds public keys only: the private half stays wrapped in the backend's key directory
   ([Person keys](#person-keys)), so neither the pod, its buffer, its log nor a SIEM's copy can open a line.
-- **Without a key there is no clear line.** A pod with the backend never writes the text in clear. When it cannot
+- **Without a key there is no clear line.** A pod of a sealing install with the backend never writes the text in clear. When it cannot
   have the asker's key it refuses the request with 503 `audit unavailable`; with `platform.audit.failClosed` off it
   answers and drops the line, counted in `aisolate.audit.dropped`, and an airlock that keeps conversations still
   remembers the exchange ([Audit](audit.md#how-a-line-reaches-the-backend)).
@@ -679,7 +679,7 @@ line already names the version that answered, and a draft's refusal is one more 
   Whoever can unwrap a person's keys (with `secret`, the `audit-key` Secret with the database; with `aws-kms`, the
   backend's AWS role, as far as the key policy lets it; or Java code a deploy runs in the backend, below) can open
   every line sealed for that person. Lines stored before sealing are in clear in the table
-  and in every export, and a headless pod's stdout lines are clear.
+  and in every export, and a headless pod's stdout lines are clear, as are a development install's.
 - The airlock pod's log is the stdout a SIEM collects. What AIsolate's own code writes in its log lines is names
   and counts, never the text: an exchange that fails unexpectedly is logged by the type and the frames of each
   exception in its chain, without the messages, which could quote it, in both runtimes. During an exchange, two

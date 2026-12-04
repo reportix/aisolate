@@ -133,7 +133,7 @@ Proven, for every figure marked `sourced` or `computed`:
 - Whom, which period, which concept and which unit the model said it is about agree with the row's labels.
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
-  a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on an install with the backend
+  a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
   ([Security, Sealed text](security.md#sealed-text)).
 
 Not proven:

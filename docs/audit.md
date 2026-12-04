@@ -9,7 +9,7 @@ audit report, an XBRL report built from those lines, of one exchange or of every
 who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
 key of the person who asked, and AIsolate shows it only within an approved, recorded opening
-([Openings](#openings)). An
+([Openings](#openings)); a development install keeps it in clear ([A development install](#a-development-install)). An
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
@@ -30,9 +30,9 @@ with, and its lines say `"text": "clear"`. A development install keeps its text 
    ([A development install](#a-development-install)). While the key endpoint does not answer, a person whose
    key the pod holds is not held up, in either runtime. In the Python runtime at most 16 askers without a key wait on
    the backend at once, on threads of the key client's own; the others queue behind them.
-2. The airlock pod seals the line and writes it to its buffer: one file per line on an `emptyDir` of the pod
+2. The airlock pod seals the line (a development install's writes it in clear) and writes it to its buffer: one file per line on an `emptyDir` of the pod
    (`/var/lib/aisolate/audit`, at most 64 MB of lines), so a restarted container keeps what was not sent. The sealed
-   line is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
+   line (the clear one, on a development install) is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
    asks for it again.
 3. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
    with the airlock's **ingest token**, and deletes it once the backend took it.
