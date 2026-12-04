@@ -205,6 +205,15 @@ class DoorEndpointSecurityTest {
             invalidRequest),
         arguments(
             named(
+                "an integer id beyond a long, which the SDK cannot answer",
+                new Sent(
+                    "application/json",
+                    null,
+                    "{\"jsonrpc\":\"2.0\",\"id\":99999999999999999999,\"method\":\"tools/list\"}")),
+            400,
+            invalidRequest),
+        arguments(
+            named(
                 "a tools/call without a name",
                 new Sent(
                     "application/json",

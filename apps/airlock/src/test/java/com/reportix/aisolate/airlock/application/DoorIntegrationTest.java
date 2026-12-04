@@ -143,6 +143,21 @@ class DoorIntegrationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"7", "5000000000", "9223372036854775807", "\"q-7\""})
+  void givenAToolCaller_whenItListsWithAnyIdTheDoorTakes_thenTheAnswerCarriesThatId(String id) {
+    // Arrange: an int, a long, the largest long and a string; one past a long is a 400
+    String list = "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/list\"}";
+
+    // Act
+    HttpResponse<String> response = post(agents("eric"), list);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()).path("id")).isEqualTo(JSON.readTree(id));
+    assertThat(JSON.readTree(response.body()).path("result").path("tools").isArray()).isTrue();
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"ping", "server/discover", "resources/list", "notifications/initialized"})
   void givenAToolCaller_whenAMethodTheDoorDoesNotServe_thenMethodNotFoundAndNoLine(String method) {
     // Arrange: the SDK's server would answer ping itself; the door serves its three methods alone,

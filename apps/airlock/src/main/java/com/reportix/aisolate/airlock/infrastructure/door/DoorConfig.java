@@ -154,7 +154,8 @@ public class DoorConfig {
         McpSchema.JSONRPCResponse response = transport.request(contextOf(caller), request);
         return JSON.writeValueAsString(response);
       } catch (IOException unreadable) {
-        // The door read this body as one request already: only a broken mapper gets here
+        // DoorRequest.parse refused every body the SDK's request cannot hold (not one request, an
+        // id that is no string, int or long); one that still fails here is a bug: a 500
         throw new UncheckedIOException(unreadable);
       }
     }

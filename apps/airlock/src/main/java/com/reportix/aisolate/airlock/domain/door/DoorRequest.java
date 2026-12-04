@@ -14,7 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
  * refused here, before the buffer, the version or the token's person are looked at, so it leaves no
  * line.
  *
- * @param id the request's id, a string or an integer; null for a notification
+ * @param id the request's id, a string or an integer that fits a {@code long}; null for a
+ *     notification
  * @param method the JSON-RPC method, as sent
  * @param tool for {@code tools/call}, the tool it names; null for any other method
  * @param arguments for {@code tools/call}, the arguments it sends, {@code {}} when it sends none;
@@ -103,12 +104,16 @@ public record DoorRequest(
     return new DoorRequest(id, method, params.get("name").asString(), arguments, notification);
   }
 
-  /** MCP's ids: a string or an integer, never null; anything else is no request. */
+  /**
+   * MCP's ids: a string or an integer, never null; anything else is no request. An integer beyond a
+   * {@code long} too: the SDK's request takes a string, an {@code Integer} or a {@code Long} alone,
+   * so the door could not answer it.
+   */
   private static Object idOf(JsonNode id) {
     if (id.isString()) {
       return id.asString();
     }
-    if (id.isIntegralNumber()) {
+    if (id.isIntegralNumber() && id.canConvertToLong()) {
       return id.numberValue();
     }
     throw new Malformed(400, DoorErrors.INVALID_REQUEST);
