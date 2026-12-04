@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.application;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.audit.AuditException;
@@ -7,11 +8,14 @@ import com.reportix.aisolate.backend.domain.audit.AuditExport;
 import com.reportix.aisolate.backend.domain.audit.AuditLine;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
+import com.reportix.aisolate.backend.domain.opening.Opened;
+import com.reportix.aisolate.backend.domain.opening.OpeningReader;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -31,7 +35,9 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * The audit trail as the AIsolate UI, the CLI and an auditor read it (docs/api.md): the admin and
- * the auditor all of it, a developer the events of the spaces they develop.
+ * the auditor all of it, a developer the events of the spaces they develop. A read that names an
+ * opening ({@code opening=<id>}) is its requester's, and the lines it covers carry their text in
+ * {@code opened}; without one, every answer is as it was before openings.
  */
 @RestController
 @RequestMapping("/v1/audit")
@@ -40,6 +46,7 @@ public class AuditController {
 
   private final AuditService audit;
   private final AuditExport exports;
+  private final OpeningReader reader;
   private final Access access;
 
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -51,6 +58,7 @@ public class AuditController {
    *
    * @param text {@code sealed}, or {@code clear} for a line stored before sealing
    * @param keyId the person's key the text is sealed with; null when clear
+   * @param opened for a line the read's opening covers, its question; left out for any other
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record SummaryDTO(
@@ -72,9 +80,11 @@ public class AuditController {
       Figures figures,
       Integer inputTokens,
       Integer outputTokens,
-      Long durationMs) {
+      Long durationMs,
+      @JsonInclude(JsonInclude.Include.NON_NULL) OpenedSummary opened) {
 
-    static SummaryDTO of(AuditRepository.Row row) {
+    /** A line as listed, with what the read's opening opened of it: null for none. */
+    static SummaryDTO of(AuditRepository.Row row, Opened opened) {
       AuditLine.Columns c = row.columns();
       // A line without its four counts reports none, which is not zero.
       Figures figures =
@@ -103,20 +113,44 @@ public class AuditController {
           figures,
           c.inputTokens(),
           c.outputTokens(),
-          c.durationMs());
+          c.durationMs(),
+          opened == null ? null : new OpenedSummary(opened.status(), opened.question()));
     }
   }
+
+  /**
+   * What the list says of a covered line: its status and, opened, its question alone; the rest is
+   * read line by line.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record OpenedSummary(String status, String question) {}
 
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record PageDTO(List<SummaryDTO> events, String nextCursor) {}
 
-  /** {@code event} is the stored line itself, not a re-rendering of it. */
+  /**
+   * {@code event} is the stored line itself, not a re-rendering of it, opened or not: its hash
+   * verifies from what the reader received.
+   *
+   * @param opened for a line the read's opening covers, its text or that it cannot be opened; left
+   *     out for any other
+   */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record EventDTO(
-      long id, Instant receivedAt, String prevHash, String hash, @JsonRawValue String event) {
+      long id,
+      Instant receivedAt,
+      String prevHash,
+      String hash,
+      @JsonRawValue String event,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Opened opened) {
 
     static EventDTO of(AuditRepository.Row row) {
-      return new EventDTO(row.id(), row.receivedAt(), row.prevHash(), row.hash(), row.body());
+      return of(row, null);
+    }
+
+    static EventDTO of(AuditRepository.Row row, Opened opened) {
+      return new EventDTO(
+          row.id(), row.receivedAt(), row.prevHash(), row.hash(), row.body(), opened);
     }
   }
 
@@ -132,11 +166,14 @@ public class AuditController {
       @RequestParam(required = false) String user,
       @RequestParam(required = false) String outcome,
       @RequestParam(name = "trace_id", required = false) String traceId,
+      @RequestParam(name = "key_id", required = false) String keyId,
       @RequestParam(required = false) String q,
       @RequestParam(required = false) String from,
       @RequestParam(required = false) String to,
       @RequestParam(required = false) String cursor,
-      @RequestParam(defaultValue = "50") int limit) {
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String opening) {
+    Long openingId = openingId(opening);
     requireAudited(space);
     AuditService.Page page =
         audit.list(
@@ -147,20 +184,26 @@ public class AuditController {
             user,
             outcome,
             traceId,
+            keyId,
             q,
             from,
             to,
             cursor,
             limit);
-    return new PageDTO(page.events().stream().map(SummaryDTO::of).toList(), page.nextCursor());
+    Map<Long, Opened> opened = openingId == null ? Map.of() : reader.read(openingId, page.events());
+    return new PageDTO(
+        page.events().stream().map(row -> SummaryDTO.of(row, opened.get(row.id()))).toList(),
+        page.nextCursor());
   }
 
   @GetMapping("/events/{id}")
   @PreAuthorize(Access.AUDIT_READER)
-  public EventDTO get(@PathVariable long id) {
+  public EventDTO get(@PathVariable long id, @RequestParam(required = false) String opening) {
+    Long openingId = openingId(opening);
     AuditRepository.Row row = audit.find(id);
     requireAudited(row.columns().space());
-    return EventDTO.of(row);
+    Opened opened = openingId == null ? null : reader.read(openingId, List.of(row)).get(row.id());
+    return EventDTO.of(row, opened);
   }
 
   /** Every line the list finds for the search and the period, as one file to download. */
@@ -273,6 +316,23 @@ public class AuditController {
       @RequestParam(required = false) String airlock) {
     requireAudited(space);
     return audit.verify(space, airlock);
+  }
+
+  /**
+   * The opening a read names, read here, after the endpoint's role, so a caller the role refuses is
+   * told 403 whatever it sent; null when it names none.
+   *
+   * @throws AuditException 400 {@code opening: an opening's id}
+   */
+  private static Long openingId(String opening) {
+    if (opening == null || opening.isBlank()) {
+      return null;
+    }
+    try {
+      return Long.parseLong(opening);
+    } catch (NumberFormatException e) {
+      throw new AuditException(HttpStatus.BAD_REQUEST, "opening: an opening's id");
+    }
   }
 
   /** A developer asking for another space's audit gets the 403 its pages give. */

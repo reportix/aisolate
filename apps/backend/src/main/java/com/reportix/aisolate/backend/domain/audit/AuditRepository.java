@@ -46,6 +46,7 @@ public class AuditRepository {
 
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
+   * @param keyId only the lines sealed with this person's key: an opening's
    */
   public record Filter(
       String space,
@@ -55,6 +56,7 @@ public class AuditRepository {
       String user,
       String outcome,
       String traceId,
+      String keyId,
       String search,
       Instant from,
       Instant to) {}
@@ -146,6 +148,7 @@ public class AuditRepository {
     add(where, params, "lower(user_email) = lower(?)", f.user());
     add(where, params, "outcome = ?", f.outcome());
     add(where, params, "trace_id = ?", f.traceId());
+    add(where, params, "key_id = ?", f.keyId());
     // strpos, not LIKE: a % or _ typed in the search is a character, not a wildcard.
     if (f.search() != null) {
       where.append(

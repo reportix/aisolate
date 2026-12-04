@@ -77,6 +77,8 @@ public class AuditService {
 
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
+   * @param keyId only the lines sealed with this person's key, so a reader asks for exactly an
+   *     opening's lines; null for every line
    * @param search only lines whose space, airlock, version, user, client or trace id holds it, case
    *     ignored; never the text, which the table does not hold
    * @param from inclusive, a date (its first instant, UTC) or an instant
@@ -90,6 +92,7 @@ public class AuditService {
       String user,
       String outcome,
       String traceId,
+      String keyId,
       String search,
       String from,
       String to,
@@ -99,6 +102,12 @@ public class AuditService {
       throw AuditException.invalid("outcome: answered, dont_know, refused or error");
     }
     if (limit < 1 || limit > MAX_PAGE) throw AuditException.invalid("limit: 1 to " + MAX_PAGE);
+    String key = blankToNull(keyId);
+    // the form a sealed line's key has: anything else holds no line, and a U+0000 in it would be
+    // the driver's refusal, not an answer
+    if (key != null && !AuditLine.KEY_ID.matcher(key).matches()) {
+      throw AuditException.invalid("key_id: pk_ and 16 hex digits");
+    }
     Long before = null;
     if (cursor != null) {
       try {
@@ -116,6 +125,7 @@ public class AuditService {
             blankToNull(user),
             outcome,
             blankToNull(traceId),
+            key,
             blankToNull(search),
             bound("from", from, false),
             bound("to", to, true));
@@ -140,7 +150,9 @@ public class AuditService {
     String cursor = null;
     do {
       Page page =
-          list(space, spaces, null, null, null, null, null, search, from, to, cursor, MAX_PAGE);
+          list(
+              space, spaces, null, null, null, null, null, null, search, from, to, cursor,
+              MAX_PAGE);
       Map<Long, String> bodies =
           bodies(page.events().stream().map(AuditRepository.Row::id).toList());
       for (AuditRepository.Row r : page.events()) {

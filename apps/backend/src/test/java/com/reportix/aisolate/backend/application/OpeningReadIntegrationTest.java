@@ -1,0 +1,951 @@
+package com.reportix.aisolate.backend.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.opening.OpenedKeys;
+import com.reportix.aisolate.backend.domain.opening.OpeningEvent;
+import com.reportix.aisolate.backend.domain.opening.OpeningExpiry;
+import com.reportix.aisolate.backend.domain.opening.OpeningReader;
+import com.reportix.aisolate.backend.domain.opening.OpeningRecord;
+import com.reportix.aisolate.backend.domain.personkey.PersonKeyDirectory;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyServiceUnavailableException;
+import com.reportix.aisolate.backend.infrastructure.keys.SecretKeyService;
+import com.reportix.aisolate.backend.infrastructure.keys.VectorKey;
+import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.MovableClock;
+import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.backend.support.SealedLines;
+import com.reportix.aisolate.config.AuditIngestToken;
+import com.reportix.aisolate.identity.testing.Http;
+import com.reportix.aisolate.identity.testing.Tokens;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import org.apache.catalina.connector.Connector;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Reading a person's lines within an opening: its requester alone reads them, the lines it covers
+ * alone carry their text, only while it is open, and never without its record. The lines are the
+ * shared vectors', ingested once, sealed with the vectors' key, whose row the key directory holds
+ * for {@value #PERSON}, wrapped under the tests' master key; every test stores that row again
+ * first.
+ *
+ * <p>The database is the class's own and its lines and record accumulate: each test reads under an
+ * opening of its own and counts the events of that opening alone, and the lines a test adds sit on
+ * days or under a key no other test's opening covers. The backend's clock is a {@link
+ * MovableClock}; the job's schedule is pushed out of reach, and a test that needs it runs it.
+ */
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    classes = BackendApplication.class,
+    properties = {
+      "aisolate.test.database=aisolate_opening_reads",
+      "aisolate.audit.openings.interval=PT24H"
+    })
+@ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
+@Import(OpeningReadIntegrationTest.Time.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class OpeningReadIntegrationTest {
+
+  /**
+   * One clock for the class's contexts, the restarted one's included: they append to one record,
+   * whose ids and instants rise together.
+   *
+   * <p>The time budget: two expiries of 8 hours, the five minutes a key is kept and a minute, about
+   * 16 hours in all. The record's partitions hold this month and the next, so the total must stay
+   * under 28 days whatever day the class starts on; {@link MovableClock#advance} refuses to go
+   * further, naming the cause.
+   */
+  private static final MovableClock CLOCK = new MovableClock();
+
+  @TestConfiguration
+  static class Time {
+    @Bean
+    @Primary
+    MovableClock movableClock() {
+      return CLOCK;
+    }
+  }
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String EVENTS = "/v1/audit/events";
+  private static final String OPENINGS = "/v1/audit/openings";
+
+  /** The vectors' key: every case is sealed with it. */
+  private static final String KEY = SealedLines.keyId();
+
+  /** Another person's key, which no opening here names. */
+  private static final String OTHER_KEY =
+      SealedLines.vectors().path("other_key").path("key_id").asString();
+
+  /** Whose key the vectors' is, as the key directory records it. */
+  private static final String PERSON = "vector-person";
+
+  /** The vectors' lines in the space acme on 2026-10-16: what the class's usual opening covers. */
+  private static final List<String> COVERED =
+      List.of("exchange", "error-without-answer", "failed-call-between-two", "awkward-text");
+
+  /** Words of every question and answer of the cases a refused read is asked for. */
+  private static final String TEXT = "gross salary";
+
+  private static final String REASON = "A complaint of 2026-10-17 names this person's exchanges.";
+  private static final Duration HOURS = Duration.ofHours(8);
+
+  @LocalServerPort int port;
+  @Autowired Connector auditIngestConnector;
+  @Autowired JdbcClient db;
+  @Autowired MovableClock clock;
+  @Autowired OpeningExpiry expiry;
+  @Autowired OpeningReader reader;
+  @Autowired TransactionOperations transactions;
+
+  /** The backend's own key service, which a test can make unavailable. */
+  @MockitoSpyBean KeyService keyService;
+
+  /** The key directory, whose unwrap a test can hold while another request goes on. */
+  @MockitoSpyBean PersonKeyDirectory directory;
+
+  /** The record, which a test can make fail. */
+  @MockitoSpyBean OpeningRecord record;
+
+  /** The keys in memory, which the tests look into. */
+  @MockitoSpyBean OpenedKeys keys;
+
+  /** The vectors' lines by case. */
+  private final Map<String, Long> lines = new HashMap<>();
+
+  /** This test's callers, each with a token fetched once a test: a token lives five minutes. */
+  private Backend backend;
+
+  @BeforeAll
+  void theVectorsLines() {
+    for (String id : SealedLines.cases()) {
+      lines.put(id, ingested(SealedLines.sealed(id)));
+    }
+  }
+
+  @BeforeEach
+  void theVectorsKeyAndTheCallers() {
+    VectorKey.store(db, (SecretKeyService) keyService, PERSON);
+    backend = new Backend(port);
+  }
+
+  @Test
+  void
+      givenAnApprovedOpening_whenTheRequesterLists_thenItsLinesCarryTheirQuestionAndTheOthersNone() {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    String query = EVENTS + "?limit=200&key_id=" + KEY + "&from=2026-10-16&to=2026-10-19";
+
+    // Act
+    JsonNode page = backend.get("auditor", query + "&opening=" + opening);
+    HttpResponse<String> without = backend.send("auditor", "GET", query, "");
+
+    // Assert: the four the opening covers, each with its question alone
+    Map<Long, JsonNode> listed = byId(page);
+    for (String id : COVERED) {
+      JsonNode opened = listed.get(lines.get(id)).path("opened");
+      assertThat(opened.propertyNames()).as(id).containsExactly("status", "question");
+      assertThat(opened.path("status").asString()).as(id).isEqualTo("opened");
+      assertThat(opened.path("question")).as(id).isEqualTo(clear(id).path("question"));
+    }
+    // out of its scope, and out of its period: listed, never opened
+    assertThat(listed.get(lines.get("refusal")).has("opened")).isFalse();
+    assertThat(listed.get(lines.get("no-trace-id")).has("opened")).isFalse();
+    assertThat(listed.values().stream().filter(s -> s.has("opened")))
+        .extracting(s -> s.path("id").asLong())
+        .containsExactlyInAnyOrderElementsOf(ids(COVERED));
+    JsonNode read = only(events(opening), "read");
+    assertThat(read.propertyNames())
+        .containsExactlyInAnyOrder(
+            "at", "event", "opening", "actor", "lines", "first_id", "last_id");
+    assertThat(read.path("actor").asString()).isEqualTo("auditor@example.com");
+    assertThat(read.path("lines").asInt()).isEqualTo(4);
+    assertThat(read.path("first_id").asLong())
+        .isEqualTo(ids(COVERED).stream().mapToLong(Long::longValue).min().orElseThrow());
+    assertThat(read.path("last_id").asLong())
+        .isEqualTo(ids(COVERED).stream().mapToLong(Long::longValue).max().orElseThrow());
+    // without the opening, the list as it was before openings
+    assertThat(without.statusCode()).isEqualTo(200);
+    assertThat(without.body()).doesNotContain("\"opened\"");
+  }
+
+  @Test
+  void givenAnApprovedOpening_whenTheRequesterReadsALine_thenEveryPart() {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    long id = lines.get("exchange");
+
+    // Act
+    HttpResponse<String> response = readLine("auditor", id, opening);
+    HttpResponse<String> without = backend.send("auditor", "GET", EVENTS + "/" + id, "");
+
+    // Assert: each part as the pod had it before sealing
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode read = JSON.readTree(response.body());
+    JsonNode opened = read.path("opened");
+    JsonNode clear = clear("exchange");
+    assertThat(opened.propertyNames())
+        .containsExactly("status", "question", "answer", "grounding", "tools");
+    assertThat(opened.path("status").asString()).isEqualTo("opened");
+    assertThat(opened.path("question")).isEqualTo(clear.path("question"));
+    assertThat(opened.path("answer")).isEqualTo(clear.path("answer"));
+    assertThat(opened.path("grounding")).isEqualTo(clear.path("grounding"));
+    assertThat(opened.path("tools")).hasSize(1);
+    assertThat(opened.path("tools").get(0)).isEqualTo(clear.path("tools").get(0).path("args"));
+    // the line as stored, so its hash still verifies from what the reader received
+    String stored = storedBody(id);
+    assertThat(response.body()).contains("\"event\":" + stored);
+    assertThat(read.path("hash").asString())
+        .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
+    assertThat(without.body()).doesNotContain("\"opened\"");
+  }
+
+  @Test
+  void givenAnotherPersonsLine_whenReadUnderTheOpening_thenItComesBackSealed() {
+    // Arrange: the exchange as another person's pod would have sealed it, under their key
+    ObjectNode line = (ObjectNode) SealedLines.JSON.readTree(SealedLines.sealed("exchange"));
+    ((ObjectNode) line.path("sealed")).put("key_id", OTHER_KEY);
+    long theirs = ingested(SealedLines.JSON.writeValueAsString(line));
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    String day = "&from=2026-10-16&to=2026-10-16";
+
+    // Act
+    JsonNode page =
+        backend.get("auditor", EVENTS + "?limit=200&space=acme" + day + "&opening=" + opening);
+    HttpResponse<String> single = readLine("auditor", theirs, opening);
+    JsonNode underTheirKey = backend.get("auditor", EVENTS + "?key_id=" + OTHER_KEY + day);
+
+    // Assert: listed beside the person's, never opened; read alone, nothing covered, nothing done
+    Map<Long, JsonNode> listed = byId(page);
+    assertThat(listed.get(theirs).has("opened")).isFalse();
+    assertThat(listed.get(theirs).path("key_id").asString()).isEqualTo(OTHER_KEY);
+    assertThat(single.statusCode()).as(single.body()).isEqualTo(200);
+    assertThat(JSON.readTree(single.body()).has("opened")).isFalse();
+    assertThat(single.body()).doesNotContain(TEXT);
+    assertThat(only(events(opening), "read").path("lines").asInt()).isEqualTo(4);
+    assertThat(kinds(events(opening)))
+        .containsExactly("read", "key_unwrapped", "approved", "requested");
+    // the list's key_id filter: their line alone
+    assertThat(byId(underTheirKey).keySet()).containsExactly(theirs);
+  }
+
+  @Test
+  void givenTheFirstRead_whenRead_thenTheKeyIsUnwrappedOnceAndRecorded() {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+
+    // Act
+    HttpResponse<String> first = readLine("auditor", lines.get("exchange"), opening);
+    HttpResponse<String> second = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert
+    assertThat(first.statusCode()).as(first.body()).isEqualTo(200);
+    assertThat(second.statusCode()).as(second.body()).isEqualTo(200);
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded))
+        .containsExactly("read", "read", "key_unwrapped", "approved", "requested");
+    JsonNode unwrapped = only(recorded, "key_unwrapped");
+    assertThat(unwrapped.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor", "provider", "master_key_ref");
+    assertThat(unwrapped.path("provider").asString()).isEqualTo("secret");
+    assertThat(unwrapped.path("master_key_ref").asString())
+        .isEqualTo(BackendTestConfig.AUDIT_KEY_REF);
+    assertThat(unwrapped.path("actor").asString()).isEqualTo("auditor@example.com");
+    verify(directory, times(1)).unwrap(any());
+  }
+
+  @Test
+  void givenFiveMinutesSinceTheUnwrap_whenReadAgain_thenUnwrappedAgainAndRecorded() {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    assertThat(readLine("auditor", lines.get("exchange"), opening).statusCode()).isEqualTo(200);
+
+    // Act
+    clock.advance(OpenedKeys.KEPT);
+    HttpResponse<String> again = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert
+    assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+    assertThat(kinds(events(opening)))
+        .containsExactly("read", "key_unwrapped", "read", "key_unwrapped", "approved", "requested");
+  }
+
+  // Not the requester's opening, whoever reads: the admin, who reads what the auditor reads;
+  // another auditor, who is also an approver; and the approver, who reads no line at all
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "andrew,           not your opening",
+    "auditor-approver, not your opening",
+    "approver,         forbidden"
+  })
+  void givenAReaderWhoIsNotTheRequester_whenTheyNameTheOpening_then403AndNoText(
+      String caller, String detail) {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+
+    // Act
+    HttpResponse<String> listed =
+        backend.send(caller, "GET", EVENTS + "?key_id=" + KEY + "&opening=" + opening, "");
+    HttpResponse<String> single = readLine(caller, lines.get("exchange"), opening);
+
+    // Assert
+    for (HttpResponse<String> refused : List.of(listed, single)) {
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(403);
+      assertThat(detail(refused)).isEqualTo(detail);
+      assertThat(refused.body()).doesNotContain(TEXT);
+    }
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"requested", "denied", "withdrawn", "closed", "expired"})
+  void givenAnOpeningThatIsNotOpen_whenRead_then409AndNoText(String state) {
+    // Arrange: expired by the clock alone, before the job ran
+    long opening = inState(state);
+    List<String> before = kinds(events(opening));
+
+    // Act
+    HttpResponse<String> listed =
+        backend.send("auditor", "GET", EVENTS + "?key_id=" + KEY + "&opening=" + opening, "");
+    HttpResponse<String> single = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert
+    for (HttpResponse<String> refused : List.of(listed, single)) {
+      assertThat(refused.statusCode()).as(refused.body()).isEqualTo(409);
+      assertThat(detail(refused)).isEqualTo("the opening is " + state);
+      assertThat(refused.body()).doesNotContain(TEXT);
+    }
+    assertThat(kinds(events(opening))).isEqualTo(before);
+  }
+
+  // Review focus 1: the close commits while the read opens the lines, after the read's first look
+  // at the opening; the read's record, written under the row's lock, sees it
+  @Test
+  void givenACloseDuringTheRead_whenTheRecordIsWritten_then409AndNoText() throws Exception {
+    // Arrange: the requester's token, fetched for the request, lets the close leave at once
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      doAnswer(
+              unwrap -> {
+                HttpResponse<String> closed =
+                    pool.submit(() -> step("auditor", opening, "close", ""))
+                        .get(30, TimeUnit.SECONDS);
+                assertThat(closed.statusCode()).as(closed.body()).isEqualTo(200);
+                return unwrap.callRealMethod();
+              })
+          .when(directory)
+          .unwrap(any());
+
+      // Act
+      HttpResponse<String> response = readLine("auditor", lines.get("exchange"), opening);
+
+      // Assert
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
+      assertThat(detail(response)).isEqualTo("the opening is closed");
+      assertThat(response.body()).doesNotContain(TEXT);
+    }
+    assertThat(kinds(events(opening))).containsExactly("closed", "approved", "requested");
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // Review focus 2: no text is served without its record
+  @Test
+  void givenTheRecordCannotBeWritten_whenRead_then503AndNoTextAndNoKeyKept() {
+    // Arrange: the record refuses the read's first event, and takes the next read's
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    doThrow(new DataAccessResourceFailureException("the record's database does not answer"))
+        .doCallRealMethod()
+        .when(recordItself())
+        .append(anyLong(), any(OpeningEvent.Kind.class), any(), anyMap());
+
+    // Act
+    HttpResponse<String> refused = readLine("auditor", lines.get("exchange"), opening);
+    boolean kept = keys.get(opening).isPresent();
+    HttpResponse<String> next = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert: the next read unwraps again, and records it
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(503);
+    assertThat(detail(refused)).isEqualTo("the record cannot be written");
+    assertThat(refused.body()).doesNotContain(TEXT).doesNotContain("\"question\"");
+    assertThat(kept).isFalse();
+    assertThat(next.statusCode()).as(next.body()).isEqualTo(200);
+    assertThat(kinds(events(opening)))
+        .containsExactly("read", "key_unwrapped", "approved", "requested");
+  }
+
+  @Test
+  void givenTheKeyServiceUnavailable_whenRead_then503WaitingAndNothingRecorded() {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    doThrow(new KeyServiceUnavailableException("the key service does not answer", null))
+        .when(keyService)
+        .unwrap(anyString(), any(), any(), anyString());
+
+    // Act
+    HttpResponse<String> response = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
+    assertThat(detail(response)).isEqualTo("waiting for the key service");
+    assertThat(response.body()).doesNotContain(TEXT);
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  @Test
+  void givenALineThatDoesNotOpen_whenRead_thenUnreadableAndRecorded() {
+    // Arrange: the exchange with another trace id, which every part's seal is bound to, on a day
+    // of its own, the 15th, so no other test's opening covers it
+    String moved =
+        SealedLines.sealed(
+            "exchange",
+            Map.of("trace_id", "00000000000000000000000000000015", "ts", "2026-10-15T08:00:00Z"));
+    long broken = ingested(moved);
+    long opening = approved("2026-10-15", "2026-10-16", "acme", null);
+
+    // Act
+    JsonNode page =
+        backend.get(
+            "auditor",
+            EVENTS + "?key_id=" + KEY + "&from=2026-10-15&to=2026-10-16&opening=" + opening);
+    HttpResponse<String> single = readLine("auditor", broken, opening);
+
+    // Assert: it says it cannot be opened, with no part of its text; the others open
+    Map<Long, JsonNode> listed = byId(page);
+    assertThat(listed.get(broken).path("opened").propertyNames()).containsExactly("status");
+    assertThat(listed.get(broken).path("opened").path("status").asString()).isEqualTo("unreadable");
+    for (String id : COVERED) {
+      assertThat(listed.get(lines.get(id)).path("opened").path("status").asString())
+          .as(id)
+          .isEqualTo("opened");
+    }
+    assertThat(single.statusCode()).as(single.body()).isEqualTo(200);
+    JsonNode opened = JSON.readTree(single.body()).path("opened");
+    assertThat(opened.propertyNames()).containsExactly("status");
+    assertThat(opened.path("status").asString()).isEqualTo("unreadable");
+    // the list's read: its key, the line that did not open, the four that did; then the single
+    // read, the key kept, which served no text
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded))
+        .containsExactly(
+            "unreadable", "read", "unreadable", "key_unwrapped", "approved", "requested");
+    for (JsonNode unreadable :
+        recorded.stream()
+            .filter(e -> kindOf(e).equals("unreadable"))
+            .map(e -> e.path("event"))
+            .toList()) {
+      assertThat(unreadable.propertyNames())
+          .containsExactlyInAnyOrder("at", "event", "opening", "actor", "reason", "line_id");
+      assertThat(unreadable.path("reason").asString()).isEqualTo("line");
+      assertThat(unreadable.path("line_id").asLong()).isEqualTo(broken);
+    }
+    assertThat(only(recorded, "read").path("lines").asInt()).isEqualTo(4);
+  }
+
+  static Stream<Arguments> keysThatDoNotOpen() {
+    return Stream.of(
+        arguments(
+            named(
+                "wrapped under another master key",
+                "UPDATE person_keys SET master_key_ref = 'deadbeef' WHERE key_id = ?"),
+            "key_changed"),
+        arguments(
+            named(
+                "wrapped by another provider",
+                "UPDATE person_keys SET provider = 'aws-kms' WHERE key_id = ?"),
+            "provider_changed"),
+        arguments(
+            named(
+                "damaged",
+                "UPDATE person_keys SET wrapped_key = decode(repeat('ab', 64), 'hex')"
+                    + " WHERE key_id = ?"),
+            "damaged"),
+        arguments(
+            named(
+                "another purpose's",
+                "UPDATE person_keys SET purpose = 'memory', public_key = ''::bytea"
+                    + " WHERE key_id = ?"),
+            "no_key"),
+        arguments(named("no row", "DELETE FROM person_keys WHERE key_id = ?"), "no_key"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("keysThatDoNotOpen")
+  void givenAKeyThatDoesNotOpen_whenRead_thenEveryCoveredLineUnreadableAndOneEvent(
+      String change, String reason) {
+    // Arrange
+    db.sql(change).param(KEY).update();
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+
+    // Act
+    JsonNode page =
+        backend.get(
+            "auditor",
+            EVENTS + "?key_id=" + KEY + "&from=2026-10-16&to=2026-10-16&opening=" + opening);
+
+    // Assert
+    Map<Long, JsonNode> listed = byId(page);
+    for (String id : COVERED) {
+      JsonNode opened = listed.get(lines.get(id)).path("opened");
+      assertThat(opened.propertyNames()).as(id).containsExactly("status");
+      assertThat(opened.path("status").asString()).as(id).isEqualTo("unreadable");
+    }
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("unreadable", "approved", "requested");
+    JsonNode unreadable = recorded.getFirst().path("event");
+    assertThat(unreadable.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor", "reason", "lines");
+    assertThat(unreadable.path("reason").asString()).isEqualTo(reason);
+    assertThat(unreadable.path("lines").asInt()).isEqualTo(4);
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // Review focus 5, through the endpoints: a line at 00:00Z of the period's first day is covered,
+  // one at 00:00Z of the day after its last is not. Those two lines sit on days no other test's
+  // opening names; their ts is bound into their seal, so the first is covered and does not open.
+  @Test
+  void givenThePeriodsEdges_whenRead_thenFromItsFirstInstantToTheNextDaysFirst() {
+    // Arrange
+    long first = ingested(SealedLines.sealed("exchange", Map.of("ts", "2026-10-21T00:00:00Z")));
+    long next = ingested(SealedLines.sealed("exchange", Map.of("ts", "2026-10-22T00:00:00Z")));
+    long nineteenth = approved("2026-10-19", "2026-10-19", "acme", null);
+    long between = approved("2026-10-17", "2026-10-18", "acme", null);
+    long twentyFirst = approved("2026-10-21", "2026-10-21", "acme", null);
+    String week = EVENTS + "?limit=200&key_id=" + KEY + "&from=2026-10-16&to=2026-10-22";
+
+    // Act
+    Map<Long, JsonNode> onThe19th = byId(backend.get("auditor", week + "&opening=" + nineteenth));
+    Map<Long, JsonNode> onNoLine = byId(backend.get("auditor", week + "&opening=" + between));
+    Map<Long, JsonNode> onThe21st = byId(backend.get("auditor", week + "&opening=" + twentyFirst));
+
+    // Assert
+    assertThat(opened(onThe19th)).containsExactly(lines.get("no-trace-id"));
+    assertThat(onThe19th.get(lines.get("no-trace-id")).path("opened").path("question"))
+        .isEqualTo(clear("no-trace-id").path("question"));
+    JsonNode read = only(events(nineteenth), "read");
+    assertThat(read.path("lines").asInt()).isEqualTo(1);
+    assertThat(read.path("first_id").asLong()).isEqualTo(lines.get("no-trace-id"));
+    assertThat(read.path("last_id").asLong()).isEqualTo(lines.get("no-trace-id"));
+    assertThat(opened(onNoLine)).isEmpty();
+    assertThat(kinds(events(between))).containsExactly("approved", "requested");
+    assertThat(opened(onThe21st)).containsExactly(first);
+    assertThat(onThe21st.get(next).has("opened")).isFalse();
+    // the 19th's read alone and the 21st's unwrapped; the opening that covers no line did not
+    verify(directory, times(2)).unwrap(any());
+  }
+
+  @Test
+  void
+      givenTheWholePath_whenAnAuditorRequestsAndAnApproverApproves_thenTheRequesterReadsUntilItExpires() {
+    // Act
+    HttpResponse<String> requested =
+        backend.send("auditor", "POST", OPENINGS, form("2026-10-16", "2026-10-16", "acme", null));
+    long opening = JSON.readTree(requested.body()).path("id").asLong();
+    HttpResponse<String> approved = step("approver", opening, "approve", "");
+    HttpResponse<String> open = readLine("auditor", lines.get("exchange"), opening);
+    clock.advance(HOURS);
+    HttpResponse<String> late = readLine("auditor", lines.get("exchange"), opening);
+    expiry.run();
+
+    // Assert
+    assertThat(requested.statusCode()).as(requested.body()).isEqualTo(201);
+    assertThat(approved.statusCode()).as(approved.body()).isEqualTo(200);
+    assertThat(open.statusCode()).as(open.body()).isEqualTo(200);
+    assertThat(JSON.readTree(open.body()).path("opened").path("question"))
+        .isEqualTo(clear("exchange").path("question"));
+    assertThat(late.statusCode()).as(late.body()).isEqualTo(409);
+    assertThat(detail(late)).isEqualTo("the opening is expired");
+    assertThat(late.body()).doesNotContain(TEXT);
+    assertThat(kinds(events(opening)).reversed())
+        .containsExactly("requested", "approved", "key_unwrapped", "read", "expired");
+    assertThat(backend.get("auditor", OPENINGS + "/verify").path("status").asString())
+        .isEqualTo("ok");
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // Beyond the brief's table: what this task adds to hold its guarantees
+
+  // Decision 12: the key is kept until five minutes later or the opening's end, whichever comes
+  // first. The clock is not moved, so only the end can have taken it.
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"closed by its requester", "expired, recorded by the job"})
+  void givenAKeyKept_whenTheOpeningEnds_thenItIsForgotten(String end) {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    assertThat(readLine("auditor", lines.get("exchange"), opening).statusCode()).isEqualTo(200);
+    boolean keptUntilThen = keys.get(opening).isPresent();
+
+    // Act
+    if (end.startsWith("closed")) {
+      assertThat(step("auditor", opening, "close", "").statusCode()).isEqualTo(200);
+    } else {
+      // due now by the table alone, so the clock stays within the key's five minutes
+      db.sql("UPDATE audit_openings SET expires_at = ? WHERE id = ?")
+          .params(Timestamp.from(clock.instant()), opening)
+          .update();
+      expiry.run();
+    }
+
+    // Assert
+    assertThat(keptUntilThen).isTrue();
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // An end that commits between the read's commit and the keeping of its key has already
+  // evicted, before there was a key to evict: the read looks at the opening again once it kept it
+  @Test
+  void givenAnEndCommittedBeforeTheKeyIsKept_whenRead_thenTheKeyIsNotKept() throws Exception {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      doAnswer(
+              keep -> {
+                HttpResponse<String> closed =
+                    pool.submit(() -> step("auditor", opening, "close", ""))
+                        .get(30, TimeUnit.SECONDS);
+                assertThat(closed.statusCode()).as(closed.body()).isEqualTo(200);
+                return keep.callRealMethod();
+              })
+          .when(keys)
+          .keep(anyLong(), any());
+
+      // Act
+      HttpResponse<String> response = readLine("auditor", lines.get("exchange"), opening);
+
+      // Assert: the read committed first, so it is served and recorded before the close
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+    assertThat(kinds(events(opening)))
+        .containsExactly("closed", "read", "key_unwrapped", "approved", "requested");
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // The record never shows a read at or after the opening's expiry: the read is judged again as
+  // of the instant its record is stamped, which the job's ended_at cannot precede
+  @Test
+  void givenTheOpeningExpiringWhileTheRecordIsWritten_whenRead_then409AndNothingRecorded() {
+    // Arrange: due in a minute, and the minute passes as the record takes the read's first event
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    Duration minute = Duration.ofMinutes(1);
+    db.sql("UPDATE audit_openings SET expires_at = ? WHERE id = ?")
+        .params(Timestamp.from(clock.instant().plus(minute)), opening)
+        .update();
+    doAnswer(
+            append -> {
+              clock.advance(minute);
+              return append.callRealMethod();
+            })
+        .doCallRealMethod()
+        .when(recordItself())
+        .append(anyLong(), any(OpeningEvent.Kind.class), any(), anyMap());
+
+    // Act
+    HttpResponse<String> response = readLine("auditor", lines.get("exchange"), opening);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
+    assertThat(detail(response)).isEqualTo("the opening is expired");
+    assertThat(response.body()).doesNotContain(TEXT);
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+    assertThat(keys.get(opening)).isEmpty();
+  }
+
+  // Its unwrap and its record each need a transaction of their own: inside a caller's, the record
+  // would commit with the caller, after the key was kept and the text handed back
+  @Test
+  void givenACallersTransaction_whenRead_thenRefused() {
+    // Act / Assert
+    assertThatThrownBy(() -> transactions.execute(status -> reader.read(1, List.of())))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "/v1/audit/events?key_id=pk_1,          key_id: pk_ and 16 hex digits",
+    "/v1/audit/events?opening=abc,          opening: an opening's id",
+    "/v1/audit/events/1?opening=abc,        opening: an opening's id"
+  })
+  void givenAMalformedKeyIdOrOpening_whenRead_then400NamingIt(String path, String detail) {
+    // Act
+    HttpResponse<String> response = backend.send("auditor", "GET", path, "");
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(detail(response)).isEqualTo(detail);
+  }
+
+  /** A second backend on the same database: as a restart leaves a person's key, nowhere. */
+  @Nested
+  @TestPropertySource(properties = "aisolate.test.backend=restarted")
+  class Restarted {
+
+    @LocalServerPort int restartedPort;
+
+    @Test
+    void givenARestart_whenReadAgain_thenUnwrappedAgain() {
+      // Arrange: read once on the first backend, which keeps the key
+      long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+      assertThat(readLine("auditor", lines.get("exchange"), opening).statusCode()).isEqualTo(200);
+      Backend restarted = new Backend(restartedPort);
+
+      // Act
+      HttpResponse<String> again =
+          restarted.send(
+              "auditor", "GET", EVENTS + "/" + lines.get("exchange") + "?opening=" + opening, "");
+
+      // Assert
+      assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+      assertThat(JSON.readTree(again.body()).path("opened").path("status").asString())
+          .isEqualTo("opened");
+      assertThat(kinds(events(opening)))
+          .containsExactly(
+              "read", "key_unwrapped", "read", "key_unwrapped", "approved", "requested");
+    }
+  }
+
+  // Helpers
+
+  /** A request's body; a null is sent as JSON null. */
+  private static String form(String from, String to, String space, String airlock) {
+    ObjectNode form = JSON.createObjectNode();
+    form.put("key_id", KEY);
+    form.put("from", from);
+    form.put("to", to);
+    form.put("space", space);
+    form.put("airlock", airlock);
+    form.put("reason", REASON);
+    return JSON.writeValueAsString(form);
+  }
+
+  /** The auditor's request, which the table took; its id. */
+  private long requested(String from, String to, String space, String airlock) {
+    HttpResponse<String> response =
+        backend.send("auditor", "POST", OPENINGS, form(from, to, space, airlock));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    return JSON.readTree(response.body()).path("id").asLong();
+  }
+
+  /** The auditor's request, approved by the approver; its id. */
+  private long approved(String from, String to, String space, String airlock) {
+    long id = requested(from, to, space, airlock);
+    HttpResponse<String> response = step("approver", id, "approve", "");
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    return id;
+  }
+
+  /** An opening of the auditor's on the 16th in acme, in the state named as of now. */
+  private long inState(String state) {
+    long id =
+        List.of("closed", "expired").contains(state)
+            ? approved("2026-10-16", "2026-10-16", "acme", null)
+            : requested("2026-10-16", "2026-10-16", "acme", null);
+    HttpResponse<String> response =
+        switch (state) {
+          case "denied" -> step("approver", id, "deny", "{\"note\":\"Another period.\"}");
+          case "withdrawn" -> step("auditor", id, "withdraw", "");
+          case "closed" -> step("auditor", id, "close", "");
+          default -> null;
+        };
+    if (response != null) {
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+    if (state.equals("expired")) {
+      clock.advance(HOURS);
+    }
+    return id;
+  }
+
+  /**
+   * The spied record behind its transactional proxy: a call on the proxy to stub it would meet the
+   * proxy's MANDATORY transaction first, outside any.
+   */
+  private OpeningRecord recordItself() {
+    return AopTestUtils.getUltimateTargetObject(record);
+  }
+
+  private HttpResponse<String> step(String caller, long id, String step, String body) {
+    return backend.send(caller, "POST", OPENINGS + "/" + id + "/" + step, body);
+  }
+
+  /** One line, read under the opening. */
+  private HttpResponse<String> readLine(String caller, long line, long opening) {
+    return backend.send(caller, "GET", EVENTS + "/" + line + "?opening=" + opening, "");
+  }
+
+  /** The opening's record, newest first, each entry with its body as {@code event}. */
+  private List<JsonNode> events(long opening) {
+    return backend
+        .get("auditor", OPENINGS + "/events?opening=" + opening)
+        .path("events")
+        .valueStream()
+        .toList();
+  }
+
+  private static String kindOf(JsonNode entry) {
+    return entry.path("event").path("event").asString();
+  }
+
+  /** The events' kinds, newest first. */
+  private static List<String> kinds(List<JsonNode> events) {
+    return events.stream().map(OpeningReadIntegrationTest::kindOf).toList();
+  }
+
+  /** The body of the one event of this kind. */
+  private static JsonNode only(List<JsonNode> events, String kind) {
+    List<JsonNode> of = events.stream().filter(e -> kindOf(e).equals(kind)).toList();
+    assertThat(of).as(kind).hasSize(1);
+    return of.getFirst().path("event");
+  }
+
+  /** A page's lines by id. */
+  private static Map<Long, JsonNode> byId(JsonNode page) {
+    Map<Long, JsonNode> byId = new HashMap<>();
+    page.path("events").forEach(s -> byId.put(s.path("id").asLong(), s));
+    return byId;
+  }
+
+  /** The ids of the lines that carry {@code opened}. */
+  private static List<Long> opened(Map<Long, JsonNode> listed) {
+    return listed.entrySet().stream()
+        .filter(e -> e.getValue().has("opened"))
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  private List<Long> ids(List<String> cases) {
+    return cases.stream().map(lines::get).toList();
+  }
+
+  /** The case's line before sealing, as the test reads JSON: what an opened part must equal. */
+  private static JsonNode clear(String caseId) {
+    return JSON.readTree(SealedLines.clear(caseId));
+  }
+
+  private String storedBody(long id) {
+    return db.sql("SELECT body FROM audit_events WHERE id = ?")
+        .param(id)
+        .query(String.class)
+        .single();
+  }
+
+  private static String detail(HttpResponse<String> response) {
+    return JSON.readTree(response.body()).path("detail").asString();
+  }
+
+  private static String sha256(String text) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A pod's line, with the ingest token of the version it names: its id, a new line. */
+  private long ingested(String line) {
+    JsonNode readable = JSON.readTree(line);
+    String token =
+        AuditIngestToken.of(
+            BackendTestConfig.INGEST_KEY,
+            readable.path("space").asString(),
+            readable.path("airlock").asString(),
+            readable.path("version").asString());
+    URI uri =
+        URI.create("http://localhost:" + auditIngestConnector.getLocalPort() + "/v1/audit/events");
+    HttpResponse<String> response =
+        Http.send(
+            Http.bearer(HttpRequest.newBuilder(uri), token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(line))
+                .build());
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    return JSON.readTree(response.body()).path("id").asLong();
+  }
+
+  /** One context's backend as its callers reach it. */
+  private static final class Backend {
+
+    private final int port;
+    // Concurrent: a test sends a close from another thread while a read waits
+    private final Map<String, String> tokens = new ConcurrentHashMap<>();
+
+    Backend(int port) {
+      this.port = port;
+    }
+
+    HttpResponse<String> send(String caller, String method, String path, String body) {
+      String token = tokens.computeIfAbsent(caller, user -> Tokens.forOperator(user, "password"));
+      HttpRequest.Builder request =
+          HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+              .header("Content-Type", "application/json")
+              .method(
+                  method,
+                  method.equals("GET")
+                      ? HttpRequest.BodyPublishers.noBody()
+                      : HttpRequest.BodyPublishers.ofString(body));
+      return Http.send(Http.bearer(request, token).build());
+    }
+
+    JsonNode get(String caller, String path) {
+      HttpResponse<String> response = send(caller, "GET", path, "");
+      assertThat(response.statusCode()).as(path + ": " + response.body()).isEqualTo(200);
+      return JSON.readTree(response.body());
+    }
+  }
+}

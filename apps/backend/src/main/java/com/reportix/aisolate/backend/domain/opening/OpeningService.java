@@ -17,6 +17,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -43,6 +45,9 @@ import org.springframework.transaction.support.TransactionOperations;
  * left. Who may take the step is judged first (403), then the time: an opening whose lapse or
  * expiry is due is ended as such, its event written and committed, before the step is refused as
  * that state allows nothing (409).
+ *
+ * <p>Every end, a step's or the job's, forgets the opening's key in memory once it has committed
+ * (decision 12): a read after it is refused all the same, and the key goes with its opening.
  */
 @Service
 @RequiredArgsConstructor
@@ -65,11 +70,21 @@ public class OpeningService {
 
   private static final char NUL = '\u0000';
 
+  /** The states an opening ends in: none of them reads a line again. */
+  private static final Set<Opening.State> ENDS =
+      EnumSet.of(
+          Opening.State.DENIED,
+          Opening.State.WITHDRAWN,
+          Opening.State.LAPSED,
+          Opening.State.CLOSED,
+          Opening.State.EXPIRED);
+
   private final OpeningRepository openings;
   private final OpeningRecord record;
   private final AuditRepository lines;
   private final PersonKeyDirectory keys;
   private final OpeningProperties properties;
+  private final OpenedKeys openedKeys;
   private final Access access;
   private final TransactionOperations transactions;
   private final Clock clock;
@@ -198,7 +213,8 @@ public class OpeningService {
   /**
    * The lapses and expiries due now, each with its event, the backend's own: no person is named. A
    * row a step or a read holds is left for the next run, so the run never waits and never stamps an
-   * end with an instant read before a wait; a step that holds one ends it itself.
+   * end with an instant read before a wait; a step that holds one ends it itself. The ended
+   * openings' keys are forgotten once the ends have committed.
    *
    * @return how many openings ended
    */
@@ -212,6 +228,7 @@ public class OpeningService {
           }
           return due;
         });
+    ended.forEach(o -> openedKeys.forget(o.id()));
     return ended.size();
   }
 
@@ -243,6 +260,18 @@ public class OpeningService {
     return row;
   }
 
+  /**
+   * Whether the opening is approved as of now, read without a lock: for a read that kept a key
+   * after its commit, to forget it when an end committed in between, whose own forgetting came
+   * before there was a key to forget.
+   */
+  boolean approvedNow(long id) {
+    return openings
+        .find(id)
+        .map(o -> o.stateAt(clock.instant(), lapse()) == Opening.State.APPROVED)
+        .orElse(false);
+  }
+
   /** Who may take a step: the requester alone, or anyone but them. */
   private enum Who {
     REQUESTER,
@@ -267,12 +296,18 @@ public class OpeningService {
    * The step's outcome, told after its transaction: a refusal after a lapse or an expiry was ended
    * must not roll that end back.
    *
+   * @param opening the row as the step left it; null when it was refused before reading its state
    * @param at the instant the step was judged and stamped as of
    */
   private record Outcome(Opening opening, Instant at, AuditException refusal) {
 
     static Outcome refused(AuditException refusal) {
       return new Outcome(null, null, refusal);
+    }
+
+    /** Whether the row is left ended, by this step or by its time running out before it. */
+    boolean ended() {
+      return opening != null && ENDS.contains(opening.state());
     }
   }
 
@@ -304,10 +339,13 @@ public class OpeningService {
             record.append(id, eventOf(asOfNow), null, new HashMap<>());
           }
           if (row.state() != from) {
-            return Outcome.refused(conflict(row.state()));
+            return new Outcome(row, now, conflict(row.state()));
           }
           return new Outcome(step.take(now), now, null);
         });
+    if (outcome.ended()) {
+      openedKeys.forget(id);
+    }
     if (outcome.refusal() != null) {
       throw outcome.refusal();
     }
