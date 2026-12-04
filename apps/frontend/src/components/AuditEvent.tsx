@@ -272,6 +272,37 @@ export function readRefusal(e: unknown): string | null {
 }
 
 /**
+ * A failure of a read within an opening, a refusal worded as readRefusal words it, so every place
+ * that reads within one says the key service's wait alike; any other failure as it is.
+ */
+export function worded(e: unknown): unknown {
+  const refused = readRefusal(e);
+  return e instanceof ApiError && refused !== null && refused !== e.message
+    ? new ApiError(e.status, refused)
+    : e;
+}
+
+/** The event as its page holds it: as read, and for which address (`audit/<id>/<opening>`). */
+export type HeldRead = EventRead & { key: string };
+
+/**
+ * What the page shows of what it holds: nothing read for another address, which useLoad keeps
+ * while this one loads and after it failed, since its text may be one an opening opened.
+ */
+export const shownFor = (held: HeldRead | null, key: string): HeldRead | null =>
+  held?.key === key ? held : null;
+
+/**
+ * The page's update once a read within the opening was refused after the line was shown (its
+ * export): the line without what the opening opened, under the refusal. What the page holds for
+ * another address by then, the reader having moved on, stays as it is.
+ */
+export const sealedAfter =
+  (key: string, refused: string) =>
+  (held: HeldRead | null): HeldRead | null =>
+    held?.key === key ? { ...held, detail: { ...held.detail, opened: undefined }, refused } : held;
+
+/**
  * The event, within the opening the address names, if any. One the opening refuses is read again
  * without it, sealed, under the backend's sentence: a refused read shows none of the line's text.
  */

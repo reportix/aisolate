@@ -1,13 +1,13 @@
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
 import { approved, requested } from "@/lib/__tests__/openings.fixture";
 import type { AuditSummary } from "@/lib/audit";
 import type { Opening, OpeningEventBody, OpeningRecordEntry, OpeningsChain } from "@/lib/openings";
 import { AuditTable } from "../AuditTable";
 import { OpeningRequestForm, requestFromAddress } from "../OpeningForm";
-import { OpeningLines } from "../OpeningLines";
+import { LinesView, OpeningLines, exportLines, readLines } from "../OpeningLines";
 import { OpeningRecord } from "../OpeningRecord";
 import { OpeningTable } from "../OpeningTable";
 import { OpeningStep, OpeningView } from "../OpeningView";
@@ -356,18 +356,21 @@ describe("an opening shows its request and its decision", () => {
   });
 });
 
+const LINE: AuditSummary = {
+  ...summary,
+  id: 1043,
+  ts: sealedDetail.event.ts,
+  text: "sealed",
+  key_id: "pk_00000000000000a1",
+  opened: { status: "opened", question: "What is my gross salary?" },
+};
+const UNOPENED: AuditSummary = { ...LINE, id: 1044, opened: { status: "unreadable" } };
+
+const WAITING = "Waiting for the key service: nothing is shown until it opens this person's key.";
+
 describe("an approved opening lists its lines with their questions for its requester", () => {
   const lines = (opening: Opening, approver: boolean) =>
     read(renderToStaticMarkup(createElement(OpeningLines, { opening, approver })));
-  const LINE: AuditSummary = {
-    ...summary,
-    id: 1043,
-    ts: sealedDetail.event.ts,
-    text: "sealed",
-    key_id: "pk_00000000000000a1",
-    opened: { status: "opened", question: "What is my gross salary?" },
-  };
-  const UNOPENED: AuditSummary = { ...LINE, id: 1044, opened: { status: "unreadable" } };
 
   it("givenItsRequester_whenTheOpeningIsShown_thenItsLinesSectionAndExportAsForThemAll", () => {
     // Arrange / Act
@@ -405,6 +408,110 @@ describe("an approved opening lists its lines with their questions for its reque
 
     // Assert: nothing, so nothing that would ask for them is mounted
     expect(html).toBe("");
+  });
+});
+
+describe("a refused read of the lines shows its sentence in place of their text", () => {
+  const linesView = (problem: string | null) =>
+    read(
+      renderToStaticMarkup(
+        createElement(LinesView, {
+          opening: approved,
+          lines: { items: [LINE], next: "c2" },
+          problem,
+          more: false,
+          onMore: async () => undefined,
+          exporting: false,
+          onExport: noop,
+        }),
+      ),
+    );
+
+  it("givenTheLinesRead_whenNothingIsRefused_thenTheirQuestionsAndLoadMore", () => {
+    // Arrange / Act
+    const html = linesView(null);
+
+    // Assert
+    expect(html).toContain(">What is my gross salary?</td>");
+    expect(labels(html)).toEqual(["Load more"]);
+  });
+
+  it.each<[string, string]>([
+    ["AClosedOpening", "the opening is closed"],
+    ["TheKeyServicesWait", WAITING],
+  ])(
+    "givenTheLinesReadBeforeARefusal_%s_whenShown_thenItsSentenceAndNoneOfTheirText",
+    (_, said) => {
+      // Arrange / Act: the list a page read before Load more or an export was refused
+      const html = linesView(said);
+
+      // Assert
+      expect(html).toContain(said);
+      expect(html).not.toContain("What is my gross salary?");
+      expect(html).not.toContain(">Lines</h2>");
+      expect(labels(html)).toEqual([]);
+    },
+  );
+});
+
+describe("a refused read of the lines says the key service's wait as the event page does", () => {
+  const problem = (status: number, detail: string) =>
+    new Response(JSON.stringify({ status, detail }), {
+      status,
+      headers: { "Content-Type": "application/problem+json" },
+    });
+
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["TheList", () => readLines(approved)("token", null)],
+    ["TheExport", () => exportLines("token", approved, "pdf")],
+  ])(
+    "givenTheKeyServiceCannotServe_whenReading%s_thenTheEventPagesSentence",
+    async (_, reading) => {
+      // Arrange
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => problem(503, "waiting for the key service")),
+      );
+
+      // Act
+      const read = reading();
+
+      // Assert
+      await expect(read).rejects.toMatchObject({ status: 503, message: WAITING });
+    },
+  );
+
+  it("givenTheOpeningEnded_whenReadingTheList_thenTheBackendsSentence", async () => {
+    // Arrange
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => problem(409, "the opening is closed")),
+    );
+
+    // Act
+    const read = readLines(approved)("token", null);
+
+    // Assert
+    await expect(read).rejects.toMatchObject({ status: 409, message: "the opening is closed" });
+  });
+
+  it("givenTheLines_whenReadingTheList_thenAPageOfThemAndWhereTheNextStarts", async () => {
+    // Arrange
+    const fetch = vi.fn(async () => Response.json({ events: [LINE], next_cursor: "c2" }));
+    vi.stubGlobal("fetch", fetch);
+
+    // Act
+    const page = await readLines(approved)("token", "c1");
+
+    // Assert
+    expect(page).toEqual({ items: [LINE], next: "c2" });
+    expect(String(fetch.mock.calls[0])).toContain("opening=12");
   });
 });
 

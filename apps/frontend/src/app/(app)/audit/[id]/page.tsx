@@ -4,7 +4,14 @@ import { Banner, Section, TableSkeleton, buttonClass } from "@aisolate/ui";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AuditEventView, RequestOpening, readEvent, readRefusal } from "@/components/AuditEvent";
+import {
+  AuditEventView,
+  RequestOpening,
+  readEvent,
+  readRefusal,
+  sealedAfter,
+  shownFor,
+} from "@/components/AuditEvent";
 import { ExportMenu, saveFile } from "@/components/ExportMenu";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/Session";
@@ -31,9 +38,7 @@ export default function AuditEventPage() {
     async (t) => ({ key, ...(await readEvent(t, id, opening)) }),
     "Could not load this audit event",
   );
-  // Read for another address and kept while this one loads, or after it failed: not shown, since
-  // its text may be one an opening opened.
-  const read = data?.key === key ? data : null;
+  const read = shownFor(data, key);
   const [chain, setChain] = useState<ChainStatus | null>(null);
   const [exporting, setExporting] = useState(false);
   const detail = read?.detail;
@@ -74,8 +79,8 @@ export default function AuditEventPage() {
       const refused = within && readRefusal(e);
       if (refused) {
         // The opening no longer serves the line: the text it opened goes, as a refused read shows
-        // none.
-        setData((d) => d && { ...d, detail: { ...d.detail, opened: undefined }, refused });
+        // none; this address's alone, should the reader have moved on meanwhile.
+        setData(sealedAfter(key, refused));
       } else {
         onApiError(e, "Could not export this audit event", { banner: setBanner });
       }

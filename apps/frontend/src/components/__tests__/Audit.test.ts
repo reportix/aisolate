@@ -11,7 +11,14 @@ import {
 } from "@/lib/__tests__/audit.fixture";
 import type { AuditDetail } from "@/lib/audit";
 import { mayRequestOpenings } from "@/lib/roles";
-import { AuditEventView, RequestOpening, readEvent } from "../AuditEvent";
+import {
+  AuditEventView,
+  type HeldRead,
+  RequestOpening,
+  readEvent,
+  sealedAfter,
+  shownFor,
+} from "../AuditEvent";
 import { AuditTable } from "../AuditTable";
 
 const table = (events = [summary], opening?: number) =>
@@ -266,6 +273,76 @@ describe("an event waiting for the key service shows nothing of its text", () =>
 
     // Assert
     expect(shown).toEqual({ detail: openedDetail, refused: null });
+  });
+});
+
+describe("a refused read leaves no opened text on the page", () => {
+  const HERE = "audit/1043/12";
+  const held = (key: string): HeldRead => ({ key, detail: openedDetail, refused: null });
+
+  it("givenWhatWasReadForThisAddress_whenShown_thenItIs", () => {
+    // Arrange
+    const here = held(HERE);
+
+    // Act
+    const shown = shownFor(here, HERE);
+
+    // Assert
+    expect(shown).toBe(here);
+  });
+
+  it.each<[string, string]>([
+    ["TheSameEventWithoutTheOpening", "audit/1043/null"],
+    ["AnotherOpening", "audit/1043/13"],
+    ["AnotherEvent", "audit/1044/12"],
+  ])("givenWhatWasReadWithinTheOpeningKeptWhile_%s_Loads_whenShown_thenNothingOfIt", (_, key) => {
+    // Arrange: useLoad keeps the last data while the next address loads, and after it failed
+    const before = held(HERE);
+
+    // Act
+    const shown = shownFor(before, key);
+
+    // Assert
+    expect(shown).toBeNull();
+  });
+
+  it("givenAnOpenedLine_whenAnExportWithinItsOpeningIsRefused_thenTheSealedViewUnderTheSentence", () => {
+    // Arrange
+    const refuse = sealedAfter(HERE, "the opening is closed");
+
+    // Act
+    const after = refuse(held(HERE));
+    const html = read(view(intact, after!.detail));
+
+    // Assert
+    expect(after?.refused).toBe("the opening is closed");
+    expect(after?.detail.opened).toBeUndefined();
+    expect(html).toContain(SEALED);
+    expect(html).not.toContain("What is my gross salary?");
+    expect(html).not.toContain("Your gross salary is");
+  });
+
+  it("givenTheReaderMovedToAnotherOpening_whenTheOldExportsRefusalArrives_thenTheNewReadStays", () => {
+    // Arrange: the export was asked within opening 12; the page now reads within opening 13
+    const there = held("audit/1043/13");
+    const refuse = sealedAfter(HERE, "the opening is closed");
+
+    // Act
+    const after = refuse(there);
+
+    // Assert
+    expect(after).toBe(there);
+  });
+
+  it("givenNothingHeld_whenARefusalArrives_thenStillNothing", () => {
+    // Arrange
+    const refuse = sealedAfter(HERE, "the opening is closed");
+
+    // Act
+    const after = refuse(null);
+
+    // Assert
+    expect(after).toBeNull();
   });
 });
 
