@@ -6,8 +6,10 @@ import { reportDown } from "../connection";
 import type { ExportFormat } from "../audit";
 import { DRAFTS_KEPT_OUT, notTakenNotice } from "../build";
 import { NOT_APPLIED } from "../notice";
+import type { OpeningForm } from "../openings";
 import type { AirlockForm, BuildForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
 import { emptyVersionForm } from "../version";
+import { approved } from "./openings.fixture";
 
 // The sign-in itself needs a browser; only whether a 401 starts it matters here.
 vi.mock("../auth", () => ({ forgetAndLogin: vi.fn(async () => {}) }));
@@ -633,7 +635,163 @@ describe("a space's models", () => {
   });
 });
 
+describe("api.openings", () => {
+  const OPENINGS = "/audit/openings";
+  const form: OpeningForm = {
+    key_id: "pk_00000000000000a1",
+    from: "2026-10-01",
+    to: "2026-10-31",
+    space: "acme",
+    airlock: "",
+    reason: "The October inquiry into the salary answers.",
+  };
+
+  it.each<[string, () => Promise<unknown>, string, string, unknown]>([
+    ["list", () => api.openings.list("token"), "GET", OPENINGS, undefined],
+    [
+      "list_waiting_requests_from_a_cursor",
+      () =>
+        api.openings.list("token", {
+          view: "waiting",
+          state: "requested",
+          cursor: "40",
+          limit: 20,
+        }),
+      "GET",
+      `${OPENINGS}?view=waiting&state=requested&cursor=40&limit=20`,
+      undefined,
+    ],
+    [
+      "list_of_the_first_page",
+      () => api.openings.list("token", { view: "mine", cursor: null }),
+      "GET",
+      `${OPENINGS}?view=mine`,
+      undefined,
+    ],
+    ["get", () => api.openings.get("token", 12), "GET", `${OPENINGS}/12`, undefined],
+    // A page's id comes from its path, as text.
+    ["get_by_its_path", () => api.openings.get("token", "12"), "GET", `${OPENINGS}/12`, undefined],
+    ["request", () => api.openings.request("token", form), "POST", OPENINGS, form],
+    [
+      "approve",
+      () => api.openings.approve("token", 12, "For the October inquiry."),
+      "POST",
+      `${OPENINGS}/12/approve`,
+      { note: "For the October inquiry." },
+    ],
+    [
+      "approve_without_a_note",
+      () => api.openings.approve("token", 12, ""),
+      "POST",
+      `${OPENINGS}/12/approve`,
+      { note: "" },
+    ],
+    [
+      "deny",
+      () => api.openings.deny("token", 12, "A week is enough for the inquiry."),
+      "POST",
+      `${OPENINGS}/12/deny`,
+      { note: "A week is enough for the inquiry." },
+    ],
+    [
+      "withdraw",
+      () => api.openings.withdraw("token", 12),
+      "POST",
+      `${OPENINGS}/12/withdraw`,
+      undefined,
+    ],
+    ["close", () => api.openings.close("token", 12), "POST", `${OPENINGS}/12/close`, undefined],
+    ["events", () => api.openings.events("token"), "GET", `${OPENINGS}/events`, undefined],
+    [
+      "events_of_one_opening_before_an_event",
+      () => api.openings.events("token", { opening: 12, before: "900" }),
+      "GET",
+      `${OPENINGS}/events?opening=12&before=900`,
+      undefined,
+    ],
+    ["verify", () => api.openings.verify("token"), "GET", `${OPENINGS}/verify`, undefined],
+  ])("given_%s_when_called_then_its_method_path_and_body", async (_, send, method, path, body) => {
+    // Arrange
+    const call = stubFetch();
+
+    // Act
+    await send();
+
+    // Assert
+    const [sent, init] = call();
+    expect(sent).toBe(`http://backend.test/v1${path}`);
+    expect(init.method).toBe(method);
+    expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toStrictEqual(
+      body,
+    );
+  });
+});
+
+describe("the audit read within an opening", () => {
+  const LINES = "opening=12&key_id=pk_00000000000000a1&from=2026-10-01&to=2026-10-31";
+
+  it.each<[string, () => Promise<unknown>, string]>([
+    ["AnEventWithoutAnOpening", () => api.audit.event("token", "1043"), "/audit/events/1043"],
+    [
+      "AnEventWithinAnOpening",
+      () => api.audit.event("token", "1043", 12),
+      "/audit/events/1043?opening=12",
+    ],
+    ["TheOpeningsLines", () => api.audit.lines("token", approved), `/audit/events?${LINES}`],
+    [
+      "TheOpeningsLinesFromACursor",
+      () => api.audit.lines("token", approved, "1040"),
+      `/audit/events?${LINES}&cursor=1040`,
+    ],
+    [
+      "TheOpeningsLinesOfOneAirlock",
+      () => api.audit.lines("token", { ...approved, space: "acme", airlock: "hr" }),
+      `/audit/events?${LINES}&space=acme&airlock=hr`,
+    ],
+  ])("given%s_whenRead_thenItsAddress", async (_, send, path) => {
+    // Arrange
+    const call = stubFetch();
+
+    // Act
+    await send();
+
+    // Assert
+    const [sent, init] = call();
+    expect(sent).toBe(`http://backend.test/v1${path}`);
+    expect(init.method).toBe("GET");
+  });
+});
+
 describe("audit export", () => {
+  it.each<[string, () => Promise<unknown>, string]>([
+    [
+      "AnEventWithinAnOpening",
+      () => api.audit.exportEvent("token", "15", "pdf", 12),
+      "/audit/events/15/export?format=pdf&opening=12",
+    ],
+    [
+      "AnOpeningsLines",
+      () => api.audit.exportLines("token", approved, "xbrl"),
+      "/audit/export?format=xbrl&opening=12&key_id=pk_00000000000000a1&from=2026-10-01&to=2026-10-31",
+    ],
+    [
+      "AnOpeningsLinesOfOneAirlock",
+      () => api.audit.exportLines("token", { ...approved, space: "acme", airlock: "hr" }, "json"),
+      "/audit/export?format=json&opening=12&key_id=pk_00000000000000a1&from=2026-10-01&to=2026-10-31&space=acme&airlock=hr",
+    ],
+  ])("given%s_whenExported_thenItsAddressNamesTheOpening", async (_, send, path) => {
+    // Arrange
+    const call = stubFetch(() => new Response("file"));
+
+    // Act
+    await send();
+
+    // Assert
+    const [sent, init] = call();
+    expect(sent).toBe(`http://backend.test/v1${path}`);
+    expect((init.headers as Record<string, string>).Accept).toBe("*/*");
+  });
+
   it.each<[ExportFormat, string | null, string]>([
     ["xbrl", 'attachment; filename="aisolate-audit-event-15.xbrl"', "aisolate-audit-event-15.xbrl"],
     ["pdf", 'attachment; filename="aisolate-audit-event-15.pdf"', "aisolate-audit-event-15.pdf"],

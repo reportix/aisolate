@@ -48,6 +48,20 @@ class ArchitectureTest {
           .dependOnClassesThat()
           .resideInAnyPackage("org.springframework.ai..", "io.modelcontextprotocol..");
 
+  /**
+   * KMS is reached through the key service alone: its client carries the timeouts an airlock pod's
+   * wait for a key needs, and its refusals carry neither a key nor AWS's whole answer. A second
+   * caller of the AWS SDK would bring neither.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenOnlyTheKeyServiceUsesTheAwsSdk =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage("..infrastructure.keys..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("software.amazon.awssdk..");
+
   /** No chat code in the backend: the exchange, the agent loop and the handlers live in the pod. */
   @ArchTest
   static final ArchRule givenCodebase_whenAnalyzed_thenNoChatClass =
@@ -111,9 +125,10 @@ class ArchitectureTest {
   /**
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
-   * audit's readers, those who build in the space, the readers of its versions' record, or anyone
-   * signed in for a list filtered to what they may see. The audit ingest, a person's audit key, the
-   * code fetch, a conversation's open and append and a person's history are no user's ({@link
+   * audit's readers, those who build in the space, the readers of its versions' record, who may
+   * request an opening, the approver, the readers of openings, or anyone signed in for a list
+   * filtered to what they may see. The audit ingest, a person's audit key, the code fetch, a
+   * conversation's open and append and a person's history are no user's ({@link
    * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
@@ -145,6 +160,9 @@ class ArchitectureTest {
                                   Access.AUDIT_READER,
                                   Access.BUILDER,
                                   Access.RECORD_READER,
+                                  Access.OPENING_REQUESTER,
+                                  Access.APPROVER,
+                                  Access.OPENINGS_READER,
                                   Access.SIGNED_IN)
                               .contains(a.get("value").orElse(null))));
 

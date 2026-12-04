@@ -43,6 +43,7 @@ function Shell({ children }: { children: ReactNode }) {
     // False while the spaces built in cannot be read: the rest of the shell stands without them.
     builder: Boolean(data?.buildSpaces?.length),
     monitoring: views.tracing || views.metrics,
+    approver: session.approver,
   };
   const rail = railOf(pathname, data, viewer);
   // The overview first: until it says who develops and who builds, nobody is sent away.

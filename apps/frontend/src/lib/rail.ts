@@ -11,7 +11,8 @@ export type RailIcon =
   | "versions"
   | "llm"
   | "data-sources"
-  | "monitoring";
+  | "monitoring"
+  | "openings";
 
 export type RailRow = {
   key: string;
@@ -42,9 +43,9 @@ const AIRLOCK_SECTIONS: Section[] = ["versions", "llms", "data-sources"];
 const NOUNS: Partial<Record<Section, string>> = { llms: "model", "data-sources": "data source" };
 
 /**
- * Who is signed in: `admin` and `auditor` from the realm's roles (the admin audits too), `developer`
- * when they see a space, `builder` when they build in one (a space's builder, its developer or the
- * admin), `monitoring` when the install has a view of it for them.
+ * Who is signed in: `admin`, `auditor` and `approver` from the realm's roles (the admin audits
+ * too), `developer` when they see a space, `builder` when they build in one (a space's builder, its
+ * developer or the admin), `monitoring` when the install has a view of it for them.
  */
 export type Viewer = {
   admin: boolean;
@@ -52,6 +53,7 @@ export type Viewer = {
   developer: boolean;
   builder: boolean;
   monitoring: boolean;
+  approver: boolean;
 };
 
 const NOBODY: Viewer = {
@@ -60,34 +62,53 @@ const NOBODY: Viewer = {
   developer: false,
   builder: false,
   monitoring: false,
+  approver: false,
 };
 
-/** An auditor and nothing else: the audit is all they may read, so it is their whole rail. */
+/**
+ * An auditor and nothing else: the audit and the openings are all they may read, so they are their
+ * whole rail.
+ */
 export const auditsOnly = (v: Viewer) => v.auditor && !v.admin && !v.developer;
 
 /**
- * A builder who is no admin, developer or auditor: the building pages are all they may read, so
- * Build is their whole rail and every other page sends them there.
+ * An approver who is no admin, developer or auditor: the openings are all they may read, so
+ * Openings is their whole rail (and Build when a space lists them as a builder).
  */
-export const buildsOnly = (v: Viewer) => v.builder && !v.admin && !v.developer && !v.auditor;
+export const approvesOnly = (v: Viewer) => v.approver && !v.admin && !v.developer && !v.auditor;
+
+/**
+ * A builder who is no admin, developer, auditor or approver: the building pages are all they may
+ * read, so Build is their whole rail and every other page sends them there.
+ */
+export const buildsOnly = (v: Viewer) =>
+  v.builder && !v.admin && !v.developer && !v.auditor && !v.approver;
+
+/** As mayReadOpenings: the admin, an auditor, an approver. */
+const readsOpenings = (v: Viewer) => v.admin || v.auditor || v.approver;
 
 /**
  * Where the shell sends a viewer from `pathname`, or null to leave them there: an auditor alone
- * from the dashboard to the Audit, a builder alone from any page but the building pages to Build.
- * Null too while the viewer is not known (the overview says who develops and who builds), so a
- * developer is never sent away before their spaces arrive.
+ * from the dashboard to the Audit, an approver alone to the Openings, a builder alone from any page
+ * but the building pages to Build. Null too while the viewer is not known (the overview says who
+ * develops and who builds), so a developer is never sent away before their spaces arrive.
  */
-export function redirectOf(pathname: string, viewer: Viewer | null): "/audit" | "/builder" | null {
+export function redirectOf(
+  pathname: string,
+  viewer: Viewer | null,
+): "/audit" | "/openings" | "/builder" | null {
   if (!viewer) return null;
   if (auditsOnly(viewer) && pathname === "/") return "/audit";
+  if (approvesOnly(viewer) && pathname === "/") return "/openings";
   if (buildsOnly(viewer) && pathname.split("/")[1] !== "builder") return "/builder";
   return null;
 }
 
 /**
  * Dashboard, Spaces, then for who may use them Build, AIsolate's Models and Data sources,
- * Monitoring and the Audit; a builder alone sees Build only, an auditor alone the Audit (and Build
- * when a space lists them as a builder). Each is lit anywhere under its path.
+ * Monitoring, the Audit and Openings; a builder alone sees Build only, an auditor alone the Audit
+ * and Openings, an approver alone Openings (each with Build when a space lists them as a builder).
+ * Each is lit anywhere under its path.
  */
 function topRows(pathname: string, v: Viewer): RailRow[] {
   const root = pathname.split("/").filter(Boolean)[0];
@@ -101,8 +122,11 @@ function topRows(pathname: string, v: Viewer): RailRow[] {
   // Its pages live under /builder: a source directory named build is taken for build output.
   const build = row("builder", "Build", "build");
   const audit = row("audit", "Audit", "audit");
+  const openings = row("openings", "Openings", "openings");
+  const building = v.builder ? [build] : [];
   if (buildsOnly(v)) return [build];
-  if (auditsOnly(v)) return v.builder ? [build, audit] : [audit];
+  if (auditsOnly(v)) return [...building, audit, openings];
+  if (approvesOnly(v)) return [...building, openings];
   return [
     { key: "dashboard", href: "/", label: "Dashboard", icon: "home", lit: !root },
     row("spaces", "Spaces", "spaces"),
@@ -112,6 +136,7 @@ function topRows(pathname: string, v: Viewer): RailRow[] {
       : []),
     ...(v.monitoring ? [row("monitoring", "Monitoring", "monitoring")] : []),
     ...(v.auditor || v.developer ? [audit] : []),
+    ...(readsOpenings(v) ? [openings] : []),
   ];
 }
 
@@ -142,9 +167,9 @@ function contextRail(
 
 /**
  * The rail a path shows: one context per level. Top (Dashboard, Spaces, Build, Models, Data
- * sources, Audit), a space (its row, then Airlocks, Models, Data sources) or an airlock (its row,
- * then Versions, Models, Data sources; a version's pages light Versions). Entity rows carry the
- * name from the overview, the id until it arrives.
+ * sources, Monitoring, Audit, Openings), a space (its row, then Airlocks, Models, Data sources) or
+ * an airlock (its row, then Versions, Models, Data sources; a version's pages light Versions).
+ * Entity rows carry the name from the overview, the id until it arrives.
  */
 export function railOf(pathname: string, overview: Overview | null, viewer: Viewer = NOBODY): Rail {
   const [root, spaceId, segment, airlockId, section] = pathname.split("/").filter(Boolean);
@@ -177,8 +202,8 @@ export type Trail = { crumbs: Crumb[]; heading: boolean };
 /**
  * The top bar's trail for a path, read from it as the rail is: Spaces › space [› Airlocks ›
  * airlock [› version]] › section › form, Spaces › space › Publication requests [› version],
- * AIsolate's Models or Data sources › form, or Build › version; names from the overview, ids until
- * it arrives. Every page but the dashboard has a title
+ * AIsolate's Models or Data sources › form, Build › version, or Openings › a request; names from
+ * the overview, ids until it arrives. Every page but the dashboard has a title
  * of its own, so only the dashboard's crumb is its heading. A trace's crumb is its id cut to its
  * ends, as its title.
  */
@@ -205,6 +230,11 @@ export function trailOf(pathname: string, overview: Overview | null): Trail {
         : [{ label: "Audit" }],
       heading: false,
     };
+  }
+  if (root === "openings") {
+    if (!spaceId) return { crumbs: [{ label: "Openings" }], heading: false };
+    const last = spaceId === "new" ? "New request" : `Opening ${spaceId}`;
+    return { crumbs: [{ label: "Openings", href: "/openings" }, { label: last }], heading: false };
   }
   if (root === "llms" || root === "data-sources") {
     return sectionTrail([], "", root, spaceId ? [spaceId, ...rest] : []);

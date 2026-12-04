@@ -192,6 +192,21 @@ export const sealedDetail: AuditDetail = {
   },
 };
 
+/**
+ * Elena's sealed line read within the auditor's opening: `event` is the line as stored, sealed,
+ * and `opened` holds its text. The second call recorded no arguments, so its part is null.
+ */
+export const openedDetail: AuditDetail = {
+  ...sealedDetail,
+  opened: {
+    status: "opened",
+    question: "What is my gross salary?",
+    answer: detail.event.answer,
+    grounding: detail.event.grounding,
+    tools: [{ entity: "hr.compensation" }, null],
+  },
+};
+
 export const intact: ChainStatus = {
   space: "acme",
   airlock: "hr",

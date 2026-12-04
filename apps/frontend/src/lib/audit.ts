@@ -30,6 +30,21 @@ export type Sealed = {
 /** A line stored before sealing has no text: it is clear. */
 export const isSealed = (e: { text?: TextMode }) => e.text === "sealed";
 
+/**
+ * What a read within an opening serves of a line it covers: its text, opened whole, each part the
+ * line has (a part it lacks is left out), each tool call's arguments in the line's order, null for
+ * a call that recorded none; or that it cannot be opened, and nothing of it.
+ */
+export type Opened =
+  | {
+      status: "opened";
+      question?: string | null;
+      answer?: string | null;
+      grounding?: Grounding | null;
+      tools?: (Record<string, unknown> | null)[];
+    }
+  | { status: "unreadable" };
+
 /** One line of the list: its summary. */
 export type AuditSummary = {
   id: number;
@@ -54,6 +69,8 @@ export type AuditSummary = {
   input_tokens: number | null;
   output_tokens: number | null;
   duration_ms: number;
+  /** Within an opening, on a line it covers: its question alone; the rest is read line by line. */
+  opened?: { status: "opened"; question?: string | null } | { status: "unreadable" };
 };
 
 export type AuditPage = { events: AuditSummary[]; next_cursor: string | null };
@@ -99,7 +116,7 @@ export function dataErrorMessage({ data_source, error }: DataError, at: string):
  */
 export type AuditLine = Omit<
   AuditSummary,
-  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id"
+  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id" | "opened"
 > & {
   text?: TextMode;
   question?: string | null;
@@ -118,12 +135,17 @@ export type AuditLine = Omit<
   sealed?: Sealed;
 };
 
+/**
+ * `event` is the line as stored, sealed or not, so its hash verifies from what was received; a read
+ * within an opening that covers it adds `opened`.
+ */
 export type AuditDetail = {
   id: number;
   received_at: string;
   prev_hash: string;
   hash: string;
   event: AuditLine;
+  opened?: Opened;
 };
 
 export type ChainStatus = {
@@ -210,8 +232,10 @@ export const utc = (iso: string) => iso.slice(0, 19).replace("T", " ");
 export const tokens = (input: number | null, output: number | null) =>
   input === null && output === null ? "—" : `${number(input ?? 0)} / ${number(output ?? 0)}`;
 
-/** What verify says of the airlock's chain, in one line. */
-export function chainLine(c: ChainStatus): string {
+/** What verify says of a chain, an airlock's or the openings' record's, in one line. */
+export function chainLine(
+  c: Pick<ChainStatus, "broken" | "events" | "first_id" | "last_id">,
+): string {
   if (c.broken) {
     return `Broken at event ${c.broken.id}: ${c.broken.reason === "altered" ? "its content no longer gives its hash" : "an event before it is gone"}`;
   }

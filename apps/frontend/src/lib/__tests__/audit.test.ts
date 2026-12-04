@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import {
+  type AuditPage,
   chainLine,
   type DataError,
   dataErrorMessage,
@@ -10,7 +11,8 @@ import {
   outcomeLabel,
   traceLink,
 } from "../audit";
-import { broken, intact, summary } from "./audit.fixture";
+import { broken, detail, intact, openedDetail, sealedDetail, summary } from "./audit.fixture";
+import { approved } from "./openings.fixture";
 
 vi.mock("../auth", () => ({ forgetAndLogin: vi.fn(async () => {}) }));
 vi.mock("../connection", () => ({ reportDown: vi.fn() }));
@@ -178,5 +180,75 @@ describe("dataErrorMessage", () => {
 
     // Assert
     expect(message).toBe(said);
+  });
+});
+
+describe("a line read under an opening keeps its text in opened", () => {
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("givenALineTheOpeningCovers_whenReadUnderIt_thenItsTextIsInOpenedAndTheLineStaysAsStored", async () => {
+    // Arrange: the backend's answer as it travels, JSON
+    const fetch = vi.fn(async () => Response.json(JSON.parse(JSON.stringify(openedDetail))));
+    vi.stubGlobal("fetch", fetch);
+
+    // Act
+    const read = await api.audit.event("token", "1043", approved.id);
+
+    // Assert: the line keeps its seal, so its hash still verifies from what was received
+    const [url] = fetch.mock.calls[0] as unknown as [string];
+    expect(url).toBe("http://backend.test/v1/audit/events/1043?opening=12");
+    expect(read.event.sealed).toEqual(sealedDetail.event.sealed);
+    expect(read.event.question).toBeUndefined();
+    expect(read.opened).toEqual({
+      status: "opened",
+      question: "What is my gross salary?",
+      answer: detail.event.answer,
+      grounding: detail.event.grounding,
+      tools: [{ entity: "hr.compensation" }, null],
+    });
+  });
+
+  it("givenAPageUnderAnOpening_whenListed_thenACoveredLineSaysWhatOpenedAndNoOtherDoes", async () => {
+    // Arrange: a line opened, one that did not open, and one the opening does not cover
+    const page: AuditPage = {
+      events: [
+        {
+          ...summary,
+          id: 1043,
+          text: "sealed",
+          key_id: approved.key_id,
+          opened: { status: "opened", question: "What is my gross salary?" },
+        },
+        {
+          ...summary,
+          id: 1041,
+          text: "sealed",
+          key_id: approved.key_id,
+          opened: { status: "unreadable" },
+        },
+        { ...summary, id: 1040, text: "sealed", key_id: "pk_00000000000000b2" },
+      ],
+      next_cursor: "1040",
+    };
+    const fetch = vi.fn(async () => Response.json(page));
+    vi.stubGlobal("fetch", fetch);
+
+    // Act
+    const read = await api.audit.lines("token", approved, "1044");
+
+    // Assert
+    const [url] = fetch.mock.calls[0] as unknown as [string];
+    expect(url).toBe(
+      "http://backend.test/v1/audit/events?opening=12&key_id=pk_00000000000000a1&from=2026-10-01&to=2026-10-31&cursor=1044",
+    );
+    expect(read.events.map((e) => e.opened)).toEqual([
+      { status: "opened", question: "What is my gross salary?" },
+      { status: "unreadable" },
+      undefined,
+    ]);
   });
 });

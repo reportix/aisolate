@@ -32,14 +32,23 @@ A space and an airlock list the roles they admit, and the provider must put the 
 | OIDC discovery and JWKS | both | AIsolate validates tokens with the published keys and calls the provider for nothing else. |
 | The audience `aisolate` | both | Every token AIsolate accepts carries `aud: aisolate`. In Keycloak: an audience mapper that every client gets as a realm default, registered ones too. |
 | `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers and its builders, and the e-mail of a person who asks an airlock is how a draft names its testers. With two providers a builder, named by the e-mail of their operators' sign-in, needs an account at the provider of the people who ask airlocks with the same e-mail, and a role the airlock lists, to try their own draft. AIsolate does not check `email_verified`. |
-| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail alone, and neither asks an airlock. |
+| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail and requests to read a person's audit text, `aisolate-audit-approver` decides those requests and reads no audit line, and none of them asks an airlock. |
+| `sub` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default). An opening is its requester's by it, and an approver is told from the requester by it: a token without it, or with a blank one, is refused 403 `forbidden` on a request for an opening, on each of its steps, on the lists of the caller's openings and of those waiting for them, and on a read within an opening ([API](api.md#the-openings-endpoints)). |
 | `auth_time` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default), so a reveal of a stored credential can tell a login from five minutes ago from one from last week. Without it a reveal is refused, `the identity provider sends no auth_time claim`, and nothing else changes. A direct grant carries none even then: only a browser login does. |
 | Public PKCE clients | operators' | `aisolate-ui` for the AIsolate UI; `aisolate-cli` with the redirect `http://127.0.0.1/*`; the CLI asks for `openid profile email` and its session lasts as long as the provider's sign-in session. |
 | The chat's client | application users' | Dynamic client registration (RFC 7591) with the chat's host trusted, or a registered public PKCE client. An airlock admits it by its client id in `access.callers`, or with `*`. |
 
+**The approver's role.** Create the realm role `aisolate-audit-approver` in the organisation's identity provider, beside
+`aisolate-admin` and `aisolate-auditor`, and give it to the people who decide a request to read a person's audit text
+([Audit, Openings](audit.md#openings)). A request needs one approver, never its requester, so by default two people
+take part: an auditor and a different person with this role. An install that has one person for both sets
+`platform.audit.openings.approvals` to `1`, and then every request is approved as it is made and the record says so;
+the other settings are in [Configuration](configuration.md). On the chart's own Keycloak, an operators' realm that was
+imported before this role existed does not gain it: create it in the admin console.
+
 A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`) admits everyone who holds a token: never list one in `access.roles`.
 
-The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
+The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients. Both are complete examples. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
 
 Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
@@ -100,7 +109,8 @@ The backend's database keeps the spaces, the airlocks, the audit trail, the key 
 PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
-The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
+With the `secret` provider, the keys of the key directory open only under the master key in the Secret
+`audit-key`, or in the Secret
 `platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
 keep its backup apart from the database's, since whoever holds both opens every key. A render without cluster access
 (Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
@@ -123,6 +133,210 @@ The same database keeps every airlock's code, the artifact a deploy brings (a ja
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
 Ingress takes a body of any size, and `platform.backend.maxArtifactSize` (for example `500MB`) makes the backend
 refuse a larger artifact before storing it. Size the PersistentVolumeClaim for the artifacts too.
+
+### The master key in AWS KMS
+
+`platform.audit.keys.provider: aws-kms` keeps the master key in a KMS key of the customer's, and has KMS wrap and open
+every person's keys ([Person keys](security.md#person-keys)); no `audit-key` Secret is rendered then. The key, made
+for AIsolate alone, is a symmetric encryption key (`SYMMETRIC_DEFAULT`, usage `ENCRYPT_DECRYPT`) in KMS's own key
+store, not a CloudHSM or an external one, named by its key ARN in `platform.audit.keys.awsKms.keyId`:
+`arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab`. An alias or a bare key id stops the
+backend at start. Use a single-Region key: a multi-Region key's replicas each carry a key policy of their own, and
+each opens the same wrapped keys. Set `.region` only to state the ARN's Region, and `.endpoint` only for an emulator
+([Configuration](configuration.md#backend)).
+
+Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
+wrapped under the former one do not open under the new one. As with a new master key, the backend logs an ERROR at
+start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
+([Security, Conversations](security.md#conversations)).
+
+Choose the provider at the first install: changing it later, from `secret` to `aws-kms` or back, is not supported,
+since neither opens a key the other wrapped. Each person's memory key is replaced at their next conversation, every
+conversation lost with it, and a person who already had an audit key keeps it, so every line sealed for them, after
+the change as well, stays sealed under a key the new provider does not open; changing back does the same to the keys
+made in between.
+
+- **Credentials**, the backend's AWS role, through the AWS SDK's default chain: IAM roles for service accounts
+  (`platform.audit.keys.awsKms.serviceAccountAnnotations: {eks.amazonaws.com/role-arn: <role ARN>}`); or EKS Pod
+  Identity (an association for the ServiceAccount `backend`, and
+  `platform.audit.keys.awsKms.credentialsEgress: {cidr: 169.254.170.23/32, port: 80}`); or, as a last resort, static
+  keys in a Secret (`platform.audit.keys.awsKms.credentialsSecret`), which are long-lived. Static keys are an IAM
+  user's, not a role's: the user's ARN (`arn:aws:iam::<account>:user/<name>`) then takes the place of
+  `role/aisolate-backend` in the key policy's AIsolate statements and as the grant's grantee (`kms:GranteePrincipal`,
+  `--grantee-principal`). The role, or that user, needs no IAM policy for this key: the key policy below grants it
+  what it needs, and without the account's default statement no IAM policy can allow anything on the key (one that
+  denies still applies). With that statement, an IAM policy that allowed `kms:Decrypt` on the key would get around
+  the split by purpose.
+- **Egress**: empty, `platform.audit.keys.awsKms.egress` is HTTPS to a public address, which also reaches STS's public
+  endpoint for IAM roles for service accounts. That rule excepts private addresses, so it reaches no VPC endpoint:
+  with KMS's, name its subnets as the peer (`cidr`, `port: 443`); with STS's, name its subnets in `credentialsEgress`
+  (`cidr`, `port: 443`), whether KMS has a peer or not. With a KMS peer the chart renders no public rule for KMS, so
+  STS then needs a way of its own: its VPC endpoint in `credentialsEgress`, unless the backend's rule for HTTPS to a
+  public address, rendered whenever an identity provider has no egress peer, already reaches STS's public endpoint.
+  `.endpoint` stays empty, since with private DNS the Region's name resolves to the VPC endpoint.
+- **Quotas**: a new person costs one `GenerateDataKeyPairWithoutPlaintext` (RSA_3072), limited by default to 4 a
+  second per account and Region (0.5 in the China Regions) and shared with the account's other callers. Beyond that,
+  a new person's first exchange is refused with 503 `audit unavailable` until KMS admits the call (with
+  `platform.audit.failClosed` off, answered and its line dropped). Raise the quota in Service Quotas before many
+  people start at once. A person's first conversation costs one `GenerateDataKeyWithoutPlaintext` (AES_256), and
+  their conversations one `Decrypt` per five minutes of activity, the time the backend keeps a memory key unwrapped.
+  These two share the symmetric quota of 10,000 a second or more; a conversation whose call KMS refuses is answered
+  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)).
+- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503);
+  once a person's memory key has left the backend's memory (five minutes at most), their exchanges are answered
+  without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then
+  enable the key, which a cancelled deletion leaves disabled. A deleted key takes every sealed audit text and every
+  conversation with it.
+- **The key policy**, by purpose, as below, on a key made for AIsolate alone: its policy is exactly these statements
+  (with the approvers' statements further down in place of `AIsolateOpensAuditKeys`, when KMS is to enforce two-person
+  approval), the customer's own administrators' role in place of `kms-key-administrators`, and nothing else. A key
+  made with a default policy holds more, each statement a way around the split by purpose and the approvers' grants:
+  the account's default statement (`arn:aws:iam::<account>:root` with `kms:*`), which lets any IAM policy of the
+  account, `AdministratorAccess` among them, allow anything on the key; and, when the console wrote the policy, "Allow
+  use of the key", whose key users may `kms:Decrypt` and `kms:ReEncrypt*`; the key administrators' `kms:Create*`,
+  which covers `kms:CreateGrant`; and "Allow attachment of persistent resources", with `kms:CreateGrant` too. A grant
+  already on the key does the same. Re-encrypting is as good as decrypting: `kms:ReEncryptFrom`, given a wrapped key
+  from the database and its person's subject, wraps an audit key again under a KMS key the caller holds, which then
+  opens it. So check that no statement but the AIsolate statements and, when KMS is to enforce two-person approval,
+  the approvers' allows `kms:Decrypt`, `kms:ReEncrypt*`, `kms:CreateGrant` or a wildcard that covers one of them
+  (such as `*`, `kms:*`, `kms:Create*` or `kms:Re*`), that the administrators' statement holds no cryptographic
+  operation and no `kms:CreateGrant`, and that `aws kms list-grants` on the key shows no grant but those the approvers
+  issue. An administrator can still change the policy, and KMS logs that too.
+
+KMS checks a new key policy against whoever applies it, and refuses one that would leave them unable to change it
+again: apply this one as the administrators' role it names. Without the account's statement, that role alone changes
+the policy: keep it, since a key whose administrators' role is lost is left to AWS Support.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KeyAdministrators",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/kms-key-administrators" },
+      "Action": [
+        "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy", "kms:GetKeyRotationStatus",
+        "kms:EnableKeyRotation", "kms:ListGrants", "kms:ListResourceTags", "kms:TagResource",
+        "kms:UntagResource", "kms:EnableKey", "kms:DisableKey", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AIsolateMakesAuditKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:GenerateDataKeyPairWithoutPlaintext",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "audit-text", "kms:DataKeyPairSpec": "RSA_3072" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateMakesMemoryKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:GenerateDataKeyWithoutPlaintext",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "memory" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateOpensMemoryKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "memory" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateOpensAuditKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "audit-text" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    }
+  ]
+}
+```
+
+AIsolate opens a person's audit key only to read that person's lines within an opening
+([Audit, Openings](audit.md#openings)): an auditor's request, which a holder of the realm role
+`aisolate-audit-approver` other than the requester approves (by default; with `platform.audit.openings.approvals: 1`
+each request is approved as it is made, and its record says so). The key policy chosen at install decides how KMS
+takes part in them.
+
+- **By default** (the policy above), the backend's role may decrypt audit keys at any time, and the openings decide
+  when it does: the backend unwraps the person's key on the first read within an approved opening, records the unwrap
+  on the opening's record (`key_unwrapped`), and keeps the key in memory for at most five minutes. KMS logs every
+  `Decrypt`.
+- **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
+  statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
+  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), a read within
+  the opening is 503 `waiting for the key service`, and a retired grant can also keep working for up to five
+  minutes. A grant opens every audit line of that person for as long as it lives: the period and the scope are
+  AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the people who hold the realm role
+  `aisolate-audit-approver`. With `platform.audit.openings.approvals: 1` AIsolate asks no second person, and the
+  grant is then the only one.
+
+```json
+    {
+      "Sid": "AuditApproversGrantOneOpening",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-audit-approvers" },
+      "Action": "kms:CreateGrant",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:GranteePrincipal": "arn:aws:iam::111122223333:role/aisolate-backend",
+          "kms:GrantConstraintType": "EncryptionContextEquals",
+          "kms:EncryptionContext:aisolate:purpose": "audit-text"
+        },
+        "ForAllValues:StringEquals": {
+          "kms:GrantOperations": ["Decrypt"],
+          "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"]
+        },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AuditApproversEndOpenings",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-audit-approvers" },
+      "Action": ["kms:ListGrants", "kms:RevokeGrant"],
+      "Resource": "*"
+    }
+```
+
+```bash
+aws kms create-grant \
+  --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab \
+  --grantee-principal arn:aws:iam::111122223333:role/aisolate-backend \
+  --retiring-principal arn:aws:iam::111122223333:role/aisolate-audit-approvers \
+  --operations Decrypt \
+  --constraints '{"EncryptionContextEquals":{"aisolate:subject":"<subject>","aisolate:purpose":"audit-text"}}' \
+  --name aisolate-opening-<opening id>
+# when the opening ends
+aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab \
+  --grant-id <the grant id create-grant answered>
+```
+
+`<subject>` is the person's `sub`, exactly: the opening's page in the AIsolate UI shows it as **Subject**. This grant
+is what each opening needs.
 
 ## Builders
 

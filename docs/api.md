@@ -69,6 +69,7 @@ from your workflow](integrate.md).
 | `GET /monitoring` | backend | admin, developer of any space | Which of Monitoring's views the install has: `{tracing, metrics}`, each `true` when its store is configured; the AIsolate UI shows the rail item and a tab per view |
 | `GET /metrics?space=&airlock=&version=&period=` | backend, with a metrics store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's charts ([The metrics endpoint](#the-metrics-endpoint)) |
 | `GET /traces`, `GET /traces/{trace_id}` | backend, with a trace store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's traces: the exchanges, newest first; one exchange's audit line and its steps from the trace store ([The trace endpoints](#the-trace-endpoints)) |
+| `POST /audit/openings`, `GET /audit/openings`, `GET /audit/openings/{id}`, `POST /audit/openings/{id}/approve`, `/deny`, `/withdraw`, `/close`, `GET /audit/openings/events`, `GET /audit/openings/verify` | backend | the auditor requests, withdraws and closes; the approver approves and denies; the admin, the auditor and the approver read | The openings of a person's audit text, their decisions and their record ([The openings endpoints](#the-openings-endpoints)) |
 | `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One sealed audit line in, appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
 | `POST /audit/keys` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | A person's public key, for the pod to seal the text of their audit lines with ([`POST /v1/audit/keys`](#post-v1auditkeys)) |
 | `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/conversations`, `GET …/conversations/{id}`, `DELETE …/conversations/{id}`, `DELETE …/conversations` | the version's airlock pod, beside its chat endpoint | any valid token of a person the airlock admits | The person's own conversations in that airlock: the list, one conversation's exchanges, the delete of one and of all ([The person's conversations](#the-persons-conversations)) |
@@ -425,8 +426,9 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 ## The audit endpoints
 
 The audit trail lives in the backend's database ([Audit](audit.md)). Its readers: `aisolate-admin` and
-`aisolate-auditor`, which reads the audit and nothing else, every space's; a developer the events of the spaces they
-develop, the list filtered to them and another space's event or chain 403. Any other token is 403.
+`aisolate-auditor`, every space's; a developer the events of the spaces they develop, the list filtered to them and
+another space's event or chain 403. Any other token is 403, the approver's included: that role reads no audit line.
+The auditor also requests openings, to read a person's text ([The openings endpoints](#the-openings-endpoints)).
 
 ### `GET /v1/audit/events`
 
@@ -440,8 +442,10 @@ The audit lines, newest first (in the order the backend received them), a page a
 | `trace_id` | only the line of that exchange's trace (the chat answer's `trace_id`) |
 | `q` | only lines whose space, airlock, version, user, client or trace id holds it, case ignored (the Audit page's search). The text is sealed, so it is not searched |
 | `from`, `to` | when the exchange began (`ts`), both included: a date in UTC (`2026-10-01`) or an instant (`2026-10-01T08:00:00Z`) |
+| `key_id` | only the lines sealed with that key (`pk_` and 16 hex digits), which are one person's |
 | `cursor` | the `next_cursor` of the page before |
 | `limit` | 1 to 200, default 50 |
+| `opening` | the id of one of the caller's openings: the lines it covers gain `opened`, as [Reading within an opening](#reading-within-an-opening) says |
 
 ```json
 {
@@ -461,8 +465,9 @@ Each entry is the line's summary: the fields of the [audit line](security.md#aud
 `input_tokens` and `output_tokens` its `model`'s (`null` when the provider reported none, and for a refusal),
 `figures` `null` when nothing was answered. `text` is `sealed`, or `clear` for a line stored before sealing existed,
 and `key_id` is the key a sealed line is sealed with, `null` on a clear one. The summary has no question: the text is
-in the event, sealed. `next_cursor` is `null` on the last page; a cursor is opaque. A
-parameter that is not one of the above values is 400.
+in the event, sealed, unless the read names an opening that covers the line, whose summary carries `opened` with its
+`status` and its `question` alone. `next_cursor` is `null` on the last page; a cursor is opaque. A
+parameter that is not one of the above values is 400, and so is a `limit` outside 1 to 200 (`limit: 1 to 200`) or an `opening` that is no number (`opening: an opening's id`).
 
 ### `GET /v1/audit/events/{id}`
 
@@ -500,32 +505,67 @@ One line with all it recorded, and its link in the chain:
 `event` is the audit line as the airlock pod sent it, as stored, every field described in [Security, Audit
 trail](security.md#audit-trail) (the line above is a sealed one, `wrapped_key` and the grounding's ciphertext shortened
 with `…`). A sealed line has no `question`, `answer` or `grounding` and no `args` in its tools: they are
-in `sealed.parts`, ciphertext that cannot be read in AIsolate yet. A line stored before sealing existed has no `text` and holds
+in `sealed.parts`, ciphertext that opens only within an opening (`?opening=<id>`, [below](#reading-within-an-opening)). A line stored before sealing existed has no `text` and holds
 its parts in clear. The `grounding` of such a line holds the answer's `segments`, `figures`, `tables` and
 `quotes` in the shapes of [the chat endpoint](#the-chat-endpoint), less what the cells held: no `value`,
 `subject`, `period` or `unit` anywhere in it (the rows stay with the data; `display` is what the user was
 told), so the answer can be shown with where each figure came from; it is `null` for a refusal, an error, or a line that predates it. `hash` is
 `sha256(prev_hash || canonical event)` in hex, `prev_hash` the hash of the airlock's line before it (64 zeros
-for the airlock's first). 404 `unknown audit event`.
+for the airlock's first). 404 `unknown audit event`. `?opening=<id>` names an opening of the caller's, and a line it
+covers gains `opened` beside `event`, which stays as stored.
 
-### `GET /v1/audit/export?format=&q=&from=&to=&space=`
+### Reading within an opening
 
-Every line the list finds for `q`, `from`, `to` and `space` (the same parameters, the same access: a developer
+`opening=<id>` is taken by `GET /v1/audit/events`, `GET /v1/audit/events/{id}`, `GET /v1/audit/export` and
+`GET /v1/audit/events/{id}/export`. The opening must be the caller's, approved and not ended. A line it covers (the
+key id it names, a `ts` within its period, its space and its airlock when it names them) gains `opened`; any other
+line has no `opened` and stays sealed:
+
+```json
+{"id": 1042, "received_at": "2026-10-16T20:58:44.120Z", "prev_hash": "9c1d…", "hash": "e3b0…",
+ "event": {"…": "the line as stored"},
+ "opened": {"status": "opened", "question": "Which contracts of Alice end in March?",
+            "answer": "Two: …", "grounding": {"segments": ["…"]},
+            "tools": [{"id": 3}]}}
+```
+
+`opened` holds only the parts the line has: a part the line lacks is absent, never `null`. `tools` has one entry per
+tool call, in the line's order, each the call's arguments (`null` for a call without any). A covered line that does
+not open carries `{"status": "unreadable"}` alone, never a part of its text. In the list, `opened` is `status` and
+`question` alone. `event` is the line as stored in every case, so its `hash` still verifies from what the reader
+received. The refusals of a read, in the order the backend decides them:
+
+| Status | When |
+|---|---|
+| 400 `opening: an opening's id` | `opening` is not a number |
+| 403 `forbidden` | The caller's token carries no `sub`, or a blank one: no opening can be told to be theirs. Nothing is unwrapped and nothing recorded |
+| 404 `unknown opening` | No such opening |
+| 403 `not your opening` | The opening is another person's |
+| 409 `the opening is <state>` | The opening is not approved as of now: `requested`, `denied`, `withdrawn`, `lapsed`, `closed` or `expired`; also when it is closed, or expires, while the read opens its lines: nothing is served, and an unwrap the read made is recorded alone |
+| 503 `waiting for the key service` | The key service refused or did not answer: nothing is served and nothing recorded |
+| 503 `the record cannot be written` | The read's events could not be written: nothing is served, the key is not kept, and nothing of the read is recorded, its unwrap included |
+
+A caller whose role the endpoint refuses is told 403 whatever `opening` holds. Every read that serves a line within an opening goes on the
+opening's record ([Audit, Openings](audit.md#openings)): an export is one read.
+
+### `GET /v1/audit/export?format=&q=&from=&to=&space=&airlock=&key_id=&opening=`
+
+Every line the list finds for `q`, `from`, `to`, `space`, `airlock` and `key_id` (the same parameters, the same access: a developer
 gets their spaces' lines, another space's 403), every page of it, as one file to download
 (`Content-Disposition: attachment`, named for the day in UTC). `format` is required:
 
 | `format` | |
 |---|---|
-| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line stored before sealing prints its question and answer |
-| `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all |
-| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact |
+| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line stored before sealing prints its question and answer; within an opening its heading has an `Opening <id>` line, a line it covers prints its Question, its Answer and its Tools with their arguments, and a covered line that cannot be opened prints `Text cannot be opened` |
+| `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all, and `opened` beside it for a line the opening covers |
+| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact, but a line the opening opened has both (the Answer when answered) |
 
-Another `format` is 400 `format: pdf, json or xbrl`.
+Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as [above](#reading-within-an-opening); the export is one read, recorded before any file is built.
 
-### `GET /v1/audit/events/{id}/export?format=`
+### `GET /v1/audit/events/{id}/export?format=&opening=`
 
 One event alone, in the same three formats, named for it: `aisolate-audit-event-15.pdf`, `.json` or `.xbrl`; the AIsolate UI's
-**Export as** on the event's page. The access of `GET /v1/audit/events/{id}`; 404 `unknown audit event`, 400 for another `format`.
+**Export as** on the event's page. The access of `GET /v1/audit/events/{id}`; 404 `unknown audit event`, 400 for another `format`. It takes `opening`, and no `key_id`: the event is one.
 
 ### `GET /v1/audit/verify?space=&airlock=`
 
@@ -621,6 +661,111 @@ at once for one new person each count one. Nothing in a refusal quotes the subje
 not ask for a name UTF-8 cannot encode (an unpaired surrogate), which written as `?` could name another person, and
 treats it as it treats every answer but a usable 200: with `platform.audit.failClosed` on, the default, the request is refused with 503 `audit unavailable`, or with
 it off the exchange is answered and its line dropped ([Audit](audit.md#how-a-line-reaches-the-backend)).
+
+## The openings endpoints
+
+An opening is a request to read one person's audit text for a period, its decision and the window in which it can be
+read ([Audit, Openings](audit.md#openings)). The auditor (`aisolate-auditor`) requests, withdraws and closes; a holder
+of `aisolate-audit-approver` approves and denies; the admin, the auditor and the approver read the openings and their
+record. A caller the role refuses is 403, whatever they sent: each parameter and body is read after the role. Every answer gives an
+opening's state as of now. A step that needs an opening's own requester (`withdraw`, `close`) is 403 `not your
+opening` for another person, and `approve` and `deny` are 403 `an approver never decides their own request`.
+An opening is its requester's by the operators' token's `sub`, and an approver is told from the requester by it: a
+token that carries none, or a blank one, is 403 `forbidden` on a request, on each step, on `view=mine` and
+`view=waiting`, and on a read within an opening ([above](#reading-within-an-opening)), before the opening is looked at
+and before anything is written. Each section below says where that refusal falls among the others.
+
+An opening is:
+
+```json
+{"id": 12, "key_id": "pk_00000000000000a1", "subject": "7d1c…", "user": "alice@example.com", "client": "acme-chat",
+ "from": "2026-10-01", "to": "2026-10-07", "space": "acme", "airlock": "hr", "reason": "complaint 4411",
+ "requester": "auditor@example.com", "requester_role": "auditor", "state": "approved",
+ "requested_at": "2026-10-20T09:00:01.120Z", "decided_by": "approver@example.com",
+ "decided_at": "2026-10-20T09:14:30.004Z", "note": null, "expires_at": "2026-10-20T17:14:30.004Z",
+ "ended_at": null, "mine": true}
+```
+
+`subject` is the person's `sub` in the key directory (`null` without a row), `user` and `client` those of the newest
+line under the key when the request was made, `space` and `airlock` `null` for no scope, `decided_by`, `decided_at` and `note`
+`null` until decided (`decided_by` stays `null` for an approval that `approvals: 1` made at once), `expires_at` `null` until approved, `ended_at` set
+when it ended, and `mine` whether the caller requested it.
+
+### `POST /v1/audit/openings`
+
+```
+{"key_id": "pk_00000000000000a1", "from": "2026-10-01", "to": "2026-10-07", "space": "acme", "airlock": "hr",
+ "reason": "complaint 4411"}
+```
+
+`space` and `airlock` are optional; an airlock only with its space. 201 with the opening, `requested`, or `approved` at once
+when `platform.audit.openings.approvals` is 1. `key_id` is `pk_` and 16 hex digits and some audit line carries it. `from` and
+`to` are dates (`yyyy-MM-dd`), UTC, both included; the period holds at most `platform.audit.openings.maxDays` days. `reason` is
+required, at most 2,000 characters and without U+0000. The refusals, each in its order: 403 to a caller who is no auditor;
+400 `invalid form` with an `errors` array naming each field (`body: a JSON object of key_id, from, to, space, airlock and reason`
+for a body that is no object, `<field>: text, or null` for a field that is neither); 403 `forbidden` to a token without a `sub`;
+400 `invalid form`, `key_id: pk_ and 16 hex digits, as a sealed line names the person's key`; 404
+`no audit line carries this key`; then 400 `invalid form` for the rest: `space: a space's id: …`, `airlock: only with its space`,
+`airlock: an airlock's id: …`, `from: required, a date (2026-10-16)`, `to: not before from`,
+`to: a period holds at most 31 days, from and to both counted, not 40`, `reason: required`, `reason: at most 2000 characters, not 2001`.
+
+### `GET /v1/audit/openings?view=&state=&cursor=&limit=`
+
+Openings newest first, a page at a time: `{"openings": […], "next_cursor": "11"}`, `next_cursor` `null` on the last page.
+
+| Parameter | |
+|---|---|
+| `view` | `mine` (the caller's requests), `waiting` (the requests awaiting a decision that are not the caller's, which they could decide) or `all`, the default |
+| `state` | only the openings in that state as of now |
+| `cursor` | the `next_cursor` of the page before |
+| `limit` | 1 to 200, default 50 |
+
+Another `view` is 400 `view: mine, waiting or all`; then `mine` and `waiting` are 403 `forbidden` to a token without a `sub`;
+then another `state` is 400 `state:` followed by the seven; a `cursor` that is not a number
+400 `cursor: not one this API gave`; a `limit` that is not a number from 1 to 200 400 `limit: 1 to 200`.
+
+### `GET /v1/audit/openings/{id}`
+
+One opening. 404 `unknown opening`. An `id` that is no number is 400 `id: an opening's id`, or 403 to a caller who may not read openings.
+
+### `POST /v1/audit/openings/{id}/approve`, `/deny`
+
+`{"note": "…"}`: the note is optional on `approve` and required on `deny`, at most 2,000 characters and without U+0000 (400
+`invalid form`, `note: required`). 200 with the opening, `approved` with `expires_at` `platform.audit.openings.hours` from now, or `denied`.
+The statuses: 403 to a caller without the approver's role, then, in this order, 400 `id: an opening's id` and the note's 400 `invalid form`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `an approver never
+decides their own request`, 409 `the opening is <state>` for any opening but a request as of now (one whose time ran out is ended as
+`lapsed` first).
+
+### `POST /v1/audit/openings/{id}/withdraw`, `/close`
+
+No body. `withdraw` takes back a request before a decision, `close` ends an approved opening early; 200 with the opening, `withdrawn` or
+`closed`. The statuses: 403 to a caller who is no auditor, then 400 `id: an opening's id`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `not your opening` for another person's,
+409 `the opening is <state>` for a `withdraw` of anything but a request and a `close` of anything but an approved opening, as of now.
+
+### `GET /v1/audit/openings/events?opening=&before=`
+
+The record, newest first, 500 at most:
+
+```json
+{"events": [{"id": 31, "at": "2026-10-20T09:14:30.004211Z", "prev_hash": "5c1e…", "hash": "a07f…",
+             "event": {"actor": "approver@example.com", "at": "2026-10-20T09:14:30.004211Z",
+                       "event": "approved", "note": null, "opening": 12}}],
+ "next_cursor": null}
+```
+
+`next_cursor` is `null` unless the page is full (500 events). `event` is the body in canonical form, keys sorted. `opening` limits it to one opening's events (404 `unknown opening`), `before` is the `next_cursor` of the page before. `event` is the stored body, which
+`hash` covers; the events and their fields are those of [Audit, Openings](audit.md#openings). A parameter that is no number is 400, `opening: an opening's id`
+or `before: not one this API gave`.
+
+### `GET /v1/audit/openings/verify`
+
+Walks the record's chain again, as `GET /v1/audit/verify` does an airlock's:
+
+```json
+{"status": "ok", "events": 31, "first_id": 1, "last_id": 31, "head": "a07f…64 hex digits", "broken": null}
+```
+
+`status` is `ok` or `broken`, and `broken` names the first event that fails: `altered` or `removed`.
 
 ## The conversation endpoints
 
@@ -892,9 +1037,10 @@ Errors are RFC 9457 problem documents.
 |---|---|
 | 400 | An invalid form, with field errors; a blank or too long message; a conversation id that breaks its rule; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match`; a conversation call whose body or field is refused, naming the field; an erasure of conversations whose `subject`, `space` or `airlock` is refused, naming it |
 | 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`. On the ingest port's conversation calls: no ingest token, or a person's token the open or a history request refuses. At an airlock pod, the history endpoints answer a request without a valid token 401 as the chat endpoint does |
-| 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
-| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own |
-| 409 | An open, an append or a history request, at the backend's ingest port, for an airlock that keeps no conversations (the pod answers its person 404). On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
+| 403 | `forbidden`; on the openings, `not your opening` and `an approver never decides their own request`, and `forbidden` to an operators' token without a `sub` ([The openings endpoints](#the-openings-endpoints)). At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
+| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`, `unknown opening`, `no audit line carries this key` (a request for an opening); at a pod, any path but its own |
+| 409 | On the openings, a step or a read on an opening that does not allow it: `the opening is <state>`. An open, an append or a history request, at the backend's ingest port, for an airlock that keeps no conversations (the pod answers its person 404). On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
+| 503 | A read within an opening: `waiting for the key service` or `the record cannot be written` ([Reading within an opening](#reading-within-an-opening)) |
 | 500, 503 | The conversation calls' 503, the history endpoints' included (an airlock pod answers 503 when the backend gave no usable answer): the users' identity provider or the key service cannot serve. The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 
 ## The deploy call

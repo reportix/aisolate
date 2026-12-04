@@ -262,9 +262,21 @@ the person, each time the key endpoint serves such a key. A `memory` key that do
 replaced, for good, the next time a conversation of theirs is opened or appended to, and counted
 ([Conversations](#conversations)); neither the ERROR nor the WARN counts it.
 
+With the `aws-kms` provider the master key is a symmetric KMS key of the customer's, and never leaves KMS. The backend
+has KMS make each key already wrapped (`GenerateDataKeyPairWithoutPlaintext`, RSA_3072, for `audit-text`;
+`GenerateDataKeyWithoutPlaintext`, AES_256, for `memory`), so it never sees a key when one is made, and has KMS open
+one with `Decrypt`. Every call carries the encryption context `aisolate:subject` (the person) and `aisolate:purpose`:
+KMS opens a wrapped key for its own person and purpose alone, and writes the context into the customer's CloudTrail
+log, an independent record of whose key was opened and when. Each row records the key's ARN, and the backend opens
+only rows of the key it is configured with. The key policy can treat the two purposes differently, and can leave
+every opening of an audit key to a grant an approver issues ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms));
+memory keys it lets the backend's role open at any time, since a conversation is recalled without anyone's approval
+([Conversations](#conversations)).
+
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
-never handed out, and AIsolate opens a sealed line for nobody yet. The memory key seals an airlock's conversations
+never handed out: the backend unwraps it itself, for one person's lines within an approved, recorded opening and
+for nothing else ([Openings](#openings)). The memory key seals an airlock's conversations
 ([Conversations](#conversations)); the backend alone unwraps it, and no pod is ever handed it.
 
 ## Conversations
@@ -285,7 +297,8 @@ another person does not open. The answer is the exchange's JSON document, the on
 byte for byte as the pod wrote it; one larger than `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` (262,144 bytes by default)
 is not kept, and its question is. The unwrapped key stays in the
 backend's memory at most five minutes after it was unwrapped, for at most 10,000 people, and is written nowhere.
-The backend alone seals and opens: the pod holds no key.
+With the `aws-kms` provider that is one `Decrypt` per person per five minutes of activity, which KMS logs with the
+person's subject. The backend alone seals and opens: the pod holds no key.
 
 **The ingest port takes a person's token on the open and on a history request.** The open (`POST /v1/conversations/open`) carries the
 version's ingest token and the person's token, in the header `AIsolate-User-Token`, and the backend checks that token
@@ -341,8 +354,9 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 
 - **The backend can open anyone's conversations, answers included.** It must, to recall questions without anyone's approval. With the
   `secret` provider the master key is in the backend pod's environment, so whoever reads it and the database opens
-  every person's conversations. No endpoint of the API reads a conversation, the Build page's included: an admin can
-  erase one without reading it, not read it.
+  every person's conversations. With `aws-kms`, whoever acts as the backend's AWS role and reads the database opens
+  them too, each person's memory key with a `Decrypt` that KMS logs ([Residual risks](#residual-risks)). No endpoint
+  of the API reads a conversation, the Build page's included: an admin can erase one without reading it, not read it.
 - **Lines stored before audit sealing hold their questions in clear.** In the same database as the sealed
   conversations, with the user of each line: whoever reads the database reads those questions and answers. A sealed
   line still names in clear who asked which airlock, when and under which conversation id, as the conversation tables
@@ -368,7 +382,9 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes the row and makes a new key,
   and the conversations kept under the old one are gone: they stay, fail to open, are skipped and age out. A
   backend started on a wrong master key does this for each person who asks in the meantime
-  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing.
+  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing; with
+  `aws-kms` neither does any refusal of KMS's but `InvalidCiphertextException` and `IncorrectKeyException`, so a key
+  policy that does not let the backend's role open memory keys, or a disabled key, replaces none.
 - **PostgreSQL's own server log is outside "counts only".** The backend's and the pods' spans, metrics and log lines
   hold counts, but the database's error log can hold a ticket's id, when the same ticket is stored twice at once, and a
   person's id with a conversation id, for a ticket forged by someone who holds the install's ingest key.
@@ -429,6 +445,7 @@ except through the ingress.
 | backend (with the AIsolate UI) | the peer of `platform.identity.operators.egress` and, when it differs, the peer of `platform.identity.egress`, each on its port alone; HTTPS to a public address, once for both, whenever either provider has no egress peer | the operators' identity provider's keys, for the API's tokens, and the users' identity provider's discovery document and keys, to check a person's token when a pod opens their conversation ([Conversations](#conversations)) |
 | backend (with the AIsolate UI) | the peer and port of `platform.metrics.egress`, when `platform.metrics.queryUrl` is set | Prometheus's HTTP API, the backend's fixed queries for Monitoring's charts, scoped by the series' `space` label |
 | backend (with the AIsolate UI) | the peer and port of `platform.tracing.egress`, when `platform.tracing.queryUrl` is set | the trace store's query API, `GET /api/traces/{id}` for Monitoring's trace page; the browser never calls it ([Observability](observability.md#in-the-aisolate-ui)) |
+| backend (with the AIsolate UI), with the `aws-kms` provider | the peer and port of `platform.audit.keys.awsKms.egress` or, when it names none, HTTPS on 443 to any public address; and the peer and port of `platform.audit.keys.awsKms.credentialsEgress`, when set | KMS, which makes and opens every person's keys ([Person keys](#person-keys)); the AWS credentials, from STS for IAM roles for service accounts or from EKS Pod Identity's agent at `169.254.170.23` port 80. The public rule excepts private and link-local addresses, and opens 443 to every public address from a process that also runs a Java deploy's code ([Residual risks](#residual-risks)): in production name KMS's VPC endpoint as the peer and, for IAM roles for service accounts, STS's in `credentialsEgress`; with EKS Pod Identity, `credentialsEgress`, which names one peer, stays the agent at `169.254.170.23/32` port 80 ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms)) |
 | anything else | airlock pods, MCP servers, discovery pods | denied |
 
 With the AIsolate UI installed, its pods share the namespace with their own policies inside the default-deny.
@@ -559,10 +576,36 @@ which tools ran, without what was said.
   whose `sealed` is no seal. It checks no more than that: the readable fields are stored as the pod wrote them. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
-- **AIsolate opens a sealed line for nobody yet.** Only the person's private key opens it, and neither the pod nor
-  any endpoint of the backend hands it out: the text cannot be read in AIsolate until openings exist. The private
+- **A sealed line opens within an opening, and nowhere else.** Only the person's private key opens it, and neither
+  the pod nor any endpoint of the backend hands it out: the backend uses it inside an opening ([Openings](#openings))
+  and returns the text of the lines the opening covers, never the key. The private
   half is wrapped under the master key, so whoever can unwrap a person's keys can open every line sealed for that
   person ([Residual risks](#residual-risks)).
+
+### Openings
+
+An **opening** is a request by an auditor to read one person's lines for a period and a scope, decided by an approver
+([Audit, Openings](audit.md#openings)). Its layers:
+
+- **Two people.** The request is the auditor's (`aisolate-auditor`); an approver (`aisolate-audit-approver`), never
+  the requester by the token's `sub`, approves or denies it. The approver reads no audit line, and the admin reads
+  what the auditor reads but requests nothing. An install that sets `platform.audit.openings.approvals` to `1`
+  approves a request as it is made, and its record says so.
+- **Bounded.** An opening has a period of at most `platform.audit.openings.maxDays` days and optionally a space or an
+  airlock; it stays open for `platform.audit.openings.hours` after its approval, and a request undecided after
+  `platform.audit.openings.lapseDays` lapses. A read names its opening and is refused unless the opening is the
+  caller's, approved and not ended.
+- **Held briefly.** The backend unwraps the person's key on the first read and keeps it in memory for at most five
+  minutes at a time, only after the `key_unwrapped` event has committed; it never writes it anywhere. The ending of an
+  opening, and a restart, drop it.
+- **Recorded before it is served.** Every step, every unwrap, every read that serves text and every line or key a read answers `unreadable` is an event of the record of openings,
+  `audit_opening_events`: append-only (a role that may only INSERT and SELECT, and a trigger that refuses UPDATE,
+  DELETE and TRUNCATE) and chained in one hash chain for the install, `GET /v1/audit/openings/verify`. An unwrap whose
+  read the opening's end refused is recorded alone. Only a record that cannot be written leaves one out: the read is
+  refused, no text is served without its record, the key is not kept, and nothing of that read is recorded, its
+  unwrap included. Each event is printed to stdout as one JSON line for a SIEM. No event holds a question, an
+  answer, a tool argument, a grounding or a key, and neither does a log line or a refusal.
+- **Whole or not at all.** A line opens whole or is `unreadable`; never part of its text.
 
 ### What the trail proves, and what it does not
 
@@ -628,10 +671,16 @@ line already names the version that answered, and a draft's refusal is one more 
   user and the client, the conversation's id, the time and the trace id, the outcome and its reason, the tools'
   names, data sources, row counts and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
-  used, how it was judged and what it cost, not its words.
-- Until openings exist, AIsolate shows sealed text to nobody: not the person who asked, an auditor or an admin.
-  Whoever can unwrap a person's keys (the `audit-key` Secret with the database, or Java code a deploy runs in the
-  backend, below) can open every line sealed for that person. Lines stored before sealing are in clear in the table
+  used, how it was judged and what it cost, not its words, which only an opening reads.
+- While an opening is read, the backend holds one person's private key in memory, for at most five minutes at a time:
+  whoever can read the backend's memory in that time reads it.
+- A person's key opens all their lines. The period and the scope of an opening are the backend's to enforce, not
+  the key's: a request for one day does not make the key open that day alone.
+- With the `secret` provider the backend itself unwraps keys under the master key, so a compromised backend can unwrap
+  any person's key, with or without an opening.
+  Whoever can unwrap a person's keys (with `secret`, the `audit-key` Secret with the database; with `aws-kms`, the
+  backend's AWS role, as far as the key policy lets it; or Java code a deploy runs in the backend, below) can open
+  every line sealed for that person. Lines stored before sealing are in clear in the table
   and in every export, and a headless pod's stdout lines are clear.
 - The airlock pod's log is the stdout a SIEM collects. What AIsolate's own code writes in its log lines is names
   and counts, never the text: an exchange that fails unexpectedly is logged by the type and the frames of each
@@ -657,9 +706,18 @@ line already names the version that answered, and a draft's refusal is one more 
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
-- Whoever reads the `audit-key` Secret, or the backend pod's environment, and the database unwraps every person's
-  keys, and opens every person's conversations. Lose that Secret and no person's key opens again, and no
-  conversation: back it up, and keep it and the pod's `exec` to the operators who already hold the install.
+- With the `secret` provider, whoever reads the `audit-key` Secret, or the backend pod's environment, and the database
+  unwraps every person's keys, and opens every person's conversations. Lose that Secret and no person's key opens
+  again, and no conversation: back it up, and keep it and the pod's `exec` to the operators who already hold the
+  install.
+- With the `aws-kms` provider, whoever acts as the backend's AWS role (the pod's credentials, or Java code a deploy
+  runs in the backend) can have KMS open what the key policy lets that role decrypt: every memory key, and with them
+  every person's conversations, and every audit key unless the policy leaves audit keys to per-opening grants, in
+  which case only those with a live grant. Any other principal the key policy or a grant lets decrypt, or re-encrypt
+  from, the key can do the same with the wrapped keys from the database (none on a key made for AIsolate alone, with
+  only the statements [The master key in AWS KMS](install.md#the-master-key-in-aws-kms) gives), and so can the key's
+  administrators, who can rewrite the policy. KMS logs each call with the person's subject, and each change to the
+  policy. Lose the KMS key, or let its deletion complete, and no person's key opens again, and no conversation.
 - An airlock that keeps conversations has the limits [Conversations](#conversations) lists: the backend can open
   anyone's conversations, the developer's code shares the pod that holds the ingest token and the people's tokens (and
   could fetch their history), a stolen token reads that person's history, old answers stay visible to their owner,
@@ -670,15 +728,16 @@ line already names the version that answered, and a draft's refusal is one more 
   ([Identity provider requirements](install.md#identity-provider-requirements)).
 - A developer of a space can replace a credential of the space or its airlocks without seeing it through the
   API. A Java deploy runs the developer's code inside
-  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` and the
-  database password: a developer who deploys Java code can decrypt every credential of the install and unwrap
-  every person's keys, until deploys stop running code in the backend.
+  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` (or, with
+  `aws-kms`, the backend's AWS credentials) and the database password: a developer who deploys Java code can
+  decrypt every credential of the install and unwrap every person's keys (with `aws-kms`, as far as the key policy
+  lets the backend's AWS role), until deploys stop running code in the backend.
 - A deploy runs a Java airlock's code in the backend. To list a jar's tools and handlers, the backend loads its
   plugin and handler classes
   inside the backend's process and before any check. That
   code holds what the backend holds: its ServiceAccount token (the namespace's Spaces, Airlocks
-  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY`, and
-  the requests and tokens of everyone using the AIsolate UI.
+  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY` (or, with
+  `aws-kms`, the backend's AWS credentials), and the requests and tokens of everyone using the AIsolate UI.
   Being made Developer of a space is therefore code execution in the backend, whichever space. A Python project
   no longer does this: `aisolate build` imports its package on the developer's machine and writes
   `aisolate-manifest.json` into the zip, and the backend reads that manifest and the rule files without

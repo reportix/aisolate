@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import java.net.URI;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -22,6 +23,11 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
  */
 class KeyServiceConfigStartTest {
 
+  private static final String ARN =
+      "arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+  // nothing listens there, so a start that called KMS would fail
+  private static final String ENDPOINT = "http://127.0.0.1:9";
+
   @Configuration
   @EnableConfigurationProperties({KeyServiceProperties.class, ClusterProperties.class})
   static class Settings {}
@@ -30,9 +36,9 @@ class KeyServiceConfigStartTest {
    * A backend of the key service alone, with these environment variables ({@code NAME=value}) in
    * place of the machine's: one exported in a developer's shell would make "no master key" untrue.
    * As environment variables and not as properties of the JVM, because Spring reads the two
-   * differently: the provider's variable and the namespace's are named after their properties, so
-   * Spring binds them by itself, whatever that file says, and the master key's arrives through its
-   * line alone.
+   * differently: the provider's variable, the namespace's and the three of aws-kms are named after
+   * their properties, so Spring binds them by itself, whatever that file says, and the master key's
+   * arrives through its line alone.
    */
   private static ApplicationContextRunner backend(String... variables) {
     String environment = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
@@ -69,7 +75,7 @@ class KeyServiceConfigStartTest {
   @Test
   void givenAnotherProvider_whenStarted_thenRefused() {
     // Arrange: no cluster, so nothing but the provider can refuse
-    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_KEYS_PROVIDER=aws-kms");
+    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_KEYS_PROVIDER=hsm");
 
     // Act / Assert
     backend.run(started ->
@@ -112,5 +118,60 @@ class KeyServiceConfigStartTest {
                   .masterKeyRef())
           .isEqualTo(BackendTestConfig.AUDIT_KEY_REF);
     });
+  }
+
+  @Test
+  void givenTheAwsKmsVariablesInACluster_whenStarted_thenTheKmsKeyServiceOnThatKey() {
+    // Arrange: no master key, which aws-kms does not use
+    ApplicationContextRunner backend =
+        backend(
+            "AISOLATE_CLUSTER_NAMESPACE=aisolate",
+            "AISOLATE_AUDIT_KEYS_PROVIDER=aws-kms",
+            "AISOLATE_AUDIT_KEYS_AWS_KMS_KEY_ID=" + ARN,
+            "AISOLATE_AUDIT_KEYS_AWS_KMS_REGION=eu-west-2",
+            "AISOLATE_AUDIT_KEYS_AWS_KMS_ENDPOINT=" + ENDPOINT);
+
+    // Act / Assert: the key and the endpoint, so the variables reached the service
+    backend.run(started -> {
+      assertThat(started).hasNotFailed();
+      KeyService service = started.getBean(KeyService.class);
+      assertThat(service.provider()).isEqualTo("aws-kms");
+      assertThat(service.masterKeyRef()).isEqualTo(ARN);
+      assertThat(((AwsKmsKeyService) service).kms().serviceClientConfiguration().endpointOverride())
+          .contains(URI.create(ENDPOINT));
+    });
+  }
+
+  @Test
+  void givenAwsKmsWithoutItsKeyId_whenStarted_thenRefused() {
+    // Arrange: no cluster, so only the missing key can refuse
+    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_KEYS_PROVIDER=aws-kms");
+
+    // Act / Assert
+    backend.run(started ->
+        assertThat(started)
+            .getFailure()
+            .rootCause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("AISOLATE_AUDIT_KEYS_AWS_KMS_KEY_ID"));
+  }
+
+  @Test
+  void givenTheRegionVariableOtherThanTheKeys_whenStarted_thenRefused() {
+    // Arrange: the Region the key ARN names is the one the service takes anyway, so only a refusal
+    // shows that the Region's variable reaches it
+    ApplicationContextRunner backend =
+        backend(
+            "AISOLATE_AUDIT_KEYS_PROVIDER=aws-kms",
+            "AISOLATE_AUDIT_KEYS_AWS_KMS_KEY_ID=" + ARN,
+            "AISOLATE_AUDIT_KEYS_AWS_KMS_REGION=eu-central-1");
+
+    // Act / Assert
+    backend.run(started ->
+        assertThat(started)
+            .getFailure()
+            .rootCause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("AISOLATE_AUDIT_KEYS_AWS_KMS_REGION"));
   }
 }

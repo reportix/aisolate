@@ -20,6 +20,16 @@ import {
 } from "./audit";
 import { type Charts, type MetricsFilters, metricsQuery } from "./metrics";
 import type { MonitoringViews } from "./monitoring";
+import {
+  type Opening,
+  type OpeningForm,
+  type OpeningRecordPage,
+  type OpeningState,
+  type OpeningsChain,
+  type OpeningsPage,
+  type OpeningsView,
+  linesQuery,
+} from "./openings";
 import { type TraceDetail, type TraceFilters, type TracePage, tracesQuery } from "./trace";
 import type {
   Airlock,
@@ -114,17 +124,23 @@ const version = (spaceId: string, airlockId: string, name: string) =>
 const llm = (id: string) => `/llms/${encodeURIComponent(id)}`;
 const dataSource = (id: string) => `/data-sources/${encodeURIComponent(id)}`;
 const building = (spaceId: string) => `${space(spaceId)}/build`;
+// An opening's id is a number; a page has it from its path, as text.
+const openingPath = (id: number | string) => `/audit/openings/${encodeURIComponent(id)}`;
 const built = (spaceId: string, airlockId: string, name: string) =>
   `${building(spaceId)}/versions/${encodeURIComponent(airlockId)}/${encodeURIComponent(name)}`;
 
 /** The filters that are set, as a query: `?airlock=hr&state=draft`, or "" when none is. */
-function filtersQuery(filters: Record<string, string | number | undefined>): string {
+function filtersQuery(filters: Record<string, string | number | null | undefined>): string {
   const q = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
-    if (value !== undefined && value !== "") q.set(key, String(value));
+    if (value !== undefined && value !== null && value !== "") q.set(key, String(value));
   }
   return q.size ? `?${q}` : "";
 }
+
+/** A requester's end of their opening: it sends no body. */
+const end = (verb: "withdraw" | "close") => (t: string, id: number | string) =>
+  call<Opening>(t, "POST", `${openingPath(id)}/${verb}`);
 
 /** A step of a built version that sends no body. */
 const step =
@@ -204,15 +220,44 @@ export const api = {
     /** A page of the audit lines, newest first; `cursor` is the page before's `next_cursor`. */
     events: (t: string, filters: AuditFilters, now: number, cursor?: string | null) =>
       call<AuditPage>(t, "GET", `/audit/events${eventsQuery(filters, now, cursor)}`),
-    event: (t: string, id: string) =>
-      call<AuditDetail>(t, "GET", `/audit/events/${encodeURIComponent(id)}`),
-    /** One event alone, as one file named by the backend. */
-    exportEvent: async (t: string, id: string, format: ExportFormat) =>
+    /** Within an opening of the caller's that covers it, its text comes in `opened`. */
+    event: (t: string, id: string, opening?: number | string) =>
+      call<AuditDetail>(
+        t,
+        "GET",
+        `/audit/events/${encodeURIComponent(id)}${filtersQuery({ opening })}`,
+      ),
+    /** A page of exactly the opening's lines, newest first, those it covers with their text. */
+    lines: (t: string, opening: Opening, cursor?: string | null) => {
+      const q = linesQuery(opening);
+      if (cursor) q.set("cursor", cursor);
+      return call<AuditPage>(t, "GET", `/audit/events?${q}`);
+    },
+    /**
+     * One event alone, as one file named by the backend; with its text within an opening of the
+     * caller's that covers it.
+     */
+    exportEvent: async (t: string, id: string, format: ExportFormat, opening?: number | string) =>
       file(
         await send(
           t,
           "GET",
-          `/audit/events/${encodeURIComponent(id)}/export?format=${format}`,
+          `/audit/events/${encodeURIComponent(id)}/export${filtersQuery({ format, opening })}`,
+          undefined,
+          { Accept: "*/*" },
+        ),
+        format,
+      ),
+    /**
+     * Exactly the opening's lines as one file, those it covers with their text: one read, on the
+     * opening's record.
+     */
+    exportLines: async (t: string, opening: Opening, format: ExportFormat) =>
+      file(
+        await send(
+          t,
+          "GET",
+          `/audit/export?${new URLSearchParams([["format", format], ...linesQuery(opening)])}`,
           undefined,
           { Accept: "*/*" },
         ),
@@ -229,6 +274,40 @@ export const api = {
           `/audit/data-error?${new URLSearchParams({ space, airlock, ...(version && { version }) })}`,
         )
       ).data_error,
+  },
+  /**
+   * The openings of a person's audit text. Which steps a caller may take is the backend's to
+   * decide: an approver never decides their own request, a requester ends only their own.
+   */
+  openings: {
+    /** Newest first; `cursor` is the page before's `next_cursor`. */
+    list: (
+      t: string,
+      filters: {
+        view?: OpeningsView;
+        state?: OpeningState;
+        cursor?: string | null;
+        limit?: number;
+      } = {},
+    ) => call<OpeningsPage>(t, "GET", `/audit/openings${filtersQuery(filters)}`),
+    get: (t: string, id: number | string) => call<Opening>(t, "GET", openingPath(id)),
+    /** A blank space or airlock is every one, as the backend reads it. */
+    request: (t: string, form: OpeningForm) => call<Opening>(t, "POST", "/audit/openings", form),
+    /** The note may be "". */
+    approve: (t: string, id: number | string, note: string) =>
+      call<Opening>(t, "POST", `${openingPath(id)}/approve`, { note }),
+    /** The note, telling the requester why, is required. */
+    deny: (t: string, id: number | string, note: string) =>
+      call<Opening>(t, "POST", `${openingPath(id)}/deny`, { note }),
+    withdraw: end("withdraw"),
+    close: end("close"),
+    /**
+     * The record, of one opening or of all, newest first: `before`, the page before's
+     * `next_cursor`, pages on.
+     */
+    events: (t: string, filters: { opening?: number | string; before?: string | null } = {}) =>
+      call<OpeningRecordPage>(t, "GET", `/audit/openings/events${filtersQuery(filters)}`),
+    verify: (t: string) => call<OpeningsChain>(t, "GET", "/audit/openings/verify"),
   },
   /** Which of Monitoring's views the install has; 403 for whom Monitoring is not. */
   monitoring: (t: string) => call<MonitoringViews>(t, "GET", "/monitoring"),
