@@ -575,7 +575,7 @@ checked against the users' identity provider (RS256, audience `aisolate`). The f
 | 2 | The body names a `space`, an `airlock` and a `version`, and a `conversation` that is null or matches the id's rule | 400, the field's name |
 | 3 | The token is that version's ingest token | 403 `forbidden` |
 | 4 | The airlock is in that space and keeps conversations, by the backend's own row; one that does not exist answers as one that keeps none | 409 `the airlock keeps no conversations` |
-| 5 | The person's token | 401 `user token refused`; 503 `identity provider unavailable` when the users' keys cannot be fetched |
+| 5 | The person's token | 401 `user token refused`; 503 `identity provider unavailable` when the users' keys cannot be fetched within 3 seconds |
 | 6 | The person's memory key, made on their first conversation | 503 `key service unavailable` |
 
 ### `POST /v1/conversations/exchanges`

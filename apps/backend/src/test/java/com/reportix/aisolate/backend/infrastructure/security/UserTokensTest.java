@@ -22,11 +22,18 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -105,7 +112,7 @@ class UserTokensTest {
 
   @ParameterizedTest
   @MethodSource("providersThatNeverAnswer")
-  void givenAProviderThatNeverAnswers_whenATokenIsChecked_thenUnavailableWithinFiveSeconds(
+  void givenAProviderThatNeverAnswers_whenATokenIsChecked_thenUnavailableWithinItsWait(
       UsersIdentityProperties provider) {
     // Arrange
     UserTokens userTokens = new UserTokens(provider);
@@ -116,15 +123,52 @@ class UserTokensTest {
     Throwable thrown = catchThrowable(() -> userTokens.subject(token));
     Duration waited = Duration.ofNanos(System.nanoTime() - start);
 
-    // Assert: the read timed out, well within Spring's default of 30 seconds, close to the pod's
-    // own wait of three
-    assertThat(thrown)
-        .isExactlyInstanceOf(IdentityProviderUnavailableException.class)
-        .hasRootCauseInstanceOf(SocketTimeoutException.class);
-    assertThat(waited).isLessThan(Duration.ofSeconds(5));
+    // Assert: the check's own wait of three seconds ended it, the pod's own wait, well within
+    // Spring's default of 30 seconds a fetch
+    assertThat(thrown).isExactlyInstanceOf(IdentityProviderUnavailableException.class);
+    assertThat(waited)
+        .isGreaterThanOrEqualTo(UserTokens.WAIT)
+        .isLessThan(UserTokens.WAIT.plusSeconds(1));
     for (Throwable cause = thrown; cause != null; cause = cause.getCause()) {
       assertThat(String.valueOf(cause.getMessage())).doesNotContain(token);
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource("providersThatNeverAnswer")
+  void givenAProviderThatNeverAnswers_whenChecksArriveAtOnce_thenEachUnavailableWithinItsOwnWait(
+      UsersIdentityProperties provider) throws Exception {
+    // Arrange: five checks at once, as five pods open conversations; one at a time, each would wait
+    // for the attempts of those ahead of it as well as its own
+    UserTokens userTokens = new UserTokens(provider);
+    String token = signed(JWSAlgorithm.RS256, provider.issuerUri());
+    CountDownLatch go = new CountDownLatch(1);
+    Callable<Duration> check =
+        () -> {
+          go.await();
+          long start = System.nanoTime();
+          assertThat(catchThrowable(() -> userTokens.subject(token)))
+              .isExactlyInstanceOf(IdentityProviderUnavailableException.class);
+          return Duration.ofNanos(System.nanoTime() - start);
+        };
+
+    // Act
+    List<Duration> waits = new ArrayList<>();
+    try (ExecutorService callers = Executors.newFixedThreadPool(5)) {
+      List<Future<Duration>> checks = new ArrayList<>();
+      for (int caller = 0; caller < 5; caller++) {
+        checks.add(callers.submit(check));
+      }
+      go.countDown();
+      for (Future<Duration> waited : checks) {
+        waits.add(waited.get(60, TimeUnit.SECONDS));
+      }
+    }
+
+    // Assert
+    assertThat(waits)
+        .hasSize(5)
+        .allSatisfy(waited -> assertThat(waited).isLessThan(UserTokens.WAIT.plusSeconds(1)));
   }
 
   @Test

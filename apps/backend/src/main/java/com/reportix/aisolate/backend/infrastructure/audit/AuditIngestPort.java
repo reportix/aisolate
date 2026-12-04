@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.util.Objects;
 import java.util.Set;
 import org.apache.catalina.connector.Connector;
+import org.apache.tomcat.util.threads.VirtualThreadExecutor;
+import org.springframework.boot.thread.Threading;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -15,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -48,10 +51,20 @@ public class AuditIngestPort {
   private static final Set<String> CONVERSATION_CALLS =
       Set.of(CONVERSATIONS_PATH + "/open", CONVERSATIONS_PATH + "/exchanges");
 
+  /**
+   * Spring Boot gives the API's connector, and it alone, virtual threads: with {@code
+   * spring.threads.virtual.enabled} it sets a {@link VirtualThreadExecutor} on that connector's
+   * protocol handler. This one is given the same, or it would run on Tomcat's 200 platform threads,
+   * and opens waiting on the users' identity provider could take every one of them from the audit
+   * endpoints, which a pod needs to admit an asker at all.
+   */
   @Bean
-  Connector auditIngestConnector(AuditProperties properties) {
+  Connector auditIngestConnector(AuditProperties properties, Environment environment) {
     Connector connector = new Connector();
     connector.setPort(properties.ingestPort());
+    if (Threading.VIRTUAL.isActive(environment)) {
+      connector.getProtocolHandler().setExecutor(new VirtualThreadExecutor("tomcat-ingest-"));
+    }
     return connector;
   }
 

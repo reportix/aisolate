@@ -297,11 +297,13 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   hold counts, but the database's error log can hold a ticket's id, when the same ticket is stored twice at once, and a
   person's id with a conversation id, for a ticket forged by someone who holds the install's ingest key.
 - **While the users' identity provider is down,** a token signed by a key the backend fetched in the last five
-  minutes is still checked, against the keys it holds. Any other check fetches the keys again, each attempt within 2
-  seconds to connect and 3 to read, and concurrent checks queue behind one another, one attempt at a time: a check
-  waits up to 15 seconds for the attempts ahead of it and is then answered 503, and, before the issuer has once been discovered
-  (`AISOLATE_USERS_JWK_SET_URI` empty), with no bound. The pods give up after 3 seconds and go on with an empty
-  conversation; the backend still works through the queue.
+  minutes is still checked, against the keys it holds. Any other check fetches the keys again, after discovering the
+  issuer while it has not once been discovered (`AISOLATE_USERS_JWK_SET_URI` empty), each request within 2 seconds to
+  connect and 3 to read. A check waits 3 seconds at most for all of it, however many checks wait with it, and is then
+  answered 503 `identity provider unavailable`, as when the provider refuses the connection; its own attempt stops
+  with it. The pods give up after 3 seconds too and go on with an empty conversation. The opens wait on virtual
+  threads of the ingest port, as the API's requests do, so opens waiting on the provider take no thread from the audit
+  endpoints beside them: a pod that fails closed, the default, admits no asker whose audit key it does not hold.
 - **A narrow race at a person's bound.** A person at the bound (500 by default) of conversations in an airlock, who appends to
   their longest idle conversation in the instant they start a new one, loses that exchange; two new conversations
   started at once leave them one over the bound until the next. Each reaches that person's own rows alone.
