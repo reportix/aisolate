@@ -628,6 +628,30 @@ class AirlockAdmissionServiceTest {
     assertThat(line.path("question").asString()).isEqualTo("What does Eric earn?");
   }
 
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenDraft_whenAnAdmittedNonTesterAsksInAConversation_thenTheTesterRefusalNamesIt(
+      String conversation) {
+    // Arrange: the airlock admits nora, by the space's ceo; the draft's testers do not list her
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    catchThrowable(() ->
+        admission.admit(
+            "hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?", conversation));
+
+    // Assert: the id the request named, null when none, right after client as on every line
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("reason").asString()).isEqualTo("tester");
+    assertThat(line.has("conversation")).isTrue();
+    assertThat(line.path("conversation").isNull() ? null : line.path("conversation").asString())
+        .isEqualTo(conversation);
+    assertThat(line.propertyNames()).containsSubsequence("client", "conversation", "text");
+  }
+
   @Test
   void givenDraft_whenATokenWithAnEmptyEmailAsks_thenTheRefusalLineNamesTheEmailAsSent() {
     // Arrange: the token has an e-mail claim, the empty string. The schema's user is the claim as

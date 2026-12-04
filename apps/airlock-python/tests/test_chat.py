@@ -160,6 +160,25 @@ async def test_given_draft_when_admitted_non_tester_asks_then_403_and_refusal_li
         "acme/hr does not admit client acme-chat: not a tester of draft trial"]
 
 
+@pytest.mark.parametrize("conversation", [None, "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"], ids=["none", "named"])
+async def test_given_draft_when_admitted_non_tester_asks_in_a_conversation_then_the_tester_refusal_names_it(
+        conversation):
+    # Arrange: the airlock admits nora, by its role and its client; the draft's testers do not list her
+    client, out = harness(Model(), verifier=Verifier(email="nora@example.com"), airlock=DRAFT)
+    body = ASK if conversation is None else {**ASK, "conversation": conversation}
+
+    # Act
+    response = await client.post(DRAFT_PATH, json=body, headers=GOOD)
+
+    # Assert: the id the request named, null when none, right after client as on every line
+    assert response.status_code == 403
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["reason"], line["conversation"]) == ("tester", conversation)
+    keys = list(line)
+    assert keys[keys.index("client"):keys.index("client") + 3] == ["client", "conversation", "text"]
+
+
 async def test_given_draft_when_tester_asks_then_admitted():
     # Arrange: eric holds the airlock's role and is the draft's tester, in whatever case of the letters A to Z
     client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY),
