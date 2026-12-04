@@ -941,5 +941,10 @@ it: `name` on a system, developer, user or assistant message is refused for `oll
 of this plan covers them): `JsonSchema` holds `schema` alone, so `response_format.json_schema`'s `name`, `description`
 and `strict` do not reach the model (the schema itself constrains the answer); text parts become one message each.
 Ollama's `openai.ToolCall` writes `index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's
-`toParam()` writes it back, so a client's tool round trip through an Ollama server sends `tool_calls[i].index`, which a
-tool call's shape (Decision 12) does not admit.
+`toParam()` writes it back (measured with openai-java 4.101.0), as it writes back an answer's `refusal`, `audio` and
+`function_call` when they are null. Decision 12 as built therefore also admits, on an assistant message, `index` (an
+integer) on each tool call and `audio` and `function_call` as null only, like `refusal`: a tool round trip through
+OpenAI's own client works with every provider (Review Focus 1). `index` goes on as received to `openai` and `ollama`;
+for `bedrock` it maps to nothing, the tool uses keeping their order. `GatewayRequestTest` pins the client's own output:
+answers as Ollama, OpenAI and a server writing those nulls send them, read by the client, written back with
+`toParam()` and serialised as the client sends a request, are admitted for each provider.

@@ -100,7 +100,9 @@ public record GatewayRequest(
           Map.entry(SYSTEM, Set.of("role", "content", "name")),
           Map.entry(DEVELOPER, Set.of("role", "content", "name")),
           Map.entry("user", Set.of("role", "content", "name")),
-          Map.entry(ASSISTANT, Set.of("role", "content", "name", "tool_calls", "refusal")),
+          Map.entry(
+              ASSISTANT,
+              Set.of("role", "content", "name", "tool_calls", "refusal", "audio", "function_call")),
           Map.entry(TOOL, Set.of("role", "content", "tool_call_id")));
 
   private static final String ROLES = "system, developer, user, assistant or tool";
@@ -284,10 +286,13 @@ public record GatewayRequest(
         checkToolCall(calls.get(i));
       }
     }
-    // OpenAI's client writes an answer's null refusal back; a refusal itself is no request
-    At refusal = message.get("refusal");
-    if (refusal.given()) {
-      throw refusal.refuse("must be null");
+    // OpenAI's client writes an answer's refusal, audio and function call back, null when the
+    // answer had none, so that a tool round trip works whatever the provider; a value is no request
+    for (String writtenBack : List.of("refusal", "audio", "function_call")) {
+      At field = message.get(writtenBack);
+      if (field.given()) {
+        throw field.refuse("must be null");
+      }
     }
     At content = message.get("content");
     if (!content.given() && callCount == 0) {
@@ -325,8 +330,12 @@ public record GatewayRequest(
   private static void checkToolCall(At call) {
     call.item();
     call.get("type").word(FUNCTION, "function");
-    call.only(Set.of("id", "type", "function"));
+    call.only(Set.of("id", "index", "type", "function"));
     call.get("id").string(true);
+    // Ollama's answers number their tool calls and OpenAI's client writes the number back; it goes
+    // on as received, and a Bedrock model, which keeps the calls in their order, needs nothing of
+    // it
+    call.get("index").integer();
     At function = call.get("function");
     function.object(true);
     function.only(Set.of("name", "arguments"));

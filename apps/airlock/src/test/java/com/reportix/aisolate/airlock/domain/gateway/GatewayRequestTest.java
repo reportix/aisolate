@@ -9,6 +9,12 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.openai.core.ObjectMappers;
+import com.openai.models.FunctionDefinition;
+import com.openai.models.chat.completions.ChatCompletion;
+import com.openai.models.chat.completions.ChatCompletionCreateParams;
+import com.openai.models.chat.completions.ChatCompletionFunctionTool;
+import com.openai.models.chat.completions.ChatCompletionToolMessageParam;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -425,11 +431,10 @@ class GatewayRequestTest {
                 + "[{'id':'call_1','type':'function','function':{'name':'find_rooms',"
                 + "'arguments':{}}}]}]",
             "messages[1].tool_calls[0].function.arguments"),
-        // Ollama's answers carry it on each tool call; a tool call's shape has no place for it
         refused(
-            "a tool call with its index",
+            "a tool call's index that is a string",
             "'messages':[{'role':'user','content':'Hello'},{'role':'assistant','tool_calls':"
-                + "[{'id':'call_1','index':0,'type':'function','function':{'name':'find_rooms',"
+                + "[{'id':'call_1','index':'0','type':'function','function':{'name':'find_rooms',"
                 + "'arguments':'{}'}}]}]",
             "messages[1].tool_calls[0].index"),
         refused(
@@ -448,6 +453,15 @@ class GatewayRequestTest {
             "'messages':[{'role':'user','content':'Hello'},"
                 + "{'role':'assistant','content':'Hi','audio':{'id':'audio_1'}}]",
             "messages[1].audio"),
+        refused(
+            "an assistant's audio, empty",
+            "'messages':[{'role':'user','content':'Hello'},"
+                + "{'role':'assistant','content':'Hi','audio':{}}]",
+            "messages[1].audio"),
+        refused(
+            "audio null on a user message",
+            "'messages':[{'role':'user','content':'Hello','audio':null}]",
+            "messages[0].audio"),
         // The model
         refused("model null", "'model':null," + HELLO, "model"),
         refused("model a number", "'model':7," + HELLO, "model"),
@@ -935,6 +949,12 @@ class GatewayRequestTest {
   /** What every provider honours, a field set to null counting as absent. */
   static final List<String> HONOURED_BY_EVERY_PROVIDER =
       List.of(
+          // What OpenAI's client writes back from an answer of an Ollama server, and of others
+          "'messages':[{'role':'user','content':'Which room is free?'},"
+              + "{'role':'assistant','content':null,'refusal':null,'audio':null,"
+              + "'function_call':null,'tool_calls':[{'id':'call_1','index':0,'type':'function',"
+              + "'function':{'name':'find_rooms','arguments':'{}'}}]},"
+              + "{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}]",
           HELLO + ",'tools':[{'type':'function','function':{'name':'f','strict':false}}]",
           HELLO + ",'tools':[{'type':'function','function':{'name':'f','strict':null}}]",
           HELLO + ",'tools':[" + PLAIN_TOOL + "],'tool_choice':'auto'",
@@ -975,6 +995,80 @@ class GatewayRequestTest {
 
     // Assert
     assertThat(request.modelId()).isEqualTo(model);
+  }
+
+  /**
+   * Answers with a tool call as servers write them, which OpenAI's client reads, and the path of
+   * what its {@code toParam()} writes back from each that a request would not otherwise hold.
+   */
+  static Stream<Arguments> writtenBack() {
+    // Ollama 0.17.5's openai.ToolCall writes its index, with no omitempty
+    String ollama =
+        json(
+            "{'id':'chatcmpl-1','object':'chat.completion','created':1,'model':'granite',"
+                + "'system_fingerprint':'fp_ollama','choices':[{'index':0,'message':"
+                + "{'role':'assistant','content':'','tool_calls':[{'id':'call_1','index':0,"
+                + "'type':'function','function':{'name':'find_rooms','arguments':'{}'}}]},"
+                + "'finish_reason':'tool_calls'}],'usage':{'prompt_tokens':9,"
+                + "'completion_tokens':5,'total_tokens':14}}");
+    String openAi =
+        json(
+            "{'id':'chatcmpl-2','object':'chat.completion','created':1,'model':'gpt',"
+                + "'choices':[{'index':0,'message':{'role':'assistant','content':null,"
+                + "'refusal':null,'annotations':[],'tool_calls':[{'id':'call_1',"
+                + "'type':'function','function':{'name':'find_rooms','arguments':'{}'}}]},"
+                + "'logprobs':null,'finish_reason':'tool_calls'}]}");
+    String nulls =
+        json(
+            "{'id':'chatcmpl-3','object':'chat.completion','created':1,'model':'x',"
+                + "'choices':[{'index':0,'message':{'role':'assistant','content':null,"
+                + "'refusal':null,'audio':null,'function_call':null,'tool_calls':"
+                + "[{'id':'call_1','type':'function','function':{'name':'find_rooms',"
+                + "'arguments':'{}'}}]},'finish_reason':'tool_calls'}]}");
+    return Stream.of(
+            arguments("an Ollama server's answer", ollama, "/messages/1/tool_calls/0/index"),
+            arguments("OpenAI's answer", openAi, "/messages/1/refusal"),
+            arguments("an answer with audio and function_call null", nulls, "/messages/1/audio"))
+        .flatMap(answer ->
+            AirlockVersionDocument.PROVIDERS.stream()
+                .map(provider ->
+                    arguments(
+                        named(answer.get()[0] + " for " + provider, provider),
+                        answer.get()[1],
+                        answer.get()[2])));
+  }
+
+  /** A tool round trip as OpenAI's own client makes it, whichever provider answered. */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("writtenBack")
+  void givenAnAnswerWrittenBackByOpenAisClient_whenTheToolRoundTripIsParsed_thenAdmitted(
+      String provider, String answer, String writtenBack) throws Exception {
+    // Arrange: the client reads the answer, writes its message back beside the tool's result,
+    // and serialises the request as it sends it
+    ChatCompletion completion = ObjectMappers.jsonMapper().readValue(answer, ChatCompletion.class);
+    ChatCompletionCreateParams params =
+        ChatCompletionCreateParams.builder()
+            .model(MODEL_ON.get(provider))
+            .addUserMessage("Which room is free?")
+            .addTool(
+                ChatCompletionFunctionTool.builder()
+                    .function(FunctionDefinition.builder().name("find_rooms").build())
+                    .build())
+            .addMessage(completion.choices().getFirst().message().toParam())
+            .addMessage(
+                ChatCompletionToolMessageParam.builder()
+                    .toolCallId("call_1")
+                    .content("Kestrel")
+                    .build())
+            .build();
+    byte[] sent = ObjectMappers.jsonMapper().writeValueAsBytes(params._body());
+
+    // Act
+    GatewayRequest request = parse(sent);
+
+    // Assert: admitted, holding what the client wrote back
+    assertThat(request.messageCount()).isEqualTo(3);
+    assertThat(request.body().at(writtenBack).isMissingNode()).isFalse();
   }
 
   static Stream<Arguments> counts() {
