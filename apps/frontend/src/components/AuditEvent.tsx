@@ -201,6 +201,34 @@ export function AuditEventView({
               <Quiet>none</Quiet>
             )}
           </DefinitionRow>
+          <DefinitionRow label="Rules">
+            {e.tools.some((t) => Array.isArray(t.rules)) ? (
+              <span className="grid gap-1 break-all">
+                {e.tools.map(
+                  (t, i) =>
+                    Array.isArray(t.rules) && (
+                      <span
+                        key={i}
+                      >{`${t.name}: ${t.rules.length ? t.rules.join(", ") : "none"}`}</span>
+                    ),
+                )}
+              </span>
+            ) : (
+              <Quiet>none</Quiet>
+            )}
+          </DefinitionRow>
+          <DefinitionRow label="Obligations hashes">
+            {e.tools.some((t) => t.obligations_hash) ? (
+              <span className="grid gap-1 break-all">
+                {e.tools.map(
+                  (t, i) =>
+                    t.obligations_hash && <span key={i}>{`${t.name}: ${t.obligations_hash}`}</span>,
+                )}
+              </span>
+            ) : (
+              <Quiet>none</Quiet>
+            )}
+          </DefinitionRow>
           {e.sealed && (
             <DefinitionRow label="Sealing key">
               <Mono value={e.sealed.key_id} />
@@ -227,16 +255,16 @@ function withOpened(e: AuditLine, opened: Extract<Opened, { status: "opened" }>)
 }
 
 /**
- * An auditor's way from a sealed line to a request to read it: its key, its airlock and its UTC
+ * A requester's way from a sealed line to a request to read it: its key, its airlock and its UTC
  * day, which the request form starts from. None on a clear line, which needs none, on a line an
- * opening already opened or could not, and for a viewer who requests nothing.
+ * opening already opened or could not, and for a viewer who may not request for its space.
  */
 export function RequestOpening({
   detail: { event: e, opened },
   requester,
 }: {
   detail: AuditDetail;
-  /** mayRequestOpenings: the auditor role itself. */
+  /** mayRequestFor the line's space: the auditor role, or a developer of the space. */
   requester: boolean;
 }) {
   const keyId = e.sealed?.key_id;

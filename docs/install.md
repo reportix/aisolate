@@ -343,6 +343,34 @@ aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12
 `<subject>` is the person's `sub`, exactly: the opening's page in the AIsolate UI shows it as **Subject**. This grant
 is what each opening needs.
 
+## A development install
+
+`platform.audit.text` is `sealed`, the default, or `clear`. With `clear` the airlock pods write the text of every audit
+line (the question, the answer, the grounding and each tool call's arguments) in clear, to stdout, to their buffer and to
+the backend, and ask for no key: the admin, the auditors and each space's developers read it, and the key directory and the
+openings stay unused ([Audit, A development install](audit.md#a-development-install)). **Never set it on an install that
+answers real people.** The chart refuses any value but exactly `sealed` or `clear` (`Clear`, `CLEAR`, ` clear` and `plain` among
+them), headless installs included, so an unset or mistyped value never makes an install clear; the backend, the controller
+and a pod refuse it at their start too.
+
+- **The notice.** The AIsolate UI shows a warning above every page that cannot be dismissed: *This install does not seal
+  audit text. Every question, answer and tool argument is kept in clear, and the admin, the auditors and each space's
+  developers read it. Use it for development only.* Helm's notes print the same sentence on a `clear` install, and the
+  backend logs one WARN at its start.
+- **How a change reaches the pods.** The chart renders the value into the backend (`AISOLATE_AUDIT_TEXT`) and into the
+  controller's settings (`audit.text`); the controller renders `AISOLATE_AUDIT_TEXT` into every airlock pod that has an
+  ingest, `sealed` included, so once the controller has the new value, rendering each airlock again changes the pod template of every such airlock
+  Deployment and each restarts once, as an upgrade that changes `conversations.url` does ([Upgrade](#upgrade)). A line already stored stays as
+  it was written; the backend takes a sealed line in either install, and a clear line in a development install alone
+  ([Configuration](configuration.md#backend)). A headless install has no backend: its pods write clear lines whatever the
+  value says.
+- **A switch back to `sealed`.** Until the controller has rendered every airlock again, a pod started while the install
+  was clear still writes clear lines to its stdout and its buffer; the backend refuses them, but a SIEM that collects
+  stdout keeps their text. Clear lines written before the switch stay as they were written, readable in the table
+  and in the SIEM, since the table is append-only. To start sealing with no clear line in the table, use a fresh
+  install, or call `DELETE /v1/spaces` after the switch: it removes every space with its airlocks and versions, and
+  every audit line ([API](api.md#endpoints)). No reset reaches what a SIEM has already collected.
+
 ## Builders
 
 With the AIsolate UI (`headless: false`) an admin can name a space's builders, who build versions in the AIsolate UI

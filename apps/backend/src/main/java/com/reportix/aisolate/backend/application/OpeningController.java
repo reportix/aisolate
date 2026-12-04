@@ -25,9 +25,11 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
 
 /**
- * The openings of a person's audit text (docs/api.md): the auditor requests one; an approver who is
- * not its requester approves or denies it; its requester withdraws it before a decision or closes
- * it once approved; the auditor, the approver and the admin read the requests and their record.
+ * The openings of a person's audit text (docs/api.md): the auditor requests one for any space, a
+ * space's developer for that space; an approver who is not its requester approves or denies it; its
+ * requester withdraws it before a decision or closes it once approved; the auditor, the approver
+ * and the admin read every request and the record, a developer who is none of them their own
+ * requests and the events of their own.
  *
  * <p>Every parameter and body is taken as text and read after the endpoint's role: a caller the
  * role refuses is told 403 whatever they sent, and a value that is wrong is told by its name.
@@ -64,11 +66,12 @@ public class OpeningController {
   }
 
   /**
-   * @param view {@code mine}, {@code waiting} or {@code all}
+   * @param view {@code mine}, {@code waiting} or {@code all}; {@code mine} alone for a requester
+   *     who reads no opening but their own
    * @param state those in this state as of now alone
    */
   @GetMapping
-  @PreAuthorize(Access.OPENINGS_READER)
+  @PreAuthorize(Access.OWN_OPENINGS_READER)
   public OpeningsPage list(
       @RequestParam(defaultValue = "all") String view,
       @RequestParam(required = false) String state,
@@ -79,7 +82,7 @@ public class OpeningController {
 
   // /events and /verify are their own endpoints: a literal path wins over {id}.
   @GetMapping("/{id}")
-  @PreAuthorize(Access.OPENINGS_READER)
+  @PreAuthorize(Access.OWN_OPENINGS_READER)
   public OpeningDTO get(@PathVariable String id) {
     return openings.get(OpeningService.id(id));
   }
@@ -101,7 +104,7 @@ public class OpeningController {
   }
 
   /**
-   * Its requester's alone, while it awaits a decision: the role admits every auditor, the service
+   * Its requester's alone, while it awaits a decision: the role admits every requester, the service
    * the one who asked.
    */
   @PostMapping("/{id}/withdraw")
@@ -118,11 +121,12 @@ public class OpeningController {
   }
 
   /**
-   * @param opening one opening's events alone
+   * @param opening one opening's events alone; required of a requester who reads no opening but
+   *     their own, and one of theirs
    * @param before the events before this id alone: a page's {@code next_cursor}
    */
   @GetMapping("/events")
-  @PreAuthorize(Access.OPENINGS_READER)
+  @PreAuthorize(Access.OWN_OPENINGS_READER)
   public EventsDTO events(
       @RequestParam(required = false) String opening,
       @RequestParam(required = false) String before) {

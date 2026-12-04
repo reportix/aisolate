@@ -85,7 +85,7 @@ def test_given_rules_case_when_tool_called_then_obligations_statement_and_result
     assert decimals(params) == decimals(expect["params"])
     produced = result_dict(outcome)
     assert produced["sql_hash"] == expect["sql_hash"] == expect["result"]["sql_hash"]
-    for key in ("entity", "columns", "rule_version", "rules", "labels"):
+    for key in ("entity", "columns", "rule_version", "rules", "labels", "obligations_hash"):
         assert produced[key] == expect["result"][key], key
 
 

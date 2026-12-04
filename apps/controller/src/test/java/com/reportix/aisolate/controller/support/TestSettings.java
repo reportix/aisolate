@@ -1,5 +1,6 @@
 package com.reportix.aisolate.controller.support;
 
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.BedrockModels;
 import com.reportix.aisolate.controller.render.ControllerProperties;
 import java.util.List;
@@ -68,7 +69,11 @@ public final class TestSettings {
                   Map.of("cpu", "100m", "memory", "512Mi", "ephemeral-storage", "128Mi"),
                   Map.of("cpu", "1", "memory", "1Gi", "ephemeral-storage", "512Mi"))),
           new ControllerProperties.Audit(
-              "http://backend.aisolate.svc:8085/v1/audit/events", "test-ingest-key", true, true),
+              "http://backend.aisolate.svc:8085/v1/audit/events",
+              "test-ingest-key",
+              true,
+              true,
+              AuditText.SEALED),
           new ControllerProperties.Code("http://backend.aisolate.svc:8085/v1/code"),
           new ControllerProperties.Conversations(
               "http://backend.aisolate.svc:8085/v1/conversations"),
@@ -153,9 +158,30 @@ public final class TestSettings {
         s.corsAllowedOrigins(),
         s.observability(),
         s.resources(),
-        new ControllerProperties.Audit("", "", true, true),
+        new ControllerProperties.Audit("", "", true, true, s.audit().text()),
         new ControllerProperties.Code(""),
         new ControllerProperties.Conversations(""),
+        s.scheduling(),
+        s.llms());
+  }
+
+  /** The same installation with {@code text} as its {@code platform.audit.text}. */
+  public static ControllerProperties withAuditText(ControllerProperties s, AuditText text) {
+    ControllerProperties.Audit audit = s.audit();
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        new ControllerProperties.Audit(
+            audit.url(), audit.ingestKey(), audit.failClosed(), audit.stdout(), text),
+        s.code(),
+        s.conversations(),
         s.scheduling(),
         s.llms());
   }

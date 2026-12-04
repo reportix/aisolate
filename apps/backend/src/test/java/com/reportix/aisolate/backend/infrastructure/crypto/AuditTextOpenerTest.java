@@ -7,6 +7,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.audit.AuditLine;
 import com.reportix.aisolate.backend.support.SealedLines;
+import com.reportix.aisolate.config.AuditText;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -433,7 +434,8 @@ class AuditTextOpenerTest {
 
   /** The case's sealed line as the table stores it. */
   private static JsonNode stored(String caseId) {
-    return SealedLines.JSON.readTree(AuditLine.parse(SealedLines.sealed(caseId)).body());
+    return SealedLines.JSON.readTree(
+        AuditLine.parse(SealedLines.sealed(caseId), AuditText.SEALED).body());
   }
 
   /** The case's line before sealing. */

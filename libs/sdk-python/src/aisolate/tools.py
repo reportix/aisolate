@@ -202,11 +202,18 @@ class Labels:
 @dataclass(frozen=True, slots=True)
 class Result:
     """What a governed query returns and a tool hands back to the model: the rows, their columns, the
-    rule version, the rules that matched, a hash of the SQL shape, and the labels. ``rows`` reach the
-    model only; AIsolate strips them before anything reaches the client. Java: ``Result``.
+    rule version, the rules that matched, a hash of the SQL shape, the labels, and the fingerprint of
+    the restrictions the query applied. ``rows`` reach the model only; AIsolate strips them before
+    anything reaches the client. Java: ``Result``.
 
     ``labels`` is None for a result a tool built itself: its figures are then shown without a
     subject, a period or a unit.
+
+    ``obligations_hash`` is the fingerprint of the restrictions the governed query applied, for the
+    audit line: the SHA-256 of the rule version, the row filter with its bound values, the hidden and
+    masked columns and the minimum group size. Two calls with the same fingerprint read under the
+    same restrictions. ``""`` for a denied query, and for a result a tool built itself unless it
+    copies one from a governed query's result, as it can its ``rules``.
     """
 
     entity: str
@@ -217,6 +224,7 @@ class Result:
     rules: tuple[str, ...] = ()
     sql_hash: str = ""
     labels: Labels | None = None
+    obligations_hash: str = ""
 
     def __post_init__(self) -> None:
         # Tools build results from lists; the result stays immutable whatever they pass.
@@ -227,7 +235,7 @@ class Result:
     @classmethod
     def empty(cls, entity: str, rule_version: str) -> Result:
         """A denied query: indistinguishable from "there is nothing to see"."""
-        return cls(entity, 0, (), (), rule_version, (), "", None)
+        return cls(entity, 0, (), (), rule_version, (), "", None, "")
 
 
 class GovernedQuery(Protocol):

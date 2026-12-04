@@ -45,15 +45,16 @@ public class AuditService {
 
   /**
    * @param token the bearer the pod sent; null without one
-   * @throws AuditException 401 without a token, 400 for a body that is no audit line or no sealed
-   *     one, 403 for a token that is not the ingest token of the version the line names
+   * @throws AuditException 401 without a token, 400 for a body that is no audit line or whose text
+   *     the install does not take (a clear line in a sealing install), 403 for a token that is not
+   *     the ingest token of the version the line names
    */
   public Appended ingest(String token, String json) {
     if (token == null || token.isBlank()) {
       throw new AuditException(HttpStatus.UNAUTHORIZED, "an ingest token is required");
     }
     if (json.length() > MAX_LINE) throw AuditException.invalid("larger than 1 MiB");
-    AuditLine line = AuditLine.parse(json);
+    AuditLine line = AuditLine.parse(json, properties.textMode());
     AuditLine.Columns c = line.columns();
     if (!AuditIngestToken.matches(
         properties.ingestKey(), token, c.space(), c.airlock(), c.version())) {

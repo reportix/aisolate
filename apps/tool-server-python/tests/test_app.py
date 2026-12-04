@@ -9,9 +9,10 @@ from support_server import CLAIMS, Running, token, verifier
 from aisolate import Column, ColumnType, Entity, ToolPlugin, arguments, tool
 from aisolate.build import Catalog
 from aisolate_runtime.config import Access
+from aisolate_tool_server import rules
 from aisolate_tool_server.app import create_app
 from aisolate_tool_server.governed import GovernedQueries, Policy, PolicySource
-from aisolate_tool_server.rules import RuleSet
+from aisolate_tool_server.rules import Obligations, RuleSet
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
@@ -89,6 +90,22 @@ async def test_given_admitted_call_when_tool_called_then_result_json_with_data_s
 
 
 @pytest.mark.anyio
+async def test_given_admitted_call_when_tool_called_then_the_result_carries_the_fingerprint_of_its_rules(
+        served: Any) -> None:
+    # Arrange: "all" grants every row and hides and masks nothing
+    url, _ = served
+    applied = rules.obligations_hash(REVISION, Obligations(True, (), frozenset(), frozenset(), None, ("all",)))
+
+    # Act
+    result = await _session_call(url, token(CLAIMS), lambda s: s.call_tool("read_records", {}, meta=META))
+
+    # Assert: the restrictions the query ran under, at the served revision, right after labels
+    evidence = json.loads(result.content[0].text)
+    assert evidence["obligations_hash"] == applied
+    assert list(evidence)[-3:] == ["labels", "obligations_hash", "data_source"]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("tool", "args", "text", "error"),
     [
@@ -156,7 +173,7 @@ async def test_given_other_revision_when_tool_called_then_silent_empty_result(se
     # Assert
     assert json.loads(result.content[0].text) == {
         "entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "", "rules": [], "sql_hash": "",
-        "labels": None, "data_source": "hr"}
+        "labels": None, "obligations_hash": "", "data_source": "hr"}
     assert database.statements == []
 
 

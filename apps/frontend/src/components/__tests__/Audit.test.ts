@@ -9,8 +9,10 @@ import {
   sealedDetail,
   summary,
 } from "@/lib/__tests__/audit.fixture";
+import { spaceOf } from "@/lib/__tests__/airlock.fixture";
 import type { AuditDetail } from "@/lib/audit";
-import { mayRequestOpenings } from "@/lib/roles";
+import { mayRequestFor } from "@/lib/roles";
+import type { Space } from "@/lib/types";
 import {
   AuditEventView,
   type HeldRead,
@@ -92,12 +94,13 @@ describe("AuditTable", () => {
   });
 });
 
-describe("a sealed event offers an auditor to request its opening", () => {
-  const offer = (d: AuditDetail, roles: string[]) =>
-    renderToStaticMarkup(
-      createElement(RequestOpening, { detail: d, requester: mayRequestOpenings(roles) }),
-    );
+/** The event page's Request opening, for who holds `roles` and finds the line's space as `space`. */
+const offer = (d: AuditDetail, roles: string[], space: Space | null = null) =>
+  renderToStaticMarkup(
+    createElement(RequestOpening, { detail: d, requester: mayRequestFor(roles, space) }),
+  );
 
+describe("a sealed event offers an auditor to request its opening", () => {
   it("givenASealedEvent_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyItsAirlockAndItsUtcDay", () => {
     // Arrange / Act
     const html = offer(sealedDetail, ["aisolate-auditor"]);
@@ -119,6 +122,35 @@ describe("a sealed event offers an auditor to request its opening", () => {
   ])("given%s_whenShown_thenNoRequestOpening", (_, d, roles) => {
     // Arrange / Act
     const html = offer(d, roles);
+
+    // Assert
+    expect(html).toBe("");
+  });
+});
+
+describe("a developer sees Request opening on a sealed line of their space, and not the admin", () => {
+  it("givenASealedLineOfTheirSpace_whenADeveloperReadsIt_thenRequestOpeningNamesItsKeyItsAirlockAndItsUtcDay", () => {
+    // Arrange: the line's space, as a developer's overview holds it
+    const acme = spaceOf({ id: "acme", caller_role: "developer" });
+
+    // Act
+    const html = offer(sealedDetail, ["default-roles-acme"], acme);
+
+    // Assert
+    expect(html).toContain(
+      'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+    );
+    expect(html).toContain(">Request opening</a>");
+  });
+
+  it.each<[string, string[], Space | null]>([
+    // The AIsolate UI shows the admin as `admin` in every space, even one whose list names them.
+    ["TheAdminInTheLinesSpace", ["aisolate-admin"], spaceOf({ id: "acme", caller_role: "admin" })],
+    // A developer's overview holds their own spaces alone: another space's line finds none.
+    ["ADeveloperOfAnotherSpace", ["default-roles-acme"], null],
+  ])("given%s_whenShown_thenNoRequestOpening", (_, roles, space) => {
+    // Arrange / Act
+    const html = offer(sealedDetail, roles, space);
 
     // Assert
     expect(html).toBe("");
@@ -477,5 +509,80 @@ describe("AuditEventView", () => {
     // Assert
     expect(html).toContain("Nothing was answered: refused · no listed role.");
     expect(html).toContain("No tool was called.");
+  });
+});
+
+describe("an event lists each call's rules and its obligations hash, and none for a failed call", () => {
+  it("givenACompletedAndAFailedCall_whenRendered_thenOnlyTheCompletedOneHasEntries", () => {
+    // Arrange
+    const failed = {
+      name: "read_records",
+      data_source: "hr",
+      rows: null,
+      rule_version: null,
+      sql_hash: null,
+      rows_hash: null,
+      rules: null,
+      obligations_hash: null,
+      error: "unreachable" as const,
+    };
+    const both: AuditDetail = {
+      ...detail,
+      event: { ...detail.event, tools: [...detail.event.tools, failed] },
+    };
+
+    // Act
+    const html = view(intact, both);
+    const [, technical] = html.split("<details");
+    const rules = technical.split(">Rules</dt>")[1].split("</dd>")[0];
+    const hashes = technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0];
+
+    // Assert
+    expect(rules).toContain("read_my_records: own_records, hide_salary_band");
+    expect(rules).not.toContain("read_records");
+    expect(hashes).toContain(
+      "read_my_records: a41f0c7e2b9d8365f1e0a7c4b2d9e8f61357a0c4e2b9d8f7615a3c0e9b8d7f2a",
+    );
+    expect(hashes).not.toContain("read_records");
+  });
+
+  it("givenACallThatMatchedNoRule_whenRendered_thenItsRulesAreNoneAndItHasNoHash", () => {
+    // Arrange
+    const [first] = detail.event.tools;
+    const quiet: AuditDetail = {
+      ...detail,
+      event: { ...detail.event, tools: [{ ...first, rules: [], obligations_hash: "" }] },
+    };
+
+    // Act
+    const [, technical] = view(intact, quiet).split("<details");
+    const rules = technical.split(">Rules</dt>")[1].split("</dd>")[0];
+    const hashes = technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0];
+
+    // Assert
+    expect(rules).toContain("read_my_records: none");
+    expect(hashes).toContain(">none<");
+  });
+
+  it("givenALineWrittenBeforeBothFields_whenRendered_thenBothRowsAreNone", () => {
+    // Arrange
+    const old: AuditDetail = {
+      ...detail,
+      event: {
+        ...detail.event,
+        tools: detail.event.tools.map((t) => ({
+          ...t,
+          rules: undefined,
+          obligations_hash: undefined,
+        })),
+      },
+    };
+
+    // Act
+    const [, technical] = view(intact, old).split("<details");
+
+    // Assert
+    expect(technical.split(">Rules</dt>")[1].split("</dd>")[0]).toContain(">none<");
+    expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(">none<");
   });
 });

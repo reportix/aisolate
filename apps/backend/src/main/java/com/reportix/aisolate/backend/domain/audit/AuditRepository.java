@@ -234,16 +234,20 @@ public class AuditRepository {
   }
 
   /**
-   * The newest line (highest id) sealed with the person's key {@code keyId}, whose {@code user} and
-   * {@code client} a request to read their lines records; no body.
+   * The newest line (highest id) sealed with the person's key {@code keyId} within a scope, whose
+   * {@code user} and {@code client} a request to read their lines records; no body.
+   *
+   * @param space its lines alone; null for every space's
+   * @param airlock its lines alone, within {@code space}; null for every airlock's
    */
-  public Optional<Row> newestUnderKey(String keyId) {
+  public Optional<Row> newestUnderKey(String keyId, String space, String airlock) {
     return db.sql(
             "SELECT "
                 + COLUMNS
-                + ", prev_hash, hash, NULL AS body FROM audit_events WHERE key_id = ? ORDER BY id"
-                + " DESC LIMIT 1")
-        .param(keyId)
+                + ", prev_hash, hash, NULL AS body FROM audit_events WHERE key_id = ? AND"
+                + " (?::text IS NULL OR space = ?) AND (?::text IS NULL OR airlock = ?) ORDER BY"
+                + " id DESC LIMIT 1")
+        .params(keyId, space, space, airlock, airlock)
         .query(AuditRepository::readRow)
         .optional();
   }
