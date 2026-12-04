@@ -31,12 +31,12 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * A gateway's two OpenAI paths, which a caller reaches with OpenAI's own client: its base URL the
+ * A version's two OpenAI paths, which a caller reaches with OpenAI's own client: its base URL the
  * version's {@code …/openai/v1}, its API key the person's token. Every answer is in OpenAI's
  * format, a refusal's included, so the client shows it; the airlock's problem documents stay the
- * chat path's. Which version the path names decides: a gateway answers here, and a chat version,
- * which answers on its chat path alone, is 404 {@code not_found}, as a path that names no version
- * of this pod.
+ * chat path's. Which version the path names decides: a chat version is handed to {@link
+ * AirlockOpenAi}, before any of a gateway's tracing, and answers as the exchange it is; a gateway
+ * answers here; a path that names no version of this pod is 404 {@code not_found}.
  */
 @RestController
 @RequiredArgsConstructor
@@ -54,6 +54,7 @@ public class GatewayController {
   private final AirlockProperties properties;
   private final JsonMapper jsonMapper;
   private final Completions completions;
+  private final AirlockOpenAi airlockOpenAi;
 
   /** A status and the JSON the caller is answered with. */
   private record Answer(int status, ObjectNode body) {}
@@ -68,8 +69,9 @@ public class GatewayController {
   }
 
   /**
-   * The gateway's models, in its own order. It stops after admission: answered, it writes no line;
-   * refused there, the refusal writes its line, as admission writes every refusal.
+   * A chat version's model list ({@link AirlockOpenAi#models}), or the gateway's models, in its own
+   * order. A gateway's stops after admission: answered, it writes no line; refused there, the
+   * refusal writes its line, as admission writes every refusal.
    */
   @GetMapping(BASE + "/models")
   public void models(
@@ -80,6 +82,10 @@ public class GatewayController {
       HttpServletRequest request,
       HttpServletResponse response)
       throws IOException {
+    if (chatVersion(space, airlock, version)) {
+      airlockOpenAi.models(space, airlock, version, jwt, response);
+      return;
+    }
     tracing.gateway(
         space,
         airlock,
@@ -88,9 +94,6 @@ public class GatewayController {
           respond(
               response,
               () -> {
-                if (chatVersion(space, airlock, version)) {
-                  return notFound();
-                }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
                 return new Answer(
@@ -101,11 +104,12 @@ public class GatewayController {
   }
 
   /**
-   * After admission, the body: its size (413), then what it holds (400, or 404 for a model the
-   * gateway does not offer), each refusal with its line; then the person's key (503); then the call
-   * between its two lines, which answers the caller ({@link GatewayService#complete}), or 503 when
-   * its request line was not kept and the pod fails closed. The body is read from the request's
-   * stream, to the limit and one byte more.
+   * A chat version's question ({@link AirlockOpenAi#completions}), or a gateway's call. A
+   * gateway's, after admission, the body: its size (413), then what it holds (400, or 404 for a
+   * model the gateway does not offer), each refusal with its line; then the person's key (503);
+   * then the call between its two lines, which answers the caller ({@link
+   * GatewayService#complete}), or 503 when its request line was not kept and the pod fails closed.
+   * The body is read from the request's stream, to the limit and one byte more.
    */
   @PostMapping(BASE + "/chat/completions")
   public void completions(
@@ -116,6 +120,10 @@ public class GatewayController {
       HttpServletRequest request,
       HttpServletResponse response)
       throws IOException {
+    if (chatVersion(space, airlock, version)) {
+      airlockOpenAi.completions(space, airlock, version, jwt, request, response);
+      return;
+    }
     tracing.gateway(
         space,
         airlock,
@@ -124,9 +132,6 @@ public class GatewayController {
           respond(
               response,
               () -> {
-                if (chatVersion(space, airlock, version)) {
-                  return notFound();
-                }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
                 GatewayRequest parsed;

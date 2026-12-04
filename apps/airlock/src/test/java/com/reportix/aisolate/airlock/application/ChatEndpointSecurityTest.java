@@ -680,23 +680,35 @@ class ChatEndpointSecurityTest {
         arguments(named("a completion", "POST"), "chat/completions"));
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("openAiPaths")
-  void givenAChatVersion_whenAnOpenAiPath_then404NotFoundInOpenAisFormatAndNoLine(
-      String method, String path) {
-    // Arrange: eric's roles admit him to acme-hr, whose v1 answers on its chat path alone
+  @Test
+  void givenAGatewayPath_whenAChatVersionIsAsked_thenTheChatVersionsBranchAnswers() {
+    // Arrange: this pod serves acme-hr's v1, a chat version, beside acme-hr's gateway, which the
+    // next test shows refused here: the version the path names decides who answers
     String eric = Tokens.forUser("eric", "password");
+    model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
     // Act
-    HttpResponse<String> response = openAi(method, eric, "v1", path);
+    HttpResponse<String> models = openAi("GET", eric, "v1", "models", null);
+    HttpResponse<String> completion = openAi("POST", eric, "v1", "chat/completions", "acme-hr");
 
-    // Assert: OpenAI's error for a path that is no gateway; nothing admitted or refused
-    assertThat(response.statusCode()).isEqualTo(404);
-    JsonNode error = JSON.readTree(response.body()).path("error");
-    assertThat(error.path("type").asString()).isEqualTo("invalid_request_error");
-    assertThat(error.path("code").asString()).isEqualTo("not_found");
-    assertThat(audit.lines()).isEmpty();
-    assertThat(model.prompts()).isEmpty();
+    // Assert: the airlock's id is the version's one model, listed without a line, and the question
+    // is answered as an exchange, whose line names the format
+    assertThat(models.statusCode()).isEqualTo(200);
+    assertThat(models.body())
+        .isEqualTo(
+            "{\"object\":\"list\",\"data\":[{\"id\":\"acme-hr\",\"object\":\"model\","
+                + "\"created\":0,\"owned_by\":\"aisolate\"}]}");
+    assertThat(completion.statusCode()).as("body: %s", completion.body()).isEqualTo(200);
+    JsonNode answered = JSON.readTree(completion.body());
+    assertThat(answered.path("object").asString()).isEqualTo("chat.completion");
+    assertThat(answered.path("model").asString()).isEqualTo("acme-hr");
+    assertThat(audit.events())
+        .singleElement()
+        .satisfies(line -> {
+          assertThat(line.path("event").asString()).isEqualTo("exchange");
+          assertThat(line.path("outcome").asString()).isEqualTo("answered");
+          assertThat(line.path("format").asString()).isEqualTo("openai");
+        });
   }
 
   @ParameterizedTest(name = "{0}")
@@ -707,7 +719,7 @@ class ChatEndpointSecurityTest {
     String eric = Tokens.forUser("eric", "password");
 
     // Act
-    HttpResponse<String> response = openAi(method, eric, "gateway", path);
+    HttpResponse<String> response = openAi(method, eric, "gateway", path, "scripted");
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(503);
@@ -719,8 +731,14 @@ class ChatEndpointSecurityTest {
     assertThat(model.prompts()).isEmpty();
   }
 
-  /** One of acme-hr's OpenAI paths; a completion asks the gateway's own model. */
-  private HttpResponse<String> openAi(String method, String bearer, String version, String path) {
+  /**
+   * One of acme-hr's OpenAI paths.
+   *
+   * @param model the model a completion asks: the gateway's own, or the airlock's id for a chat
+   *     version; unread for the model list
+   */
+  private HttpResponse<String> openAi(
+      String method, String bearer, String version, String path, String model) {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(
                 URI.create(
@@ -736,7 +754,9 @@ class ChatEndpointSecurityTest {
                 method.equals("GET")
                     ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(
-                        "{\"model\":\"scripted\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+                        "{\"model\":\""
+                            + model
+                            + "\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
     return Http.send(Http.bearer(request, bearer).build());
   }
 
