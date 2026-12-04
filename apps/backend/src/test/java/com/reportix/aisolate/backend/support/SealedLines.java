@@ -12,7 +12,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Audit lines for the tests, from the vectors both airlock runtimes share ({@code
  * conformance/cases/audit/sealing.json}): a case's line as a pod seals it, and the same line in
- * clear, which the ingest refuses.
+ * clear, which a sealing install's ingest refuses and a development install's takes when it says
+ * so.
  */
 public final class SealedLines {
 
@@ -81,6 +82,29 @@ public final class SealedLines {
   /** The case's line before sealing, as a pod that seals nothing writes it. */
   public static String clear(String caseId) {
     return JSON.writeValueAsString(caseOf(file(), caseId).path("line"));
+  }
+
+  /**
+   * The case's line as a pod of a development install writes it: its text in clear, {@code "text":
+   * "clear"} in its place after the conversation, and these fields replaced, its question among
+   * them.
+   */
+  public static String clearMarked(String caseId, Map<String, Object> fields) {
+    ObjectNode line = JSON.createObjectNode();
+    caseOf(file(), caseId)
+        .path("line")
+        .properties()
+        .forEach(field -> {
+          line.set(field.getKey(), field.getValue().deepCopy());
+          if (field.getKey().equals("conversation")) line.put("text", "clear");
+        });
+    fields.forEach((field, value) -> {
+      if (!line.has(field)) {
+        throw new IllegalArgumentException("no field of the line: " + field);
+      }
+      line.set(field, value == null ? JSON.nullNode() : JSON.valueToTree(value));
+    });
+    return JSON.writeValueAsString(line);
   }
 
   private static JsonNode caseOf(JsonNode vectors, String id) {
