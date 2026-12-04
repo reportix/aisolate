@@ -19,6 +19,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
+| `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
@@ -177,6 +178,43 @@ a database error with that SQLSTATE, `network` one of `refused`, `unknown_host`,
 socket's own exception wrapped in a driver error without a SQLSTATE, `cause` what it wraps, nothing at all an
 error of the plugin's own), and `error`. A class-28 SQLSTATE anywhere wins: a pool's timeout wraps the login it last
 tried.
+
+## errors/failure-log.json
+
+Shared inputs, `fixture`: the `table` to seed, the plugin's `data_source`, its default `entity` and
+`identity_attribute`, the `rule_set` governing the entity, the caller's `claims`, which the version the runner serves
+admits, and the `tool` called. A case: `entity` and `identity_join` (the plugin's, the e-mail claim bound to its
+`?`); or `returns`, an object the tool returns instead of a `Result`; or `raises`: the plugin's code fails holding
+`message`, of `kind` `runtime` (the default: Java `IllegalStateException`, Python `RuntimeError`), `checked` (Java a
+`java.lang.Exception` its handler does not declare, Python a plain `Exception`), `assertion` (`AssertionError` in
+both) or `stack-overflow` (Java `StackOverflowError`, Python `RecursionError`), wrapping a database error with
+`cause.sqlstate` and `cause.message` when given.
+
+`expect`: the result's `error` and `text`, unchanged from `errors/data-source.json`; `log`, per runtime, the
+failure's log record without its frame lines: `tool <name> on <data source> failed: <error>` (` on <data source>`
+when the tool's plugin names one), then ` (SQLSTATE <a>, <b>)` when the failure is or wraps database errors with a
+state of five digits or capital letters, then on the next lines each exception's type, the outermost first, each
+cause's after `Caused by: `, each followed by its frames; `span`, per runtime, the `error.type` of the `governed query
+<tool>` span, whose status is ERROR (Java the class's name, Python its `__name__`, as each runtime's spans write it);
+`absent`, what must be nowhere in what the pod printed, nor in any span's attributes, events or status description
+(the stored value, the bound e-mail, the statement, the plugin's sentence). No span has an `exception` event. The
+runners log at INFO, as the pods do. The two runtimes raise their own types: Java's are the reference for the shape,
+each runtime's names its own.
+
+The SQLSTATEs come from a wider walk than the printed chain: every cause and, in Java, each `SQLException`'s
+`getNextException`, in Python each exception's `__context__` even where `__cause__` replaced it, the walk the error
+itself is classified by. So a state can show without its database error's type among the lines.
+
+What each runtime's line catches: Java, every `Exception`, a checked one its handler does not declare included, and
+every `Error` but a `VirtualMachineError` other than `StackOverflowError`. Such a JVM error (out of memory, an
+internal error) is rethrown, and AIsolate writes no line for it: on the pod's stack, measured with a plugin throwing
+each with a sentence through the MCP endpoint, Reactor logs it at WARN (`reactor.core.Exceptions`, `throwIfFatal
+detected a jvm fatal exception`) and the servlet container at ERROR (Tomcat, `Servlet.service() … threw exception`),
+both with its message and its trace, and the caller gets HTTP 500 with Spring Boot's error body, which holds no
+message. `ToolFailureLogConformanceTest` pins the rethrow and the absent line for both, Java alone. Python, every
+`Exception`, `AssertionError`, `RecursionError` and `MemoryError` among them, not a `BaseException` that is no
+`Exception` (an exit, an interrupt, a cancellation). `IllegalArgumentException` (Python: `ValueError`) is the
+arguments' refusal: answered to the model, not logged.
 
 ## audit/
 

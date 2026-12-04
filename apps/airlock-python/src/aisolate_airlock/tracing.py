@@ -6,8 +6,9 @@ quote a row, a prompt or a token.
 
 from contextlib import contextmanager
 
+from aisolate_runtime import telemetry
+from aisolate_runtime.telemetry import failed  # noqa: F401 - the exchange's span is failed from app.py
 from opentelemetry import context, trace
-from opentelemetry.trace import Status, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 SPACE, AIRLOCK, VERSION, REVISION = "aisolate.space", "aisolate.airlock", "aisolate.version", "aisolate.revision"
@@ -26,24 +27,14 @@ def tag(span, key: str, value) -> None:
         span.set_attribute(key, str(value).lower() if isinstance(value, bool) else str(value))
 
 
-def failed(span, error: BaseException) -> None:
-    span.set_status(Status(StatusCode.ERROR))
-    span.set_attribute("error.type", type(error).__name__)
-
-
 @contextmanager
 def span(name: str, attributes: dict | None = None, root: bool = False):
     """A span current while the block runs; ``root`` starts a trace of its own whatever is current."""
     parent = context.Context() if root else None
-    with tracer.start_as_current_span(name, context=parent, record_exception=False,
-                                      set_status_on_exception=False) as current:
+    with telemetry.span(tracer, name, context=parent) as current:
         for key, value in (attributes or {}).items():
             tag(current, key, value)
-        try:
-            yield current
-        except BaseException as error:
-            failed(current, error)
-            raise
+        yield current
 
 
 def trace_id(span=None) -> str | None:
