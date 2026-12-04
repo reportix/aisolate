@@ -177,7 +177,10 @@ the rows it was given. What it takes:
   still serves the line's `revision`, or deploy it again as it was: the revision is the hash of the global, the
   space's and the airlock's documents, so it comes back when all three are as they were.
 - **The same user.** The rules are the user's: the call carries a token of the line's `user`, from a client the
-  airlock admits. Anyone else's token yields that person's rows, and another hash.
+  airlock admits. Anyone else's token yields that person's rows, and another hash. A `tool_call` line's `client` is a
+  tool caller, which the MCP server admits only on a call marked as the door's: use a client in the airlock's
+  `callers`, or add `"door": true` to `_meta` beside the pin, or the call is denied in silence (no rows, another
+  hash, which would read as changed data).
 - **The MCP server.** Its NetworkPolicy admits only its own airlock pod, so an operator of the namespace reaches it
   with a port-forward: `kubectl port-forward -n <namespace> svc/<space>-<airlock>-<version>-mcp-server 8081`.
 

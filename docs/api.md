@@ -629,7 +629,7 @@ line has no `opened` and stays sealed:
 refusal's at the door, is `status` and `tools` alone). `tools` has one entry per
 tool call, in the line's order, each the call's arguments (`null` for a call without any). A covered line that does
 not open carries `{"status": "unreadable"}` alone, never a part of its text. In the list, `opened` is `status` and
-`question` alone. `event` is the line as stored in every case, so its `hash` still verifies from what the reader
+`question` alone, and `status` alone for a `tool_call` line or a refusal at the door, which has no question. `event` is the line as stored in every case, so its `hash` still verifies from what the reader
 received. The refusals of a read, in the order the backend decides them:
 
 | Status | When |
@@ -1039,8 +1039,8 @@ get 403: the audit pages are theirs.
 
 ### `GET /v1/traces`
 
-The exchanges and refusals, newest first, read from the audit trail as `GET /v1/audit/events` reads it, a page
-at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q`
+Every line of the audit trail, newest first: the exchanges, the refusals and the door's `tool_call` lines, read as
+`GET /v1/audit/events` reads them, a page at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q`
 (the text is sealed, so there is nothing to search), and a request that sends one gets the unfiltered page. A developer naming
 another space's `space` gets the 403 that names it.
 
