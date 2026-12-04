@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.domain.opening;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.lang.ref.WeakReference;
@@ -19,14 +20,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
 
 /**
  * A person's key in memory, per opening: gone at the earlier of {@link OpenedKeys#KEPT} after its
  * unwrap and its opening's expiry, or when its opening ends. The scheduler is one the test runs by
- * hand, holding each removal as a real one's queue does until it runs, and the clock moves only
- * when the test moves it, so each removal is seen to come from where the test says.
+ * hand, holding each removal as a real one's queue does until it runs, and running one already due
+ * at once, as a real one does; the clock moves only when the test moves it, so each removal is seen
+ * to come from where the test says.
  */
 class OpenedKeysTest {
 
@@ -41,7 +44,7 @@ class OpenedKeysTest {
   private final RSAPrivateKey second = new AKey();
 
   private final HandClock clock = new HandClock(START);
-  private final HandScheduler scheduler = new HandScheduler();
+  private final HandScheduler scheduler = new HandScheduler(clock);
   private final OpenedKeys keys = new OpenedKeys(scheduler, clock);
 
   @Test
@@ -166,6 +169,44 @@ class OpenedKeysTest {
     return new WeakReference<>(key);
   }
 
+  // A bound already past when the key is kept: an unwrap whose record waited the five minutes, or
+  // an expiry passed meanwhile. The scheduler runs such a removal at once, here before keep
+  // returns, which is the worst a scheduler's own thread can do; were the key kept after its
+  // removal ran, nothing would ever remove it, and no read is made to find it stale. Whether the
+  // map still holds it is seen as the test above sees it: get would take it, so it is not asked.
+  @Test
+  void givenItsBoundAlreadyPast_whenKept_thenNothingHoldsTheKey() throws Exception {
+    // Arrange: unwrapped five minutes and more before it is kept
+    Instant unwrappedAt = START.minus(OpenedKeys.KEPT).minusSeconds(1);
+
+    // Act
+    WeakReference<RSAPrivateKey> key = keptAt(unwrappedAt);
+    boolean collected = collected(key);
+
+    // Assert: its removal ran at once, and found it
+    assertThat(scheduler.queued).isEmpty();
+    assertThat(collected).isTrue();
+  }
+
+  @Test
+  void givenASchedulerThatRefuses_whenKept_thenRefusedAndNothingKept() {
+    // Arrange: a key kept without its removal would outlive its bound
+    scheduler.refusing = true;
+
+    // Act
+    Throwable refused = catchThrowable(() -> keys.keep(OPENING, first, START, FAR));
+
+    // Assert: within its five minutes, so get would hand it out were it kept
+    assertThat(refused).isInstanceOf(TaskRejectedException.class);
+    assertThat(keys.get(OPENING)).isEmpty();
+  }
+
+  private WeakReference<RSAPrivateKey> keptAt(Instant unwrappedAt) {
+    RSAPrivateKey key = new AKey();
+    keys.keep(OPENING, key, unwrappedAt, FAR);
+    return new WeakReference<>(key);
+  }
+
   private static boolean collected(WeakReference<?> reference) throws InterruptedException {
     for (int tries = 0; tries < 50 && reference.get() != null; tries++) {
       System.gc();
@@ -177,14 +218,30 @@ class OpenedKeysTest {
   /** A removal the scheduler was asked to run at {@code at}. */
   private record Queued(Instant at, Runnable task) {}
 
-  /** A scheduler the test runs by hand: it holds each task until the test runs it. */
+  /**
+   * A scheduler the test runs by hand: it holds each task until the test runs it, but runs one
+   * already due at once, as a real scheduler does; or it refuses every task.
+   */
   private static final class HandScheduler implements TaskScheduler {
 
     private final List<Queued> queued = new ArrayList<>();
+    private final Clock clock;
+    private boolean refusing;
+
+    HandScheduler(Clock clock) {
+      this.clock = clock;
+    }
 
     @Override
     public ScheduledFuture<?> schedule(Runnable task, Instant at) {
-      queued.add(new Queued(at, task));
+      if (refusing) {
+        throw new TaskRejectedException("the scheduler is shut down");
+      }
+      if (at.isAfter(clock.instant())) {
+        queued.add(new Queued(at, task));
+      } else {
+        task.run();
+      }
       // the keys never cancel a removal: they ask nothing of its future
       return null;
     }
