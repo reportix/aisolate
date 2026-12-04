@@ -13,19 +13,47 @@ from conftest import conformance_dir, read_case
 
 AUDIT = conformance_dir() / "audit"
 SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-8"))
-EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "error.json", "tool-error.json"]
+# One line of each kind and shape: a pod without an ingest writes them, as each shows.
+EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
+            "tool-error.json", "tool-call.json", "tool-call-error.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
 VECTORS = read_case("audit", "sealing.json")["key"]
 AIRLOCK = SimpleNamespace(space="acme", id="hr", version="v1", revision="7b2280eab4b5", model="ollama")
+# Where the schema says what a tool entry requires.
+TOOL = ("properties", "tools", "items")
 
 
 def _event(example: str) -> dict:
-    """The example's line without ``text``, which AuditLog adds: the line as the airlock builds it."""
+    """The example's line without ``text``, which AuditLog adds, built as its writer builds it: a ``tool_call`` line by
+    :func:`audit.tool_call_line`, its failed call by :func:`audit.failed_tool_entry`; a refusal without a question, the
+    door's, by :func:`audit.door_refusal`; any other of the line's fields."""
     fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
     del fields["text"]
-    return audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values())
+    ts = datetime.fromisoformat(fields.pop("ts"))
+    if fields["event"] == "tool_call":
+        return _tool_call(ts, fields)
+    if fields["event"] == "refusal" and fields["question"] is None:
+        return _door_refusal(ts, fields)
+    return audit._line(ts, *fields.values())
+
+
+def _tool_call(ts: datetime, line: dict) -> dict:
+    [call] = line["tools"]
+    tool = (audit.tool_entry(**call) if call["error"] is None
+            else audit.failed_tool_entry(call["name"], call["data_source"], call["error"]))
+    return audit.tool_call_line(ts, line["trace_id"], line["space"], line["airlock"], line["version"],
+                                line["revision"], line["user"], line["client"], line["outcome"], tool,
+                                line["duration_ms"])
+
+
+def _door_refusal(ts: datetime, line: dict) -> dict:
+    """The call it refused, when there was one, by its name and arguments alone."""
+    name, args = (line["tools"][0]["name"], line["tools"][0]["args"]) if line["tools"] else (None, None)
+    return audit.door_refusal(ts, line["trace_id"], line["space"], line["airlock"], line["version"],
+                              line["revision"], line["user"], line["client"], name, args, line["reason"],
+                              line["duration_ms"])
 
 
 def _headless() -> tuple[audit.AuditLog, io.StringIO]:
@@ -44,17 +72,44 @@ def _sealing(directory) -> tuple[audit.AuditLog, io.StringIO]:
     return audit.AuditLog(sink, stdout=True, out=out, keys=keys, fail_closed=True), out
 
 
-def _without(names, *left: str) -> list[str]:
-    return [name for name in names if name not in left]
+def _at(node: dict, path: tuple[str, ...]) -> dict:
+    for name in path:
+        node = node.get(name, {})
+    return node
 
 
-def _required(text: str) -> set[str]:
-    """The keys the schema requires of a line whose ``text`` is this."""
-    required = set(SCHEMA["required"])
+def _required(line: dict, at: tuple[str, ...] = ()) -> set[str]:
+    """The keys the schema requires of the line (``at`` empty) or of each of its tool entries (:data:`TOOL`): its own,
+    and those of every rule whose ``if`` the line meets (conformance/README.md, audit/)."""
+    required = set(_at(SCHEMA, at).get("required", []))
     for rule in SCHEMA["allOf"]:
-        if rule["if"].get("properties", {}).get("text", {}).get("const") == text:
-            required |= set(rule["then"].get("required", []))
+        if _meets(line, rule["if"]):
+            required |= set(_at(rule["then"], at).get("required", []))
     return required
+
+
+def _meets(line: dict, condition: dict) -> bool:
+    """As JSON Schema reads an ``if`` the schema writes: every name it requires is there, and each property it pins by
+    ``const`` or ``enum`` is, where the line has it."""
+    if any(name not in line for name in condition.get("required", [])):
+        return False
+    for name, pinned in condition.get("properties", {}).items():
+        if name not in line:
+            continue
+        if "const" in pinned:
+            if line[name] != pinned["const"]:
+                return False
+        elif "enum" in pinned:
+            if line[name] not in pinned["enum"]:
+                return False
+        else:
+            raise AssertionError("this runner reads an if's const and enum alone")
+    return True
+
+
+def _in_order(order, names: set[str]) -> list[str]:
+    """Those of the names in the order of the schema's."""
+    return [name for name in order if name in names]
 
 
 def _is_subsequence(names: list[str], of: list[str]) -> bool:
@@ -71,15 +126,15 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     # Act
     log.record(_event(example))
 
-    # Assert: a clear line's keys are the schema's properties without sealed
+    # Assert: a clear line's keys are those the schema requires of its kind and text, in the order of its properties,
+    # and so are a tool entry's
     assert out.getvalue() == text + "\n"
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "clear"
-    assert list(line) == _without(SCHEMA["properties"], "sealed")
-    assert set(line) == _required("clear")
-    tool = SCHEMA["properties"]["tools"]["items"]
-    assert all(list(entry) == list(tool["properties"]) for entry in line["tools"])
+    assert list(line) == _in_order(SCHEMA["properties"], _required(line))
+    tool = _at(SCHEMA, TOOL)
+    assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
@@ -91,14 +146,15 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     # Act
     log.record(_event(example), key)
 
-    # Assert: a sealed line's keys are the properties without question, answer and grounding
+    # Assert: a sealed line's keys are those the schema requires of its kind and text, in the order of its properties,
+    # and so are a tool entry's, never with its args
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "sealed"
-    assert list(line) == _without(SCHEMA["properties"], "question", "answer", "grounding")
-    assert set(line) == _required("sealed")
-    tool = SCHEMA["properties"]["tools"]["items"]
-    assert all(list(entry) == _without(tool["properties"], "args") for entry in line["tools"])
+    assert list(line) == _in_order(SCHEMA["properties"], _required(line))
+    tool = _at(SCHEMA, TOOL)
+    assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
+    assert not any("args" in entry for entry in line["tools"])
     sealed = SCHEMA["properties"]["sealed"]
     assert list(line["sealed"]) == list(sealed["properties"])
     assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))

@@ -1,7 +1,7 @@
-"""The audit trail: one line per exchange and per refusal (``AuditEvent``, ``ExchangeAudit``), on
-stdout and handed to the backend's ingest through an ordered on-disk buffer (``AuditLog``,
-``AuditSink``), its text sealed with the asker's key on a pod with an ingest; the pod's metrics are
-counted from the same lines."""
+"""The audit trail: one line per exchange and per refusal (``AuditEvent``, ``ExchangeAudit``), and one per call the
+door relays to the version's tools (``ToolCallLine``), on stdout and handed to the backend's ingest through an ordered
+on-disk buffer (``AuditLog``, ``AuditSink``), its text sealed with the asker's key on a pod with an ingest; the pod's
+metrics are counted from the same lines."""
 
 from __future__ import annotations
 
@@ -66,8 +66,56 @@ def _line(ts, event, trace_id, space, airlock, version, revision, user, client, 
 
 def refusal(ts, trace_id, space, airlock, version, revision, user, client, conversation, question, reason,
             duration_ms) -> dict:
+    """A chat request turned away before any exchange (``AuditEvent.refusal``)."""
     return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, conversation, question,
                  None, "refused", reason, [], [], [], None, None, None, duration_ms)
+
+
+def door_refusal(ts, trace_id, space, airlock, version, revision, user, client, tool, args, reason,
+                 duration_ms) -> dict:
+    """A request the door to the tools turned away (``AuditEvent.doorRefusal``). Its request has no conversation and
+    no message, so ``conversation``, ``question`` and ``answer`` are None; a refused call (``tools/call``) is its one
+    tool entry, the tool's name and the arguments sent, the rest None, so the arguments are sealed as a chat refusal's
+    question is. ``reason`` is ``role``, ``client`` or ``tester`` as at the chat, ``tool`` for a tool the version does
+    not serve, or ``limit`` for a call past the calls a person may make in a minute.
+
+    ``tool`` is None for a request that is no call, whose line then has no tool entry; ``args`` None when it sent
+    none."""
+    attempted = [] if tool is None else [{"name": tool, "args": args, "data_source": None, "rows": None,
+                                          "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}]
+    return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, None, None, None,
+                 "refused", reason, attempted, [], [], None, None, None, duration_ms)
+
+
+def tool_entry(name, args, data_source, rows, rule_version, rules, sql_hash, rows_hash, error) -> dict:
+    """A ``tool_call`` line's one entry (``ToolCallLine.Tool``): an exchange's, with the ids of the rules the tool
+    server matched after ``rule_version``. ``args`` are what the server ran the call with; a failed call has none
+    (:func:`failed_tool_entry`)."""
+    return {"name": name, "args": args, "data_source": data_source, "rows": rows, "rule_version": rule_version,
+            "rules": rules, "sql_hash": sql_hash, "rows_hash": rows_hash, "error": error}
+
+
+def failed_tool_entry(name, data_source, error) -> dict:
+    """``ToolCallLine.Tool.failed``: a call that produced no result, its name, its data source and why
+    (``login_refused``, ``unreachable`` or ``failed``), nothing else, so ``args`` always means what the server ran."""
+    return tool_entry(name, None, data_source, None, None, None, None, None, error)
+
+
+_TOOL_CALL_OUTCOMES = ("answered", "error")
+
+
+def tool_call_line(ts, trace_id, space, airlock, version, revision, user, client, outcome, tool: dict,
+                   duration_ms) -> dict:
+    """``ToolCallLine``: a call relayed from the door to the version's tools, ``tool`` its one entry
+    (:func:`tool_entry`). It has no conversation, question, answer, reason, evidence, verifiers, figures, grounding or
+    model, so its text is its call's arguments alone, sealed as an exchange's are, as ``tools[0].args``; ``text``
+    follows ``client``. ``outcome`` is ``answered`` when the tool server returned a result, an empty one included,
+    ``error`` when the call failed: ``ValueError`` for any other, which the schema has no line for."""
+    if outcome not in _TOOL_CALL_OUTCOMES:
+        raise ValueError("a tool call is answered or an error")
+    return {"ts": instant(ts), "event": "tool_call", "trace_id": trace_id, "space": space, "airlock": airlock,
+            "version": version, "revision": revision, "user": user, "client": client, "outcome": outcome,
+            "tools": [tool], "duration_ms": duration_ms}
 
 
 _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERROR_NO_MODEL_ENDPOINT: "no_model_endpoint"}
@@ -194,6 +242,8 @@ REFUSALS = Counter("aisolate_refusals", "Refusals with a 403 by reason", ["airlo
 TOOL_CALLS = Counter("aisolate_tool_calls", "Tool calls the model made", ["airlock", "version", "tool"])
 DURATION = Histogram("aisolate_exchange_duration_seconds", "Exchanges from admission to the last event",
                      ["airlock", "version"], buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 240, 480))
+DOOR_CALLS = Counter("aisolate_door_calls", "Calls the door relayed to the version's tools",
+                     ["airlock", "version", "tool", "outcome"])
 BUFFERED = Gauge("aisolate_audit_buffered_bytes", "Audit lines not yet handed to the backend")
 DROPPED = Counter("aisolate_audit_dropped", "Audit lines dropped")
 
@@ -338,8 +388,10 @@ class AuditLog:
     so its lines say ``"text":"clear"``. Which of the two it is comes from its own configuration alone, never from a
     caller.
 
-    The metrics are counted from the line whether it was written or dropped; ``aisolate_audit_dropped`` counts the
-    lines not kept."""
+    The metrics are counted from the line whether it was written or dropped: ``aisolate_exchanges`` by outcome
+    (refusals included, the door's too), ``aisolate_refusals`` by reason, ``aisolate_tool_calls`` by tool and
+    ``aisolate_exchange_duration_seconds``; a call the door relayed counts in ``aisolate_door_calls`` alone, by tool and
+    outcome. ``aisolate_audit_dropped`` counts the lines not kept."""
 
     def __init__(self, sink: AuditSink, stdout: bool = True, out=None, keys: AuditKeys | None = None,
                  fail_closed: bool = True):
@@ -419,6 +471,11 @@ class AuditLog:
     @staticmethod
     def _count(line: dict) -> None:
         airlock, version = line["airlock"], line["version"]
+        if line["event"] == "tool_call":
+            # By the version's tool: the door relays no call to a tool the version does not serve
+            DOOR_CALLS.labels(airlock=airlock, version=version, tool=line["tools"][0]["name"],
+                              outcome=line["outcome"]).inc()
+            return
         EXCHANGES.labels(airlock=airlock, version=version, outcome=line["outcome"]).inc()
         if line["event"] == "refusal":
             REFUSALS.labels(airlock=airlock, version=version, reason=line["reason"]).inc()

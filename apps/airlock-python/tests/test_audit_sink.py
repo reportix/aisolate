@@ -11,11 +11,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
+import jsonschema
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from aisolate_airlock import audit, seal
 from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
+from conftest import conformance_dir
 from support import AuditBackend, open_sealed
 
 
@@ -410,3 +412,154 @@ def test_given_a_question_with_a_lone_surrogate_when_recorded_clear_then_a_quest
 
     # Assert: as the Java pod encodes its text, String.getBytes(UTF_8): a ? in its place
     assert b'"question":"Is my ? notice?"' in stdout.getvalue()
+
+
+def _tool_call(outcome: str = "answered") -> dict:
+    """A call relayed from the door that read one row, with one tool argument."""
+    tool = audit.tool_entry("read_my_records", {"entity": ARGUMENT}, "hr", 1, "v1.7b2280eab4b5", ["own-record"],
+                            "3f9a1c0d2b7e", "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a", None)
+    return audit.tool_call_line(datetime(2026, 12, 4, 10, 12, 44, 318000, tzinfo=UTC),
+                                "4736b1a101e8a3463825f937d0aa8cd1", "acme", "hr", "v1", "7b2280eab4b5",
+                                "eric@example.com", "acme-agent", outcome, tool, 412)
+
+
+def _door_refusal(tool: str | None, args: dict | None, reason: str) -> dict:
+    return audit.door_refusal(datetime(2026, 12, 4, 10, 15, 31, 507000, tzinfo=UTC),
+                              "2a39a441390f5387542bcdc7971dc1e0", "acme", "hr", "v1", "7b2280eab4b5",
+                              "eric@example.com", "acme-agent", tool, args, reason, 2)
+
+
+def _samples(*metrics) -> dict:
+    """Every count of the metrics by its name and labels, not when each was created: the registry is the process's, so
+    a test compares before and after."""
+    return {(sample.name, tuple(sorted(sample.labels.items()))): sample.value
+            for metric in metrics for family in metric.collect() for sample in family.samples
+            if not sample.name.endswith("_created")}
+
+
+def _door_calls_counted(tool: str = "read_my_records", outcome: str = "answered") -> float:
+    return audit.DOOR_CALLS.labels(airlock="hr", version="v1", tool=tool, outcome=outcome)._value.get()
+
+
+def test_given_a_tool_call_line_when_recorded_then_one_line_with_its_keys_in_wire_order():
+    # Arrange: a call the door relayed; no conversation, no question, no answer
+    pod = _headless()
+
+    # Act
+    pod.log.record(_tool_call())
+
+    # Assert: the event after ts, text after client, and the entry's rules after its rule version
+    [written] = pod.out.getvalue().splitlines()
+    line = json.loads(written)
+    assert list(line) == ["ts", "event", "trace_id", "space", "airlock", "version", "revision", "user", "client",
+                          "text", "outcome", "tools", "duration_ms"]
+    assert (line["event"], line["text"], line["outcome"]) == ("tool_call", "clear", "answered")
+    [tool] = line["tools"]
+    assert list(tool) == ["name", "args", "data_source", "rows", "rule_version", "rules", "sql_hash", "rows_hash",
+                          "error"]
+    assert tool["args"] == {"entity": ARGUMENT}
+    assert tool["rules"] == ["own-record"]
+
+
+def test_given_a_tool_call_line_when_recorded_then_counted_once_as_a_door_call_and_as_nothing_else():
+    # Arrange
+    pod = _headless()
+    others = (audit.EXCHANGES, audit.REFUSALS, audit.TOOL_CALLS, audit.DURATION)
+    door_calls, before = _samples(audit.DOOR_CALLS), _samples(*others)
+
+    # Act
+    pod.log.record(_tool_call())
+
+    # Assert: by the version's tool and the outcome; it is no exchange, so no exchange meter moves
+    counted = ("aisolate_door_calls_total",
+               (("airlock", "hr"), ("outcome", "answered"), ("tool", "read_my_records"), ("version", "v1")))
+    assert _samples(audit.DOOR_CALLS) == door_calls | {counted: door_calls.get(counted, 0) + 1}
+    assert _samples(*others) == before
+
+
+def test_given_a_sealing_log_when_a_tool_call_line_lacks_its_key_then_nothing_is_written_and_the_drop_is_counted(
+        tmp_path):
+    # Arrange: admission could not have the key and the pod does not fail closed
+    pod = _sealing(tmp_path, fail_closed=False)
+    dropped, door_calls = audit.DROPPED._value.get(), _door_calls_counted()
+
+    # Act
+    pod.log.record(_tool_call(), None)
+
+    # Assert: never the clear line instead; the call still counts
+    assert pod.out.getvalue() == ""
+    assert pod.buffered() == []
+    assert audit.DROPPED._value.get() == dropped + 1
+    assert _door_calls_counted() == door_calls + 1
+
+
+def test_given_a_sealing_log_when_a_tool_call_line_is_recorded_with_a_key_then_its_arguments_are_sealed_alone(
+        tmp_path):
+    # Arrange
+    pod = _sealing(tmp_path, fail_closed=True)
+
+    # Act
+    pod.log.record(_tool_call(), AuditBackend.key())
+
+    # Assert: the same line on stdout and in the buffer; the arguments its one part, which opens
+    [stdout] = pod.out.getvalue().splitlines()
+    assert pod.buffered() == [stdout]
+    assert ARGUMENT not in stdout
+    line = json.loads(stdout)
+    assert line["text"] == "sealed"
+    assert "args" not in line["tools"][0]
+    opened = open_sealed(line, AuditBackend.private_key())
+    assert list(opened) == ["tools[0].args"]
+    assert json.loads(opened["tools[0].args"]) == {"entity": ARGUMENT}
+
+
+def test_given_a_failed_call_when_its_entry_is_built_then_its_name_data_source_and_error_alone():
+    # Act
+    tool = audit.failed_tool_entry("read_my_records", "hr", "login_refused")
+
+    # Assert: a failed call records no arguments, as an exchange's entry does
+    assert tool == {"name": "read_my_records", "args": None, "data_source": "hr", "rows": None, "rule_version": None,
+                    "rules": None, "sql_hash": None, "rows_hash": None, "error": "login_refused"}
+
+
+@pytest.mark.parametrize("outcome", ["dont_know", "refused"])
+def test_given_an_outcome_a_call_cannot_have_when_its_line_is_built_then_refused(outcome):
+    # Act / Assert: the schema has no such line
+    with pytest.raises(ValueError) as refused:
+        _tool_call(outcome)
+    assert str(refused.value) == "a tool call is answered or an error"
+
+
+def test_given_a_door_refusal_when_recorded_then_counted_as_a_refusal_by_its_reason():
+    # Arrange: a call past the person's limit, refused at the door
+    pod = _headless()
+    refusals = audit.REFUSALS.labels(airlock="hr", version="v1", reason="limit")._value.get()
+    refused = audit.EXCHANGES.labels(airlock="hr", version="v1", outcome="refused")._value.get()
+    door_calls = _samples(audit.DOOR_CALLS)
+
+    # Act
+    pod.log.record(_door_refusal("read_records", {"entity": ARGUMENT}, "limit"))
+
+    # Assert: as any refusal, and as no door call: nothing was relayed
+    assert audit.REFUSALS.labels(airlock="hr", version="v1", reason="limit")._value.get() == refusals + 1
+    assert audit.EXCHANGES.labels(airlock="hr", version="v1", outcome="refused")._value.get() == refused + 1
+    assert _samples(audit.DOOR_CALLS) == door_calls
+    line = json.loads(pod.out.getvalue())
+    assert (line["conversation"], line["question"], line["answer"]) == (None, None, None)
+    assert line["tools"] == [{"name": "read_records", "args": {"entity": ARGUMENT}, "data_source": None, "rows": None,
+                              "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}]
+
+
+def test_given_a_door_refusal_of_a_request_that_is_no_call_when_recorded_then_no_tool_entry_and_an_audit_line():
+    # Arrange: an agent refused at its handshake, which names no tool
+    pod = _headless()
+    schema = json.loads((conformance_dir() / "audit" / "audit-event.schema.json").read_text(encoding="utf-8"))
+
+    # Act
+    pod.log.record(_door_refusal(None, None, "client"))
+
+    # Assert
+    line = json.loads(pod.out.getvalue())
+    assert (line["event"], line["outcome"], line["reason"], line["question"]) == ("refusal", "refused", "client", None)
+    assert line["tools"] == []
+    jsonschema.validate(line, schema)
