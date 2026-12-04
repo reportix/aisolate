@@ -282,9 +282,23 @@ class ConversationsPodConformanceTest {
       assertThat(received.headers()).doesNotContainKey("aisolate-user-token");
       // Compared as JSON, an escape and the character it stands for are one: the text tells them
       // apart. The backend's bound on the body holds only if each is written as itself.
+      String lowerCase = received.body().toLowerCase(Locale.ROOT);
       beyondAscii(expected.path("body"))
-          .forEach(character -> assertThat(received.body()).contains(character));
+          .forEach(character -> {
+            assertThat(received.body()).contains(character);
+            escapes(character)
+                .forEach(escape -> assertThat(lowerCase).as(character).doesNotContain(escape));
+          });
     }
+  }
+
+  /**
+   * The JSON escapes a character could be written as, in lower case: a backslash, a {@code u} and
+   * four hex digits for each of its UTF-16 units, so both halves of a pair for a character beyond
+   * U+FFFF.
+   */
+  private static Stream<String> escapes(String character) {
+    return character.chars().mapToObj(unit -> String.format(Locale.ROOT, "\\u%04x", unit));
   }
 
   /** Every character beyond ASCII in the strings of a JSON value, each once. */

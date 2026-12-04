@@ -238,17 +238,17 @@
     },
     {
       "id": "answer-beyond-ascii",
-      "description": "A question and an answer holding characters of two, three and four bytes of UTF-8: the body the stub receives holds each as itself, never as a \\uXXXX escape, since the backend's bound on the append's body assumes a JSON string at most doubles the document it holds.",
+      "description": "An answer holding characters of two, three and four bytes of UTF-8, its question ASCII, so that the answer alone holds them: the body the stub receives holds each as itself, never as a \\uXXXX escape, since the backend's bound on the append's body assumes a JSON string at most doubles the document it holds.",
       "keep": true,
       "backend": true,
       "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
       "open": {"status": 200, "body": {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [], "ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k", "max_answer_bytes": 262144}},
-      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "Und für Führungskräfte – wie viele Tage? 📅", "answer": "{\"answer\":\"Zwei Monate – für Führungskräfte drei 📅.\",\"dont_know\":false,\"segments\":[{\"text\":\"Zwei Monate – für Führungskräfte drei 📅.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And for managers, how long?", "answer": "{\"answer\":\"Zwei Monate – für Führungskräfte drei 📅.\",\"dont_know\":false,\"segments\":[{\"text\":\"Zwei Monate – für Führungskräfte drei 📅.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"},
       "append": [201],
       "expect": {
         "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
         "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
-        "append_requests": [{"path": "/v1/conversations/exchanges", "body": {"ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k", "at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "Und für Führungskräfte – wie viele Tage? 📅", "answer": "{\"answer\":\"Zwei Monate – für Führungskräfte drei 📅.\",\"dont_know\":false,\"segments\":[{\"text\":\"Zwei Monate – für Führungskräfte drei 📅.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"}}],
+        "append_requests": [{"path": "/v1/conversations/exchanges", "body": {"ticket": "eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k", "at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And for managers, how long?", "answer": "{\"answer\":\"Zwei Monate – für Führungskräfte drei 📅.\",\"dont_know\":false,\"segments\":[{\"text\":\"Zwei Monate – für Führungskräfte drei 📅.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"}}],
         "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}, {"name": "aisolate.conversation.appends", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "stored"}}],
         "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=0"}]
       }
@@ -568,6 +568,22 @@
       "backend": true,
       "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
       "open": {"status": 200, "body": "{\"conversation\":\"9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10\",\"questions\":[{\"text\":\"What is my notice period?\",\"at\":\"2026-12-03T10:15:30.123Z\"}],\"ticket\":\"eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k\",\"max_answer_bytes\":64.0}"},
+      "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?", "answer": "{\"answer\":\"Two months.\",\"dont_know\":false,\"segments\":[{\"text\":\"Two months.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"},
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": []},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "unavailable"}}],
+        "log": [{"level": "WARN", "message": "conversation not opened for hr-space/hr-contracts: 200"}]
+      }
+    },
+    {
+      "id": "open-answer-limit-not-whole-exponent",
+      "description": "max_answer_bytes 1e2: its value is whole, but a number with an exponent is no JSON integer. Sent as text, so that no runner's writer makes it 100.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": "{\"conversation\":\"9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10\",\"questions\":[{\"text\":\"What is my notice period?\",\"at\":\"2026-12-03T10:15:30.123Z\"}],\"ticket\":\"eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k\",\"max_answer_bytes\":1e2}"},
       "record": {"at": "2026-12-03T10:17:45.512Z", "trace_id": "0af7651916cd43dd8448eb211c80319c", "question": "And last year?", "answer": "{\"answer\":\"Two months.\",\"dont_know\":false,\"segments\":[{\"text\":\"Two months.\"}],\"figures\":[],\"tables\":[],\"quotes\":[],\"provenance\":{\"status\":\"no_figures\",\"sourced\":0,\"computed\":0,\"unsourced\":0,\"mismatch\":0},\"evidence\":[],\"tool_errors\":[],\"verification\":{\"verified\":false,\"verdicts\":[]},\"revision\":\"conformance\",\"trace_id\":\"0af7651916cd43dd8448eb211c80319c\"}"},
       "expect": {
         "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},

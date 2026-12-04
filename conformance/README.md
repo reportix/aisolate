@@ -605,9 +605,10 @@ answers each one and closes the connection.
 - `append_requests`: each attempt the stub received for the append, in order: `path` and `body`, compared as JSON;
   each carries exactly one `Authorization`, `Bearer <ingest_token>`, exactly one `Content-Type`,
   `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. Every character beyond ASCII
-  in the strings of the expected `body` is in the text of the body the stub received as itself, never as a
-  `\uXXXX` escape, which the runner checks on that text, since comparing as JSON cannot tell. The stub received
-  nothing but `open_request` and these.
+  in the strings of the expected `body` is in the text of the body the stub received as itself, and that text holds
+  no `\uXXXX` escape of it (of either half of a pair, for a character beyond U+FFFF), in either case of hex digit,
+  which the runner checks on that text, since comparing as JSON cannot tell. The stub received nothing but
+  `open_request` and these.
 - `metrics`: a list, each element `{"name", "labels"}`: `name` is `aisolate.conversation.opens` or
   `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`), `labels`
   every label of the series, `airlock`, `version` and `result`. The runner asserts that the counter of that name
@@ -652,8 +653,9 @@ when the request named none; the conversation is opened only by a 200 whose body
 that is a non-blank string, `questions` that is a list, each element an object whose `text` is a string and whose `at`
 is a string usable by the three rules above: the pattern, a date that exists, an instant within the years 0001 to
 9999, and `max_answer_bytes` that is a JSON integer from 0 to 2147483647 (H2). A whole number in any other form does
-not count: not a string holding one, not a boolean, which Python's `bool` would pass for an `int`, and not a number written with
-a fraction, `64.0` included, whatever its value (`open-answer-limit-not-whole-…`); an answer without it is not C2's
+not count: not a string holding one, not a boolean, which Python's `bool` would pass for an `int`, and not a number
+written with a fraction or an exponent, `64.0` and `1e2` included, whatever its value
+(`open-answer-limit-not-whole-…`); an answer without it is not C2's
 either (`open-no-answer-limit`). A ticket is blank when it is empty once every space, tab, CR and LF at its start and
 at its end is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
 `str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Telling takes
@@ -669,7 +671,8 @@ to wherever it points. An append is `POST <url>/exchanges` with the ingest token
 answer as recorded, a JSON string holding the document, or `null` when the record has none or its UTF-8 is longer than
 the open's `max_answer_bytes`, counted in bytes and not in characters (`answer-at-the-limit`, `answer-over-the-limit`,
 `answer-limit-…`): the question is sent either way, and the backend checks the size again. The body holds every
-character beyond ASCII as itself (`answer-beyond-ascii`): the backend reads at most 1 MiB and twice its own limit of
+character beyond ASCII as itself (`answer-beyond-ascii`, its question ASCII so that its answer alone holds any): the
+backend reads at most 1 MiB and twice its own limit of
 an append, since a JSON string at most doubles a compact document whose characters beyond ASCII are themselves, and an
 escape would make a two-byte character six. A 200 or a 201 stores it; a 5xx, a network failure or a wait run out is
 tried again, up to three attempts with the one body; anything else is not; given up, it is counted `failed` once and
@@ -751,7 +754,8 @@ own refusals hold the path they were asked at.
   `query` (raw, its keys in that order) and `headers`, each listed header sent once with exactly that value,
   `<the person's token>` standing for the bearer the runner sent. The request has no body.
 - `no_store`: `true` in every case: the answer carries `Cache-Control` with the directive `no-store`, refusals and the
-  401 of the token check included.
+  401 of the token check included. A runner checks it on every case, whatever the case says, since H4 asks it of
+  every answer.
 - `log`: the lines the pod's conversation code logs, in order, as in `pod.json` (`<class>` an exception's class).
 - `within_ms` (`hangs`): the pod answered within that many milliseconds.
 

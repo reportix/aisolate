@@ -219,9 +219,8 @@ class ConversationHistoryConformanceTest {
       assertThat(response.statusCode())
           .as("body: %s", new String(response.body(), StandardCharsets.UTF_8))
           .isEqualTo(expect.path("status").asInt());
-      if (expect.path("no_store").asBoolean()) {
-        assertThat(directives(response)).as("Cache-Control").contains("no-store");
-      }
+      // On every answer, whatever the case says: H4 asks it of each, refusals included
+      assertThat(directives(response)).as("Cache-Control").contains("no-store");
       if (expect.path("body").isString()) {
         // Byte for byte: the backend's body as it came, never read and written again
         assertThat(response.body())
