@@ -44,6 +44,10 @@ Labels.NONE = Labels()
 
 @dataclass(frozen=True)
 class ToolEvidence:
+    """``obligations_hash`` is the fingerprint of the restrictions the tool server applied
+    (``Result.obligations_hash``), for the audit line alone: ``""`` for a denied call or a result the tool built
+    itself, None from a tool server that does not send one."""
+
     entity: str | None
     row_count: int
     columns: list[str]
@@ -53,6 +57,7 @@ class ToolEvidence:
     sql_hash: str | None
     data_source: str | None
     labels: Labels
+    obligations_hash: str | None
 
     @staticmethod
     def parse(text: str) -> ToolEvidence:
@@ -70,6 +75,7 @@ class ToolEvidence:
             sql_hash=node.get("sql_hash"),
             data_source=node.get("data_source"),
             labels=Labels.of(node.get("labels")),
+            obligations_hash=node.get("obligations_hash"),
         )
 
 

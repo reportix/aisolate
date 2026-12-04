@@ -14,9 +14,10 @@ from aisolate import AirlockRef, Conversation, Stage
 from aisolate import Principal as SdkPrincipal
 from aisolate.build import Handler
 from aisolate_runtime.identity import Principal
-from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend, ConversationBackend, Model,
-                     ModelUnavailable, People, Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames,
-                     harness, lines, open_sealed, person, pod_log, record_submissions, tool_call)
+from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, OBLIGATIONS_HASH, PATH, SALARY, AuditBackend,
+                     ConversationBackend, Model, ModelUnavailable, People, Reply, ToolCallFailedException, Tools,
+                     Trickling, Verifier, frames, harness, lines, open_sealed, person, pod_log, record_submissions,
+                     tool_call)
 
 from aisolate_airlock import audit, conversations, prompts, tracing
 from aisolate_airlock.app import ForbiddenException, Settings, create_app
@@ -69,6 +70,46 @@ async def test_given_admitted_question_when_streamed_then_events_in_order_and_on
     assert line["trace_id"] == format(exchange.context.trace_id, "032x")
     assert exchange.attributes["aisolate.outcome"] == "answered"
     assert exchange.attributes["aisolate.figures.sourced"] == "1"
+
+
+async def test_given_a_tool_result_with_a_fingerprint_when_streamed_then_the_evidence_event_carries_rules_and_no_fingerprint():
+    # Arrange: the tool server answers with the rule it applied and the fingerprint of it
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY))
+
+    # Act: the stream read to its end, so the line written after its last frame is there to read
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: the browser learns which rules matched; what they bound is the audit line's alone, as the rows' hash is
+    [evidence] = [data for kind, data in frames(response.text) if kind == "evidence"]
+    assert evidence["rules"] == ["own-row"]
+    assert "obligations_hash" not in evidence
+    assert OBLIGATIONS_HASH not in response.text
+    [tool] = lines(out)[0]["tools"]
+    assert (tool["rules"], tool["obligations_hash"]) == (["own-row"], OBLIGATIONS_HASH)
+
+
+@pytest.mark.parametrize("sent", [
+    OBLIGATIONS_HASH,
+    "",
+    # A tool server of an older image sends none: the line must not say nothing was applied
+    None,
+], ids=["a fingerprint", "nothing applied", "none, from an older tool server"])
+async def test_given_a_tool_result_when_the_exchange_ends_then_the_line_carries_its_rules_and_the_fingerprint_as_sent(
+        sent):
+    # Arrange
+    result = {name: value for name, value in SALARY.items() if name != "obligations_hash"}
+    if sent is not None:
+        result = {**SALARY, "obligations_hash": sent}
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(result))
+
+    # Act
+    await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: present on the entry whatever was sent, null included
+    [tool] = lines(out)[0]["tools"]
+    assert tool["rules"] == ["own-row"]
+    assert "obligations_hash" in tool
+    assert tool["obligations_hash"] == sent
 
 
 async def test_given_accept_json_when_asked_then_one_document_with_the_twelve_fields():
@@ -463,9 +504,10 @@ async def test_given_tool_call_fails_when_answered_then_its_category_reaches_the
     assert frames(response.text)[1] == ("tool_error", {"call_id": "call-1", "tool": "read_my_records", "error": error,
                                                        "type": "tool_error"})
     assert frames(response.text)[2][1]["content"] == answer
+    # Nothing was applied to a call that failed: neither the rules nor their fingerprint
     assert lines(out)[0]["tools"] == [{"name": "read_my_records", "args": None, "data_source": data_source,
-                                      "rows": None, "rule_version": None, "sql_hash": None, "rows_hash": None,
-                                      "error": error}]
+                                      "rows": None, "rule_version": None, "rules": None, "obligations_hash": None,
+                                      "sql_hash": None, "rows_hash": None, "error": error}]
     jsonschema.validate(lines(out)[0], SCHEMA)
 
 

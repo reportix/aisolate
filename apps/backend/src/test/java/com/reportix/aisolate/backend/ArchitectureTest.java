@@ -126,10 +126,10 @@ class ArchitectureTest {
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
    * audit's readers, those who build in the space, the readers of its versions' record, who may
-   * request an opening, the approver, the readers of openings, or anyone signed in for a list
-   * filtered to what they may see. The audit ingest, a person's audit key, the code fetch, a
-   * conversation's open and append and a person's history are no user's ({@link
-   * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
+   * request an opening, the approver, the readers of openings, those and a requester for their own,
+   * or anyone signed in for a list filtered to what they may see. The audit ingest, a person's
+   * audit key, the code fetch, a conversation's open and append and a person's history are no
+   * user's ({@link #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
   static final ArchRule givenControllers_whenAnalyzed_thenEveryEndpointNamesItsUiRoles =
@@ -163,6 +163,7 @@ class ArchitectureTest {
                                   Access.OPENING_REQUESTER,
                                   Access.APPROVER,
                                   Access.OPENINGS_READER,
+                                  Access.OWN_OPENINGS_READER,
                                   Access.SIGNED_IN)
                               .contains(a.get("value").orElse(null))));
 

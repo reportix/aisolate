@@ -62,6 +62,22 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
                    clients=tuple(v.access.clients), keeps_conversations=v.keeps_conversations, testers=v.testers)
 
 
+def audit_trail(env, out=None) -> audit.AuditLog:
+    """The pod's audit trail from what the controller rendered (``ChatConfig``), its sink not yet started. The install's
+    text mode is read before the trail is made, with or without an ingest, so a value that is neither mode stops the
+    start. The asker's keys, on the ingest's port with its token, exactly when the pod seals, an ingest and ``sealed``:
+    a development install's pod never asks for one."""
+    text = audit.text_mode(env.get("AISOLATE_AUDIT_TEXT"))
+    fail_closed = (env.get("AISOLATE_AUDIT_FAIL_CLOSED") or "true").lower() == "true"
+    sink = audit.AuditSink(env.get("AISOLATE_AUDIT_URL"), env.get("AISOLATE_AUDIT_TOKEN_FILE"),
+                           env.get("AISOLATE_AUDIT_BUFFER_DIR") or "/var/lib/aisolate/audit",
+                           size(env.get("AISOLATE_AUDIT_BUFFER_MAX") or "64MB"), fail_closed)
+    keys = (AuditKeys(keys_url_of(sink.url), env.get("AISOLATE_AUDIT_TOKEN_FILE"))
+            if sink.enabled and text == "sealed" else None)
+    return audit.AuditLog(sink, (env.get("AISOLATE_AUDIT_STDOUT") or "true").lower() == "true", out=out, keys=keys,
+                          fail_closed=fail_closed, text=text)
+
+
 def main(env=os.environ) -> None:
     prometheus_client.disable_created_metrics()  # Micrometer's series have no _created twin
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
@@ -80,19 +96,11 @@ def main(env=os.environ) -> None:
         telemetry.setup("aisolate-airlock")
         read_timeout = seconds(env.get("AISOLATE_MODEL_READ_TIMEOUT") or "90s")
         main_llm, llms = llm.catalog(env, read_timeout)
-        fail_closed = (env.get("AISOLATE_AUDIT_FAIL_CLOSED") or "true").lower() == "true"
-        sink = audit.AuditSink(env.get("AISOLATE_AUDIT_URL"), env.get("AISOLATE_AUDIT_TOKEN_FILE"),
-                               env.get("AISOLATE_AUDIT_BUFFER_DIR") or "/var/lib/aisolate/audit",
-                               size(env.get("AISOLATE_AUDIT_BUFFER_MAX") or "64MB"), fail_closed)
-        # The asker's keys, on the ingest's port with its token: exactly when there is an ingest, since a pod with one
-        # seals every line
-        keys = AuditKeys(keys_url_of(sink.url), env.get("AISOLATE_AUDIT_TOKEN_FILE")) if sink.enabled else None
-        sink.start()
+        audit_log = audit_trail(env)
+        audit_log.sink.start()
     except Exception as failed:  # noqa: BLE001 - no partial configuration is ever served
         log.error("the airlock cannot start: %s", failed)
         sys.exit(1)
-    audit_log = audit.AuditLog(sink, (env.get("AISOLATE_AUDIT_STDOUT") or "true").lower() == "true", keys=keys,
-                               fail_closed=fail_closed)
     agent = AgentLoop(llms[main_llm], ToolServer(env.get("AISOLATE_TOOL_SERVER_URL") or "http://localhost:8081/mcp"),
                       handlers, audit_log, seconds(env.get("AISOLATE_EXCHANGE_MAX_DURATION") or "8m"))
     app = create_app(airlock, agent, verifier, audit_log,
@@ -103,9 +111,9 @@ def main(env=os.environ) -> None:
     try:
         server.run(app, 8080, telemetry.management_app(lambda: True))
     finally:
-        sink.close()
-        if keys is not None:
-            keys.close()
+        audit_log.sink.close()
+        if audit_log.keys is not None:
+            audit_log.keys.close()
         pools.close()
 
 

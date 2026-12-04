@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { approvesOnly, auditsOnly, buildsOnly, railOf, redirectOf, trailOf } from "../rail";
+import {
+  approvesOnly,
+  auditsOnly,
+  buildsOnly,
+  openingsSectionsOf,
+  railOf,
+  redirectOf,
+  trailOf,
+} from "../rail";
 import type { Overview } from "../useOverview";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
@@ -228,8 +236,8 @@ describe("the top rail by role", () => {
 
   it.each([
     ["Admin", ADMIN, [...ALL, "openings"]],
-    // A developer reads their spaces' audit; requesting an opening is not theirs yet.
-    ["Developer", DEVELOPER, ALL],
+    // A developer reads their spaces' audit, and requests openings for them.
+    ["Developer", DEVELOPER, [...ALL, "openings"]],
     ["AuditorAndDeveloper", { ...DEVELOPER, auditor: true }, [...ALL, "openings"]],
     ["AuditorOnly", AUDITOR, ["audit", "openings"]],
     ["UserOnly", USER, ["dashboard", "spaces"]],
@@ -284,10 +292,10 @@ describe("the top rail by role", () => {
   it.each([
     // The admin and a developer build in every space they see, whether or not a space lists them.
     ["admin", ADMIN, [...TODAY_AND_BUILD, "Openings"]],
-    ["developer", DEVELOPER, TODAY_AND_BUILD],
+    ["developer", DEVELOPER, [...TODAY_AND_BUILD, "Openings"]],
     ["auditor_only", AUDITOR, ["Audit", "Openings"]],
     ["builder_only", BUILDER, ["Build"]],
-    ["builder_and_developer", { ...DEVELOPER, builder: true }, TODAY_AND_BUILD],
+    ["builder_and_developer", { ...DEVELOPER, builder: true }, [...TODAY_AND_BUILD, "Openings"]],
     // An auditor a space lists as a builder may read both, and nothing else.
     ["auditor_and_builder", { ...AUDITOR, builder: true }, ["Build", "Audit", "Openings"]],
   ])("given_%s_when_rail_built_then_its_rows", (_, viewer, rows) => {
@@ -430,6 +438,57 @@ describe("an auditor's rail has the Audit and Openings", () => {
       expect(rail.rows.filter((r) => r.lit).map((r) => r.key)).toEqual(["openings"]);
     },
   );
+});
+
+describe("a developer's rail has Openings, with My requests alone on its page", () => {
+  it.each([
+    ["Developer", true, DEVELOPER],
+    // Who sees no space develops none: nothing of the openings is theirs.
+    ["DeveloperTakenOffEverySpacesList", false, USER],
+  ])("given%s_whenTheTopRailIsShown_thenHasOpenings_%s", (_, shown, viewer) => {
+    // Arrange / Act
+    const keys = railOf("/", null, viewer).rows.map((r) => r.key);
+
+    // Assert
+    expect(keys.includes("openings")).toBe(shown);
+  });
+
+  it.each([
+    ["Developer", DEVELOPER, false, { mine: true, waiting: false, history: false }],
+    [
+      "DeveloperWhoBuilds",
+      { ...DEVELOPER, builder: true },
+      false,
+      { mine: true, waiting: false, history: false },
+    ],
+    // The shell counts the admin a developer once a space exists; the admin requests nothing.
+    [
+      "AdminWhoSeesASpace",
+      { ...ADMIN, developer: true },
+      false,
+      { mine: false, waiting: false, history: true },
+    ],
+    ["AuditorAlone", AUDITOR, true, { mine: true, waiting: false, history: true }],
+    ["ApproverAlone", APPROVER, false, { mine: false, waiting: true, history: true }],
+    [
+      "DeveloperAndApprover",
+      { ...DEVELOPER, approver: true },
+      false,
+      { mine: true, waiting: true, history: true },
+    ],
+    [
+      "DeveloperTakenOffEverySpacesList",
+      USER,
+      false,
+      { mine: false, waiting: false, history: false },
+    ],
+  ])("given%s_whenTheOpeningsPageIsShown_thenItsSections", (_, viewer, requester, sections) => {
+    // Arrange / Act
+    const shown = openingsSectionsOf(viewer, requester);
+
+    // Assert
+    expect(shown).toEqual(sections);
+  });
 });
 
 describe("the trail names openings", () => {

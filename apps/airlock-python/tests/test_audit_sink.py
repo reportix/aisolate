@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
 from conftest import conformance_dir
-from support import AuditBackend, open_sealed
+from support import AIRLOCK, AuditBackend, open_sealed
 
 
 class Ingest:
@@ -154,6 +154,10 @@ ARGUMENT = "walrus-clause"
 QUOTE = "Either party may end the walrus agreement with notice."
 TEXTS = (QUESTION, ANSWER, ARGUMENT, QUOTE)
 SUBJECT = "8f2c-eric"
+# What the tool server says it applied: the rule that matched, and its restrictions' fingerprint.
+RULES = ["own-record"]
+FINGERPRINT = "faadcc93a2bd8092ca115b85c4bb74f868ea4f0bdfad2505431d364c6199d856"
+ROWS_HASH = "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a"
 
 
 def _exchange(**request_format) -> dict:
@@ -163,8 +167,8 @@ def _exchange(**request_format) -> dict:
                        "4bf92f3577b34da6a3ce929d0e0e4736", "acme", "hr", "v1", "7b2280eab4b5", "eric@example.com",
                        "acme-chat", None, QUESTION, ANSWER, "answered", None,
                        [{"name": "read_records", "args": {"entity": ARGUMENT}, "data_source": "hr", "rows": 1,
-                         "rule_version": "v1.7b2280eab4b5", "sql_hash": "3f9a1c0d2b7e",
-                         "rows_hash": "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a", "error": None}],
+                         "rule_version": "v1.7b2280eab4b5", "rules": RULES, "obligations_hash": FINGERPRINT,
+                         "sql_hash": "3f9a1c0d2b7e", "rows_hash": ROWS_HASH, "error": None}],
                        ["ev-1", "ev-2"], [], {"sourced": 0, "computed": 0, "unsourced": 0, "mismatch": 0},
                        {"segments": [{"text": ANSWER}], "figures": [], "tables": [],
                         "quotes": [{"id": "q1", "status": "quoted", "evidence": "ev-2", "text": QUOTE}]},
@@ -360,6 +364,96 @@ def test_given_an_openai_line_when_sealed_then_both_keys_are_readable_after_clie
     assert {"grounding", "tools[0].args"} <= set(opened)
 
 
+def _ran(call: str, evidence: str, args: dict, rules: list[str], fingerprint: str | None) -> list[dict]:
+    """A call that ran and returned evidence, as the exchange emits it: the fingerprint is the audit line's alone."""
+    return [{"id": call, "tool": "read_records", "args": args, "type": "tool_call"},
+            {"id": evidence, "call_id": call, "tool": "read_records", "entity": "hr.contracts", "row_count": 1,
+             "columns": ["clause"], "rule_version": "v1.7b2280eab4b5", "rules": rules, "sql_hash": "3f9a1c0d2b7e",
+             "data_source": "hr", "type": "evidence", "_obligations_hash": fingerprint, "_rows_hash": ROWS_HASH}]
+
+
+def _refused_login(call: str) -> list[dict]:
+    """A call whose data source refused the login: it returned no evidence."""
+    return [{"id": call, "tool": "read_records", "args": {"entity": ARGUMENT}, "type": "tool_call"},
+            {"call_id": call, "tool": "read_records", "error": "login_refused", "type": "tool_error",
+             "_data_source": "hr"}]
+
+
+def _exchange_calling(*calls: list[dict]) -> dict:
+    """The line of an exchange that made these calls, built by its audit from their events as the pod builds it: a
+    call's entry is the exchange audit's, never a dict of the test's own."""
+    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, QUESTION)
+    for event in [event for call in calls for event in call]:
+        exchange.accept(event)
+    exchange.accept({"content": ANSWER, "type": "answer_chunk"})
+    return exchange.to_line(datetime(2026, 10, 16, 20, 15, 30, 123000, tzinfo=UTC), 1840,
+                            "4bf92f3577b34da6a3ce929d0e0e4736")
+
+
+# What the tool server applied to a call: its rules, and their fingerprint.
+APPLIED = {
+    "a rule matched": (RULES, FINGERPRINT),
+    # [] and "" say nothing was applied: written as they are, never dropped or made null
+    "nothing matched": ([], ""),
+    # A tool server of an older image sends no fingerprint: the line does not invent one
+    "no fingerprint sent": (RULES, None),
+}
+
+
+@pytest.mark.parametrize("case", APPLIED)
+def test_given_a_tool_call_with_rules_and_a_fingerprint_when_recorded_then_both_are_on_the_entry_in_wire_order(case):
+    # Arrange
+    rules, fingerprint = APPLIED[case]
+    pod = _headless()
+
+    # Act
+    pod.log.record(_exchange_calling(_ran("call-1", "ev-1", {"entity": ARGUMENT}, rules, fingerprint)))
+
+    # Assert: every key always there, null included, so a reader finds both on every entry
+    [tool] = json.loads(pod.out.getvalue())["tools"]
+    assert list(tool) == ["name", "args", "data_source", "rows", "rule_version", "rules", "obligations_hash",
+                          "sql_hash", "rows_hash", "error"]
+    assert tool["rules"] == rules
+    assert tool["obligations_hash"] == fingerprint
+
+
+def test_given_a_sealing_log_when_a_tool_call_is_recorded_then_rules_and_the_fingerprint_stay_readable(tmp_path):
+    # Arrange
+    pod = _sealing(tmp_path, fail_closed=True)
+
+    # Act
+    pod.log.record(_exchange_calling(_ran("call-1", "ev-1", {"entity": ARGUMENT}, RULES, FINGERPRINT)),
+                   AuditBackend.key())
+
+    # Assert: what was applied is read without an opening; the call's part is its arguments alone
+    line = json.loads(pod.out.getvalue())
+    assert line["text"] == "sealed"
+    [tool] = line["tools"]
+    assert "args" not in tool
+    assert (tool["rules"], tool["obligations_hash"]) == (RULES, FINGERPRINT)
+    assert ARGUMENT not in pod.out.getvalue()
+    opened = open_sealed(line, AuditBackend.private_key())
+    assert json.loads(opened["tools[0].args"]) == {"entity": ARGUMENT}
+
+
+def test_given_a_failed_call_between_two_that_ran_when_recorded_then_its_rules_and_fingerprint_are_null_and_the_others_keep_theirs(
+        tmp_path):
+    # Arrange: the second call's data source refused the login, so nothing was applied to it
+    pod = _sealing(tmp_path, fail_closed=True)
+    line = _exchange_calling(_ran("call-1", "ev-1", {"entity": ARGUMENT}, RULES, FINGERPRINT),
+                             _refused_login("call-2"),
+                             _ran("call-3", "ev-2", {}, [], ""))
+
+    # Act
+    pod.log.record(line, AuditBackend.key())
+
+    # Assert: each entry keeps its own, the failed one's present and null
+    written = json.loads(pod.out.getvalue())
+    assert [(tool["rules"], tool["obligations_hash"]) for tool in written["tools"]] == [
+        (RULES, FINGERPRINT), (None, None), ([], "")]
+    assert [part is None for part in written["sealed"]["parts"]["tools"]] == [False, True, False]
+
+
 @pytest.mark.parametrize("fail_closed", [True, False], ids=["fail-closed", "fail-open"])
 def test_given_a_sealing_log_when_the_key_cannot_be_had_then_unavailable_or_no_key_by_the_rule(
         fail_closed, tmp_path, backend, caplog):
@@ -396,19 +490,73 @@ def test_given_no_ingest_when_the_key_is_asked_then_none_and_the_backend_is_not_
     assert key is None
 
 
-@pytest.mark.parametrize("ingest", [True, False], ids=["an ingest without keys", "keys without an ingest"])
-def test_given_an_ingest_and_keys_not_in_step_when_the_log_is_made_then_refused(ingest, tmp_path):
-    # Arrange: a pod with an ingest seals, so it cannot be without its keys, nor keys without one
+def test_given_an_ingest_and_clear_text_when_recorded_then_the_clear_line_goes_everywhere_and_no_key_is_asked(
+        tmp_path):
+    # Arrange: a development install's pod. Its keys are none: asking them would raise, so a key asked is a failure
+    # here, not a quiet None
+    token, buffer = tmp_path / "token", tmp_path / "buffer"
+    token.write_text("the-ingest-token\n")
+    buffer.mkdir()
+    out = io.StringIO()
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(buffer), 1 << 20, True)
+    log = audit.AuditLog(sink, stdout=True, out=out, keys=None, fail_closed=True, text="clear")
+    dropped = audit.DROPPED._value.get()
+
+    # Act
+    key = log.sealing_key("acme", "hr", "v1", SUBJECT)
+    log.record(_exchange(), key)
+
+    # Assert: the one clear line, the same on stdout and in the buffer the backend is sent from
+    assert log.seals is False
+    assert key is None
+    [stdout] = out.getvalue().splitlines()
+    assert Pod(log, out, buffer).buffered() == [stdout]
+    line = json.loads(stdout)
+    assert line["text"] == "clear"
+    assert "sealed" not in line
+    assert line["question"] == QUESTION
+    assert line["tools"][0]["args"]["entity"] == ARGUMENT
+    assert audit.DROPPED._value.get() == dropped
+
+
+# A pod's ingest, its text and whether it is given keys, where the keys do not go with the mode.
+KEYS_THAT_DO_NOT_MATCH_THE_MODE = {
+    "an ingest, sealed, no keys": (True, "sealed", False),
+    "an ingest, clear, keys": (True, "clear", True),
+    "no ingest, sealed, keys": (False, "sealed", True),
+    "no ingest, clear, keys": (False, "clear", True),
+}
+
+
+@pytest.mark.parametrize("case", KEYS_THAT_DO_NOT_MATCH_THE_MODE)
+def test_given_keys_that_do_not_match_the_mode_when_the_log_is_made_then_refused(case, tmp_path):
+    # Arrange: keys go exactly with a pod that seals, an ingest and sealed text, so that a pod never asks for a key it
+    # will not seal with, nor goes without one it must seal with
+    ingest, text, with_keys = KEYS_THAT_DO_NOT_MATCH_THE_MODE[case]
     sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events" if ingest else None, None, str(tmp_path), 1 << 20,
                            True)
-    keys = None if ingest else AuditKeys("http://127.0.0.1:9/v1/audit/keys", None)
+    keys = AuditKeys("http://127.0.0.1:9/v1/audit/keys", None) if with_keys else None
 
     # Act
     with pytest.raises(ValueError) as refused:
-        audit.AuditLog(sink, keys=keys)
+        audit.AuditLog(sink, keys=keys, text=text)
 
     # Assert
-    assert str(refused.value) == "a pod with an ingest seals: its keys go with it"
+    assert str(refused.value) == "keys go exactly with a pod that seals: an ingest and sealed text"
+
+
+@pytest.mark.parametrize("text", ["Clear", "CLEAR", " clear", "", None])
+def test_given_a_text_that_is_no_mode_when_the_log_is_made_then_refused(text, tmp_path):
+    # Arrange: the log takes a mode, not a setting, which audit.text_mode has already read. Java's enum cannot be
+    # anything else; a string can, and an ingest without keys must never take a near miss for clear
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", None, str(tmp_path), 1 << 20, True)
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        audit.AuditLog(sink, keys=None, text=text)
+
+    # Assert
+    assert str(refused.value) == f"a pod's audit text is sealed or clear, not {text!r}"
 
 
 def _strict_stdout() -> tuple[io.BytesIO, io.TextIOWrapper]:

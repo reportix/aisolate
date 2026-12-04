@@ -7,7 +7,9 @@ import { AuthGate } from "@/components/AuthGate";
 import { SessionProvider, useSession } from "@/components/Session";
 import { PageFrame } from "@/components/PageFrame";
 import { MobileHeader, Sidebar } from "@/components/Sidebar";
+import { AuditTextNotice } from "@/components/AuditTextNotice";
 import { Unavailable } from "@/components/Unavailable";
+import { useAuditText } from "@/lib/auditText";
 import { useConnection } from "@/lib/connection";
 import { useMonitoring } from "@/lib/monitoring";
 import { railOf, redirectOf, trailOf } from "@/lib/rail";
@@ -35,6 +37,7 @@ function Shell({ children }: { children: ReactNode }) {
   const session = useSession();
   // A developer, who sees a space, reads its audit and AIsolate's LLMs and data sources too.
   const developer = Boolean(data?.spaces.length);
+  const auditText = useAuditText();
   const views = useMonitoring(session.admin || developer);
   const viewer = {
     admin: session.admin,
@@ -59,6 +62,7 @@ function Shell({ children }: { children: ReactNode }) {
       <Sidebar rail={rail} collapsed={collapsed} onToggle={toggle} />
       <div className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <MobileHeader rail={rail} />
+        <AuditTextNotice text={auditText} />
         <div className="flex flex-1 flex-col bg-paper md:rounded-lg md:border md:border-hairline">
           <PageFrame trail={trailOf(pathname, data)}>{!sendTo && children}</PageFrame>
         </div>

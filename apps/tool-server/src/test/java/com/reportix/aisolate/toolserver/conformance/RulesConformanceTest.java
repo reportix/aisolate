@@ -13,6 +13,7 @@ import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Result;
 import com.reportix.aisolate.toolserver.conformance.ConformanceCases.Query;
 import com.reportix.aisolate.toolserver.domain.rules.Obligations;
+import com.reportix.aisolate.toolserver.domain.rules.ObligationsHash;
 import com.reportix.aisolate.toolserver.domain.rules.RulesEvaluator;
 import com.reportix.aisolate.toolserver.domain.sql.CompiledQuery;
 import com.reportix.aisolate.toolserver.domain.sql.SqlCompiler;
@@ -102,7 +103,8 @@ class RulesConformanceTest {
               ruleVersion,
               obligations.matchedRules(),
               query.sqlHash(),
-              query.labels());
+              query.labels(),
+              ObligationsHash.of(ruleVersion, obligations));
     }
 
     // Assert

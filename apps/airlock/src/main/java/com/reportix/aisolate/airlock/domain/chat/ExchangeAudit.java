@@ -93,7 +93,8 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
       // it.
       case ChatEvent.ToolCall call -> {
         tools.put(
-            call.id(), new AuditEvent.Tool(call.tool(), null, null, null, null, null, null, null));
+            call.id(),
+            new AuditEvent.Tool(call.tool(), null, null, null, null, null, null, null, null, null));
         arguments.put(call.id(), call.args());
       }
       case ChatEvent.Evidence found -> {
@@ -107,10 +108,14 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
                     found.dataSource(),
                     found.rowCount(),
                     found.ruleVersion(),
+                    found.rules(),
+                    found.obligationsHash(),
                     found.sqlHash(),
                     found.rowsHash(),
                     null));
       }
+      // A failed call has no evidence: its rules and fingerprint are null, not [] and "", which
+      // would say the tool server applied nothing
       case ChatEvent.ToolError failed ->
           tools.computeIfPresent(
               failed.callId(),
@@ -119,6 +124,8 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
                       tool.name(),
                       null,
                       failed.dataSource(),
+                      null,
+                      null,
                       null,
                       null,
                       null,

@@ -116,6 +116,43 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))
 
 
+def _events_of(tools: list[dict]) -> list[dict]:
+    """The events an exchange emits for an example's calls: each call, then its evidence or, for a failed one, its
+    error; what the line alone keeps of a call travels under a key the browser never gets."""
+    events = []
+    for n, tool in enumerate(tools, 1):
+        call = f"call-{n}"
+        events.append({"id": call, "tool": tool["name"], "args": tool["args"] or {"entity": "hr.compensation"},
+                       "type": "tool_call"})
+        if tool["error"] is None:
+            events.append({"id": f"ev-{n}", "call_id": call, "tool": tool["name"], "entity": "hr.compensation",
+                           "row_count": tool["rows"], "columns": [], "rule_version": tool["rule_version"],
+                           "rules": tool["rules"], "sql_hash": tool["sql_hash"], "data_source": tool["data_source"],
+                           "type": "evidence", "_obligations_hash": tool["obligations_hash"],
+                           "_rows_hash": tool["rows_hash"]})
+        else:
+            events.append({"call_id": call, "tool": tool["name"], "error": tool["error"], "type": "tool_error",
+                           "_data_source": tool["data_source"]})
+    return events
+
+
+@pytest.mark.parametrize("example", ["exchange.json", "tool-error.json"])
+def test_given_example_calls_when_their_events_are_audited_then_the_examples_tool_entries_byte_for_byte(example):
+    # Arrange: the entries are the exchange audit's own, built from the events as the pod builds them, where the
+    # examples' lines above are written with the example's own entries
+    expected = jsonw.loads((AUDIT / example).read_text(encoding="utf-8"))["tools"]
+    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, "What is my gross salary?")
+
+    # Act
+    for event in _events_of(expected):
+        exchange.accept(event)
+    tools = exchange.to_line(datetime.now().astimezone(), 5, None)["tools"]
+
+    # Assert: byte for byte, so the keys in the schema's order, rules and obligations_hash among them; a failed call's
+    # arguments are not recorded
+    assert jsonw.dumps(tools) == jsonw.dumps(expected)
+
+
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])
 def test_given_exchange_ending_so_when_its_line_is_built_then_outcome_reason_and_answer_as_java(case):
     # Arrange

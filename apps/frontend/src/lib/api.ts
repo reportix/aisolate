@@ -15,6 +15,7 @@ import {
   type AuditPage,
   type ChainStatus,
   type DataError,
+  type TextMode,
   type ExportFormat,
   eventsQuery,
 } from "./audit";
@@ -217,6 +218,8 @@ export const api = {
     remove: (t: string, id: string) => send(t, "DELETE", dataSource(id)),
   },
   audit: {
+    /** Whether the install seals audit text; for anyone signed in. */
+    text: (t: string) => call<{ text: TextMode }>(t, "GET", "/audit/text"),
     /** A page of the audit lines, newest first; `cursor` is the page before's `next_cursor`. */
     events: (t: string, filters: AuditFilters, now: number, cursor?: string | null) =>
       call<AuditPage>(t, "GET", `/audit/events${eventsQuery(filters, now, cursor)}`),
