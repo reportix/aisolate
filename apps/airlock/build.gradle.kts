@@ -62,6 +62,13 @@ tasks.withType<Test>().configureEach {
     inputs.property("bedrockLive", bedrockLive)
     outputs.upToDateWhen { bedrockLive.get().isBlank() }
     outputs.cacheIf("AISOLATE_BEDROCK_LIVE is unset or blank") { bedrockLive.get().isBlank() }
+    // GatewayLiveTest asks the models AISOLATE_GATEWAY_LIVE names through a gateway, and skips without it: the same
+    // rule. Neither AISOLATE_GATEWAY_LIVE_OPENAI_KEY nor the profile is an input, for the same reason, and the key
+    // must not be one besides: an input's value is kept in Gradle's task history and its build cache keys.
+    val gatewayLive = providers.environmentVariable("AISOLATE_GATEWAY_LIVE").orElse("")
+    inputs.property("gatewayLive", gatewayLive)
+    outputs.upToDateWhen { gatewayLive.get().isBlank() }
+    outputs.cacheIf("AISOLATE_GATEWAY_LIVE is unset or blank") { gatewayLive.get().isBlank() }
 }
 
 // The templates' handlers read the compose stack's Acme database as hr and clients, and the local Ollama's
