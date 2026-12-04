@@ -46,8 +46,8 @@ public sealed interface ChatEvent {
    * Provenance of one tool result. Rows never travel here.
    *
    * @param dataSource the data source the tool read; null for passages and tools that read none
-   * @param rowsHash the hash of the rows, for the audit line alone ({@code ChatExchange#rowsHash}):
-   *     the browser never gets it; null for passages
+   * @param rowsHash the hash of the rows, for the audit line alone ({@link RowsHash#of}): the
+   *     browser never gets it; null for passages
    */
   record Evidence(
       String id,

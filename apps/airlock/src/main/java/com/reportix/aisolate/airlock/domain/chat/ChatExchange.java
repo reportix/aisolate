@@ -14,20 +14,15 @@ import com.reportix.aisolate.sdk.LlmException;
 import com.reportix.aisolate.sdk.Passage;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.observation.Observation;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -154,9 +149,6 @@ final class ChatExchange implements Exchange {
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
           .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
           .build();
-
-  /** The canonical form {@code rows_hash} is taken of; never configured, so never different. */
-  private static final JsonMapper CANONICAL = JsonMapper.builder().build();
 
   /** Each tool result as the model was shown it, without the rules behind it, by evidence id. */
   private final Map<String, String> toolResultsForModel = new LinkedHashMap<>();
@@ -635,7 +627,7 @@ final class ChatExchange implements Exchange {
               returned.rules(),
               returned.sqlHash(),
               returned.dataSource(),
-              rowsHash(returned.rows()));
+              RowsHash.of(returned.rows()));
       browserEvidence.add(forBrowser);
       eventSink.accept(forBrowser);
       retained.put(evidenceId, new Evidence(evidenceId, toolName, evidenceJson));
@@ -747,30 +739,6 @@ final class ChatExchange implements Exchange {
       }
     });
     return applied;
-  }
-
-  /**
-   * The rows as an auditor re-running the query gets them: sha256 of the rows as compact JSON, each
-   * row's keys sorted, a number as plain decimal text without trailing zeros.
-   */
-  static String rowsHash(List<Map<String, Object>> rows) {
-    List<Map<String, Object>> canonical = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      Map<String, Object> sorted = new TreeMap<>();
-      row.forEach((column, value) ->
-          sorted.put(
-              column, value instanceof Number ? Grounding.plain(Grounding.number(value)) : value));
-      canonical.add(sorted);
-    }
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(
-                      CANONICAL.writeValueAsString(canonical).getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
   }
 
   private List<Message> requireMessagesWithinBudget() {

@@ -1,5 +1,5 @@
 {
-  "description" : "rows_hash of an audit event's tool call (ChatExchange.rowsHash): sha256, lower-case hex, of the rows as compact JSON (no spaces), each row's keys sorted, every number (not a boolean) replaced by its plain decimal text without trailing zeros ('78000.00' -> \"78000\", '1E+3' -> \"1000\", '-0.0' -> \"0\"), strings, booleans and nulls as they are, non-ASCII characters unescaped, control characters escaped as Jackson writes them (\\t \\n \\r \\b \\f short, the rest \\u00XX with UPPER-case hex). Parse each case's rows keeping decimals exact (Java USE_BIG_DECIMAL_FOR_FLOATS, Python parse_float=Decimal).",
+  "description" : "rows_hash of an audit line's tool call (RowsHash.of): sha256, lower-case hex, of the rows as compact JSON (no spaces), each row's keys sorted, every number (not a boolean) replaced by its plain decimal text without trailing zeros ('78000.00' -> \"78000\", '1E+3' -> \"1000\", '-0.0' -> \"0\"), strings, booleans and nulls as they are, non-ASCII characters unescaped, control characters escaped as Jackson writes them (\\t \\n \\r \\b \\f short, the rest \\u00XX with UPPER-case hex). Parse each case's rows keeping decimals exact (Java USE_BIG_DECIMAL_FOR_FLOATS, Python parse_float=Decimal).",
   "cases" : [ {
     "id" : "pinned-by-the-java-test",
     "rows" : [ {

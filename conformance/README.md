@@ -20,7 +20,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
-| `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/` | The audit line, of each kind (an exchange, a refusal at the chat or at the door, a call the door relayed): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `ToolCallLine`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `RowsHash.of` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
@@ -250,18 +250,38 @@ arguments' refusal: answered to the model, not logged.
 ## audit/
 
 - `audit-event.schema.json`: every field, its type, the allowed values, and per event and outcome which fields are
-  null or empty. `text` says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's
-  `args`): `clear`, the text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest
-  writes sealed lines only; a pod without one (headless) has no backend to have a key from and writes clear ones.
-  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`,
-  `conversation` after `client` and `text` after `conversation`: a clear line's keys are the properties without
-  `sealed`, a sealed line's the properties without `question`, `answer` and `grounding`, with `sealed` last; a tool
-  entry's keys are its properties, without `args` on a sealed line. A runner checks the order of the lines its runtime
-  writes, both kinds, not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as
-  `java.time.Instant` prints it.
+  null or empty. A line is of one of three kinds, told apart by `event`, each with an `if`/`then` of its own:
+  `exchange`, one per question; `refusal`, one per request turned away, at the chat or at the door to the tools;
+  `tool_call`, one per call the door relays to the version's tools. `text` says what the line holds of its text
+  (`question`, `answer`, `grounding` and each tool call's `args`): `clear`, the text in place, or `sealed`, the text
+  in `sealed` alone (`sealing.json`). A pod with an ingest writes sealed lines only; a pod without one (headless) has
+  no backend to have a key from and writes clear ones. Every field of the line's kind is always present and the keys
+  go in the order of the schema's `properties`, `conversation` after `client` and `text` after `conversation`, or
+  after `client` on a line without one. An exchange's or a refusal's clear line has the properties without `sealed`,
+  its sealed line the properties without `question`, `answer` and `grounding`, with `sealed` last.
+- A `tool_call` line has no `conversation`, `question`, `answer`, `reason`, `evidence`, `verifiers`, `figures`,
+  `grounding` or `model`: clear, its keys are `ts, event, trace_id, space, airlock, version, revision, user, client,
+  text, outcome, tools, duration_ms`; sealed, the same with `sealed` last. `tools` holds its one call, an exchange's
+  entry with `rules` (the ids of the rules the tool server matched, `[]` when none) after `rule_version`, so its
+  arguments are sealed as `tools[0].args` and the line has no part of its own. `outcome` is `answered` when the tool
+  server returned a result, an empty one included, or `error` when the call failed: the entry's `error` says how, and
+  all but `name`, `data_source` and `error` are null, `args` included, as in an exchange.
+- A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else), and
+  `tools` `[]`, or the one call it refused (`tools/call`), its `name` and `args` alone, the rest null, so the arguments
+  are sealed as a chat refusal's question is. Its `reason` is one of the chat's, or `tool` (a tool the version does not
+  serve) or `limit` (a call past the calls a person may make in a minute), which refuse a call alone.
+- A tool entry's keys are its properties, without `rules` on an exchange or a refusal, and without `args` on a sealed
+  line. A runner reads the keys a line must have from the schema: its `required`, and the `required` of every rule of
+  `allOf` whose `if` the line meets (each such `if` pins fields by `const` or `enum`, and names any it needs present
+  in `required`); a tool entry's likewise, from `properties.tools.items` and each such rule's `tools.items`. A runner
+  checks the order of the lines its runtime writes, clear and sealed, not only the schema. `ts` has no fraction when
+  its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
-  `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
-  schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
+  `refusal-door.json` (the door refusing a call to a tool the version does not serve: `reason` `tool`, `question`
+  null, the call with its `args`), `error.json`, `tool-error.json` (a call whose data source refused the login),
+  `tool-call.json` (a call the door relayed, which read one row), `tool-call-error.json` (a relayed call whose data
+  source refused the login: `outcome` `error`, `args` null): one line each, valid against the schema and in wire
+  order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -272,9 +292,10 @@ arguments' refusal: answered to the model, not logged.
 - `keys.json`: the asker's key as a pod asks the backend for it, in its own section below.
 
 The runner for the airlock builds each event through its own audit code (for the examples: the event's fields, on a
-pod without an ingest; for outcomes: an exchange that ends with that answer or failure) and compares the line it
-writes. It also records each example's event on a pod with an ingest, with `sealing.json`'s `key`, and checks the
-sealed line's keys against the schema as above.
+pod without an ingest, a `tool_call` line as the door's line of a relayed call, its failed call by the builder of a
+failed call, and a refusal whose `question` is null by the door's refusal builder; for outcomes: an exchange that
+ends with that answer or failure) and compares the line it writes. It also records each example's event on a pod
+with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above.
 
 ## audit/sealing.json
 
@@ -315,12 +336,13 @@ The scheme:
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `conversation`, no `question`, `answer` or `grounding`, no `args`
-  in its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`
-  and `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry
-  per tool call in call order, `null` where the call's `args` is null. No readable field changes. `conversation` is a
-  readable field like `client`, and no part's additional authenticated data names it, so the lines of this file
-  carry it, `null`, and their parts are those they had before the field existed.
+- **The sealed line** has `"text": "sealed"` after `conversation` (after `client` on a `tool_call` line, which has
+  no `conversation`), no `question`, `answer` or `grounding`, no `args` in its tool entries, and `sealed` last: `v`
+  (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer` and `grounding`, each only when the line has
+  it (a null or absent field has no part: a `tool_call` line and a refusal at the door have none of the three), then
+  `tools`, always there: one entry per tool call in call order, `null` where the call's `args` is null. No readable
+  field changes. `conversation` is a readable field like `client`, and no part's additional authenticated data names
+  it, so the lines of this file carry it, `null`, and their parts are those they had before the field existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
@@ -339,6 +361,8 @@ tests hold its `sealing_key` to that.
 | `failed-call-between-two` | Three calls, the second failed (`args` null, `error` `login_refused`), the third run with `{}`: `parts.tools` is a part, `null`, a part, and the third is bound as `tools[2].args` |
 | `no-trace-id` | The values of `tool-error.json` with `trace_id` null, the empty string in the additional authenticated data; its one call failed, so `parts.tools` is `[null]` |
 | `awkward-text` | The question `a\|b`, a newline, a tab, U+001F and `é 日本 😀 "\`; the arguments of the example above: nested, keys unsorted, a decimal |
+| `tool-call` | The values of `tool-call.json`: a `tool_call` line, so `text` follows `client` and `parts` is `tools` alone, the call's arguments bound as `tools[0].args` |
+| `refusal-door` | The values of `refusal-door.json`: `question` null, so no part of it, and the refused call's arguments a part, `tools[0].args` |
 
 A runner, for each case:
 
@@ -351,7 +375,9 @@ A runner, for each case:
    two wraps are never equal: each runtime opens the other's instead.
 
 The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03;
-`wrapped_keys.python` by the Python airlock (`seal.py`), the same day.
+`wrapped_keys.python` by the Python airlock (`seal.py`), the same day. The `tool-call` and `refusal-door` cases were
+added on 2026-12-04, sealed by the Java airlock with the same `line_key` and nonces of their own, so both wraps open
+them.
 
 The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
 After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the

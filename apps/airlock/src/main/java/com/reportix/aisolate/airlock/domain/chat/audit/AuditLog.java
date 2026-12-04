@@ -26,11 +26,13 @@ import tools.jackson.databind.node.ObjectNode;
  * without an ingest has no backend to have a key from, so its lines say {@code "text":"clear"}.
  * Which of the two it is comes from its own configuration alone, never from a caller.
  *
- * <p>The pod's metrics are counted from the same events, written or dropped, so the two never
- * disagree: {@code aisolate.exchanges} by outcome (refusals included), {@code aisolate.refusals} by
- * reason, {@code aisolate.tool.calls} by tool and the {@code aisolate.exchange.duration} timer,
- * each by airlock and version. Every label comes from a closed set: the served version's names, its
- * tools, the enums. {@code aisolate.audit.dropped} counts the lines not kept.
+ * <p>The pod's metrics are counted from the same lines, written or dropped, so the two never
+ * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's too), {@code
+ * aisolate.refusals} by reason, {@code aisolate.tool.calls} by tool and the {@code
+ * aisolate.exchange.duration} timer, each by airlock and version; a call the door relayed counts in
+ * {@code aisolate.door.calls} alone, by airlock, version, tool and outcome. Every label comes from
+ * a closed set: the served version's names, its tools, the enums. {@code aisolate.audit.dropped}
+ * counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -39,6 +41,9 @@ public class AuditLog {
 
   /** The lines not kept: dropped here, or refused for good by the backend ({@link AuditSink}). */
   public static final String DROPPED = "aisolate.audit.dropped";
+
+  /** The calls the door relayed to the version's tools, one per {@code tool_call} line. */
+  public static final String DOOR_CALLS = "aisolate.door.calls";
 
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
@@ -129,29 +134,47 @@ public class AuditLog {
    * @param key the key admission took for the asker; ignored by a pod that does not seal
    */
   public void record(AuditEvent event, SealingKey key) {
-    try {
-      if (sink.enabled() && key == null) {
-        drop(event, "no audit key for its asker");
-      } else {
-        ObjectNode built = jsonMapper.valueToTree(event);
-        stripRowValues(built.path("grounding"));
-        ObjectNode line =
-            sink.enabled() ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
-        String text = jsonMapper.writeValueAsString(line);
-        if (stdout) TRAIL.info(text);
-        if (!sink.offer(text)) drop(event, "the buffer is full");
-      }
-    } catch (RuntimeException unwritable) {
-      // The type alone: a message could quote what was said
-      drop(event, "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
-    }
+    write(event, event.space(), event.airlock(), key);
     count(event);
   }
 
+  /**
+   * A call the door relayed: sealed or clear, written or dropped and counted, exactly as {@link
+   * #record(AuditEvent, SealingKey)} writes an exchange's line; counted once in {@code
+   * aisolate.door.calls}. Never throws.
+   */
+  public void record(ToolCallLine line, SealingKey key) {
+    write(line, line.space(), line.airlock(), key);
+    count(line);
+  }
+
+  /** The one writer of every kind of line, so no kind is sealed, written or dropped otherwise. */
+  private void write(Record line, String space, String airlock, SealingKey key) {
+    try {
+      if (sink.enabled() && key == null) {
+        drop(space, airlock, "no audit key for its asker");
+      } else {
+        ObjectNode built = jsonMapper.valueToTree(line);
+        stripRowValues(built.path("grounding"));
+        ObjectNode written =
+            sink.enabled() ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
+        String text = jsonMapper.writeValueAsString(written);
+        if (stdout) TRAIL.info(text);
+        if (!sink.offer(text)) drop(space, airlock, "the buffer is full");
+      }
+    } catch (RuntimeException unwritable) {
+      // The type alone: a message could quote what was said
+      drop(
+          space,
+          airlock,
+          "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
+    }
+  }
+
   /** The pod's own log, not the trail: names the request, never what was said. */
-  private void drop(AuditEvent event, String why) {
+  private void drop(String space, String airlock, String why) {
     meters.counter(DROPPED).increment();
-    log.error("audit line for {}/{} dropped: {}", event.space(), event.airlock(), why);
+    log.error("audit line for {}/{} dropped: {}", space, airlock, why);
   }
 
   /** What a cell held stays with the rows: the grounding keeps where each figure came from. */
@@ -200,5 +223,21 @@ public class AuditLog {
         .publishPercentileHistogram()
         .register(meters)
         .record(Duration.ofMillis(event.durationMs()));
+  }
+
+  /** By the version's tool: the door relays no call to a tool the version does not serve. */
+  private void count(ToolCallLine line) {
+    meters
+        .counter(
+            DOOR_CALLS,
+            "airlock",
+            line.airlock(),
+            "version",
+            line.version(),
+            "tool",
+            line.tools().getFirst().name(),
+            "outcome",
+            line.outcome().json())
+        .increment();
   }
 }

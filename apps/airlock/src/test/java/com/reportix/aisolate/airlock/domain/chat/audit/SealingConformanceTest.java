@@ -163,11 +163,16 @@ class SealingConformanceTest {
         .asString();
   }
 
-  /** What opening must give: each part the line has by its name, as {@link SealOpener} names it. */
+  /**
+   * What opening must give: each part the line has by its name, as {@link SealOpener} names it. A
+   * field that is null has no part, nor one its kind does not have: a {@code tool_call} line has no
+   * question.
+   */
   private static Map<String, JsonNode> parts(ObjectNode line) {
     Map<String, JsonNode> parts = new LinkedHashMap<>();
     for (String field : List.of("question", "answer", "grounding")) {
-      if (!line.path(field).isNull()) parts.put(field, line.get(field));
+      JsonNode value = line.path(field);
+      if (!value.isNull() && !value.isMissingNode()) parts.put(field, value);
     }
     int call = 0;
     for (JsonNode tool : line.path("tools")) {

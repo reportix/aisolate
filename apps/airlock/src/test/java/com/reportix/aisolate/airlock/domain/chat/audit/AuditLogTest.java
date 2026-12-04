@@ -178,6 +178,165 @@ class AuditLogTest {
     assertThat(line.path("verifiers")).isEmpty();
   }
 
+  @Test
+  void givenToolCallLine_whenRecorded_thenOneLineWithItsKeysInWireOrder() {
+    // Arrange: a call the door relayed; no conversation, no question, no answer
+    ToolCallLine call = toolCall();
+
+    // Act
+    new AuditLog(JSON, meters).record(call, null);
+
+    // Assert: the event after ts, text after client, and the entry's rules after its rule version
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(new ArrayList<>(line.propertyNames()))
+        .containsExactly(
+            "ts",
+            "event",
+            "trace_id",
+            "space",
+            "airlock",
+            "version",
+            "revision",
+            "user",
+            "client",
+            "text",
+            "outcome",
+            "tools",
+            "duration_ms");
+    assertThat(line.path("event").asString()).isEqualTo("tool_call");
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(line.path("outcome").asString()).isEqualTo("answered");
+    assertThat(line.path("tools")).hasSize(1);
+    JsonNode tool = line.path("tools").get(0);
+    assertThat(new ArrayList<>(tool.propertyNames()))
+        .containsExactly(
+            "name",
+            "args",
+            "data_source",
+            "rows",
+            "rule_version",
+            "rules",
+            "sql_hash",
+            "rows_hash",
+            "error");
+    assertThat(tool.path("args").path("entity").asString()).isEqualTo(ARGUMENT);
+    assertThat(tool.path("rules").get(0).asString()).isEqualTo("own-record");
+  }
+
+  @Test
+  void givenToolCallLine_whenRecorded_thenCountedOnceAsADoorCallAndAsNothingElse() {
+    // Arrange
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(toolCall(), null);
+
+    // Assert: by the version's tool and the outcome; it is no exchange, so no exchange meter moves
+    assertThat(
+            meters
+                .get(AuditLog.DOOR_CALLS)
+                .tags(
+                    "airlock",
+                    "hr",
+                    "version",
+                    "v1",
+                    "tool",
+                    "read_my_records",
+                    "outcome",
+                    "answered")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).hasSize(1);
+    assertThat(meters.find("aisolate.exchanges").counters()).isEmpty();
+    assertThat(meters.find("aisolate.tool.calls").counters()).isEmpty();
+    assertThat(meters.find("aisolate.exchange.duration").timers()).isEmpty();
+  }
+
+  @Test
+  void
+      givenASealingLog_whenAToolCallLineIsRecordedWithoutAKey_thenNothingIsWrittenAndTheDropIsCounted()
+          throws Exception {
+    // Arrange: admission could not have the key and the pod does not fail closed
+    AuditLog log = sealing(false);
+
+    // Act
+    log.record(toolCall(), null);
+
+    // Assert: never the clear line instead; the call still counts
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counter().count()).isEqualTo(1);
+  }
+
+  @Test
+  void givenASealingLog_whenAToolCallLineIsRecordedWithAKey_thenItsArgumentsAreSealedAlone()
+      throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+
+    // Act
+    log.record(toolCall(), KEY);
+
+    // Assert: the same line on stdout and in the buffer; the arguments its one part, which opens
+    assertThat(audit.lines()).hasSize(1);
+    String stdout = audit.lines().getFirst();
+    assertThat(buffered()).containsExactly(stdout);
+    assertThat(stdout).doesNotContain(ARGUMENT);
+    JsonNode line = JSON.readTree(stdout);
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("tools").get(0).has("args")).isFalse();
+    Map<String, String> opened = SealOpener.open(line, AuditBackendStub.privateKey());
+    assertThat(opened).containsOnlyKeys("tools[0].args");
+    assertThat(JSON.readTree(opened.get("tools[0].args")).path("entity").asString())
+        .isEqualTo(ARGUMENT);
+  }
+
+  @Test
+  void givenADoorRefusal_whenRecorded_thenCountedAsARefusalByItsReason() {
+    // Arrange: a call past the person's limit, refused at the door
+    AuditEvent refusal =
+        AuditEvent.doorRefusal(
+            Instant.parse("2026-12-04T10:15:31.507Z"),
+            "2a39a441390f5387542bcdc7971dc1e0",
+            "acme",
+            "hr",
+            "v1",
+            "7b2280eab4b5",
+            "eric@example.com",
+            "acme-agent",
+            "read_records",
+            Map.of("entity", ARGUMENT),
+            "limit",
+            2);
+
+    // Act
+    new AuditLog(JSON, meters).record(refusal, null);
+
+    // Assert: as any refusal, and as no door call: nothing was relayed
+    assertThat(
+            meters
+                .get("aisolate.refusals")
+                .tags("airlock", "hr", "version", "v1", "reason", "limit")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .get("aisolate.exchanges")
+                .tags("airlock", "hr", "version", "v1", "outcome", "refused")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("question").isNull()).isTrue();
+    assertThat(line.path("conversation").isNull()).isTrue();
+    assertThat(line.path("tools").get(0).path("name").asString()).isEqualTo("read_records");
+  }
+
   private static final String QUESTION = "What does the walrus clause say?";
   private static final String ANSWER = "The walrus clause gives three months.";
   private static final String ARGUMENT = "walrus-clause";
@@ -404,6 +563,32 @@ class AuditLogTest {
 
   private static AuditEvent exchange() {
     return exchange("acme");
+  }
+
+  /** A call relayed from the door that read one row, with one tool argument. */
+  private static ToolCallLine toolCall() {
+    return new ToolCallLine(
+        Instant.parse("2026-12-04T10:12:44.318Z"),
+        "4736b1a101e8a3463825f937d0aa8cd1",
+        "acme",
+        "hr",
+        "v1",
+        "7b2280eab4b5",
+        "eric@example.com",
+        "acme-agent",
+        AuditEvent.Outcome.ANSWERED,
+        List.of(
+            new ToolCallLine.Tool(
+                "read_my_records",
+                Map.of("entity", ARGUMENT),
+                "hr",
+                1,
+                "v1.7b2280eab4b5",
+                List.of("own-record"),
+                "3f9a1c0d2b7e",
+                "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+                null)),
+        412);
   }
 
   /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */

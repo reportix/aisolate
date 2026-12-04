@@ -193,7 +193,7 @@ jq '{rule_version, sql_hash}' evidence.json
 python3 rows_hash.py < evidence.json
 ```
 
-`rows_hash.py`, the airlock's canonical form (`ChatExchange.rowsHash`, which a test pins to this script's output):
+`rows_hash.py`, the airlock's canonical form (`RowsHash.of`, which a test pins to this script's output):
 
 ```python
 import decimal, hashlib, json, sys
