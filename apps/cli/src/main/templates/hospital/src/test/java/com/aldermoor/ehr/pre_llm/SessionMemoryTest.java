@@ -41,7 +41,7 @@ class SessionMemoryTest {
   @Test
   void givenAnEmptyConversation_whenRecalled_thenNothingIsAdded() {
     // Arrange
-    FakeExchange first = new FakeExchange("Which invoices have no contract?");
+    FakeExchange first = new FakeExchange("What was Julian's last troponin?");
 
     // Act
     memory.recall(first, aisolate);
@@ -54,13 +54,28 @@ class SessionMemoryTest {
   void givenARecallWithQuestions_whenAnEmptyConversationFollows_thenNothingOfTheFirst() {
     // Arrange
     memory.recall(
-        new FakeExchange("and last year?", asked("Which invoices have no contract?")), aisolate);
-    FakeExchange other = new FakeExchange("Payments to related parties above 10,000 EUR?");
+        new FakeExchange("and last year?", asked("What was Julian's last troponin?")), aisolate);
+    FakeExchange other = new FakeExchange("Average blood pressure by age group?");
 
     // Act
     memory.recall(other, aisolate);
 
     // Assert
     assertThat(other.context).isEmpty();
+  }
+
+  @Test
+  void givenAQuestionWithAnEmojiAtTheCut_whenRecalled_thenTheEmojiIsWhole() {
+    // Arrange
+    FakeExchange next =
+        new FakeExchange("and last year?", asked("x".repeat(199) + "\uD83D\uDE00" + "tail"));
+
+    // Act
+    memory.recall(next, aisolate);
+
+    // Assert
+    assertThat(next.context)
+        .containsExactly(
+            "The user's recent questions, oldest first: " + "x".repeat(199) + "\uD83D\uDE00");
   }
 }

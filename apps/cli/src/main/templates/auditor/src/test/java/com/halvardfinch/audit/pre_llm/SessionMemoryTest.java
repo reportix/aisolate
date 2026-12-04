@@ -63,4 +63,19 @@ class SessionMemoryTest {
     // Assert
     assertThat(other.context).isEmpty();
   }
+
+  @Test
+  void givenAQuestionWithAnEmojiAtTheCut_whenRecalled_thenTheEmojiIsWhole() {
+    // Arrange
+    FakeExchange next =
+        new FakeExchange("and last year?", asked("x".repeat(199) + "\uD83D\uDE00" + "tail"));
+
+    // Act
+    memory.recall(next, aisolate);
+
+    // Assert
+    assertThat(next.context)
+        .containsExactly(
+            "The user's recent questions, oldest first: " + "x".repeat(199) + "\uD83D\uDE00");
+  }
 }

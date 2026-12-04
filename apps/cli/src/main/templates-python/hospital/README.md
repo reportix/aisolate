@@ -63,10 +63,11 @@ tests/                              the tests, with tests/support's FakeAIsolate
 pyproject.toml, libs/aisolate-sdk/  the project's name and Python 3.13; the SDK, its one dependency
 ```
 
-`SessionMemory` recalls the last three questions of the conversation the request names (`"conversation"` in
-the chat request; without one, the person's default conversation), 200 characters each. AIsolate keeps them,
-sealed per person, for the airlock's retention; switch `conversations.keep` off in `aisolate.yaml` and nothing is
-kept or recalled. Run without a backend they live in the pod's memory and are gone at a restart.
+`SessionMemory` recalls the last three questions of the conversation the request names
+(`"conversation"` in the chat request; without one, the person's default conversation), 200
+characters each. AIsolate keeps them, sealed per person, for the airlock's retention; switch
+`conversations.keep` off in `aisolate.yaml` and nothing is kept or recalled. Run without a backend
+they live in the pod's memory and are gone at a restart.
 
 Every entity joins its patient: `patient` (the name, filtered with `ilike`), `patient_id`,
 `national_id` and `age_group` (0-17, 18-39, 40-59, 60-79, 80+, from the birth date), the care

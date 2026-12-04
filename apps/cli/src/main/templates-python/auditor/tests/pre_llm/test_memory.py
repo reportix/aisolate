@@ -45,3 +45,14 @@ def test_given_a_recall_with_questions_when_an_empty_conversation_follows_then_n
 
     # Assert
     assert other.context == []
+
+
+def test_given_a_question_with_an_emoji_at_the_cut_when_recalled_then_the_emoji_is_whole():
+    # Arrange
+    following = FakeExchange("and last year?", asked("x" * 199 + "\U0001F600" + "tail"))
+
+    # Act
+    SessionMemory().recall(following, FakeAIsolateManager())
+
+    # Assert
+    assert following.context == ["The user's recent questions, oldest first: " + "x" * 199 + "\U0001F600"]

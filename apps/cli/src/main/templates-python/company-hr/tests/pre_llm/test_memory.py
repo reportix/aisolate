@@ -25,7 +25,7 @@ def test_given_four_earlier_questions_when_recalled_then_the_last_three_oldest_f
 
 def test_given_an_empty_conversation_when_recalled_then_nothing_is_added():
     # Arrange
-    first = FakeExchange("Which invoices have no contract?")
+    first = FakeExchange("What is Nora's salary?")
 
     # Act
     SessionMemory().recall(first, FakeAIsolateManager())
@@ -37,11 +37,22 @@ def test_given_an_empty_conversation_when_recalled_then_nothing_is_added():
 def test_given_a_recall_with_questions_when_an_empty_conversation_follows_then_nothing_of_the_first():
     # Arrange
     memory, aisolate = SessionMemory(), FakeAIsolateManager()
-    memory.recall(FakeExchange("and last year?", asked("Which invoices have no contract?")), aisolate)
-    other = FakeExchange("Payments to related parties above 10,000 EUR?")
+    memory.recall(FakeExchange("and last year?", asked("What is Nora's salary?")), aisolate)
+    other = FakeExchange("Average salary by department?")
 
     # Act
     memory.recall(other, aisolate)
 
     # Assert
     assert other.context == []
+
+
+def test_given_a_question_with_an_emoji_at_the_cut_when_recalled_then_the_emoji_is_whole():
+    # Arrange
+    following = FakeExchange("and last year?", asked("x" * 199 + "\U0001F600" + "tail"))
+
+    # Act
+    SessionMemory().recall(following, FakeAIsolateManager())
+
+    # Assert
+    assert following.context == ["The user's recent questions, oldest first: " + "x" * 199 + "\U0001F600"]

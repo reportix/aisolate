@@ -13,8 +13,8 @@ spec:
   displayName: ${AIRLOCK_NAME}
   description: "${AIRLOCK_DESCRIPTION}"
   # No roles of its own: what the AIsolate UI set stays.
-  conversations:
-    keep: true                 # each person's questions, sealed, per conversation; left out: nothing is kept
+  conversations:               # to stop keeping, write false: left out, the airlock keeps its setting
+    keep: true                 # each person's questions, sealed, per conversation
 ---
 apiVersion: aisolate.dev/v1
 kind: AirlockVersion

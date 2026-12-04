@@ -37,8 +37,8 @@ public final class SessionMemory implements ConversationMemory {
   }
 
   static String shorten(String question) {
-    return question.length() <= MAX_QUESTION_LENGTH
+    return question.codePointCount(0, question.length()) <= MAX_QUESTION_LENGTH
         ? question
-        : question.substring(0, MAX_QUESTION_LENGTH);
+        : question.substring(0, question.offsetByCodePoints(0, MAX_QUESTION_LENGTH));
   }
 }
