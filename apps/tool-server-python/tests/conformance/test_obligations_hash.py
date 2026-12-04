@@ -5,7 +5,7 @@ so the code is held to the rule, not to itself."""
 import datetime
 import math
 import uuid
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal, localcontext
 from typing import Any
 
 import pytest
@@ -98,3 +98,36 @@ def test_given_a_lone_surrogate_when_fingerprinted_then_hashed_as_java_hashes_it
 
     # Assert: ObligationsHash.of for the same obligations
     assert fingerprint == "2b3b2a2518c05278ee2a889373567d1eadf6f856c84139e23f3ae15087113aab"
+
+
+def test_given_bytes_when_fingerprinted_then_their_lower_case_hex_as_java_writes_them() -> None:
+    # Arrange: a bytea column's value, as the identity join's driver returns it; str() would write b'...', and Java's
+    # toString of a byte[] its identity, which changes from call to call
+    obligations = _bound(bytes([0x00, 0xFF, 0x10, 0xAB]))
+
+    # Act
+    canonical = rules.canonical_obligations("rv", obligations)
+    fingerprint = rules.obligations_hash("rv", obligations)
+
+    # Assert: ObligationsHashConformanceTest pins the same text and hash
+    assert canonical == (
+        '{"all_rows":false,"hidden":[],"masked":[],"min_group_size":null,"rows":[{"column":"c","value":"00ff10ab"}],'
+        '"rule_version":"rv"}'
+    )
+    assert fingerprint == "689aa9c2988cddcf073e498a7cdefa587eafbf6f6aaa7f374c9ebcac6655c58d"
+
+
+def test_given_the_thread_rounds_down_when_a_one_digit_float_is_fingerprinted_then_written_as_java_writes_it() -> None:
+    # Arrange: 1e23's shortest text is one digit, so the code takes the closest two (Java's 1.0E23), which a tool's
+    # code that left ROUND_DOWN on the thread's decimal context would make 9.9e22
+    obligations = _bound(1e23)
+
+    # Act
+    with localcontext(rounding=ROUND_DOWN):
+        canonical = rules.canonical_obligations("rv", obligations)
+
+    # Assert: Double.toString(1e23) is 1.0E23
+    assert canonical == (
+        '{"all_rows":false,"hidden":[],"masked":[],"min_group_size":null,"rows":[{"column":"c",'
+        '"value":100000000000000000000000}],"rule_version":"rv"}'
+    )

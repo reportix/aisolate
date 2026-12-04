@@ -97,7 +97,9 @@ public final class ObligationsHash {
   /**
    * A bound value is a rule's literal or a principal attribute: a token claim, or whatever the
    * identity join's driver returned. A decimal loses its scale, so {@code 2.50} from one driver and
-   * {@code 2.5} from another are one value; anything that is no JSON value is written as its text.
+   * {@code 2.5} from another are one value; bytes (a {@code bytea} column's) are their lower-case
+   * hex, as their {@code toString} is the array's identity, which changes from call to call;
+   * anything else that is no JSON value is written as its text.
    */
   private static Object value(Object value) {
     return switch (value) {
@@ -110,6 +112,7 @@ public final class ObligationsHash {
           BigDecimal.valueOf(number).stripTrailingZeros();
       case Float number when Float.isFinite(number) ->
           new BigDecimal(number.toString()).stripTrailingZeros();
+      case byte[] bytes -> HexFormat.of().formatHex(bytes);
       default -> value.toString();
     };
   }

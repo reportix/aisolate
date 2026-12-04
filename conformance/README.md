@@ -193,6 +193,9 @@ written as `ObligationsHash` writes them, and the Python runtime writes them the
 - NaN, infinity and minus infinity: the JSON strings `"NaN"`, `"Infinity"` and `"-Infinity"`, the Java text of a
   `Double` or a `Float` that is not finite; a Python `Decimal` NaN or infinity likewise, which a `BigDecimal` cannot
   be;
+- bytes (Java `byte[]`, Python `bytes`, as a driver reads a `bytea` column): the JSON string of their lower-case hex,
+  two digits a byte (`00ff10ab`), since Java's `toString` of an array is its identity, which changes from call to call,
+  and Python's `str` is `b'...'`;
 - any other type (a UUID, a date, a timestamp): the JSON string of its text, Java's `toString`, Python's `str`.
 
 Not guaranteed the same text in both runtimes: a float32 value (a Java `Float`, as a driver reads a `real` column,

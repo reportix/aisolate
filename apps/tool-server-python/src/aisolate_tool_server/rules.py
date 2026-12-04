@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -199,11 +199,14 @@ def _predicates(predicates: Sequence[RowPredicate]) -> list[str]:
 def _bound(value: Any) -> Any:
     """A bound value as ``ObligationsHash.value`` writes it: a rule's literal or a principal attribute, a token claim
     or whatever the identity join's driver returned. A number keeps no scale, so ``2.50`` from one driver and ``2.5``
-    from another are one value; anything that is no JSON value is written as its text (``Double.toString`` of a NaN
-    or an infinity, ``toString`` of a UUID or a date)."""
+    from another are one value; bytes (a ``bytea`` column's) are their lower-case hex, where ``str`` would write
+    ``b'...'`` and Java's ``toString`` the array's identity; anything else that is no JSON value is written as its text
+    (``Double.toString`` of a NaN or an infinity, ``toString`` of a UUID or a date)."""
     match value:
         case None | bool() | int() | str():
             return value
+        case bytes():
+            return value.hex()
         case Decimal() if value.is_finite():
             return value
         case float() if math.isfinite(value):
@@ -220,7 +223,10 @@ def _double(number: float) -> Decimal:
     shortest = Decimal(repr(number))
     if len(_digits(shortest).rstrip("0")) > 1:
         return shortest
-    return Decimal(f"{Decimal(number):.1e}")
+    # The format rounds by the thread's decimal context, which a tool's code may have set (ROUND_DOWN would write 1e23
+    # as 9.9e22): Java's closest two digits are the half-even rounding, whatever the thread says.
+    with localcontext(Context(rounding=ROUND_HALF_EVEN)):
+        return Decimal(f"{Decimal(number):.1e}")
 
 
 def _digits(number: Decimal) -> str:
