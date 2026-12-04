@@ -196,9 +196,11 @@ public class DeployService {
 
   /**
    * Whether saving the form would change the stored airlock: no save when nothing differs, so a
-   * form the AIsolate UI has open is not refused as saved by someone else. A password is always a
-   * change: the Secret it replaces is not read back to compare. A model the UI gave its keys keeps
-   * them while the project's row of its id keeps the provider and the URL.
+   * form the AIsolate UI has open is not refused as saved by someone else. Every field of the form
+   * counts, the tool callers included, so the deploy reports the airlock updated when the file
+   * changes who may call its tools. A password is always a change: the Secret it replaces is not
+   * read back to compare. A model the UI gave its keys keeps them while the project's row of its id
+   * keeps the provider and the URL.
    */
   static boolean changes(Airlock stored, AirlockFormDTO form) {
     AirlockFormDTO wanted =

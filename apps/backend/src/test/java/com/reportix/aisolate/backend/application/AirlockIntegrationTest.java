@@ -98,6 +98,13 @@ class AirlockIntegrationTest {
        "prompt":"You are the HR assistant. All amounts are in EUR."}
       """;
 
+  /** ledger-app's form as its conversations test left it, then {@code %s} inside the object. */
+  private static final String LEDGER_APP_FORM =
+      """
+      {"id":"ledger-app","name":"Ledger app","roles":[],"callers":["ledger-chat"],
+       "conversations":{"keep":true,"retention_days":30}%s}
+      """;
+
   @ParameterizedTest
   @Order(1)
   @CsvSource({"auditor, ''", "jasmine, developer", "rita, admin"})
@@ -808,6 +815,57 @@ class AirlockIntegrationTest {
     assertThat(JSON.readTree(response.body()).path("created_by").asString()).isEqualTo("andrew");
     assertThat(JSON.readTree(response.body()).path("created_by_name").asString())
         .isEqualTo("Andrew Hale");
+  }
+
+  @Test
+  @Order(29)
+  void givenAnAirlock_whenSavedWithToolCallers_thenReadBackAndASaveWithoutThemLeavesNone() {
+    // Arrange: ledger-app opens its tools to one agent, then a save sends no such key; the seeded
+    // airlock's row was stored before the field
+    String app = LEDGER + "/airlocks/ledger-app";
+
+    // Act
+    HttpResponse<String> saved =
+        put(rita, app, LEDGER_APP_FORM.formatted(",\"tool_callers\":[\"agents\"]"));
+    JsonNode read = JSON.readTree(get(rita, app).body());
+    HttpResponse<String> without = put(rita, app, LEDGER_APP_FORM.formatted(""));
+    JsonNode after = JSON.readTree(get(rita, app).body());
+    JsonNode seeded = JSON.readTree(get(jasmine, SEEDED).body());
+
+    // Assert: a list wherever the AIsolate UI reads it, empty when none
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(strings(JSON.readTree(saved.body()).path("tool_callers"))).containsExactly("agents");
+    assertThat(strings(read.path("tool_callers"))).containsExactly("agents");
+    assertThat(strings(read.path("form").path("tool_callers"))).containsExactly("agents");
+    assertThat(List.copyOf(read.propertyNames()))
+        .containsSequence("clients", "tool_callers", "llms");
+    assertThat(without.statusCode()).as(without.body()).isEqualTo(200);
+    assertThat(after.path("tool_callers").isArray()).isTrue();
+    assertThat(after.path("tool_callers").isEmpty()).isTrue();
+    assertThat(after.path("form").path("tool_callers").isEmpty()).isTrue();
+    assertThat(seeded.path("tool_callers").isArray()).isTrue();
+    assertThat(seeded.path("tool_callers").isEmpty()).isTrue();
+  }
+
+  @ParameterizedTest
+  @Order(29)
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "\"*\"|tool_callers: * is no wildcard: list each client id",
+        "\" \"|tool_callers: must not contain a blank client id",
+        "\"agents\",\"agents\"|tool_callers: lists agents twice"
+      })
+  void givenABadToolCallerList_whenSaved_then400InTheLoadersWords(String list, String expected) {
+    // Arrange: what the loader the pods start with would refuse, refused here first
+    String form = LEDGER_APP_FORM.formatted(",\"tool_callers\":[" + list + "]");
+
+    // Act
+    HttpResponse<String> response = put(rita, LEDGER + "/airlocks/ledger-app", form);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response)).containsExactly(expected);
   }
 
   @Test

@@ -38,10 +38,14 @@ public record AuditLine(String body, String digest, Columns columns) {
   /** A gateway's line written when the call ends. */
   public static final String GATEWAY_ANSWER = "gateway_answer";
 
+  /**
+   * A question at the chat, a request refused, a client's call at the door, and a gateway's two
+   * lines.
+   */
   static final List<String> EVENTS =
-      List.of("exchange", "refusal", GATEWAY_REQUEST, GATEWAY_ANSWER);
+      List.of("exchange", "refusal", "tool_call", GATEWAY_REQUEST, GATEWAY_ANSWER);
 
-  /** An airlock's, of an exchange and of a refusal. */
+  /** An airlock's, of an exchange, a refusal and a call at the door. */
   private static final List<String> AIRLOCK_OUTCOMES =
       List.of("answered", "dont_know", "refused", "error");
 

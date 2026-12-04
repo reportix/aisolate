@@ -53,7 +53,7 @@ class RolesClaimIntegrationTest {
 
     // Act
     Result result =
-        governedQuery.call(nora, "hr-assistant", "v1", REVISION, "read_records", Map.of());
+        governedQuery.call(nora, "hr-assistant", "v1", REVISION, false, "read_records", Map.of());
 
     // Assert
     assertThat(result.rowCount()).isEqualTo(rows);

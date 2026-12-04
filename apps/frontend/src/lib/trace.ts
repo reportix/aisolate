@@ -4,6 +4,7 @@ import {
   type GatewayOutcome,
   type Outcome,
   eventLabel,
+  isDoorRefusal,
   isGatewayLine,
   isSealed,
 } from "./audit";
@@ -20,7 +21,7 @@ import { number } from "./text";
 export type TraceSummary = {
   id: number;
   ts: string;
-  event: "exchange" | "refusal" | "gateway_request" | "gateway_answer";
+  event: "exchange" | "refusal" | "tool_call" | "gateway_request" | "gateway_answer";
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -205,6 +206,8 @@ function labelOf(step: Step, call: number): string {
   switch (step.kind) {
     case "exchange":
       return capital(step.name);
+    case "door":
+      return "Door";
     case "embedding":
       return llmOf(step) ? `Embedding · ${llmOf(step)}` : "Embedding";
     case "model":
@@ -296,6 +299,7 @@ export function gatewayLinesOf(detail: TraceDetail): GatewayLines | null {
 export function ioOf(event: AuditLine | GatewayLine, answer: GatewayLine | null = null): Io {
   if (isGatewayLine(event)) return gatewayIoOf(event, answer);
   const sealed = isSealed(event);
+  if (event.event === "tool_call" || isDoorRefusal(event)) return doorIoOf(event, sealed);
   return {
     inputs: JSON.stringify(sealed ? { text: "sealed" } : { question: event.question }, null, 2),
     outputs: JSON.stringify(
@@ -343,6 +347,34 @@ export function gatewayIoOf(request: GatewayLine | null, answer: GatewayLine | n
     note: sealed
       ? "From the audit record. Its request and answer are sealed."
       : "From the audit record; the trace itself holds no request or answer.",
+  };
+}
+
+/**
+ * A request at the door, a call it relayed or one it refused: it asked no question and got no
+ * answer, so its inputs are its call, the tool and its arguments, the arguments alone being sealed.
+ */
+function doorIoOf(event: AuditLine, sealed: boolean): Io {
+  const call = event.tools[0];
+  return {
+    inputs: JSON.stringify(
+      call ? { tool: call.name, arguments: sealed ? "sealed" : (call.args ?? null) } : {},
+      null,
+      2,
+    ),
+    outputs: JSON.stringify(
+      {
+        outcome: event.outcome,
+        ...(event.reason && { reason: event.reason }),
+        ...(call?.rows != null && { rows: call.rows }),
+        ...(call?.error && { error: call.error }),
+      },
+      null,
+      2,
+    ),
+    note: sealed
+      ? "From the audit record. Its call's arguments are sealed."
+      : "From the audit record; the trace itself holds no arguments or rows.",
   };
 }
 

@@ -44,6 +44,10 @@ spec:
                     items:
                       type: "string"
                     type: "array"
+                  toolCallers:
+                    items:
+                      type: "string"
+                    type: "array"
                 type: "object"
               conversations:
                 properties:

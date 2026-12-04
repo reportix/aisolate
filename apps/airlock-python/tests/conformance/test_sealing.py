@@ -28,7 +28,7 @@ def _schema(name: str) -> dict:
 # The schema of each event's line: a chat line's or a gateway's. An event neither names has no schema, and fails.
 CHAT_LINE = _schema("audit-event.schema.json")
 GATEWAY_LINE = _schema("gateway-line.schema.json")
-SCHEMAS = {"exchange": CHAT_LINE, "refusal": CHAT_LINE, "gateway_request": GATEWAY_LINE, "gateway_answer": GATEWAY_LINE}
+SCHEMAS = {"exchange": CHAT_LINE, "refusal": CHAT_LINE, "tool_call": CHAT_LINE, "gateway_request": GATEWAY_LINE, "gateway_answer": GATEWAY_LINE}
 CASES = VECTORS["cases"]
 IDS = [case["id"] for case in CASES]
 KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]["public_key"]))
@@ -70,8 +70,9 @@ def _sealed(case: dict, runtime: str) -> dict:
 
 
 def _parts(line: dict) -> dict:
-    """What opening must give: each part the line has by its name, as ``open_sealed`` names it. A gateway's line has
-    none of a chat line's text, and a chat line no request: missing is not having it, as null is."""
+    """What opening must give: each part the line has by its name, as ``open_sealed`` names it. A field that is null
+    has no part, nor one its kind does not have: a gateway's line has none of a chat line's text, a chat line no
+    request, and a ``tool_call`` line no question."""
     parts = {field: line[field] for field in ("question", "answer", "grounding", "request")
              if line.get(field) is not None}
     parts |= {f"tools[{call}].args": tool["args"] for call, tool in enumerate(line.get("tools") or [])

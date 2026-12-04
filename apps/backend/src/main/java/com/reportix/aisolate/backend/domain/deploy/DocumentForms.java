@@ -230,12 +230,13 @@ public final class DocumentForms {
   /**
    * The project's Airlock as the AIsolate UI's form saves it, parsed strictly with the stored
    * Space: each field the document writes replaces the stored airlock's, a field it leaves out
-   * keeps it, so roles added in the UI survive a document without roles, and so does what the
-   * airlock keeps of conversations: written, the document's replaces the stored one whole. A new
-   * airlock starts with its id as its name and the default callers, keeping no conversations. Each
-   * data source lands with the credentials the split took out; the Secret names are the server's. A
-   * Bedrock model keeps the Secret the stored airlock's model of its id names, as the save keeps
-   * any model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
+   * keeps it, so roles added in the UI survive a document without roles, tool callers one without
+   * {@code toolCallers} (an empty list written closes the door), and so does what the airlock keeps
+   * of conversations: written, the document's replaces the stored one whole. A new airlock starts
+   * with its id as its name and the default callers, keeping no conversations. Each data source
+   * lands with the credentials the split took out; the Secret names are the server's. A Bedrock
+   * model keeps the Secret the stored airlock's model of its id names, as the save keeps any
+   * model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
    * provider or its URL changed; without one the loader refuses it, as the keys are typed in the
    * AIsolate UI alone.
    *
@@ -267,7 +268,7 @@ public final class DocumentForms {
     AirlockFormDTO base =
         stored == null
             ? new AirlockFormDTO(
-                project.airlock(), project.airlock(), "", null, null, null, null, null, null)
+                project.airlock(), project.airlock(), "", null, null, null, null, null, null, null)
             : stored.form();
     JsonNode writtenAccess = written.path("access");
     return new AirlockFormDTO(
@@ -277,6 +278,9 @@ public final class DocumentForms {
         writtenAccess.has("roles") ? parsed.spec().access().roles() : base.roles(),
         writtenAccess.has("callers") ? parsed.spec().access().callers() : base.callers(),
         writtenAccess.has("clients") ? parsed.spec().access().clients() : base.clients(),
+        writtenAccess.has("toolCallers")
+            ? parsed.spec().access().toolCallers()
+            : base.toolCallers(),
         written.has("llms") ? rows(parsed.spec().llms()) : base.llms(),
         written.has("dataSources")
             ? rows(project.airlock(), parsed.spec().dataSources(), project.credentials())

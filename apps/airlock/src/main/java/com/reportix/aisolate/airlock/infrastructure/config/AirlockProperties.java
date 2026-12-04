@@ -24,6 +24,7 @@ import org.springframework.util.unit.DataSize;
  * @param audit where the audit lines go besides stdout
  * @param conversations where an airlock that keeps conversations keeps them
  * @param gateway what a gateway's pod is held to; a chat version's pod reads none of it
+ * @param tools the door to the version's tools: how many calls a person may make through it
  */
 @ConfigurationProperties("aisolate")
 public record AirlockProperties(
@@ -35,7 +36,8 @@ public record AirlockProperties(
     @DefaultValue List<DataSourceLogin> datasource,
     @DefaultValue Audit audit,
     @DefaultValue Conversations conversations,
-    @DefaultValue Gateway gateway) {
+    @DefaultValue Gateway gateway,
+    @DefaultValue Tools tools) {
 
   /**
    * The controller renders both as plain numbers of bytes, from the chart's {@code
@@ -103,6 +105,14 @@ public record AirlockProperties(
   }
 
   public record ToolServer(@DefaultValue("http://localhost:8081/mcp") String url) {}
+
+  /**
+   * @param callsPerMinute the calls a person may make through the door in any 60 seconds, the
+   *     install's {@code platform.tools.callsPerMinute}
+   * @param pods how many airlock pods of the version share that figure, the Deployment's replicas:
+   *     each pod admits its share alone, as pods keep no state with one another
+   */
+  public record Tools(@DefaultValue("30") int callsPerMinute, @DefaultValue("1") int pods) {}
 
   /**
    * What one exchange may cost. {@code maxDuration} is a backstop checked between steps: the

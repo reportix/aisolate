@@ -106,26 +106,56 @@ final class McpSyncToolClient implements McpToolClient, AutoCloseable {
   @Override
   public String callTool(
       String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
-    McpSchema.CallToolRequest request =
-        new McpSchema.CallToolRequest(toolName, arguments, pin(airlock));
-    McpSchema.CallToolResult result = asCurrentUser(() -> mcpClient.callTool(request));
-    String resultText =
-        result.content().stream()
-            .filter(McpSchema.TextContent.class::isInstance)
-            .map(content -> ((McpSchema.TextContent) content).text())
-            .findFirst()
-            .orElse("");
+    McpSchema.CallToolResult result = call(toolName, arguments, pin(airlock));
+    String resultText = textOf(result);
     if (Boolean.TRUE.equals(result.isError())) {
       // The tool server's category and data source travel in _meta; its text is for the model.
-      Map<String, Object> meta = result.meta() == null ? Map.of() : result.meta();
+      Map<String, Object> meta = metaOf(result);
       throw new ToolCallFailedException(resultText, meta.get("error"), meta.get("data_source"));
     }
     return resultText;
   }
 
+  @Override
+  public Relayed relay(String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
+    Map<String, Object> meta = new HashMap<>(pin(airlock));
+    meta.put("door", true);
+    McpSchema.CallToolResult result = call(toolName, arguments, meta);
+    Map<String, Object> resultMeta = metaOf(result);
+    boolean isError = Boolean.TRUE.equals(result.isError());
+    return new Relayed(
+        textOf(result),
+        isError,
+        isError ? ToolCallFailedException.categoryOf(resultMeta.get("error")) : null,
+        resultMeta.get("data_source") instanceof String dataSource ? dataSource : null);
+  }
+
+  private McpSchema.CallToolResult call(
+      String toolName, Map<String, Object> arguments, Map<String, Object> meta) {
+    McpSchema.CallToolRequest request = new McpSchema.CallToolRequest(toolName, arguments, meta);
+    return asCurrentUser(() -> mcpClient.callTool(request));
+  }
+
+  /** The result's first text content; empty when it has none. */
+  private static String textOf(McpSchema.CallToolResult result) {
+    if (result.content() == null) {
+      return "";
+    }
+    return result.content().stream()
+        .filter(McpSchema.TextContent.class::isInstance)
+        .map(content -> ((McpSchema.TextContent) content).text())
+        .findFirst()
+        .orElse("");
+  }
+
+  private static Map<String, Object> metaOf(McpSchema.CallToolResult result) {
+    return result.meta() == null ? Map.of() : result.meta();
+  }
+
   /**
    * The {@code _meta} of a call and a list. All three from the admitted version, never from model
-   * output: the server pins its policy to exactly this version at this revision.
+   * output nor from a door's caller: the server pins its policy to exactly this version at this
+   * revision.
    */
   private static Map<String, Object> pin(AirlockDefinition airlock) {
     return Map.of(
@@ -188,9 +218,9 @@ final class McpSyncToolClient implements McpToolClient, AutoCloseable {
   private static ToolCallFailedException asFixedMessage(RuntimeException failed) {
     for (Throwable cause = failed; cause != null; cause = cause.getCause()) {
       if (cause instanceof McpHttpClientTransportAuthorizationException) {
-        return new ToolCallFailedException("the tool server rejected the request");
+        return new ToolCallFailedException(ToolCallFailedException.SERVER_REJECTED);
       }
     }
-    return new ToolCallFailedException("the tool server could not be reached");
+    return new ToolCallFailedException(ToolCallFailedException.SERVER_UNREACHABLE);
   }
 }

@@ -4,8 +4,8 @@ metadata: {name: acme-hr}
 spec:
   space: hr-acme
   displayName: Acme HR assistant
-  # Only its space's roles: employee and ceo.
-  access: {roles: [], callers: ["*"]}
+  # Only its space's roles: employee and ceo. Its tools are open to agents, through its door.
+  access: {roles: [], callers: ["*"], toolCallers: [agents]}
   dataSources:
     - id: hr-documents
       url: jdbc:postgresql://acme-db.aisolate.svc:5432/acme_hr

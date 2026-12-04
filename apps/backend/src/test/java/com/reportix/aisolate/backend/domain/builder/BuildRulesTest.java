@@ -276,6 +276,7 @@ class BuildRulesTest {
               List.of(),
               List.of("*"),
               null,
+              null,
               List.of(model("qwen", "qwen3.6"), model("granite", "granite4.1:3b")),
               null,
               null));

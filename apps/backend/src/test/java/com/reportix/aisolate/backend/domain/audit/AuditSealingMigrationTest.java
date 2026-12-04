@@ -65,7 +65,7 @@ class AuditSealingMigrationTest {
                 "SELECT text_mode || ', ' || coalesce(key_id, 'no key') FROM audit_events ORDER BY"
                     + " id"))
         .containsExactly("clear, no key", "clear, no key");
-    // Today's code reads today's table (V9 adds the model id column): the lines verify once the
+    // Today's code reads today's table (V10 adds the model id column): the lines verify once the
     // later migrations ran too, which change no line
     migrate(url, "latest");
     AuditService.Verification verification = service(url).verify("acme", "hr");

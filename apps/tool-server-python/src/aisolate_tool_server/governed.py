@@ -72,6 +72,12 @@ class PolicySource:
             return None
         return self.policies.get((pins[0], pins[1]))
 
+    @staticmethod
+    def door(meta: Mapping[str, Any] | None) -> bool:
+        """The mark the version's airlock pod adds to a call it relays from the door to the airlock's tools: the JSON
+        value true alone, so a string, a number or false is no mark (Java: ``GovernedToolsConfig.readDoor``)."""
+        return meta is not None and meta.get("door") is True
+
 
 class Database(Protocol):
     """The data sources as the governed query uses them."""
@@ -136,6 +142,7 @@ class GovernedQueries:
         """Runs one call; ValueError for arguments that do not fit (a tool error the model sees).
         ``parent``: the request's trace context (the call runs on a worker thread)."""
         policy = self.policies.find(meta)
+        door = PolicySource.door(meta)
         with telemetry.span(tracer, f"governed query {tool}", context=parent) as span:
             for key in ("airlock", "version", "revision"):
                 pin = meta.get(key) if meta is not None else None
@@ -143,7 +150,7 @@ class GovernedQueries:
             _tag(span, "aisolate.tool", tool)
             outcome = "error"
             try:
-                result = self._answer(claims, policy, tool, arguments, span)
+                result = self._answer(claims, policy, door, tool, arguments, span)
                 _tag(span, "aisolate.entity", result.entity)
                 _tag(span, "aisolate.rows", result.row_count)
                 outcome = "rows" if result.row_count > 0 else "empty" if result.rules else "denied"
@@ -157,15 +164,22 @@ class GovernedQueries:
                 QUERIES.labels(policy.airlock if policy else "none", policy.version if policy else "none",
                                tool, outcome).inc()
 
-    def _answer(self, claims: Mapping[str, Any], policy: Policy | None, tool: str, arguments: dict[str, Any], span: Span) -> Result:
+    def _answer(self, claims: Mapping[str, Any], policy: Policy | None, door: bool, tool: str,
+                arguments: dict[str, Any], span: Span) -> Result:
         if policy is None:
             return Result.empty("", "")
         caller = Principal.of(claims, self.roles_claim)
         # Gate 2 again on this server's own reading of the token, a draft's testers with it, so that a
         # draft's data is no more open here than its chat is at the airlock pod; then gate 3. No
-        # lookup, no query before.
+        # lookup, no query before. A call relayed from the door is admitted as the door admits it: the
+        # mark selects which list the client must be in, the tool callers or the callers, never whether
+        # a role is needed.
         access = policy.access
-        refused = caller.admission_failure(access.roles, access.callers, access.clients, testers=policy.testers)
+        if door:
+            refused = caller.tool_caller_admission_failure(access.roles, access.tool_callers, access.clients,
+                                                           testers=policy.testers)
+        else:
+            refused = caller.admission_failure(access.roles, access.callers, access.clients, testers=policy.testers)
         if refused is not None or tool not in policy.tools:
             return Result.empty("", policy.rule_version)
         plugin, published = self._tools[tool]

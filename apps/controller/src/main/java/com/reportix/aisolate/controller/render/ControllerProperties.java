@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * The installation-level part of what the controller renders: what the chart decided at install
@@ -32,6 +33,8 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  *     whether defined on the Global, a space, an airlock or the version
  * @param gateway the chart's {@code platform.gateway}, the limits of every gateway's pod; absent:
  *     the defaults
+ * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
+ *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -49,12 +52,22 @@ public record ControllerProperties(
     Conversations conversations,
     Scheduling scheduling,
     Llms llms,
-    Gateway gateway) {
+    Gateway gateway,
+    @DefaultValue Tools tools) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
     llms = llms == null ? new Llms(null) : llms;
     gateway = gateway == null ? new Gateway(null, null, null) : gateway;
+    // Each airlock pod of a version admits its share of the limit and at least one call: with
+    // fewer calls than pods, the pods together would admit more than the figure the refusal names
+    if (tools != null && airlockPods != null && tools.callsPerMinute() < airlockPods.replicas()) {
+      throw new IllegalArgumentException(
+          "platform.tools.callsPerMinute is at least platform.airlock.replicas, "
+              + airlockPods.replicas()
+              + ", not "
+              + tools.callsPerMinute());
+    }
   }
 
   /**
@@ -330,6 +343,21 @@ public record ControllerProperties(
       if (value < 1) {
         throw new IllegalArgumentException(
             "platform.gateway." + key + " must be at least 1, not " + value);
+      }
+    }
+  }
+
+  /**
+   * @param callsPerMinute the chart's {@code platform.tools.callsPerMinute}: the calls a person may
+   *     make through a version's door in any 60 seconds, which that version's airlock pods share
+   */
+  public record Tools(@DefaultValue("30") int callsPerMinute) {
+    public Tools {
+      // Every airlock pod refuses to start on such a limit: the controller refuses it first, so no
+      // version is rolled out to pods that cannot run
+      if (callsPerMinute < 1) {
+        throw new IllegalArgumentException(
+            "platform.tools.callsPerMinute is at least 1, not " + callsPerMinute);
       }
     }
   }

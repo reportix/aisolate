@@ -14,20 +14,15 @@ import com.reportix.aisolate.sdk.LlmException;
 import com.reportix.aisolate.sdk.Passage;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.observation.Observation;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -40,7 +35,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.tool.ToolCallback;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -147,16 +141,6 @@ final class ChatExchange implements Exchange {
 
   /** Row handles are numbered across the exchange: a row of another evidence never resolves. */
   private int rowHandles;
-
-  /** Exact decimals: 78000.00 stays 78000.00, for the model and for every figure. */
-  private static final JsonMapper EVIDENCE =
-      JsonMapper.builder()
-          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-          .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-          .build();
-
-  /** The canonical form {@code rows_hash} is taken of; never configured, so never different. */
-  private static final JsonMapper CANONICAL = JsonMapper.builder().build();
 
   /** Each tool result as the model was shown it, without the rules behind it, by evidence id. */
   private final Map<String, String> toolResultsForModel = new LinkedHashMap<>();
@@ -622,7 +606,7 @@ final class ChatExchange implements Exchange {
     try {
       // MCP tools/call, authorised as the current user by the client; _meta names the airlock.
       String evidenceJson = toolServer.callTool(toolName, toolArguments, airlock);
-      ToolEvidence returned = EVIDENCE.readValue(evidenceJson, ToolEvidence.class);
+      ToolEvidence returned = ToolEvidence.read(evidenceJson);
       String evidenceId = "ev-" + (browserEvidence.size() + 1);
       ChatEvent.Evidence forBrowser =
           new ChatEvent.Evidence(
@@ -637,7 +621,7 @@ final class ChatExchange implements Exchange {
               returned.sqlHash(),
               returned.dataSource(),
               returned.obligationsHash(),
-              rowsHash(returned.rows()));
+              RowsHash.of(returned.rows()));
       browserEvidence.add(forBrowser);
       eventSink.accept(forBrowser);
       retained.put(evidenceId, new Evidence(evidenceId, toolName, evidenceJson));
@@ -749,30 +733,6 @@ final class ChatExchange implements Exchange {
       }
     });
     return applied;
-  }
-
-  /**
-   * The rows as an auditor re-running the query gets them: sha256 of the rows as compact JSON, each
-   * row's keys sorted, a number as plain decimal text without trailing zeros.
-   */
-  static String rowsHash(List<Map<String, Object>> rows) {
-    List<Map<String, Object>> canonical = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      Map<String, Object> sorted = new TreeMap<>();
-      row.forEach((column, value) ->
-          sorted.put(
-              column, value instanceof Number ? Grounding.plain(Grounding.number(value)) : value));
-      canonical.add(sorted);
-    }
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(
-                      CANONICAL.writeValueAsString(canonical).getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
   }
 
   private List<Message> requireMessagesWithinBudget() {

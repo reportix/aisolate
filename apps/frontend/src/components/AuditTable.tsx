@@ -3,7 +3,7 @@ import Link from "next/link";
 import {
   type AuditSummary,
   type Figures,
-  listedOutcome,
+  outcomeCell,
   outcomeLabel,
   tokens,
   utc,
@@ -87,7 +87,7 @@ export function AuditTable({ events, opening }: Props) {
             </Td>
             {/* The reason on hover: the event's page says it in full. */}
             <Td className={cx(pad, "font-normal")} title={e.reason ? outcomeLabel(e) : undefined}>
-              {listedOutcome(e)}
+              {outcomeCell(e)}
             </Td>
             <Td className={pad}>
               <FigureBadges figures={e.figures} />

@@ -30,8 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Publishes the tools the served versions offer, one per name as the plugin publishing it describes
  * it, each behind the same gates: identity comes from the validated token on this request, never
  * from the arguments; the airlock, the version's label and the revision come from the call's {@code
- * _meta}; the handler reaches the data only through the governed query bound to that user. AIsolate
- * itself defines no tool.
+ * _meta}, and so does the mark of a call relayed from the door; the handler reaches the data only
+ * through the governed query bound to that user. AIsolate itself defines no tool.
  */
 @Configuration
 @RequiredArgsConstructor
@@ -84,6 +84,7 @@ public class GovernedToolsConfig {
                         readPin(request.meta(), "airlock"),
                         readPin(request.meta(), "version"),
                         readPin(request.meta(), "revision"),
+                        readDoor(request.meta()),
                         name,
                         request.arguments() == null ? Map.of() : request.arguments())));
   }
@@ -143,6 +144,16 @@ public class GovernedToolsConfig {
   /** A JSON string; anything else a caller sends pins nothing. */
   private static String readPin(Map<?, ?> meta, String key) {
     return meta != null && meta.get(key) instanceof String value ? value : null;
+  }
+
+  /**
+   * The mark the version's airlock pod adds to a call it relays from the door to the airlock's
+   * tools: {@code door} holding the JSON value {@code true}. A string, a number or {@code false} is
+   * no mark, as Python's {@code is True} reads it. Public so the conformance runner judges the mark
+   * by this very reading.
+   */
+  public static boolean readDoor(Map<?, ?> meta) {
+    return meta != null && Boolean.TRUE.equals(meta.get("door"));
   }
 
   /** The token that authenticated this very request: its claims decide the rules. */

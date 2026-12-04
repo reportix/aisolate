@@ -14,6 +14,8 @@ class TraceTreeTest {
   @CsvSource({
     "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/chat, , http",
     "exchange hr-space/hr, , exchange",
+    // A client's request at an airlock's door: the root its admission and its tool call nest under
+    "door hr/x, , door",
     "admission, , admission",
     "Read HR documents, aisolate.handler, handler",
     "Remember the conversation, aisolate.handler, handler",

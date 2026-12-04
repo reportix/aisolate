@@ -215,3 +215,76 @@ system that wants one pair of lines per call sets `max_retries=0` and decides it
 A request is at most `platform.gateway.maxRequestBytes` (1 MiB by default): a longer history is 413, and the
 system sends less of it. The same token and key rules apply to `GET …/models`, which a client reads to list the
 models: it writes no audit line when admitted, and a `refusal` line when refused at admission.
+
+## An agent's own tools
+
+An agent that speaks MCP can use an airlock's tools itself, with no model of the airlock in between: it signs in,
+lists the version's tools and calls them, and the airlock's MCP server answers under the same rules as for a question.
+The model, the prompt and the handlers do not run. Each call is a call a person made through a client, so what comes
+back is bounded by that person's roles.
+
+The door is closed until the airlock opens it. Name the agent's OAuth client in the airlock's `access.toolCallers`
+(the **Tool callers** list on the airlock's page in the AIsolate UI, or [`toolCallers`](documents.md#the-project-file)
+in the project file): its `azp`, exactly, with no `*`. An airlock that names none has no door, and a request to it is
+404. A version is its own door: it answers for its own tools, so every version of an airlock that names tool callers
+has one.
+
+The endpoint is the version's, beside its chat:
+
+```
+POST /v1/spaces/acme/airlocks/hr/versions/v1/mcp
+```
+
+An agent does not have to build it: `GET /v1/airlocks` gives every version it may use a `tools_endpoint`, present
+when the door admits the token for that version and left out otherwise ([API](api.md#the-door-to-an-airlocks-tools)). The door
+speaks MCP's streamable HTTP, stateless, at the protocol versions `2024-11-05`, `2025-03-26`, `2025-06-18` and
+`2025-11-25`: the official Python client (`mcp` 2.3.0) connects as it is, its default `auto` mode falling back to the
+handshake when the door refuses its first probe.
+
+```python
+import asyncio
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
+
+URL = "https://aisolate.example.com/v1/spaces/acme/airlocks/hr/versions/v1/mcp"
+
+async def main(token: str) -> None:
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
+        async with Client(streamable_http_client(URL, http_client=http)) as client:
+            listed = await client.list_tools()
+            print([tool.name for tool in listed.tools])
+            result = await client.call_tool("read_my_records", {"entity": "hr.compensation"})
+            print(result.content[0].text, result.structured_content)
+
+asyncio.run(main("<access token>"))
+```
+
+The token is an AIsolate access token (audience `aisolate`) issued to that client, got as in [Sign in](#sign-in) with the
+client `agents`: for a person, a role the space or the airlock lists and an `azp` in `toolCallers` (the `callers`
+are not consulted: the door has its own list). A machine client that asks as itself, with no e-mail, is admitted when
+its `azp` is in `clients` and also in `toolCallers`. A draft's door answers its testers alone.
+
+What comes back:
+
+- `tools/list`: the version's tools, in its `tools` order, each with the name, description and input schema its MCP
+  server lists. A tool the MCP server does not list is left out.
+- `tools/call`: the MCP server's answer, byte for byte, as `content[0].text`, its parse as `structuredContent`,
+  `isError` false. The rows are in it: unlike an answer to a question, a call hands the rows to the agent, at most
+  100 a call, the tool's own cap. An error the tool reports comes back with `isError` true and its sentence; a tool
+  server that cannot be reached or refuses the request, with the airlock's own sentence.
+
+A person may make a limited number of calls in a minute: `platform.tools.callsPerMinute`, 30 by default, counted on
+the token's `sub` and shared among the airlock's pods. A call past it gets the JSON-RPC error `-32000`, `Tool call
+limit reached: 30 calls per minute`, and can be retried when the oldest of the minute's calls is a minute old.
+
+The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#the-door-to-an-airlocks-tools) lists:
+401 for a token that is not valid, 403 for a person or a client the airlock does not admit, 404 for a version with no
+door, `-32602` for a tool the version does not list. Admission refusals and calls past the limit or to an unlisted tool
+leave one `refusal` line on the audit trail.
+
+Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is (in clear, as an
+exchange's, on a development install): the tool, its arguments, the data source, how many rows, the rules that
+matched, the fingerprint of the restrictions they applied, the statement's hash and the hash of the rows
+([Audit](audit.md#the-three-events), [Security](security.md#a-call-at-the-door)). The arguments are sealed, as an exchange's are; the rows are not kept, only their
+hash.

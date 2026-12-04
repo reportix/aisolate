@@ -21,11 +21,13 @@ public class AirlockController {
 
   private final AirlockAdmissionService airlockAdmission;
 
-  // Chat clients: any valid token; each airlock's own admission (gate 2) decides what it sees.
+  // Chat clients and tool callers: any valid token; each airlock's own admission, at its chat or
+  // its door, decides what it sees.
 
   /**
-   * The airlocks this token may use, each with the endpoint it may post to: the chat's picker. An
-   * airlock before its first deploy is listed without tools.
+   * The airlocks this token may use, each version with its chat's endpoint: the chat's picker; and,
+   * where the version's door admits the token, the door's. An airlock before its first deploy is
+   * listed without tools.
    */
   @GetMapping("/airlocks")
   public List<AirlockSummaryDTO> list(@AuthenticationPrincipal Jwt jwt) {

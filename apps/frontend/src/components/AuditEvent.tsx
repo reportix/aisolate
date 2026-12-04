@@ -28,6 +28,7 @@ import {
   type GatewayLine,
   type Opened,
   chainLine,
+  isDoorRefusal,
   isGatewayLine,
   isSealed,
   outcomeLabel,
@@ -88,7 +89,8 @@ export function AuditEventView({ detail, chain, pair, within }: Props) {
 
 /**
  * An airlock's line: the question, the answer with its figures' provenance, the tools it called,
- * what it cost, and whether it is unchanged.
+ * what it cost, and whether it is unchanged. A call at the door shows its call in place of the
+ * question and the answer, and its arguments as an exchange's text.
  */
 function AirlockEventView({
   detail: { opened, ...record },
@@ -98,9 +100,58 @@ function AirlockEventView({
   // The text shown is the stored line's own, or what an opening opened of it: never another.
   const e = opened?.status === "opened" ? withOpened(stored, opened) : stored;
   const sealed = isSealed(stored) && opened?.status !== "opened";
+  const toolCall = e.event === "tool_call";
+  // A door request has no question: refused, it says where, in place of the question a chat refusal shows.
+  const doorRefusal = isDoorRefusal(e);
+  const call = e.tools[0];
   return (
     <>
-      {sealed ? (
+      {toolCall ? (
+        <Section title="Tool call">
+          <dl className="divide-y divide-hairline">
+            <DefinitionRow label="Tool">
+              <Mono value={call?.name ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Data source">
+              <Mono value={call?.data_source ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows">{call?.rows ?? "—"}</DefinitionRow>
+            <DefinitionRow label="Rule version">
+              <Mono value={call?.rule_version ?? ""} />
+            </DefinitionRow>
+            {/* Its rules and fingerprint are in Technical details, per call, as an exchange's are */}
+            <DefinitionRow label="Statement hash">
+              <Mono value={call?.sql_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows hash">
+              <Mono value={call?.rows_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Error">
+              <Mono value={call?.error ?? ""} />
+            </DefinitionRow>
+            {/* A call's text is its arguments: shown as an opened exchange shows its question */}
+            {!sealed && (
+              <DefinitionRow label="Arguments">
+                <Mono value={call?.args ? JSON.stringify(call.args) : ""} none="none recorded" />
+              </DefinitionRow>
+            )}
+          </dl>
+          {sealed && (
+            <p className="px-4 py-3 text-sm text-ink-secondary">
+              {opened?.status === "unreadable" ? UNREADABLE : "Arguments: sealed"}
+            </p>
+          )}
+        </Section>
+      ) : doorRefusal ? (
+        <Section title="Request">
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
+            Refused at the tools&apos; door
+          </p>
+          {opened?.status === "unreadable" && (
+            <p className="px-4 pb-3 text-sm leading-7 text-ink-secondary">{UNREADABLE}</p>
+          )}
+        </Section>
+      ) : sealed ? (
         <Section title="Question and answer">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
             {opened?.status === "unreadable" ? UNREADABLE : SEALED}
@@ -126,34 +177,41 @@ function AirlockEventView({
           </Section>
         </>
       )}
-      <Section
-        title="Tools"
-        description={
-          sealed
-            ? "Each call the model made. Its arguments are sealed."
-            : "Each call the model made, with the arguments it ran with."
-        }
-      >
-        <Table>
-          <thead>
-            <tr>
-              <Th>Tool</Th>
-              <Th>Data source</Th>
-              <Th>Rows</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
-            {e.tools.map((t, i) => (
-              <Tr key={i}>
-                <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
-                <Td>{t.data_source ?? "—"}</Td>
-                <Td>{t.rows ?? "—"}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
+      {!toolCall && (
+        <Section
+          title="Tools"
+          description={
+            // No model asks at the door, and a refused call never ran
+            doorRefusal
+              ? sealed
+                ? "What the request asked to call, if anything. The door refused it, so nothing ran; its arguments are sealed."
+                : "What the request asked to call, if anything, with the arguments it sent. The door refused it, so nothing ran."
+              : sealed
+                ? "Each call the model made. Its arguments are sealed."
+                : "Each call the model made, with the arguments it ran with."
+          }
+        >
+          <Table>
+            <thead>
+              <tr>
+                <Th>Tool</Th>
+                <Th>Data source</Th>
+                <Th>Rows</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
+              {e.tools.map((t, i) => (
+                <Tr key={i}>
+                  <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
+                  <Td>{t.data_source ?? "—"}</Td>
+                  <Td>{t.rows ?? "—"}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </Section>
+      )}
       <Section title="Details">
         <dl className="divide-y divide-hairline">
           <DefinitionRow label="Outcome">{outcomeLabel(e)}</DefinitionRow>
@@ -167,32 +225,45 @@ function AirlockEventView({
           <DefinitionRow label="User">
             <Mono value={e.user ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Model">
-            {e.model ? (
-              <Mono
-                value={`${e.model.provider}/${e.model.name}`}
-                from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
-              />
-            ) : (
-              <Quiet>none reached</Quiet>
-            )}
-          </DefinitionRow>
-          <DefinitionRow label="Tokens in / out">
-            {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
-          </DefinitionRow>
+          {!toolCall && (
+            <>
+              <DefinitionRow label="Model">
+                {e.model ? (
+                  <Mono
+                    value={`${e.model.provider}/${e.model.name}`}
+                    from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
+                  />
+                ) : (
+                  <Quiet>none reached</Quiet>
+                )}
+              </DefinitionRow>
+              <DefinitionRow label="Tokens in / out">
+                {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
+              </DefinitionRow>
+            </>
+          )}
           <DefinitionRow label="Duration">{`${seconds.format(e.duration_ms / 1000)} s`}</DefinitionRow>
-          <DefinitionRow label="Verdicts">
-            <MonoChips names={e.verifiers.map((v) => `${v.name}: ${v.verdict}`)} />
-          </DefinitionRow>
+          {toolCall ? (
+            <DefinitionRow label="Client">
+              <Mono value={e.client ?? ""} />
+            </DefinitionRow>
+          ) : (
+            <DefinitionRow label="Verdicts">
+              <MonoChips names={(e.verifiers ?? []).map((v) => `${v.name}: ${v.verdict}`)} />
+            </DefinitionRow>
+          )}
           <DefinitionRow label="Tamper check">
             <ChainState chain={chain} plain />
           </DefinitionRow>
         </dl>
       </Section>
-      <TechnicalDetails record={record} line={e} chain={chain}>
-        <DefinitionRow label="Evidence">
-          <MonoChips names={e.evidence} />
-        </DefinitionRow>
+      {/* A call at the door names its client among the details above, and gathered no evidence */}
+      <TechnicalDetails record={record} line={e} chain={chain} client={!toolCall}>
+        {!toolCall && (
+          <DefinitionRow label="Evidence">
+            <MonoChips names={e.evidence ?? []} />
+          </DefinitionRow>
+        )}
         <DefinitionRow label="Rows hashes">
           {e.tools.some((t) => t.rows_hash) ? (
             <span className="grid gap-1 break-all">
@@ -356,11 +427,14 @@ function TechnicalDetails({
   record: { id, received_at, prev_hash, hash },
   line: e,
   chain,
+  client = true,
   children,
 }: {
   record: Pick<AuditDetail, "id" | "received_at" | "prev_hash" | "hash">;
   line: AuditLine | GatewayLine;
   chain: ChainStatus | null;
+  /** Whether the client is a row here; false where the page names it among the details. */
+  client?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -393,9 +467,11 @@ function TechnicalDetails({
         <DefinitionRow label="Revision">
           <Mono value={e.revision ?? ""} />
         </DefinitionRow>
-        <DefinitionRow label="Client">
-          <Mono value={e.client ?? ""} />
-        </DefinitionRow>
+        {client && (
+          <DefinitionRow label="Client">
+            <Mono value={e.client ?? ""} />
+          </DefinitionRow>
+        )}
         <DefinitionRow label="Trace">
           <Mono value={e.trace_id ?? ""} />
         </DefinitionRow>

@@ -62,6 +62,8 @@ class Airlock:
     """Machine clients admitted by azp alone, without an e-mail."""
     keeps_conversations: bool = False
     """Whether its airlock keeps each person's conversations: off unless its document says so."""
+    tool_callers: tuple[str, ...] = ()
+    """The OAuth clients, by their exact ``azp``, that may call its tools through its door: none, no door."""
     testers: tuple[str, ...] | None = field(kw_only=True)
     """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft.
     Named at every construction: a default would read a forgotten list as no draft, open to everyone its

@@ -1,6 +1,6 @@
 import { EmptyRow, Table, Td, Th, Tr, cx, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
-import { outcomeOf } from "@/lib/audit";
+import { outcomeCell, outcomeOf } from "@/lib/audit";
 import { number } from "@/lib/text";
 import { type TraceSummary, duration, rowTime, stepsLabel, totalTokens } from "@/lib/trace";
 
@@ -11,8 +11,9 @@ type Outcome = TraceSummary["outcome"];
 
 /**
  * An outcome as a chip: its state's ink on a wash of it, the word always beside the hue, in the
- * Audit list's words. A gateway's call cut short, left by its caller or with no answer recorded
- * warns; one its model's server failed or that ran out of time is an error.
+ * Audit list's words; a call through the door reads as the audit list reads it, "Tool call:
+ * answered". A gateway's call cut short, left by its caller or with no answer recorded warns; one
+ * its model's server failed or that ran out of time is an error.
  */
 const TONE: Record<Outcome, string> = {
   answered: "bg-ok/10 text-ok",
@@ -26,12 +27,17 @@ const TONE: Record<Outcome, string> = {
   no_answer: "bg-warn/10 text-warn",
 };
 
-function OutcomeChip({ outcome }: { outcome: Outcome }) {
+function OutcomeChip({ trace }: { trace: TraceSummary }) {
   return (
     <span
-      className={cx("inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium", TONE[outcome])}
+      className={cx(
+        "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",
+        TONE[trace.outcome],
+      )}
     >
-      {outcomeOf(outcome)}
+      {trace.event === "tool_call" && trace.outcome !== "no_answer"
+        ? outcomeCell({ ...trace, outcome: trace.outcome })
+        : outcomeOf(trace.outcome)}
     </span>
   );
 }
@@ -77,7 +83,7 @@ export function TraceTable({ traces, now }: { traces: TraceSummary[]; now: Date 
             <Td className="font-normal">{t.version ?? "—"}</Td>
             <Td className="font-normal">{t.user ?? "—"}</Td>
             <Td>
-              <OutcomeChip outcome={t.outcome} />
+              <OutcomeChip trace={t} />
             </Td>
             <Td className="text-right font-normal">
               {t.duration_ms === null ? "—" : duration(t.duration_ms * 1000)}

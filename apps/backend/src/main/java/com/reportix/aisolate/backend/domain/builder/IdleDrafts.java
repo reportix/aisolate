@@ -16,11 +16,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
- * Drafts nobody asks are stopped (§7.3): a draft that neither started running nor answered an
- * exchange in the last {@code platform.builder.idleDays} days ({@link
- * AirlockVersionRepository#stopIdle}). Its builder starts it again from the Build page; a request
- * awaiting approval waits for its reviewer and is not stopped (R8). At the start, then every hour
- * ({@code aisolate.builder.idle-interval}).
+ * Drafts nobody uses are stopped (§7.3): a draft that neither started running, answered an exchange
+ * nor had its tools called through its door in the last {@code platform.builder.idleDays} days
+ * ({@link AirlockVersionRepository#stopIdle}). Its builder starts it again from the Build page; a
+ * request awaiting approval waits for its reviewer and is not stopped (R8). At the start, then
+ * every hour ({@code aisolate.builder.idle-interval}).
  *
  * <p>The backend takes the step itself, so the record names {@code aisolate} as who took it and
  * says for how long the draft was idle. A stopped version runs nothing and has no document: the

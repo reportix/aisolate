@@ -40,6 +40,16 @@ public record IdentityProperties(
     return versionUrl(spaceId, airlockId, version) + SecurityConfig.OPENAI_BASE_PATH;
   }
 
+  /**
+   * The door of one airlock version: the URL an MCP client lists and calls its tools at, beside its
+   * chat endpoint, so the version's own Ingress rule routes both.
+   *
+   * @param version the version's label within the airlock, for example {@code v1}
+   */
+  public String toolsEndpoint(String spaceId, String airlockId, String version) {
+    return versionUrl(spaceId, airlockId, version) + "/mcp";
+  }
+
   private String versionUrl(String spaceId, String airlockId, String version) {
     return publicUrl + "/v1/spaces/" + spaceId + "/airlocks/" + airlockId + "/versions/" + version;
   }

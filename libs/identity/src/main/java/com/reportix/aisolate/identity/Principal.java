@@ -85,8 +85,8 @@ public record Principal(
 
   /**
    * What admission found wrong, for the audit trail; the client is told only "forbidden". {@code
-   * ROLE} and {@code CLIENT} are gate 2's, the airlock's own; {@code TESTER} is a draft's: its
-   * airlock admits the token, its testers do not list it.
+   * ROLE} and {@code CLIENT} are gate 2's or the door's, the airlock's own; {@code TESTER} is a
+   * draft's: its airlock admits the token, its testers do not list it.
    */
   public enum AdmissionFailure {
     ROLE,
@@ -121,27 +121,64 @@ public record Principal(
       Collection<String> allowedCallers,
       Collection<String> allowedClients,
       Collection<String> testers) {
+    boolean callerListed =
+        azp != null && (allowedCallers.contains("*") || allowedCallers.contains(azp));
     Optional<AdmissionFailure> refused =
-        airlockAdmissionFailure(allowedRoles, allowedCallers, allowedClients);
-    if (refused.isPresent() || testers == null) {
-      return refused;
-    }
-    return isOneOf(testers) ? Optional.empty() : Optional.of(AdmissionFailure.TESTER);
+        isMachineClientOf(allowedClients)
+            ? Optional.empty()
+            : personAdmissionFailure(allowedRoles, callerListed);
+    return refused.or(() -> draftAdmissionFailure(testers));
   }
 
-  private Optional<AdmissionFailure> airlockAdmissionFailure(
+  /**
+   * Admission at the door to an airlock's tools: gate 2 with the airlock's tool callers in the
+   * place of its callers, then a draft's testers as at the chat.
+   *
+   * <p>A token without an e-mail whose calling client is one of the airlock's machine clients is
+   * admitted only when that client is one of its tool callers as well, else {@code CLIENT}; roles
+   * are not consulted. Any other token needs one of its roles among the airlock's space's roles or
+   * its own ({@code ROLE}, looked at first) and its calling client among the tool callers, else
+   * {@code CLIENT}. Both client tests are exact: {@code *} is no wildcard among the tool callers,
+   * so an agent is named before it may call. Then a draft's testers, as {@link #admissionFailure},
+   * so a draft's door answers its testers alone.
+   *
+   * @param testers a draft's testers by e-mail; null for a version that is no draft, which is why
+   *     no overload leaves it out: a caller that forgot the list would open every draft
+   */
+  public Optional<AdmissionFailure> toolCallerAdmissionFailure(
       Collection<String> allowedRoles,
-      Collection<String> allowedCallers,
-      Collection<String> allowedClients) {
-    if (email == null && azp != null && allowedClients.contains(azp)) {
-      return Optional.empty();
+      Collection<String> toolCallers,
+      Collection<String> allowedClients,
+      Collection<String> testers) {
+    boolean toolCallerListed = azp != null && toolCallers.contains(azp);
+    Optional<AdmissionFailure> refused;
+    if (isMachineClientOf(allowedClients)) {
+      refused = toolCallerListed ? Optional.empty() : Optional.of(AdmissionFailure.CLIENT);
+    } else {
+      refused = personAdmissionFailure(allowedRoles, toolCallerListed);
     }
+    return refused.or(() -> draftAdmissionFailure(testers));
+  }
+
+  /** A token without an e-mail from one of the airlock's machine clients: exact, no wildcard. */
+  private boolean isMachineClientOf(Collection<String> allowedClients) {
+    return email == null && azp != null && allowedClients.contains(azp);
+  }
+
+  /** Any other token: one of its roles listed, looked at first, then its calling client. */
+  private Optional<AdmissionFailure> personAdmissionFailure(
+      Collection<String> allowedRoles, boolean clientListed) {
     if (roles.stream().noneMatch(allowedRoles::contains)) {
       return Optional.of(AdmissionFailure.ROLE);
     }
-    boolean callerListed =
-        azp != null && (allowedCallers.contains("*") || allowedCallers.contains(azp));
-    return callerListed ? Optional.empty() : Optional.of(AdmissionFailure.CLIENT);
+    return clientListed ? Optional.empty() : Optional.of(AdmissionFailure.CLIENT);
+  }
+
+  /** Asked only of a token the airlock admits; null testers is a version that is no draft. */
+  private Optional<AdmissionFailure> draftAdmissionFailure(Collection<String> testers) {
+    return testers == null || isOneOf(testers)
+        ? Optional.empty()
+        : Optional.of(AdmissionFailure.TESTER);
   }
 
   private boolean isOneOf(Collection<String> testers) {

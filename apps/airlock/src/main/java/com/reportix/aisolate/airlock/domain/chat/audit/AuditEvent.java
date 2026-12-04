@@ -12,8 +12,9 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * One line of the audit trail: who asked what of which airlock version, what came of it and what it
- * cost. Written once per exchange and once per refused request. It holds provenance, never rows.
- * Every field is described once, in docs/security.md, Audit trail.
+ * cost. Written once per exchange and once per refused request, at the chat or at the door to the
+ * tools; a call the door relays has a line of its own ({@link ToolCallLine}). It holds provenance,
+ * never rows. Every field is described once, in docs/security.md, Audit trail.
  *
  * @param conversation the conversation the chat request named, whether or not its airlock keeps
  *     conversations; null when it named none. The client's own id, up to 64 letters, digits, - and
@@ -123,7 +124,7 @@ public record AuditEvent(
   }
 
   /**
-   * A request the airlock turned away before any exchange: nothing ran, nothing was answered;
+   * A chat request the airlock turned away before any exchange: nothing ran, nothing was answered;
    * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}. {@code
    * conversation} is the one the request named, null when it named none, as on an exchange's line.
    * A gateway's refusal names no conversation and no question, and its reason is also one of the
@@ -160,6 +161,59 @@ public record AuditEvent(
         Outcome.REFUSED,
         reason,
         List.of(),
+        List.of(),
+        List.of(),
+        null,
+        null,
+        null,
+        durationMs);
+  }
+
+  /**
+   * A request the door to the tools turned away. Its request has no conversation and no message, so
+   * {@code conversation}, {@code question} and {@code answer} are null; a refused call ({@code
+   * tools/call}) is its one tool entry, the tool's name and the arguments sent, the rest null, so
+   * the arguments are sealed as a chat refusal's question is. {@code reason} is {@code role},
+   * {@code client} or {@code tester} as at the chat, {@code tool} for a tool the version does not
+   * serve, or {@code limit} for a call past the calls a person may make in a minute.
+   *
+   * @param tool the tool the refused call named; null for a request that is no call, whose line
+   *     then has no tool entry
+   * @param args the arguments the refused call sent; null when it sent none
+   */
+  public static AuditEvent doorRefusal(
+      Instant ts,
+      String traceId,
+      String space,
+      String airlock,
+      String version,
+      String revision,
+      String user,
+      String client,
+      String tool,
+      Map<String, Object> args,
+      String reason,
+      long durationMs) {
+    List<Tool> attempted =
+        tool == null
+            ? List.of()
+            : List.of(new Tool(tool, args, null, null, null, null, null, null, null, null));
+    return new AuditEvent(
+        ts,
+        Event.REFUSAL,
+        traceId,
+        space,
+        airlock,
+        version,
+        revision,
+        user,
+        client,
+        null,
+        null,
+        null,
+        Outcome.REFUSED,
+        reason,
+        attempted,
         List.of(),
         List.of(),
         null,

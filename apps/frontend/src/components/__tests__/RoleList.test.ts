@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addItem } from "../RoleList";
+import { addItem, clientProblem } from "../RoleList";
 
 describe("RoleList addItem", () => {
   it("givenPaddedRole_whenAdded_thenTrimmedAndAppended", () => {
@@ -39,5 +39,26 @@ describe("RoleList addItem", () => {
     // Assert
     expect(same).toEqual({ list: ["a"], problem: null });
     expect(blank.list).toBe(list);
+  });
+});
+
+describe("RoleList clientProblem", () => {
+  it.each([
+    ["*", "* is no wildcard: list each client id"],
+    ["two words", "no whitespace"],
+  ])("givenClient%s_whenAddedWithClientProblem_thenRefused", (raw, message) => {
+    // Arrange
+    const list = ["agents"];
+
+    // Act
+    const r = addItem(list, raw, clientProblem);
+
+    // Assert
+    expect(r.list).toBe(list);
+    expect(r.problem).toContain(message);
+  });
+
+  it("givenAnExactClientId_whenAdded_thenAppended", () => {
+    expect(addItem([], " agents ", clientProblem)).toEqual({ list: ["agents"], problem: null });
   });
 });

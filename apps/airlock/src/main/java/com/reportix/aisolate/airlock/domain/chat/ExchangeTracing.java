@@ -22,8 +22,10 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * tool-call spans, {@code tool <name>} and one span per verifier. Each carries the version as
  * {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
  * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
- * instead, which admission and the model calls inside it treat as an exchange's root. No span holds
- * a prompt, an answer, a row or the user: the audit line, which names the trace, says who asked.
+ * instead, which admission and the model calls inside it treat as an exchange's root. A request
+ * through the door to a version's tools has the exchange's root, named {@code door
+ * <space>/<airlock>}, with {@code admission} under it. No span holds a prompt, an answer, a row or
+ * the user: the audit line, which names the trace, says who asked.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high
@@ -108,6 +110,17 @@ public final class ExchangeTracing {
     return root(GATEWAY, "gateway", spaceId, airlockId, version, body);
   }
 
+  /**
+   * The root span of one request through the door to a version's tools: the same observation as an
+   * exchange's, named {@code door <space>/<airlock>}, so admission and a call's {@code tool <name>}
+   * nest under it as they do under a question, and the trace store tells the two apart by name.
+   */
+  public <T, E extends Throwable> T door(
+      String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
+      throws E {
+    return root(EXCHANGE, "door", spaceId, airlockId, version, body);
+  }
+
   private <T, E extends Throwable> T root(
       String name,
       String spanName,
@@ -165,9 +178,10 @@ public final class ExchangeTracing {
 
   /**
    * The exchange's outcome on its root, as the audit line names it, and how many of its figures are
-   * sourced, computed, unsourced and mismatched: counts, never a value.
+   * sourced, computed, unsourced and mismatched: counts, never a value. A door's request has no
+   * figures: null.
    */
-  void finished(String outcome, AuditEvent.Figures figures) {
+  public void finished(String outcome, AuditEvent.Figures figures) {
     Observation root = currentExchange();
     tag(root, OUTCOME, outcome);
     if (figures != null) {
@@ -193,11 +207,19 @@ public final class ExchangeTracing {
     span.observe(() -> body.accept(span));
   }
 
-  /** The {@code tool <name>} span around one tool call; the MCP call inside it carries it on. */
-  <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
+  /**
+   * The {@code tool <name>} span around one tool call, the model's or the door's; the MCP call
+   * inside it carries it on.
+   */
+  public <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
     Observation span = start("aisolate.trace.tool", "tool " + toolName, airlock);
     tag(span, TOOL, toolName);
     return span.observe(() -> body.apply(span));
+  }
+
+  /** How many rows a tool call returned, on its span: a count, never a row. */
+  public static void rows(Observation span, int rows) {
+    tag(span, ROWS, rows);
   }
 
   /**

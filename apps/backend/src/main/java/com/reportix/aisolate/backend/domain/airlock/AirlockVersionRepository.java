@@ -482,14 +482,15 @@ public class AirlockVersionRepository {
 
   /**
    * Stops every draft idle since before {@code cutoff} and returns them, stopped: those in the
-   * state {@code draft}, Invalid or not, that started running, and last answered an exchange,
-   * before it. A request awaiting approval is not judged (R8). An exchange is an {@code exchange}
-   * line of the version in its space, dated by when it happened ({@code ts}); a {@code refusal} is
-   * no exchange.
+   * state {@code draft}, Invalid or not, that started running, and were last used, before it. A
+   * request awaiting approval is not judged (R8). A use is an {@code exchange} line of the version
+   * in its space, or a {@code tool_call} line, a call of its tools through its door, which asks it
+   * nothing but is someone using it all the same; each is dated by when it happened ({@code ts}). A
+   * {@code refusal} is no use.
    *
    * <p>Only a draft running since before the cutoff is a candidate, and a candidate is idle when no
-   * exchange of it happened since. The trail is searched from a day before the cutoff on, by when
-   * it received a line ({@code received_at}, its partition key), so its months older than that are
+   * use of it happened since. The trail is searched from a day before the cutoff on, by when it
+   * received a line ({@code received_at}, its partition key), so its months older than that are
    * never read: a line happens before it is received, and the day covers a pod whose clock runs
    * ahead. The search stops at the first line it finds.
    *
@@ -511,11 +512,11 @@ public class AirlockVersionRepository {
             "WITH idle AS MATERIALIZED (SELECT v.airlock_id, v.version FROM airlock_versions v"
                 + " JOIN airlocks a ON a.id = v.airlock_id WHERE v.state = ? AND v.running_since"
                 + " < ? AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.space = a.space_id"
-                + " AND e.airlock = v.airlock_id AND e.version = v.version AND e.event ="
-                + " 'exchange' AND e.received_at >= ? AND e.ts >= ?) ORDER BY v.airlock_id,"
-                + " v.version FOR NO KEY UPDATE OF v) UPDATE airlock_versions v SET state = ?"
-                + " FROM idle, airlocks a WHERE v.airlock_id = idle.airlock_id AND v.version ="
-                + " idle.version AND a.id = v.airlock_id RETURNING "
+                + " AND e.airlock = v.airlock_id AND e.version = v.version AND e.event IN"
+                + " ('exchange', 'tool_call') AND e.received_at >= ? AND e.ts >= ?) ORDER BY"
+                + " v.airlock_id, v.version FOR NO KEY UPDATE OF v) UPDATE airlock_versions v SET"
+                + " state = ? FROM idle, airlocks a WHERE v.airlock_id = idle.airlock_id AND"
+                + " v.version = idle.version AND a.id = v.airlock_id RETURNING "
                 + COLUMNS)
         .params(
             Built.State.DRAFT.stored(),

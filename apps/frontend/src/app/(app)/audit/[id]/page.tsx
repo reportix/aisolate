@@ -170,6 +170,7 @@ export default function AuditEventPage() {
                   </a>
                 ))}
               <RequestOpening detail={detail} requester={requester} />
+              {/* An item only for a file that holds the line: a tool_call line has no XBRL report, a gateway's line no PDF or XBRL report */}
               <ExportMenu
                 onExport={(f) => void exportAs(f)}
                 busy={exporting}

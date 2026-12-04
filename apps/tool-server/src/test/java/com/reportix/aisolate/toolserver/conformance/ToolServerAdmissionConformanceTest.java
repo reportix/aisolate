@@ -13,6 +13,7 @@ import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Result;
 import com.reportix.aisolate.sdk.Tool;
 import com.reportix.aisolate.sdk.ToolPlugin;
+import com.reportix.aisolate.toolserver.application.GovernedToolsConfig;
 import com.reportix.aisolate.toolserver.domain.CustomerDataSources;
 import com.reportix.aisolate.toolserver.domain.GovernedQueryService;
 import com.reportix.aisolate.toolserver.domain.PluginCatalog;
@@ -37,9 +38,10 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * {@code conformance/cases/admission/tool-server.json}: gate 5 before any lookup or query, through
- * {@code GovernedQueryService.call} with the served policies and plugins publishing the tools. The
- * plugins declare no entity and the server has no data source, so a refused call that reached any
- * lookup would fail instead of answering the empty result.
+ * {@code GovernedQueryService.call} with the served policies and plugins publishing the tools, a
+ * call from the door judged by the door's admission. The plugins declare no entity and the server
+ * has no data source, so a refused call that reached any lookup would fail instead of answering the
+ * empty result.
  */
 class ToolServerAdmissionConformanceTest {
 
@@ -71,6 +73,8 @@ class ToolServerAdmissionConformanceTest {
     Map<String, Object> claims =
         (Map<String, Object>) ConformanceCases.value(testCase.path("claims"));
     JsonNode meta = testCase.path("meta");
+    // The server's own reading of the mark, so a mistyped one is judged here as the server does.
+    boolean door = GovernedToolsConfig.readDoor((Map<?, ?>) ConformanceCases.value(meta));
     String tool = testCase.path("tool").asString();
     JsonNode expect = testCase.path("expect");
 
@@ -81,6 +85,7 @@ class ToolServerAdmissionConformanceTest {
             pin(meta, "airlock"),
             pin(meta, "version"),
             pin(meta, "revision"),
+            door,
             tool,
             Map.of());
 
@@ -149,7 +154,8 @@ class ToolServerAdmissionConformanceTest {
 
   /**
    * The case file's space and policies as mounted documents, served at its revision. Two policies
-   * of one airlock are two versions of it, so they carry the same roles, callers and clients.
+   * of one airlock are two versions of it, so they carry the same roles, callers, clients and tool
+   * callers.
    */
   private static Configuration configuration() {
     Map<String, String> files = new LinkedHashMap<>();
@@ -186,7 +192,9 @@ class ToolServerAdmissionConformanceTest {
                       "callers",
                       policy.path("callers"),
                       "clients",
-                      policy.has("clients") ? policy.path("clients") : List.of()))));
+                      policy.has("clients") ? policy.path("clients") : List.of(),
+                      "toolCallers",
+                      policy.has("tool_callers") ? policy.path("tool_callers") : List.of()))));
       Map<String, Object> spec = new LinkedHashMap<>();
       spec.put("airlock", airlock);
       spec.put("version", version);

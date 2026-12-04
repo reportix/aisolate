@@ -14,6 +14,12 @@ public class ToolCallFailedException extends RuntimeException {
   public static final String UNREACHABLE = "unreachable";
   public static final String FAILED = "failed";
 
+  /** The tool server could not be asked: all its caller learns, whatever the cause said. */
+  public static final String SERVER_UNREACHABLE = "the tool server could not be reached";
+
+  /** The tool server refused the request, its bearer or its pin. */
+  public static final String SERVER_REJECTED = "the tool server rejected the request";
+
   private static final Set<String> CATEGORIES = Set.of(LOGIN_REFUSED, UNREACHABLE, FAILED);
 
   /** {@code login_refused}, {@code unreachable} or {@code failed}: all the chat and audit learn. */
@@ -31,8 +37,13 @@ public class ToolCallFailedException extends RuntimeException {
    */
   public ToolCallFailedException(String message, Object error, Object dataSource) {
     super(message);
-    this.error = error instanceof String known && CATEGORIES.contains(known) ? known : FAILED;
+    this.error = categoryOf(error);
     this.dataSource = dataSource instanceof String id ? id : null;
+  }
+
+  /** A tool server's category as the audit records it: one of the three, else {@code failed}. */
+  public static String categoryOf(Object error) {
+    return error instanceof String known && CATEGORIES.contains(known) ? known : FAILED;
   }
 
   /** The data source could not be read: the user should hear so, not "I don't know". */

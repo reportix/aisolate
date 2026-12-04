@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { ExchangeIo, GatewayCall, TraceSteps } from "@/components/TraceSteps";
 import { api } from "@/lib/api";
-import { eventLabel, isGatewayLine, outcomeOf } from "@/lib/audit";
+import { eventLabel, isGatewayLine, outcomeCell, outcomeOf } from "@/lib/audit";
 import { number, shortId } from "@/lib/text";
 import { useTabTitle } from "@/lib/title";
 import {
@@ -86,8 +86,10 @@ function Trace({ detail }: { detail: TraceDetail }) {
         </p>
         <dl className="flex flex-wrap gap-2">
           <Fact label="Outcome">
+            {/* A call through the door reads as the audit views read it, "Tool call: answered"; a
+                gateway's call by how its answer line says it ended */}
             <span className={OUTCOME_INK[outcome]} title={gateway ? undefined : eventLabel(e)}>
-              {outcomeOf(outcome)}
+              {isGatewayLine(e) ? outcomeOf(outcome) : outcomeCell(e)}
             </span>
           </Fact>
           <Fact label="Duration">{ms === null ? "—" : duration(ms * 1000)}</Fact>

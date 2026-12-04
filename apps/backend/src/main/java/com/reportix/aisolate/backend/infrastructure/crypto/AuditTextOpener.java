@@ -53,6 +53,9 @@ public final class AuditTextOpener {
   /** The text fields of an airlock's line, which it writes even when null. */
   private static final List<String> AIRLOCK_FIELDS = List.of("question", "answer", "grounding");
 
+  /** The event of a call at the door, whose line has no field of TEXT_FIELDS at all. */
+  private static final String TOOL_CALL = "tool_call";
+
   // both digests named: the transformation's name alone leaves MGF1 on SHA-1
   private static final OAEPParameterSpec OAEP_SHA_256 =
       new OAEPParameterSpec(
@@ -134,11 +137,12 @@ public final class AuditTextOpener {
   /**
    * The line before sealing: the readable fields as stored, {@code "text": "clear"} where {@code
    * text} was, followed by the text fields of its kind, each a call's {@code args} after its {@code
-   * name}, and no {@code sealed}. An airlock's line has {@code question}, {@code answer} and {@code
-   * grounding}, and a part {@code parts} lacks is there as null, as a pod writes a field it has no
-   * value for; a gateway's request line has {@code request} and its answer line {@code answer}, the
-   * one field each writes. The key order is otherwise the given line's, so a stored line's stays
-   * sorted but for the parts.
+   * name}, and no {@code sealed}. An airlock's exchange or refusal line has {@code question},
+   * {@code answer} and {@code grounding}, and a part {@code parts} lacks is there as null, as a pod
+   * writes a field it has no value for; a {@code tool_call} line has none of the three, as a pod
+   * writes it with none; a gateway's request line has {@code request} and its answer line {@code
+   * answer}, the one field each writes. The key order is otherwise the given line's, so a stored
+   * line's stays sorted but for the parts.
    *
    * @throws IllegalArgumentException a line whose {@code text} is not {@code sealed} or that has no
    *     {@code sealed} object: its text is in the line, and the parts would write null over it
@@ -248,12 +252,14 @@ public final class AuditTextOpener {
 
   /**
    * The text fields a line of its event writes: a gateway's request line its request, its answer
-   * line its answer; any other line an airlock's three.
+   * line its answer, a call at the door none (its one text is the call's arguments); any other line
+   * an airlock's three.
    */
   private static List<String> textFieldsOf(JsonNode line) {
     return switch (line.path("event").asString("")) {
       case "gateway_request" -> List.of("request");
       case "gateway_answer" -> List.of("answer");
+      case TOOL_CALL -> List.of();
       default -> AIRLOCK_FIELDS;
     };
   }

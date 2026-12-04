@@ -38,13 +38,14 @@ import tools.jackson.databind.node.ObjectNode;
  * the whole line. A development install's pod writes them in clear, as it writes every line: the
  * same line to stdout, its buffer and the backend, with no key.
  *
- * <p>The pod's metrics are counted from the same events, written or dropped, so the two never
- * disagree: {@code aisolate.exchanges} by outcome (refusals included), {@code aisolate.refusals} by
- * reason, {@code aisolate.tool.calls} by tool and the {@code aisolate.exchange.duration} timer,
- * each by airlock and version; {@value #GATEWAY_REQUESTS} by airlock, version, the gateway's model
- * id and outcome, from each answer line. Every label comes from a closed set: the served version's
- * names, its tools, its models, the enums. {@code aisolate.audit.dropped} counts the lines not
- * kept.
+ * <p>The pod's metrics are counted from the same lines, written or dropped, so the two never
+ * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's and a gateway's
+ * too), {@code aisolate.refusals} by reason, {@code aisolate.tool.calls} by tool and the {@code
+ * aisolate.exchange.duration} timer, each by airlock and version; a call the door relayed counts in
+ * {@code aisolate.door.calls} alone, by airlock, version, tool and outcome; {@value
+ * #GATEWAY_REQUESTS} by airlock, version, the gateway's model id and outcome, from each answer
+ * line. Every label comes from a closed set: the served version's names, its tools, its models, the
+ * enums. {@code aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -56,6 +57,9 @@ public class AuditLog {
 
   /** A gateway's requests, counted from their answer lines. */
   public static final String GATEWAY_REQUESTS = "aisolate.gateway.requests";
+
+  /** The calls the door relayed to the version's tools, one per {@code tool_call} line. */
+  public static final String DOOR_CALLS = "aisolate.door.calls";
 
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
@@ -168,22 +172,45 @@ public class AuditLog {
    * @param key the key admission took for the asker; ignored by a pod that does not seal
    */
   public void record(AuditEvent event, SealingKey key) {
+    write(event, event.space(), event.airlock(), key);
+    count(event);
+  }
+
+  /**
+   * A call the door relayed: sealed or clear, written or dropped and counted, exactly as {@link
+   * #record(AuditEvent, SealingKey)} writes an exchange's line; counted once in {@code
+   * aisolate.door.calls}. Never throws.
+   */
+  public void record(ToolCallLine line, SealingKey key) {
+    write(line, line.space(), line.airlock(), key);
+    count(line);
+  }
+
+  /**
+   * The one writer of every kind of an airlock's line, an exchange's, a refusal's and a door's
+   * call, so no kind is sealed, written or dropped otherwise: each is sealed or clear by {@link
+   * #seals} alone, so a door's line is clear exactly where an exchange's is, and never on a sealing
+   * pod. A gateway's two lines have their own writer, below, for their digested stdout copy.
+   */
+  private void write(Record line, String space, String airlock, SealingKey key) {
     try {
       if (seals && key == null) {
-        drop(event, "no audit key for its asker");
+        drop(space, airlock, "no audit key for its asker");
       } else {
-        ObjectNode built = jsonMapper.valueToTree(event);
+        ObjectNode built = jsonMapper.valueToTree(line);
         stripRowValues(built.path("grounding"));
-        ObjectNode line = seals ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
-        String text = jsonMapper.writeValueAsString(line);
+        ObjectNode written = seals ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
+        String text = jsonMapper.writeValueAsString(written);
         if (stdout) TRAIL.info(text);
-        if (!sink.offer(text)) drop(event, "the buffer is full");
+        if (!sink.offer(text)) drop(space, airlock, "the buffer is full");
       }
     } catch (RuntimeException unwritable) {
       // The type alone: a message could quote what was said
-      drop(event, "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
+      drop(
+          space,
+          airlock,
+          "it could not be written (" + unwritable.getClass().getSimpleName() + ")");
     }
-    count(event);
   }
 
   /**
@@ -266,10 +293,6 @@ public class AuditLog {
   }
 
   /** The pod's own log, not the trail: names the request, never what was said. */
-  private void drop(AuditEvent event, String why) {
-    drop(event.space(), event.airlock(), why);
-  }
-
   private void drop(String space, String airlock, String why) {
     meters.counter(DROPPED).increment();
     log.error("audit line for {}/{} dropped: {}", space, airlock, why);
@@ -321,5 +344,21 @@ public class AuditLog {
         .publishPercentileHistogram()
         .register(meters)
         .record(Duration.ofMillis(event.durationMs()));
+  }
+
+  /** By the version's tool: the door relays no call to a tool the version does not serve. */
+  private void count(ToolCallLine line) {
+    meters
+        .counter(
+            DOOR_CALLS,
+            "airlock",
+            line.airlock(),
+            "version",
+            line.version(),
+            "tool",
+            line.tools().getFirst().name(),
+            "outcome",
+            line.outcome().json())
+        .increment();
   }
 }

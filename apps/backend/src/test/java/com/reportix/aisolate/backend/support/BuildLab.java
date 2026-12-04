@@ -511,6 +511,29 @@ public final class BuildLab {
   private record Verifier(String name, String verdict) {}
 
   /**
+   * One call of a tool of a version of the airlock in build-lab through its door, as its pod sends
+   * the line, sealed: eric's agent called it, no question asked. The readable fields are the
+   * test's, the sealed arguments the shared vectors' {@code tool-call} ({@link SealedLines}).
+   */
+  public static String toolCall(String airlock, String version, Instant ts) {
+    return SealedLines.sealed(
+        "tool-call",
+        Map.of(
+            "ts",
+            ts.toString(),
+            "trace_id",
+            UUID.randomUUID().toString(),
+            "space",
+            SPACE_ID,
+            "airlock",
+            airlock,
+            "version",
+            version,
+            "user",
+            ASKER));
+  }
+
+  /**
    * A request the version's pod refused, its asker on no tester list of it: no exchange. Sealed as
    * every refusal is, the shared vectors' refusal with this version's readable fields.
    */

@@ -366,7 +366,9 @@ public final class ConfigurationLoader {
 
     /**
      * Who may ask besides holders of the space's roles: any roles of its own, at least one calling
-     * client, and any machine clients.
+     * client, and any machine clients; and the clients that may call its tools. The tool callers
+     * are matched exactly, as the machine clients are: a {@code *} would open the tools to clients
+     * nobody named.
      */
     private void validateAirlockAccess(AirlockDocument.Access access, String where) {
       List<String> callers = access == null ? List.of() : access.callers();
@@ -377,6 +379,8 @@ public final class ConfigurationLoader {
       validateNames("client", callers, where + ": spec.access.callers");
       Names.clientProblems(access == null ? List.of() : access.clients())
           .forEach(problem -> problems.add(where + ": spec.access.clients " + problem));
+      Names.clientProblems(access == null ? List.of() : access.toolCallers())
+          .forEach(problem -> problems.add(where + ": spec.access.toolCallers " + problem));
     }
 
     /** Kept for no day is not kept: keep says whether, so the days are at least one. */

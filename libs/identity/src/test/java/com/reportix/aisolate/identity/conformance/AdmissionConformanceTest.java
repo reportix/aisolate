@@ -24,7 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * {@code conformance/cases/admission/airlock.json}: gate 2 and gate 5's admission over the
- * validated token's claims, and a draft's testers after it, shared with the Python runtimes.
+ * validated token's claims, and a draft's testers after it, shared with the Python runtimes; a case
+ * marked {@code door} by the door's admission, which takes the airlock's tool callers in the place
+ * of its callers.
  */
 class AdmissionConformanceTest {
 
@@ -34,9 +36,11 @@ class AdmissionConformanceTest {
   private static final JsonNode FILE = read();
 
   static Stream<Arguments> cases() {
-    List<Arguments> cases = new ArrayList<>();
-    FILE.path("cases").forEach(c -> cases.add(arguments(named(c.path("id").asString(), c))));
-    return cases.stream();
+    return casesWhereDoorIs(false);
+  }
+
+  static Stream<Arguments> doorCases() {
+    return casesWhereDoorIs(true);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -44,22 +48,80 @@ class AdmissionConformanceTest {
   void givenClaimsAndAirlockLists_whenAdmitted_thenAdmittedOrRefusedForTheExpectedReason(
       JsonNode admission) {
     // Arrange
-    JsonNode airlock = FILE.path("airlocks").path(admission.path("airlock").asString());
-    Set<String> roles = new LinkedHashSet<>(strings(FILE.path("space").path("roles")));
-    roles.addAll(strings(airlock.path("roles")));
+    JsonNode airlock = airlockOf(admission);
     List<String> callers = strings(airlock.path("callers"));
     List<String> clients = strings(airlock.path("clients"));
-    // Absent is a version that is no draft; an empty list is a draft nobody can ask.
-    List<String> testers = admission.has("testers") ? strings(admission.path("testers")) : null;
-    Map<String, Object> claims =
-        JSON.treeToValue(admission.path("claims"), new TypeReference<Map<String, Object>>() {});
-    Principal principal = Principal.of(claims, Principal.DEFAULT_ROLES_CLAIM);
+    Principal principal = principalOf(admission);
 
     // Act
     Optional<Principal.AdmissionFailure> failure =
-        principal.admissionFailure(List.copyOf(roles), callers, clients, testers);
+        principal.admissionFailure(rolesOf(airlock), callers, clients, testersOf(admission));
 
     // Assert
+    assertExpected(admission, failure);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("doorCases")
+  void givenClaimsAndAirlockLists_whenAdmittedAtTheDoor_thenAdmittedOrRefusedForTheExpectedReason(
+      JsonNode admission) {
+    // Arrange
+    JsonNode airlock = airlockOf(admission);
+    List<String> toolCallers = strings(airlock.path("toolCallers"));
+    List<String> clients = strings(airlock.path("clients"));
+    Principal principal = principalOf(admission);
+
+    // Act
+    Optional<Principal.AdmissionFailure> failure =
+        principal.toolCallerAdmissionFailure(
+            rolesOf(airlock), toolCallers, clients, testersOf(admission));
+
+    // Assert
+    assertExpected(admission, failure);
+  }
+
+  private static Stream<Arguments> casesWhereDoorIs(boolean door) {
+    List<Arguments> cases = new ArrayList<>();
+    FILE.path("cases")
+        .forEach(c -> {
+          if (isDoor(c) == door) {
+            cases.add(arguments(named(c.path("id").asString(), c)));
+          }
+        });
+    return cases.stream();
+  }
+
+  /**
+   * The JSON value {@code true} alone, as Python's {@code is True}: never a coerced string or 1.
+   */
+  private static boolean isDoor(JsonNode admission) {
+    return admission.path("door").isBoolean() && admission.path("door").booleanValue();
+  }
+
+  private static JsonNode airlockOf(JsonNode admission) {
+    return FILE.path("airlocks").path(admission.path("airlock").asString());
+  }
+
+  /** The space's roles followed by the airlock's own, without duplicates. */
+  private static List<String> rolesOf(JsonNode airlock) {
+    Set<String> roles = new LinkedHashSet<>(strings(FILE.path("space").path("roles")));
+    roles.addAll(strings(airlock.path("roles")));
+    return List.copyOf(roles);
+  }
+
+  /** Absent is a version that is no draft; an empty list is a draft nobody can ask. */
+  private static List<String> testersOf(JsonNode admission) {
+    return admission.has("testers") ? strings(admission.path("testers")) : null;
+  }
+
+  private static Principal principalOf(JsonNode admission) {
+    Map<String, Object> claims =
+        JSON.treeToValue(admission.path("claims"), new TypeReference<Map<String, Object>>() {});
+    return Principal.of(claims, Principal.DEFAULT_ROLES_CLAIM);
+  }
+
+  private static void assertExpected(
+      JsonNode admission, Optional<Principal.AdmissionFailure> failure) {
     JsonNode expect = admission.path("expect");
     assertThat(failure.isEmpty()).isEqualTo(expect.path("admitted").asBoolean());
     if (failure.isPresent()) {

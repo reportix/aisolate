@@ -203,6 +203,59 @@ class AuditIntegrationTest {
   }
 
   @Test
+  void givenTheDoorsLines_whenIngestedAfterAnExchange_thenEachIsStoredAndChainedToTheOneBefore() {
+    // Arrange: a client's call at the door and a call the door refused, sealed as the vectors seal
+    // them, after a question at the chat: one airlock, one chain
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    Map<String, Object> here = Map.of("space", space, "airlock", airlock);
+    long asked =
+        JSON.readTree(ingest(token, line(space, airlock, "asked")).body()).path("id").asLong();
+
+    // Act
+    HttpResponse<String> called = ingest(token, SealedLines.sealed("tool-call", here));
+    HttpResponse<String> refused = ingest(token, SealedLines.sealed("refusal-door", here));
+
+    // Assert
+    assertThat(called.statusCode()).as(called.body()).isEqualTo(201);
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(201);
+    JsonNode exchange = event(asked);
+    JsonNode toolCall = event(JSON.readTree(called.body()).path("id").asLong());
+    JsonNode refusal = event(JSON.readTree(refused.body()).path("id").asLong());
+    assertThat(toolCall.path("prev_hash").asString()).isEqualTo(exchange.path("hash").asString());
+    assertThat(refusal.path("prev_hash").asString()).isEqualTo(toolCall.path("hash").asString());
+    JsonNode listed = get("/v1/audit/events?space=" + space, auditor()).path("events");
+    assertThat(listed.valueStream().map(e -> e.path("event").asString()))
+        .containsExactly("refusal", "tool_call", "exchange");
+    assertThat(listed.valueStream().map(e -> e.path("outcome").asString()))
+        .containsExactly("refused", "answered", "answered");
+    JsonNode verification = verify(space, airlock, auditor());
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(3);
+  }
+
+  @Test
+  void givenTheMigratedTrail_whenItsEventChecksAreRead_thenTheTableAndEveryMonthTakeEveryEvent()
+      throws SQLException {
+    // Arrange / Act: the check the baseline named, on the partitioned table and on each month,
+    // which holds its own copy; a month with none is listed as none
+    List<String> checks =
+        query(
+            "SELECT r.relname || ': ' || coalesce(pg_get_constraintdef(c.oid), 'none') FROM"
+                + " pg_class r LEFT JOIN pg_constraint c ON c.conrelid = r.oid AND c.conname ="
+                + " 'audit_events_event_check' WHERE r.oid = 'audit_events'::regclass OR r.oid IN"
+                + " (SELECT inhrelid FROM pg_inherits WHERE inhparent = 'audit_events'::regclass)");
+
+    // Assert: the table and at least this month and the next, a door's tool_call (V9) and a
+    // gateway's two lines (V10) among the events
+    assertThat(checks)
+        .hasSizeGreaterThanOrEqualTo(3)
+        .allMatch(check ->
+            check.endsWith(
+                ": CHECK ((event = ANY (ARRAY['exchange'::text, 'refusal'::text,"
+                    + " 'tool_call'::text, 'gateway_request'::text, 'gateway_answer'::text])))"));
+  }
+
+  @Test
   void givenALineStoredAlready_whenTheSameLineIsSentAgain_then200WithTheStoredId() {
     // Arrange
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
@@ -574,6 +627,7 @@ class AuditIntegrationTest {
     "gateway_answer, , audit_events_outcome_by_event",
     "exchange, , audit_events_outcome_by_event",
     "refusal, , audit_events_outcome_by_event",
+    "tool_call, , audit_events_outcome_by_event",
     "gateway_answer, dont_know_yet, audit_events_outcome_check",
     "gateway_reply, answered, audit_events_event_check"
   })
@@ -1019,7 +1073,13 @@ class AuditIntegrationTest {
             "I don't know",
             "couldn't reach",
             gatewayUser);
-    assertThat(texts(xbrl, "Outcome")).hasSameSizeAs(airlocks);
+    // The report holds exchanges and refusals: a tool_call line is left out of it, as a gateway's
+    assertThat(texts(xbrl, "Outcome"))
+        .hasSize(
+            (int)
+                airlocks.stream()
+                    .filter(line -> !line.path("event").asString().equals("tool_call"))
+                    .count());
     assertThat(texts(xbrl, "Question")).isEmpty();
     assertThat(texts(xbrl, "Answer")).isEmpty();
   }

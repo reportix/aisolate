@@ -28,9 +28,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The PDF names who asked, a person by e-mail and a machine client by its client id, and prints the
- * text of a line stored before sealing from its body. A sealed line's text is printed and reported
- * only when the export's opening opened it. The PDF and the XBRL report are an airlock's: a
+ * The PDF names who asked, a person by e-mail and a machine client by its client id, names the
+ * event of a line that is no exchange, and prints the text of a line stored before sealing from its
+ * body. A sealed line's text is printed and reported only when the export's opening opened it. The
+ * XBRL report holds exchanges and refusals alone. The PDF and the XBRL report are an airlock's: a
  * gateway's lines are in the JSON export alone, with an opening or without.
  */
 class AuditExportTest {
@@ -221,6 +222,110 @@ class AuditExportTest {
             JSON.readTree(SealedLines.sealed("gateway-request")).path("trace_id").asString(),
             GATEWAY_USER,
             "room");
+  }
+
+  @Test
+  void givenAToolCallLine_whenPdfExported_thenItsEventItsToolWithItsRowsAndItsTextSealed()
+      throws IOException {
+    // Arrange: one call a client made at the door, as the ingest stores it
+    AuditRepository.Row row = row(1, "tool-call");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(), heading("acme", null));
+
+    // Assert
+    assertThat(text(pdf))
+        .contains("Event tool_call", "Tools read_my_records (1 row)", "Text sealed");
+  }
+
+  @Test
+  void givenAnOpenedToolCallLine_whenPrinted_thenItsCallWithItsArgumentsAndNoQuestion()
+      throws Exception {
+    // Arrange: one call a client made at the door, which the export's opening opened
+    AuditRepository.Row row = row(1, "tool-call");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(1L, opened("tool-call")), heading("acme", 7L));
+
+    // Assert: its text is its call's arguments; a call at the door asked no question
+    assertThat(text(pdf))
+        .contains(
+            "Event tool_call", "Tools read_my_records {\"entity\":\"hr.compensation\"} (1 row)")
+        .doesNotContain("Question", "Answer", "Text sealed");
+  }
+
+  @Test
+  void givenADoorRefusal_whenPdfExported_thenItsCallRefusedNeverRunAndItsTextSealed()
+      throws IOException {
+    // Arrange: a call the door refused for its tool, as the ingest stores it: its arguments sealed
+    AuditRepository.Row row = row(1, "refusal-door");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(), heading("acme", null));
+
+    // Assert: the call it named never ran, so it neither failed nor read a row
+    assertThat(text(pdf))
+        .contains(
+            "Event refusal",
+            "Outcome refused, tool",
+            "Tools read_all_records (refused)",
+            "Text sealed")
+        .doesNotContain("(failed)", "Question", "Answer");
+  }
+
+  @Test
+  void givenAnOpenedDoorRefusal_whenPrinted_thenItsRefusedCallWithItsArgumentsAndNoQuestion()
+      throws Exception {
+    // Arrange: the export's opening opened the refused call's one part, its arguments
+    AuditRepository.Row row = row(1, "refusal-door");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(1L, opened("refusal-door")), heading("acme", 7L));
+
+    // Assert: a request at the door asked no question and got no answer: neither is printed
+    assertThat(text(pdf))
+        .contains(
+            "Event refusal", "Tools read_all_records {\"entity\":\"hr.compensation\"} (refused)")
+        .doesNotContain("(failed)", "Question", "Answer", "Text sealed");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"exchange, ''", "refusal, refusal", "refusal-door, refusal"})
+  void givenALineOfTheVectors_whenPdfExported_thenItsEventNamedUnlessAnExchange(
+      String caseId, String named) throws IOException {
+    // Arrange
+    AuditRepository.Row row = row(1, caseId);
+
+    // Act
+    String text = text(export.pdf(List.of(row), Map.of(), heading("acme", null)));
+
+    // Assert: an exchange is what a line is unless it says otherwise
+    if (named.isEmpty()) {
+      assertThat(text).doesNotContain("Event exchange");
+    } else {
+      assertThat(text).contains("Event " + named);
+    }
+  }
+
+  @Test
+  void givenAnExchangeAndAToolCallLine_whenXbrlExported_thenTheReportHoldsTheExchangeAlone()
+      throws Exception {
+    // Arrange: the report knows exchanges and refusals, and a tool_call line is neither
+    List<AuditRepository.Row> rows = List.of(row(1, "exchange"), row(2, "tool-call"));
+
+    // Act
+    byte[] xbrl = export.xbrl(rows, Map.of(), null, null);
+
+    // Assert: every context is the exchange's own, its tool call's or its verifier run's
+    assertThat(facts(xbrl, "ExchangeId"))
+        .isNotEmpty()
+        .containsOnly(
+            AuditLine.CANONICAL
+                .readTree(SealedLines.sealed("exchange"))
+                .path("trace_id")
+                .asString());
+    assertThat(facts(xbrl, "Outcome")).hasSize(1);
+    assertThat(facts(xbrl, "ToolName")).containsExactly("read_my_records");
   }
 
   // Helpers

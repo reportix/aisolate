@@ -61,7 +61,7 @@ export type AuditSummary = {
   id: number;
   received_at: string;
   ts: string;
-  event: "exchange" | "refusal" | GatewayEvent;
+  event: "exchange" | "refusal" | "tool_call" | GatewayEvent;
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -154,19 +154,23 @@ export type AuditLine = Omit<
   | "text"
   | "key_id"
   | "model_id"
+  | "figures"
   | "opened"
 > & {
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | "tool_call";
   outcome: Outcome;
   duration_ms: number;
+  /** Absent on a `tool_call` line. */
+  figures?: Figures | null;
   text?: TextMode;
   question?: string | null;
   answer?: string | null;
   tools: AuditTool[];
-  evidence: string[];
-  verifiers: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
+  /** Absent on a `tool_call` line, which has no model, evidence or verdicts. */
+  evidence?: string[];
+  verifiers?: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
   grounding?: Grounding | null;
-  model: {
+  model?: {
     provider: string;
     name: string;
     calls: number;
@@ -258,6 +262,27 @@ export type AuditFilters = { q?: string; period?: Period };
 /** The export's files: a PDF to read, the lines as JSON, the AIsolate Audit XBRL report. */
 export type ExportFormat = "pdf" | "json" | "xbrl";
 
+/**
+ * What one event exports as, so no item gives an empty file: a `tool_call` line has no XBRL report,
+ * which holds exchanges and refusals alone; a gateway's line is in neither the PDF nor the XBRL
+ * report, which are an airlock's.
+ */
+export const exportFormatsOf = ({
+  event,
+}: Pick<AuditLine | GatewayLine, "event">): ExportFormat[] =>
+  event === "gateway_request" || event === "gateway_answer"
+    ? ["json"]
+    : event === "tool_call"
+      ? ["pdf", "json"]
+      : ["pdf", "json", "xbrl"];
+
+/**
+ * A refusal at the tools' door: a door request has no question, where a chat refusal keeps its
+ * own, sealed or in clear.
+ */
+export const isDoorRefusal = (e: Pick<AuditLine, "event" | "question" | "sealed">) =>
+  e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+
 /** The filters a page address names; a trace viewer's `?trace_id=` link becomes the search. */
 export function auditFiltersOf(search: string): AuditFilters {
   const read = new URLSearchParams(search);
@@ -296,6 +321,9 @@ export const REASONS: Record<string, string> = {
   client: "client not admitted",
   // The airlock admitted the asker; the draft that answered admits its testers alone.
   tester: "not a tester of the draft",
+  // A door request: the tool is not in the version's list, or the airlock's tool call limit is spent.
+  tool: "Tool not listed",
+  limit: "Tool call limit",
   llm_unavailable: "model unavailable",
   no_model_endpoint: "no model endpoint",
   deadline: "out of time",
@@ -317,14 +345,22 @@ export const REASONS: Record<string, string> = {
  */
 export const outcomeOf = (o: keyof typeof OUTCOMES | null) => (o ? (OUTCOMES[o] ?? o) : "—");
 
-/** "Answered", or "Refused · no listed role" with the reason a refusal or an error names. */
-export const outcomeLabel = ({
+/**
+ * "Answered", or "Refused · no listed role" with the reason a refusal or an error names; a call
+ * through the door reads "Tool call: answered" or "Tool call: error".
+ */
+export function outcomeLabel({
+  event,
   outcome,
   reason,
 }: {
+  event?: AuditSummary["event"];
   outcome: keyof typeof OUTCOMES | null;
   reason: string | null;
-}) => (reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome));
+}): string {
+  if (event === "tool_call") return `Tool call: ${outcomeOf(outcome).toLowerCase()}`;
+  return reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+}
 
 /**
  * A gateway's line by its kind and model: "Request · qwen", or "Answer · qwen · Answered" with how
@@ -341,19 +377,22 @@ export function gatewayLabel(
     .join(" · ");
 }
 
-/** What the list's Outcome cell reads: a gateway's line by its kind and model, any other line by its outcome. */
-export const listedOutcome = (e: Pick<AuditSummary, "event" | "outcome" | "model_id">) =>
+/**
+ * A list's Outcome cell: a gateway's line by its kind and model, a door call by its own sentence,
+ * any other line by its outcome's word.
+ */
+export const outcomeCell = (
+  e: Pick<AuditSummary, "event" | "outcome" | "reason"> & { model_id?: string | null },
+) =>
   e.event === "gateway_request" || e.event === "gateway_answer"
-    ? gatewayLabel(e.event, e.model_id, e.outcome)
-    : outcomeOf(e.outcome);
+    ? gatewayLabel(e.event, e.model_id ?? null, e.outcome)
+    : e.event === "tool_call"
+      ? outcomeLabel(e)
+      : outcomeOf(e.outcome);
 
 /** An event's page names it so: a gateway's line by its kind, model and end; any other by its outcome. */
 export const eventLabel = (e: AuditLine | GatewayLine) =>
   isGatewayLine(e) ? gatewayLabel(e.event, e.model.id, e.outcome) : outcomeLabel(e);
-
-/** A line's export alone: the PDF and the XBRL report are an airlock's, and leave a gateway's lines out. */
-export const exportFormatsOf = (e: AuditLine | GatewayLine): ExportFormat[] =>
-  isGatewayLine(e) ? ["json"] : ["pdf", "json", "xbrl"];
 
 /**
  * A gateway line's other line, among its trace's (`GET /audit/events?trace_id=`, of its airlock
