@@ -186,8 +186,9 @@ conversation carries a question, a conversation id, a ticket or a token:
 
 The backend logs, at INFO, `conversation retention: removed <n> conversations and <m> exchanges` when a run removed
 any, and `conversation retention: the reset removed <n> conversations and <m> exchanges` after `DELETE /v1/spaces`;
-at WARN, `memory key <key id> did not open (<reason>): replaced` for each memory key it replaced, the key's id and
-never the person, `conversation of <space>/<airlock> not served: the users' identity provider is unavailable
+at WARN, `memory key <key id> did not open (<reason>): replaced` for each memory key it replaced, and `memory key
+<key id> did not open (<reason>): left for its person's next question` for each history request that met one and
+replaced nothing, each the key's id and never the person, `conversation of <space>/<airlock> not served: the users' identity provider is unavailable
 (<the cause's class>)`, for the open and for a history request alike, and `conversation of <space>/<airlock> not served: the key service is unavailable (<the
 exception's class>)`.
 

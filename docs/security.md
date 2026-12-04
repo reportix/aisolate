@@ -259,8 +259,8 @@ same, so after the master key changed, every line sealed for that person is seal
 does not open. The backend says so: at start one ERROR with the number of persons whose `audit-text` key the present
 key service and master key did not wrap, and a WARN naming the key id, the space, the airlock and the version, never
 the person, each time the key endpoint serves such a key. A `memory` key that does not open is not kept: it is
-replaced, for good, the next time a conversation of theirs is opened or appended to, and counted
-([Conversations](#conversations)); neither the ERROR nor the WARN counts it.
+replaced, for good, the next time a conversation of theirs is opened or appended to, never when their history is
+read, and counted ([Conversations](#conversations)); neither the ERROR nor the WARN counts it.
 
 With the `aws-kms` provider the master key is a symmetric KMS key of the customer's, and never leaves KMS. The backend
 has KMS make each key already wrapped (`GenerateDataKeyPairWithoutPlaintext`, RSA_3072, for `audit-text`;
@@ -379,10 +379,12 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   request's answer carries them back, and the backend seals
   them; the network policies protect them there, not the sealing. The audit line crosses already sealed.
 - **A memory key that no longer opens is replaced, for good.** When the key service says a person's memory key does
-  not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes the row and makes a new key,
-  and the conversations kept under the old one are gone: they stay, fail to open, are skipped and age out. A
-  backend started on a wrong master key does this for each person who asks in the meantime
-  (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing; with
+  not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes
+  the row and makes a new key at the person's next question (the open, or the append after it), and the
+  conversations kept under the old one are gone: they stay, fail to open, are skipped and age out. Reading one's
+  history never replaces a key: until that question, the list shows those conversations without a title and a read
+  shows each exchange unreadable. A backend started on a wrong master key replaces the key of each person who asks
+  a question in the meantime (`aisolate.conversations.keys.replaced` counts them). A key service that cannot answer replaces nothing; with
   `aws-kms` neither does any refusal of KMS's but `InvalidCiphertextException` and `IncorrectKeyException`, so a key
   policy that does not let the backend's role open memory keys, or a disabled key, replaces none.
 - **PostgreSQL's own server log is outside "counts only".** The backend's and the pods' spans, metrics and log lines
@@ -722,7 +724,7 @@ line already names the version that answered, and a draft's refusal is one more 
   anyone's conversations, the developer's code shares the pod that holds the ingest token and the people's tokens (and
   could fetch their history), a stolen token reads that person's history, old answers stay visible to their owner,
   a question and an answer are unsealed between the pod and the backend, a memory key that no longer opens is replaced (for each
-  person who asks, on a backend started on a wrong master key), and PostgreSQL's own log is outside "counts only".
+  person who asks a question, on a backend started on a wrong master key), and PostgreSQL's own log is outside "counts only".
 - The five-minute window is only as good as the identity provider's `auth_time`: a provider that reports a
   stale or forged time defeats it, and one that sends none turns reveal off, which fails closed
   ([Identity provider requirements](install.md#identity-provider-requirements)).

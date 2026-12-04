@@ -894,7 +894,8 @@ embedded:
 ```
 
 Every key is always there, `null` when it has nothing: an exchange is `unreadable` when its question or its answer
-does not open (a memory key replaced since, for one), and then `question` and `answer` are `null`; `answer` is `null`
+does not open (a memory key replaced since, for one, or one that no longer opens, which the person's next question replaces
+and a history request never does), and then `question` and `answer` are `null`; `answer` is `null`
 too when it was not kept. `next_cursor` is `null` on the last page, and opaque to a client. A delete of one answers 204,
 or 404 when the person has none by that id; a delete of all answers 204, whether there were any or not, and writes no
 `conversation_events` row, which records an admin's erasures alone. Every answer carries `Cache-Control: no-store`.

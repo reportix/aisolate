@@ -117,7 +117,8 @@ keep its backup apart from the database's, since whoever holds both opens every 
 in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
 line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
 the backend logs an ERROR at start when it holds such keys. Lose the master key, or render a new one as above, and
-every conversation is gone for good: each person's memory key is replaced at their next conversation
+every conversation is gone for good: each person's memory key is replaced at their next question, never by reading
+their history, which until then shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
@@ -147,12 +148,13 @@ each opens the same wrapped keys. Set `.region` only to state the ARN's Region, 
 
 Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
 wrapped under the former one do not open under the new one. As with a new master key, the backend logs an ERROR at
-start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
+start, and replaces each person's memory key at their next question, their earlier conversations lost with it;
+reading their history replaces none, and shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 Choose the provider at the first install: changing it later, from `secret` to `aws-kms` or back, is not supported,
-since neither opens a key the other wrapped. Each person's memory key is replaced at their next conversation, every
-conversation lost with it, and a person who already had an audit key keeps it, so every line sealed for them, after
+since neither opens a key the other wrapped. Each person's memory key is replaced at their next question, every
+conversation lost with it (reading their history replaces none), and a person who already had an audit key keeps it, so every line sealed for them, after
 the change as well, stays sealed under a key the new provider does not open; changing back does the same to the keys
 made in between.
 
