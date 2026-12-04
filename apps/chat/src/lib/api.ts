@@ -174,7 +174,7 @@ export async function deleteConversation(token: string, base: string, id: string
 /**
  * A history request's answer, as `expectOk` passes it but for a 401, which ends no session: a 401
  * is either the pod's own (no valid token) or the backend refusing one the pod took (its users'
- * issuer set apart from the pods', say), and a sign-out would meet it again at every load. A
+ * issuer set apart from the pods', say, where a sign-out would meet it again at every load). A
  * failure of the history alone; whether a token is still to be had is `accessToken`'s to say.
  */
 async function historyOk(res: Response): Promise<Response> {

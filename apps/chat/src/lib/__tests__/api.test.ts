@@ -411,8 +411,8 @@ describe("the history requests", () => {
       act: () => deleteConversation("t1", BASE, CONVERSATION),
     },
   ])("$name", async ({ act }) => {
-    // Arrange: a 401 is the pod's own (no valid token) or the backend refusing one the pod took, for
-    // instance with its users' issuer set apart from the pods': neither ends the session, since
+    // Arrange: a 401 is the pod's own (no valid token) or the backend refusing one the pod took,
+    // for instance with its users' issuer set apart from the pods': neither ends the session, since
     // `accessToken` is what says whether a token can still be had
     vi.stubGlobal(
       "fetch",

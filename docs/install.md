@@ -184,8 +184,9 @@ made in between.
   their conversations one `Decrypt` per five minutes of activity, the time the backend keeps a memory key unwrapped.
   These two share the symmetric quota of 10,000 a second or more; a conversation whose call KMS refuses is answered
   without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)). A memory
-  key that no longer opens is not kept unwrapped, so while it stays so each history request of that person costs one
-  `Decrypt` (and logs one WARN) until their next question replaces the key.
+  key that no longer opens is not kept unwrapped, so while it stays so each list or read of that person's
+  history with a text to open logs one WARN and costs at most one `Decrypt` (none when the key is another KMS key's),
+  until their next question replaces the key.
 - **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503);
   once a person's memory key has left the backend's memory (five minutes at most), their exchanges are answered
   without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then
