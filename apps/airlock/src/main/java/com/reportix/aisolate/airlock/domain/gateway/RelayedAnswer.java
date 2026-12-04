@@ -36,7 +36,7 @@ final class RelayedAnswer implements AnswerRelay {
 
   /**
    * @param maxAnswerBytes {@code platform.gateway.maxAnswerBytes}: the largest message relayed,
-   *     measured as the answer line's {@code answer_bytes}, each decimal written in full
+   *     measured as the answer line's {@code answer_bytes} ({@link WrittenInFull#length})
    * @param usageAsked whether the caller asked for a stream's token counts, which the model's
    *     server is always asked for
    */
@@ -49,9 +49,9 @@ final class RelayedAnswer implements AnswerRelay {
   }
 
   /**
-   * The answer's body as it came, unless its message passes the limit, each decimal counted written
-   * in full: then the caller gets 502 {@code answer_too_large} and nothing of it, which the line
-   * says by holding no answer. A message holding a number longer than {@value
+   * The answer's body as it came, unless its message passes the limit in its canonical form or with
+   * each decimal written in full: then the caller gets 502 {@code answer_too_large} and nothing of
+   * it, which the line says by holding no answer. A message holding a number longer than {@value
    * WrittenInFull#MAX_NUMBER_LENGTH} characters written in full, which no reader of the trail would
    * read back from a line in clear, is the server's failure: 502 {@code upstream_error}, nothing of
    * it relayed, and no answer on the line. The server's counts are kept either way: the model spent

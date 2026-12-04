@@ -846,8 +846,9 @@ line already names the version that answered, and a draft's refusal is one more 
   (in clear on a development install) and an opening shows them to the requester; the gateway cannot tell what a caller's tool returned.
 - **Growth.** A conversation of ten requests stores its history ten times, since a gateway keeps no conversation and
   the caller sends it whole: the audit trail's retention bounds it, and the two size limits bound each line as the
-  backend stores it, since the gateway measures a request and a plain answer with each decimal written in full, as a
-  line in clear is stored (`1e999` counts a thousand characters, not six).
+  backend stores it, since the gateway measures a request and a plain answer in the longer of their two forms: the
+  canonical one the line carries, and the one with each decimal written in full, as a line in clear is stored (`1e999`
+  counts a thousand characters, not six).
 - **A relayed rejection may name the model provider's account or organisation.** A rejection of the model's server
   goes back to the caller as it came, a 429 included, since the caller needs it to back off. A rate-limit message can
   carry the provider account's organisation id: that is no credential, but the caller learns it. A 401 or 403 from the

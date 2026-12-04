@@ -27,8 +27,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.core.StreamWriteFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -50,6 +52,13 @@ class GatewayRequestTest {
   /** Reads a body as the gateway does, numbers as written, to compare what it parsed. */
   static final JsonMapper EXACT =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+  /** Writes a value as the backend stores a line in clear: each decimal written in full. */
+  static final JsonMapper PLAIN =
+      JsonMapper.builder()
+          .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+          .enable(StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
+          .build();
 
   static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -979,6 +988,74 @@ class GatewayRequestTest {
     GatewayRequest admitted = GatewayRequest.parse(received, inFull, MODELS, PROVIDER_OF::get);
     Throwable refused =
         catchThrowable(() -> GatewayRequest.parse(received, inFull - 1, MODELS, PROVIDER_OF::get));
+
+    // Assert
+    assertThat(admitted.toolCount()).isEqualTo(1);
+    assertThat(refused).isInstanceOf(GatewayRefusal.class);
+    assertThat(((GatewayRefusal) refused).reason()).isEqualTo("size");
+  }
+
+  /** A tool whose parameters are an enum of {@code values}, as one request. */
+  static byte[] enumOf(String values) {
+    return request(
+            "gpt",
+            HELLO
+                + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+                + "{'enum':["
+                + values
+                + "]}}}]")
+        .getBytes(UTF_8);
+  }
+
+  /**
+   * An enum of {@code 1e1}, {@code 1E+1} canonically and {@code 10} written in full, or of {@code
+   * 12e1}, {@code 1.2E+2} and {@code 120}, as many as the limit holds as received: within it as the
+   * backend stores a line in clear, past it as the request line seals the body and as a line in
+   * clear is sent.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"1e1", "12e1"})
+  void givenDecimalsWithinTheLimitWrittenInFullButPastItCanonically_whenParsed_thenRefusedAsSize(
+      String decimal) {
+    // Arrange
+    int count = (int) ((LIMIT - enumOf("").length + 1) / (decimal.length() + 1));
+    byte[] received = enumOf(("," + decimal).repeat(count).substring(1));
+    JsonNode value = EXACT.readTree(received);
+    assertThat((long) received.length).isLessThanOrEqualTo(LIMIT);
+    assertThat((long) PLAIN.writeValueAsBytes(value).length).isLessThanOrEqualTo(LIMIT);
+    assertThat((long) AuditSeal.canonical(value).length).isGreaterThan(LIMIT);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> GatewayRequest.parse(received, LIMIT, MODELS, PROVIDER_OF::get));
+
+    // Assert: refused before its request line, which the backend would not take
+    assertThat(thrown).isInstanceOf(GatewayRefusal.class);
+    GatewayRefusal refusal = (GatewayRefusal) thrown;
+    assertThat(refusal.status()).isEqualTo(413);
+    assertThat(refusal.reason()).isEqualTo("size");
+    assertThat(refusal.code()).isEqualTo("request_too_large");
+  }
+
+  /**
+   * {@code 1e999}, a thousand characters written in full, beside {@code 1e1}s, each shorter in
+   * full: longer canonically with 600 of them, longer written in full with 100. Every writer of the
+   * trail writes each decimal of a value one way, so the limit bounds the longer of the two whole
+   * forms; a form with each decimal at its longer, which no writer writes, is not measured.
+   */
+  @ParameterizedTest(name = "1e999 and {0} times 1e1")
+  @ValueSource(ints = {100, 600})
+  void givenDecimalsLongerAndShorterWrittenInFull_whenParsed_thenTheLongerWholeFormIsMeasured(
+      int shorter) {
+    // Arrange
+    byte[] received = enumOf("1e999" + ",1e1".repeat(shorter));
+    JsonNode value = EXACT.readTree(received);
+    int longer = Math.max(AuditSeal.canonical(value).length, PLAIN.writeValueAsBytes(value).length);
+
+    // Act
+    GatewayRequest admitted = GatewayRequest.parse(received, longer, MODELS, PROVIDER_OF::get);
+    Throwable refused =
+        catchThrowable(() -> GatewayRequest.parse(received, longer - 1, MODELS, PROVIDER_OF::get));
 
     // Assert
     assertThat(admitted.toolCount()).isEqualTo(1);

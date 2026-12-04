@@ -89,6 +89,20 @@ class AnswerAssemblyTest {
     assertThat(assembly.size()).isEqualTo(canonicalLength(message) - "1E+999".length() + 1000);
   }
 
+  @Test
+  void givenAPlainAnswersMessageWithADecimalShorterWrittenInFull_whenSet_thenItsSizeIsCanonical() {
+    // Arrange: 12e1 is 1.2E+2 canonically, as the line's part carries it, and 120 written in full
+    ObjectNode message =
+        (ObjectNode) EXACT.readTree("{\"role\":\"assistant\",\"content\":\"Kestrel.\",\"x\":12e1}");
+    AnswerAssembly assembly = new AnswerAssembly();
+
+    // Act
+    assembly.set(message);
+
+    // Assert: the longer form
+    assertThat(assembly.size()).isEqualTo(canonicalLength(message));
+  }
+
   static Stream<Arguments> streams() {
     return Stream.of(
         arguments(

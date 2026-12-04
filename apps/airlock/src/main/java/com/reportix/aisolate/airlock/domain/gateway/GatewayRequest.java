@@ -32,13 +32,14 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>{@link #parse} refuses the first fault in this order: a body that is not one JSON object in
  * UTF-8 with each key once, nested deeper than {@value #MAX_DEPTH}, or holding a number longer than
- * {@value WrittenInFull#MAX_NUMBER_LENGTH} characters written in full ({@code invalid}); one whose
- * canonical form, which its request line seals, is past the limit with each decimal written in full
- * ({@code size}, 413); a field the gateway does not admit or a shape it does not take ({@code
- * field}); a model it does not offer ({@code model}, 404); a field the model's provider cannot
- * honour ({@code unsupported}). Nothing is dropped: what the gateway does not take is refused. A
- * field set to null counts as absent, so a required one set to null is refused and an optional one
- * passes every rule; a field the gateway does not admit is refused whatever its value.
+ * {@value WrittenInFull#MAX_NUMBER_LENGTH} characters written in full ({@code invalid}); one past
+ * the limit in its canonical form, which its request line seals, or with each decimal written in
+ * full, as the backend stores a line in clear ({@code size}, 413); a field the gateway does not
+ * admit or a shape it does not take ({@code field}); a model it does not offer ({@code model},
+ * 404); a field the model's provider cannot honour ({@code unsupported}). Nothing is dropped: what
+ * the gateway does not take is refused. A field set to null counts as absent, so a required one set
+ * to null is refused and an optional one passes every rule; a field the gateway does not admit is
+ * refused whatever its value.
  *
  * @param body the request as received, never changed: {@link #upstreamBody} copies it
  * @param modelId the gateway's id of the model asked for, one of its models
@@ -148,13 +149,14 @@ public record GatewayRequest(
    * Parses and checks what a caller sent.
    *
    * @param received the body as it came, within {@code maxBytes}
-   * @param maxBytes {@code platform.gateway.maxRequestBytes}, which also bounds the request as the
-   *     trail keeps it: its canonical form, which the request line seals, with each decimal written
-   *     in full, as the backend stores a line in clear ({@link WrittenInFull}). A number can be
-   *     longer than it came ({@code 1e-6} is {@code 0.000001}, {@code 1e999} a thousand
-   *     characters), and {@code parameters} and {@code schema} take any JSON, so a body within the
-   *     limit could make a line the backend refuses for good, after its model was called, or one it
-   *     stores a hundred times its size
+   * @param maxBytes {@code platform.gateway.maxRequestBytes}, which also bounds the request in each
+   *     form the trail keeps it in: its canonical form, which the request line seals and a line in
+   *     clear is sent in, and the same with each decimal written in full, as the backend stores a
+   *     line in clear; the longer of the two is measured ({@link WrittenInFull#length}). A number
+   *     can be longer in either than it came ({@code 1e1} is {@code 1E+1} canonically, {@code 1e-6}
+   *     is {@code 0.000001} in full, {@code 1e999} a thousand characters), and {@code parameters}
+   *     and {@code schema} take any JSON, so a body within the limit could make a line the backend
+   *     refuses for good, after its model was called, or one it stores a hundred times its size
    * @param gatewayModels the gateway's models by id, the only ones a caller may name
    * @param providerOf the catalogue's provider of each of the gateway's models
    * @throws GatewayRefusal for the first fault, in the order above

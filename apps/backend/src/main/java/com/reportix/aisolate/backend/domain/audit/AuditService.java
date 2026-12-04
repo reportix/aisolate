@@ -70,8 +70,9 @@ public class AuditService {
    * A line is one exchange, not a document: the airlock's question limit, an answer, its figures,
    * within 1 MiB. A gateway's line holds a whole request or answer, sealed: base64 of the larger
    * with its 16-byte tag, and 64 KiB for its readable part. A development install's holds it in
-   * clear, and is stored with each decimal written in full; the gateway measures its two limits in
-   * that form, so the line stored is within the part's limit, below the base64 of the sealed one.
+   * clear, sent in the canonical form and stored with each decimal written in full; the gateway
+   * measures its two limits in the longer of the two, so the line sent and the line stored are
+   * within the part's limit, below the base64 of the sealed one.
    */
   static long maxLine(long maxRequestBytes, long maxAnswerBytes) {
     long part = Math.max(maxRequestBytes, maxAnswerBytes) + 16;

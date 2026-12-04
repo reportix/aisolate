@@ -7,10 +7,12 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * A request or an answer as every writer of the audit trail may write it. The pod keeps a decimal
- * as it came, and its canonical form ({@link AuditSeal#canonical}) writes it as {@link
- * BigDecimal#toString} does, {@code 1E+999} in six characters; the backend stores a line in clear
- * with each decimal written in full, {@code 1E+999} as a 1 and 999 zeros. A gateway bounds what its
- * lines keep by the longer form, so what the backend stores stays within the size the gateway's
+ * as it came, and its canonical form ({@link AuditSeal#canonical}), which the sealed part holds and
+ * a line in clear is sent in, writes it as {@link BigDecimal#toString} does: {@code 1E+999} in six
+ * characters, {@code 1E+1} in four. The backend stores a line in clear with each decimal written in
+ * full: {@code 1E+999} as a 1 and 999 zeros, {@code 1E+1} as {@code 10}. Each writer writes every
+ * decimal of a value one way, so a gateway bounds what its lines keep by the longer of the two
+ * whole forms: neither the line it sends nor what the backend stores passes the size the gateway's
  * limits gave its largest line, and every reader reads each number back.
  */
 final class WrittenInFull {
@@ -46,18 +48,21 @@ final class WrittenInFull {
   }
 
   /**
-   * The UTF-8 length of the value's canonical JSON with each decimal written in full: what the
-   * backend stores of it in a line in clear, and what the line's part holds at most sealed. Asked
-   * of a value that is {@link #readable}, whose every number is within reach.
+   * The UTF-8 length of the longer of the value's two forms: its canonical JSON, which the line's
+   * part holds sealed and a line in clear is sent in, and the same with each decimal written in
+   * full, which the backend stores of a line in clear. Not each decimal at its longer: no writer
+   * mixes the two forms in one value, so that sum would refuse a value no writer writes past the
+   * limit. Asked of a value that is {@link #readable}, whose every number is within reach.
    */
   static long length(JsonNode value) {
-    return AuditSeal.canonical(value).length + growth(value);
+    return AuditSeal.canonical(value).length + Math.max(0, growth(value));
   }
 
   /**
    * How much longer the value's decimals are written in full than as {@link BigDecimal#toString}
-   * writes them, the canonical form's; less than nothing for one shorter in full ({@code 1E+1} is
-   * {@code 10}).
+   * writes them, the canonical form's: less than nothing when they are shorter in full on the whole
+   * ({@code 1E+1} is {@code 10}), which {@link #length} counts as nothing, the canonical form then
+   * being the longer.
    */
   private static long growth(JsonNode node) {
     if (node.isBigDecimal()) {

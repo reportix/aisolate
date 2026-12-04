@@ -175,6 +175,30 @@ class RelayedAnswerTest {
     assertThat(relay.delivered().outputTokens()).isEqualTo(7);
   }
 
+  @Test
+  void
+      givenAPlainAnswerShorterWrittenInFull_whenAnswered_thenRelayedAtItsCanonicalLengthAndCutPast() {
+    // Arrange: a hundred 12e1, each 1.2E+2 canonically and 120 written in full
+    ObjectNode completion = completion(",\"x\":[" + ",12e1".repeat(100).substring(1) + "]");
+    long canonical = AuditSeal.canonical(completion.path("choices").path(0).path("message")).length;
+    RelayedAnswer atTheLimit = new RelayedAnswer(caller, canonical, false, JSON);
+    Caller other = new Caller();
+    RelayedAnswer pastIt = new RelayedAnswer(other, canonical - 1, false, JSON);
+
+    // Act
+    atTheLimit.answer(completion, JSON.writeValueAsBytes(completion));
+    pastIt.answer(completion, JSON.writeValueAsBytes(completion));
+
+    // Assert: one byte past it, though within it written in full, the existing answer too large
+    assertThat(caller.statuses).containsExactly(200);
+    assertThat(atTheLimit.delivered().size()).isEqualTo(canonical);
+    assertThat(other.statuses).containsExactly(502);
+    assertThat(code(other.bodies.getFirst())).isEqualTo("answer_too_large");
+    assertThat(pastIt.ending(new Ending(Outcome.ANSWERED, 200)))
+        .isEqualTo(new Ending(Outcome.CUT, 502));
+    assertThat(pastIt.delivered().message()).isNull();
+  }
+
   private static ObjectNode chunk() {
     return (ObjectNode) JSON.readTree(CHUNK);
   }

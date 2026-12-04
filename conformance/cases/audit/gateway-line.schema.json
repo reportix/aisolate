@@ -67,7 +67,7 @@
         "outcome": {"enum": ["answered", "upstream_error", "cut", "aborted", "timeout"], "description": "answered: the answer was delivered whole; upstream_error: the model's server rejected the request, failed or could not be reached; cut: the answer passed platform.gateway.maxAnswerBytes and was cut; aborted: the caller left; timeout: the model was too slow."},
         "status": {"type": ["integer", "null"], "description": "The HTTP status the caller got; null when the caller left before any status was sent."},
         "tool_call_count": {"type": "integer", "minimum": 0, "description": "How many tool calls the model asked for."},
-        "answer_bytes": {"type": "integer", "minimum": 0, "description": "The size of the answer part: the UTF-8 length of the canonical JSON of the assistant's message as delivered, each decimal counted written in full, as the backend stores a line in clear."},
+        "answer_bytes": {"type": "integer", "minimum": 0, "description": "The size of the answer part: the UTF-8 length of the canonical JSON of the assistant's message as delivered, or of the same with each decimal written in full, as the backend stores a line in clear, whichever is longer."},
         "duration_ms": {"type": "integer", "minimum": 0, "description": "How long the request took, in milliseconds."},
         "answer": {"type": ["object", "null"], "description": "The assistant's message as delivered, its text and tool calls; null when none was delivered. A clear line's alone."},
         "sealed": {"$ref": "#/$defs/sealed",
