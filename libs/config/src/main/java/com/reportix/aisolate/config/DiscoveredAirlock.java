@@ -16,6 +16,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * @param space the id of its space
  * @param description its description, {@code ""} without one
+ * @param conversations whether it keeps conversations; a file written before the key existed reads
+ *     false
  * @param roles its space's roles and its own, each once
  * @param callers its callers by {@code azp}, {@code *} for any
  * @param clients its machine clients by {@code azp}, exact; none when absent
@@ -26,6 +28,7 @@ public record DiscoveredAirlock(
     String space,
     String name,
     String description,
+    boolean conversations,
     List<String> roles,
     List<String> callers,
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> clients,
@@ -64,6 +67,7 @@ public record DiscoveredAirlock(
               release.spaceOf(airlock.name()).name(),
               airlock.displayName(),
               Objects.requireNonNullElse(airlock.spec().description(), ""),
+              airlock.keepsConversations(),
               access.roles(),
               access.callers(),
               access.clients(),

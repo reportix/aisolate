@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.Documents;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
+import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -44,27 +45,39 @@ class DiscoveryPodIntegrationTest {
 
   /**
    * One space's file, as the controller projects it into the mount: the fixture's airlocks, and a
-   * gateway of hr-assistant beside its v1.
+   * gateway of hr-assistant beside its v1. hr-assistant keeps conversations.
    */
   static final class Pod implements ApplicationContextInitializer<ConfigurableApplicationContext> {
     @Override
     public void initialize(ConfigurableApplicationContext context) {
       try {
         Path mount = Files.createTempDirectory("aisolate-discovery");
+        // hr-assistant keeps conversations here; founders-finance says nothing of them
+        Path documents = Files.createTempDirectory("aisolate-documents");
+        try (var files = Files.list(Documents.DIR)) {
+          for (Path file : files.toList()) {
+            Files.writeString(
+                documents.resolve(file.getFileName()),
+                Files.readString(file)
+                    .replace(
+                        "displayName: Acme HR assistant",
+                        "displayName: Acme HR assistant\n  conversations: {keep: true}"));
+          }
+        }
+        Files.writeString(
+            documents.resolve("hr-assistant-gateway.yaml"),
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: hr-assistant-gateway}
+            spec:
+              airlock: hr-assistant
+              version: gateway
+              gateway: {models: [qwen, nomic]}
+            """);
         Files.writeString(
             mount.resolve("hr-acme.json"),
-            DiscoveredAirlock.toJson(
-                DiscoveredAirlock.of(
-                    Documents.parseWith(
-                        """
-                        apiVersion: aisolate.dev/v1
-                        kind: AirlockVersion
-                        metadata: {name: hr-assistant-gateway}
-                        spec:
-                          airlock: hr-assistant
-                          version: gateway
-                          gateway: {models: [qwen, nomic]}
-                        """))));
+            DiscoveredAirlock.toJson(DiscoveredAirlock.of(ConfigurationLoader.load(documents))));
         TestPropertyValues.of("aisolate.config.discovery-dir=" + mount).applyTo(context);
       } catch (IOException e) {
         throw new UncheckedIOException(e);
@@ -94,6 +107,24 @@ class DiscoveryPodIntegrationTest {
         .contains("founders-finance")
         .contains("\"space\":\"hr-acme\"")
         .contains("/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat");
+  }
+
+  @Test
+  void givenDiscoveryPod_whenListAirlocks_thenConversationsFollowsDescription() {
+    // Arrange
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/airlocks")).GET();
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, nora).build());
+
+    // Assert: the airlock that keeps them says true, the other false, each right after its
+    // description (founders-finance has none, so right after its name)
+    assertThat(response.body())
+        .contains(
+            "\"description\":\"Answers people, pay and HR document questions.\","
+                + "\"conversations\":true")
+        .contains("\"name\":\"Founders finance\",\"description\":\"\",\"conversations\":false");
   }
 
   @Test

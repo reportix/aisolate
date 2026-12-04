@@ -909,3 +909,29 @@ describe("credentials.reveal", () => {
     expect(clusterTookLastWrite()).toBe(false);
   });
 });
+
+describe("airlocks.conversationStats", () => {
+  it("givenAnAirlock_whenItsConversationStatsAreRead_thenItGetsTheStatsPathWithTheToken", async () => {
+    // Arrange
+    const stats = {
+      retention_days: 30,
+      conversations: 12,
+      people: 4,
+      exchanges: 230,
+      oldest: null,
+    };
+    const sent = stubFetch(() => Response.json(stats));
+
+    // Act
+    const answer = await api.airlocks.conversationStats("token", "hr-acme", "hr-assistant");
+
+    // Assert
+    const [url, init] = sent();
+    expect(url).toBe(
+      "http://backend.test/v1/spaces/hr-acme/airlocks/hr-assistant/conversations/stats",
+    );
+    expect(init.method).toBe("GET");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token");
+    expect(answer).toEqual(stats);
+  });
+});

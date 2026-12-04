@@ -388,6 +388,92 @@ class AirlockAdmissionServiceTest {
     assertThat(meters.counter("aisolate.audit.dropped").count()).isEqualTo(1);
   }
 
+  static Stream<Arguments> refusedHistoryRequests() {
+    return Stream.of(
+        arguments(
+            named("no role of the airlock's", token("u@example.com", "intern")),
+            "v1",
+            "hr-acme/hr-assistant does not admit roles [intern] from client acme-chat"),
+        arguments(
+            named("an admitted person who is no tester", token("nora@example.com", "ceo")),
+            "trial",
+            "hr-acme/hr-assistant does not admit client acme-chat: not a tester of draft trial"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("refusedHistoryRequests")
+  void givenAHistoryRequestRefused_whenAdmitted_thenNoLineAndNoKey(
+      Map<String, Object> claims, String version, String refusal) throws Exception {
+    // Arrange: a pod that seals, so a question's refusal would ask for a key and write a line
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), HR_ASSISTANT_DRAFT);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> service.admitToHistory("hr-acme", "hr-assistant", version, jwt(claims)));
+
+    // Assert: refused as a question is; the audit trail records exchanges, and reading one's
+    // history is none
+    assertThat(thrown).isInstanceOf(ForbiddenException.class).hasMessage(refusal);
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+  }
+
+  @Test
+  void givenAFullBuffer_whenAHistoryRequestIsAdmitted_thenTheVersionWithoutAKey() throws Exception {
+    // Arrange: failing closed, and the buffer full, which refuses every question
+    AuditSink full = sink(1, true);
+    full.offer("{}");
+    AirlockAdmissionService service = service(sealing(full, true));
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    AirlockDefinition admitted = service.admitToHistory("hr-acme", "hr-assistant", "v1", nora);
+
+    // Assert: a history request writes no line, so it does not wait on the trail
+    assertThat(admitted.id()).isEqualTo("hr-assistant");
+    assertThat(admitted.version()).isEqualTo("v1");
+    assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ceo", "intern"})
+  void givenAGateway_whenAHistoryRequestIsAdmitted_thenNotFoundAsAnUnknownVersion(String role)
+      throws Exception {
+    // Arrange: ceo is admitted by hr-assistant, intern refused; neither gets past the version
+    AirlockAdmissionService service =
+        service(sealing(sink(1024, true), true), HR_ASSISTANT_GATEWAY);
+    Jwt asker = jwt(token("u@example.com", role));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admitToHistory("hr-acme", "hr-assistant", "gateway", asker));
+
+    // Assert: a gateway keeps no conversations; its history path is no version, like its chat
+    // path, so nothing is admitted or refused, and no key asked
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/hr-assistant/gateway");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"hr-acme, no-such, v1", "hr-acme, hr-assistant, v9", "other-space, hr-assistant, v1"})
+  void givenAnUnknownVersion_whenAHistoryRequestIsAdmitted_thenNotFound(
+      String space, String airlock, String version) {
+    // Arrange
+    AirlockAdmissionService service = service();
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    Throwable thrown = catchThrowable(() -> service.admitToHistory(space, airlock, version, nora));
+
+    // Assert: the version is looked up before the token, as for a question
+    assertThat(thrown).isInstanceOf(AirlockNotFoundException.class);
+  }
+
   /** A pod with an ingest, its keys asked of the stub. Nothing sends, so the buffer keeps lines. */
   private AuditLog sealing(AuditSink sink, boolean failClosed) throws IOException {
     return new AuditLog(
@@ -469,6 +555,7 @@ class AirlockAdmissionServiceTest {
                 "hr-acme",
                 "Acme HR assistant",
                 "Answers people, pay and HR document questions.",
+                false,
                 List.of(
                     new AirlockSummaryDTO.Version(
                         "v1",

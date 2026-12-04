@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { BuiltVersionTable } from "@/components/BuiltVersionTable";
 import { ConfirmWithdraw } from "@/components/Confirm";
+import { ConversationCounts } from "@/components/ConversationCounts";
 import { useSession } from "@/components/Session";
 import { VersionTable } from "@/components/VersionTable";
 import { api } from "@/lib/api";
@@ -36,9 +37,15 @@ export default function AirlockOverviewPage() {
     (t) => api.build.list(t, space.id, { airlock: airlock.id }),
     "Could not load the built versions",
   );
+  // Its own load too: a failure shows the banner and leaves the versions.
+  const { data: stats, banner: statsBanner } = useLoad(
+    `${space.id}/${airlock.id}/conversations`,
+    (t) => api.airlocks.conversationStats(t, space.id, airlock.id),
+    "Could not load the conversation counts",
+  );
   const { errors, busy, save } = useSave(setBanner);
   const [withdrawing, setWithdrawing] = useState<BuiltVersion | null>(null);
-  const problem = banner ?? (plainErrors(errors) || null);
+  const problem = banner ?? statsBanner ?? (plainErrors(errors) || null);
 
   const withdraw = (v: BuiltVersion) =>
     void save(
@@ -98,6 +105,15 @@ export default function AirlockOverviewPage() {
               empty="No version of this airlock was built yet."
             />
           )}
+        </Section>
+      )}
+      {(stats || !statsBanner) && (
+        <Section
+          title="Conversations"
+          description="What this airlock holds of its people's conversations."
+          loading={!stats && { rows: 2, cols: 2 }}
+        >
+          {stats && <ConversationCounts keep={airlock.conversations.keep} stats={stats} />}
         </Section>
       )}
     </div>

@@ -22,7 +22,7 @@ databases and the model server must provide comes first.
 
 AIsolate ships no identity provider. Two groups of people sign in, and they may come from two providers: the
 **operators** (AIsolate's own users: admins, auditors, developers) sign in to the AIsolate UI and the CLI, and the
-**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open;
+**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open and a person's history requests;
 `platform.identity.operators` is the operators' one, which the backend trusts and the UI and the CLI sign in at. Leave it empty and one provider serves both.
 A space and an airlock list the roles they admit, and the provider must put the organisation's roles in the token's roles claim: a space's roles may ask every airlock of the space, an airlock's own roles that airlock only
 ([Roles](concepts.md#vocabulary)). Any OpenID Connect provider authenticates the people (Keycloak, Microsoft Entra ID, Okta).
@@ -50,7 +50,7 @@ A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`
 
 The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients. Both are complete examples. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
 
-Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
+Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation or asks for their history (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
 ## Database roles
 
@@ -117,16 +117,18 @@ keep its backup apart from the database's, since whoever holds both opens every 
 in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
 line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
 the backend logs an ERROR at start when it holds such keys. Lose the master key, or render a new one as above, and
-every conversation is gone for good: each person's memory key is replaced at their next conversation
+every conversation is gone for good: each person's memory key is replaced at their next question, never by reading
+their history, which until then shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
-memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
-`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647
-or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
-airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps and the
-conversations a person keeps in one airlock ([Configuration](configuration.md#backend)). A removed conversation can
-survive, sealed, in a database backup, beside its wrapped key; how long backups live is the operator's decision.
+memory key ([Conversations](security.md#conversations)), and each answer kept beside its question, for the person to read
+back. The chart's `platform.conversations.retentionDays` (30),
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647,
+and `.maxAnswerBytes` (262144), a whole number from 1 to 16777216, or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
+airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps, the
+conversations a person keeps in one airlock and the largest answer document kept, in bytes ([Configuration](configuration.md#backend)). A removed conversation can
+survive, sealed, in a database backup, beside its wrapped key, its answers sealed as its questions are; how long backups live is the operator's decision.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
@@ -146,12 +148,13 @@ each opens the same wrapped keys. Set `.region` only to state the ARN's Region, 
 
 Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
 wrapped under the former one do not open under the new one. As with a new master key, the backend logs an ERROR at
-start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
+start, and replaces each person's memory key at their next question, their earlier conversations lost with it;
+reading their history replaces none, and shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 Choose the provider at the first install: changing it later, from `secret` to `aws-kms` or back, is not supported,
-since neither opens a key the other wrapped. Each person's memory key is replaced at their next conversation, every
-conversation lost with it, and a person who already had an audit key keeps it, so every line sealed for them, after
+since neither opens a key the other wrapped. Each person's memory key is replaced at their next question, every
+conversation lost with it (reading their history replaces none), and a person who already had an audit key keeps it, so every line sealed for them, after
 the change as well, stays sealed under a key the new provider does not open; changing back does the same to the keys
 made in between.
 
@@ -180,7 +183,10 @@ made in between.
   people start at once. A person's first conversation costs one `GenerateDataKeyWithoutPlaintext` (AES_256), and
   their conversations one `Decrypt` per five minutes of activity, the time the backend keeps a memory key unwrapped.
   These two share the symmetric quota of 10,000 a second or more; a conversation whose call KMS refuses is answered
-  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)).
+  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)). A memory
+  key that no longer opens is not kept unwrapped, so while it stays so each list or read of that person's
+  history with a text to open logs one WARN and costs at most one `Decrypt` (none when the key is another KMS key's),
+  until their next question replaces the key.
 - **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503);
   once a person's memory key has left the backend's memory (five minutes at most), their exchanges are answered
   without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then

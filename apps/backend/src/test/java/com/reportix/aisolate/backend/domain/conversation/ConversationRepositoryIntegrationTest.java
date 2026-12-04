@@ -81,7 +81,8 @@ class ConversationRepositoryIntegrationTest {
   private Slot append(String airlock, String subject, String conversationId) {
     return transactions.execute(s -> {
       Slot slot = repository.take(SPACE, airlock, subject, conversationId, KEY_ID);
-      repository.insert(slot, at(slot.position()), "v1", null, ticket(), sealed(slot.position()));
+      repository.insert(
+          slot, at(slot.position()), "v1", null, ticket(), sealed(slot.position()), null);
       return slot;
     });
   }
@@ -185,14 +186,14 @@ class ConversationRepositoryIntegrationTest {
     Slot slot =
         transactions.execute(s -> {
           Slot taken = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
-          repository.insert(taken, AT, "v2", traceId, ticket, sealed(7));
+          repository.insert(taken, AT, "v2", traceId, ticket, sealed(7), null);
           return taken;
         });
 
-    // Assert: and no answer, which is not kept yet
+    // Assert
     Map<String, Object> row =
         db.sql(
-                "SELECT at, version, trace_id, ticket, question, answer"
+                "SELECT at, version, trace_id, ticket, question"
                     + " FROM conversation_exchanges WHERE conversation = ? AND position = ?")
             .params(slot.conversation(), slot.position())
             .query()
@@ -202,7 +203,40 @@ class ConversationRepositoryIntegrationTest {
     assertThat(row.get("trace_id")).isEqualTo(traceId);
     assertThat(row.get("ticket")).isEqualTo(ticket);
     assertThat((byte[]) row.get("question")).isEqualTo(sealed(7));
-    assertThat(row.get("answer")).isNull();
+  }
+
+  static Stream<Arguments> answers() {
+    return Stream.of(
+        arguments(named("a sealed answer", sealed(8))),
+        // too large to keep, or none: the question is kept all the same
+        arguments(named("none", null)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("answers")
+  void givenAnExchangeWithAnAnswer_whenInserted_thenBothColumnsHoldWhatWasGiven(byte[] answer) {
+    // Arrange
+    String subject = subject();
+    String id = conversationId();
+
+    // Act
+    Slot slot =
+        transactions.execute(s -> {
+          Slot taken = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
+          repository.insert(taken, AT, "v1", null, ticket(), sealed(7), answer);
+          return taken;
+        });
+
+    // Assert: each in its own column, neither taken for the other
+    Map<String, Object> row =
+        db.sql(
+                "SELECT question, answer FROM conversation_exchanges"
+                    + " WHERE conversation = ? AND position = ?")
+            .params(slot.conversation(), slot.position())
+            .query()
+            .singleRow();
+    assertThat((byte[]) row.get("question")).isEqualTo(sealed(7));
+    assertThat((byte[]) row.get("answer")).isEqualTo(answer);
   }
 
   @Test
@@ -363,7 +397,7 @@ class ConversationRepositoryIntegrationTest {
     Slot first =
         transactions.execute(s -> {
           Slot slot = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
-          repository.insert(slot, AT, "v1", null, ticket, sealed(1));
+          repository.insert(slot, AT, "v1", null, ticket, sealed(1), null);
           return slot;
         });
 
@@ -372,7 +406,7 @@ class ConversationRepositoryIntegrationTest {
         assertThatThrownBy(() ->
             transactions.executeWithoutResult(s -> {
               Slot slot = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
-              repository.insert(slot, AT, "v1", null, ticket, sealed(2));
+              repository.insert(slot, AT, "v1", null, ticket, sealed(2), null);
             }));
 
     // Assert: and the slot went back with the transaction, so the position was not spent
@@ -445,7 +479,7 @@ class ConversationRepositoryIntegrationTest {
         assertThatThrownBy(() ->
             transactions.executeWithoutResult(s -> {
               Slot slot = repository.take(SPACE, AIRLOCK, subject, id, KEY_ID);
-              repository.insert(slot, AT, "v1", traceId, ticket(), sealed(1));
+              repository.insert(slot, AT, "v1", traceId, ticket(), sealed(1), null);
             }));
 
     // Assert: by the table's own check, whatever the caller checked before; the column is kept in

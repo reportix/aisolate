@@ -39,7 +39,7 @@ from your workflow](integrate.md).
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions` | that gateway version's airlock pod | the same callers as the chat path, or a machine client the gateway lists in `gateway.onBehalfOf` naming a person | OpenAI's chat completions, for the gateway's models ([The gateway endpoints](#the-gateway-endpoints)). On a chat version, 404 `not_found` |
 | `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models` | that gateway version's airlock pod | as above | The gateway's models in OpenAI's list format; an admitted read writes no audit line, one refused at admission writes its `refusal` line |
-| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, kind, endpoint, tools}]}`, `kind` `chat` or `gateway`, `tools` of a chat version, none without code; a gateway's `endpoint` is its OpenAI base URL, `…/versions/{version}/openai/v1`, and it lists `models` (the ids a request names, in the gateway's order) where a chat version lists `tools`. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
+| `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, whether it keeps conversations and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, conversations, versions: [{version, description, kind, endpoint, tools}]}`, `kind` `chat` or `gateway`, `tools` of a chat version, none without code; a gateway's `endpoint` is its OpenAI base URL, `…/versions/{version}/openai/v1`, and it lists `models` (the ids a request names, in the gateway's order) where a chat version lists `tools`. Who an airlock admits is judged here and not listed. `conversations` is `true` when the airlock's `spec.conversations.keep` is `true`, else `false`, on an install with a backend and on a headless one alike; a client reads it to know whether to ask for a person's history ([Call an airlock from your workflow](integrate.md#read-a-persons-conversations)). It speaks of the airlock's chat versions: a gateway keeps no conversations, and its history paths answer 404. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
 | `GET /build/spaces` | backend | any valid token | The spaces the caller builds in, `[{id, name, description, caller_role}]`, with `caller_role` `admin`, `developer` or `builder`: every space for the admin, those they develop, those that list them as a builder, none for anyone else (200, `[]`). A space with its name and description, and no more of it |
@@ -52,6 +52,7 @@ from your workflow](integrate.md).
 | `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer or builder yet if need be; edit its name, description, developers, builders, roles, LLMs and data sources ([The building routes](#the-building-routes)) |
 | `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; then every person's conversations with their exchanges, once the pods are gone (the answer counts `conversations`; the records of erasures, `conversation_events`, which hold persons' `sub`, survive: the table is append-only); last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). The record of building stays, and gains a `withdrawn` row, noted `the spaces were reset`, for each built version not withdrawn already. No confirmation and no undo: the install's clean slate. |
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
+| `GET /spaces/{space}/airlocks/{airlock}/conversations/stats` | backend | admin, developer of the space | An airlock's conversations counted, numbers alone: `{retention_days, conversations, people, exchanges, oldest}` ([below](#get-v1spacesspaceidairlocksairlockidconversationsstats)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
 | `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `conversations`, own `llms` and `data_sources` |
 | `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them |
@@ -74,8 +75,10 @@ from your workflow](integrate.md).
 | `POST /audit/openings`, `GET /audit/openings`, `GET /audit/openings/{id}`, `POST /audit/openings/{id}/approve`, `/deny`, `/withdraw`, `/close`, `GET /audit/openings/events`, `GET /audit/openings/verify` | backend | the auditor requests, withdraws and closes; the approver approves and denies; the admin, the auditor and the approver read | The openings of a person's audit text, their decisions and their record ([The openings endpoints](#the-openings-endpoints)) |
 | `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One sealed audit line in, appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
 | `POST /audit/keys` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | A person's public key, for the pod to seal the text of their audit lines with ([`POST /v1/audit/keys`](#post-v1auditkeys)) |
+| `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/conversations`, `GET …/conversations/{id}`, `DELETE …/conversations/{id}`, `DELETE …/conversations` | the version's airlock pod, beside its chat endpoint | any valid token of a person the airlock admits | The person's own conversations in that airlock: the list, one conversation's exchanges, the delete of one and of all ([The person's conversations](#the-persons-conversations)) |
 | `GET /code/{space}/{airlock}/{version}/{digest}` | backend, its ingest port 8085 only | the version's two pods, with its code token | The version's artifact at start ([The code fetch](#the-code-fetch)) |
 | `POST /conversations/open`, `POST /conversations/exchanges` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | A person's conversation opened, and an exchange appended to it: the pods' calls, no client's ([The conversation endpoints](#the-conversation-endpoints)) |
+| `GET /conversations/{space}/{airlock}`, `GET …/{id}`, `DELETE …/{id}`, `DELETE /conversations/{space}/{airlock}` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token and the person's token | A person's history asked for, read and deleted on their behalf: the pods' calls, no client's ([The history requests](#the-history-requests)) |
 
 A space's and an airlock's `name` is its label, optional: a blank or missing one, on create or on a `PUT`, is
 stored as the id, so every list, header and discovery answer shows the id instead.
@@ -211,6 +214,21 @@ erasure: when it was done, the admin who did it, the `subject`, the `space` and 
 the two counts, never a text. The table is append-only, as `credential_events` is. The person's memory key stays,
 so what they ask next is kept in conversations begun afresh. No audit line goes
 ([Audit](audit.md#conversations)).
+
+### `GET /v1/spaces/{spaceId}/airlocks/{airlockId}/conversations/stats`
+
+An airlock's conversations counted, for the AIsolate UI's page of the airlock. On the API port, for the admin and the
+space's developers; 404 for an airlock not in that space.
+
+```json
+{"retention_days": 30, "conversations": 12, "people": 4, "exchanges": 230, "oldest": "2026-11-20T08:12:44.120Z"}
+```
+
+Numbers alone: nothing is opened, and no id or person is named. `oldest` is when the conversation idle the longest last
+had an exchange, the one retention removes first, `null` when the airlock holds none. `retention_days` is the days in
+force: the airlock's `retentionDays`, else the install's, never above the install's maximum. It is counted whatever the
+airlock's `keep` says: an airlock that keeps none shows the days it is set to, which are not being applied, and its
+conversations go wholesale at the next retention run, which removes every conversation of an airlock that keeps none.
 
 ### The building routes
 
@@ -747,7 +765,7 @@ no object, or `parts.tools` not as long as `tools`), or a gateway's line whose s
 `answer` on a request line, `request` on an answer line). A `gateway_answer` may hold no `answer` part: nothing was
 delivered. The 400 names the field, never a value. A name that holds a slash is no version's, so it is 403 whatever the
 token. The token is no user's: this, the key endpoint, the code fetch and the conversations' append take no person's
-token, and the conversations' open alone takes one ([Security, Audit trail](security.md#audit-trail)).
+token; the conversations' open and history requests take one ([Security, Audit trail](security.md#audit-trail)).
 
 ### `POST /v1/audit/keys`
 
@@ -895,12 +913,12 @@ Walks the record's chain again, as `GET /v1/audit/verify` does an airlock's:
 
 ## The conversation endpoints
 
-How an airlock pod keeps a person's conversation at the backend. These two calls are the pods' and no client's: a
-client names a conversation in its chat request and never calls them. Served on the backend's ingest port (8085)
+How an airlock pod keeps a person's conversation at the backend. These calls are the pods' and no client's: a
+client names a conversation in its chat request and reads its history at the airlock, and never calls them. Served on the backend's ingest port (8085)
 alone, as [the audit endpoint](#post-v1auditevents) is; the API port answers them 404, and a request to the ingest
-port that is none of its calls is 404. Both are `POST`, with `Content-Type: application/json`, and answer
-with `Cache-Control: no-store`. A body is read whatever its content type, and one over 1 MiB is 400
-(`larger than 1 MiB`), as is one that is no JSON object (`not a JSON object`).
+port that is none of its calls is 404. The open and the append are `POST`, with `Content-Type: application/json`, and answer
+with `Cache-Control: no-store`. A body is read whatever its content type, and one over the limit is 400, as is one that is no JSON object (`not a JSON object`). The open's limit is 1 MiB
+(`larger than 1 MiB`); the append's is 1 MiB and twice `maxAnswerBytes`, 1,572,864 bytes by default (`larger than <n> bytes`, `n` the limit). A history request has no body.
 
 ### `POST /v1/conversations/open`
 
@@ -918,13 +936,13 @@ Content-Type: application/json
 ```json
 {"conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
  "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}],
- "ticket": "<base64url>.<base64url>"}
+ "ticket": "<base64url>.<base64url>", "max_answer_bytes": 262144}
 ```
 
 `conversation` is `default` when none was named. `questions` are the conversation's last 20, oldest first, each with
-the instant its exchange began; never an answer. A question stored under a memory key since replaced, or one that
+the instant its exchange began; recall is of questions, never of answers. A question stored under a memory key since replaced, or one that
 does not open, is left out of them and counted. `ticket` is what the append comes back with: valid for 30 minutes,
-it names the version, the person and the conversation, and the pod never reads it. The person's token is the only
+it names the version, the person and the conversation, and the pod never reads it. `max_answer_bytes` is the largest answer document the backend keeps, `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` ([Configuration](configuration.md#backend)): the pod sends no answer above it. An open's answer without it, or with anything but a whole number from 0 to 2147483647, is not the contract's, and the pod goes on with an empty conversation and appends nothing, as it does when the open gives no ticket. The person's token is the only
 one of its kind that any ingest call takes ([Security, Conversations](security.md#conversations)); it is
 checked against the users' identity provider (RS256, audience `aisolate`). The first check to fail answers:
 
@@ -945,11 +963,11 @@ Authorization: Bearer <the version's ingest token>
 Content-Type: application/json
 
 {"ticket": "<the open's ticket>", "at": "2026-12-03T10:15:30.123Z", "trace_id": "0af7651916cd43dd8448eb211c80319c",
- "question": "And last year?"}
+ "question": "And last year?", "answer": "{\"answer\":\"Two months.\",\"dont_know\":false,…}"}
 ```
 
 No person's token: the ticket says whose conversation it is. `at` is the instant the exchange began, the audit line's
-`ts`; `trace_id` is the audit line's, JSON `null` or 32 lowercase hexadecimal characters. 201 `{"position": 2}`, the
+`ts`; `trace_id` is the audit line's, JSON `null` or 32 lowercase hexadecimal characters. `answer` is the exchange's answer document as text, the JSON a caller asking for JSON receives, byte for byte as the pod wrote it, or `null` when the pod sent none: its UTF-8 is longer than the open's `max_answer_bytes`, or it could not be written. 201 `{"position": 2}`, the
 exchange's place in its conversation (the first is 1), the first time; 200 with the same position for a ticket that
 had stored it already, as a retry whose answer was lost. Keys the body holds that are not these are ignored. The
 first check to fail answers, a body that is no JSON object being 400 after the first:
@@ -959,14 +977,105 @@ first check to fail answers, a body that is no JSON object being 400 after the f
 | 1 | A bearer token is there | 401 `an ingest token is required` |
 | 2 | The ticket is well formed and at most 4,096 characters, signed by this install and not expired | 403 `ticket refused` |
 | 3 | The token is the ticket's version's ingest token | 403 `forbidden` |
-| 4 | `at` is an instant of a four-digit year; `question` is not blank and at most 16,384 bytes of UTF-8; `trace_id` is null or 32 lowercase hexadecimal characters | 400, the field's name |
+| 4 | `at` is an instant of a four-digit year; `question` is not blank and at most 16,384 bytes of UTF-8; `trace_id` is null or 32 lowercase hexadecimal characters; `answer` is absent, `null` or a string of well-formed text that is a JSON object | 400, the field's name |
 | 5 | The airlock still keeps conversations | 409 `the airlock keeps no conversations` |
 | 6 | The ticket has stored its exchange already | 200, its position; nothing more is done |
 | 7 | The person's memory key | 503 `key service unavailable` |
 
-The question is stored sealed under the person's memory key ([Security, Conversations](security.md#conversations)).
+The question and the answer are stored sealed under the person's memory key ([Security, Conversations](security.md#conversations)).
+An answer longer than `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` bytes of UTF-8 is stored as none, with its question, and the append is not refused for it: the backend checks the size again, since the developer's code shares the pod. The append reads at most 1 MiB and twice that limit of body.
 A conversation keeps its last 200 exchanges, and a person's 500 most recently used conversations in an airlock
 ([Configuration](configuration.md#backend)).
+
+### The history requests
+
+A person's history, asked for by their airlock's pod on their behalf, on the same port, with the version's ingest token as
+`Authorization: Bearer` and the person's token as `AIsolate-User-Token`, and no body. The person is the token's `sub`:
+the backend serves the rows of that `sub` in that airlock and no others. The requests carry `?version=<v>`, the version
+the ingest token belongs to, then `limit` and `cursor` when given:
+
+```
+GET    /v1/conversations/{space}/{airlock}?version=v1[&limit=][&cursor=]
+GET    /v1/conversations/{space}/{airlock}/{id}?version=v1[&limit=][&cursor=]
+DELETE /v1/conversations/{space}/{airlock}/{id}?version=v1
+DELETE /v1/conversations/{space}/{airlock}?version=v1
+```
+
+The first check to fail answers:
+
+| Order | Check | Status, `detail` |
+|---|---|---|
+| 1 | A bearer token is there | 401 `an ingest token is required` |
+| 2 | `version` is a name; `limit` is 1 to 100; `cursor` is one the backend gave; the path's `id` is `default` or a conversation id | 400, the parameter's name |
+| 3 | The token is that version's ingest token | 403 `forbidden` |
+| 4 | The airlock is in that space and keeps conversations | 409 `the airlock keeps no conversations` |
+| 5 | The person's token | 401 `user token refused`; 503 `identity provider unavailable` |
+| 6 | To read or delete one: the person has a conversation by that id in that airlock | 404 `no such conversation` |
+| 7 | To list or read, when the page holds text to open: the person's memory key | 503 `key service unavailable` |
+
+The list, newest first, 50 conversations a page unless `limit` says otherwise, 100 at most:
+
+```json
+{"conversations": [
+   {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "title": "What is my notice period?",
+    "created_at": "2026-12-03T10:15:31.002Z", "last_exchange_at": "2026-12-03T10:16:05.441Z", "exchanges": 2}],
+ "next_cursor": null}
+```
+
+`title` is the first 80 characters of the oldest kept question, `null` when that question does not open. A conversation
+that gets an exchange between two pages moves to the top: a page never repeats a conversation that did not move, and
+never skips one that did not move. One conversation, oldest exchange first; `answer` is the stored document itself,
+embedded:
+
+```json
+{"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+ "exchanges": [
+   {"position": 1, "at": "2026-12-03T10:15:30.123Z", "version": "v1", "trace_id": "0af7651916cd43dd8448eb211c80319c",
+    "unreadable": false, "question": "What is my notice period?", "answer": {"answer": "Three months.", "dont_know": false}},
+   {"position": 2, "at": "2026-12-03T10:16:02Z", "version": "v2", "trace_id": null,
+    "unreadable": true, "question": null, "answer": null}],
+ "next_cursor": null}
+```
+
+Every key is always there, `null` when it has nothing: an exchange is `unreadable` when its question or its answer
+does not open (a memory key replaced since, for one, or one that no longer opens, which the person's next question replaces
+and a history request never does), and then `question` and `answer` are `null`; `answer` is `null`
+too when it was not kept. `next_cursor` is `null` on the last page, and opaque to a client. A delete of one answers 204,
+or 404 when the person has none by that id; a delete of all answers 204, whether there were any or not, and writes no
+`conversation_events` row, which records an admin's erasures alone. Every answer carries `Cache-Control: no-store`.
+
+A history request writes no audit line, asks for no audit key and does not wait on the audit buffer: the audit line
+records exchanges, and a person's reading of their own history is not one ([Security, Conversations](security.md#conversations)).
+
+## The person's conversations
+
+The airlock pod, not the backend, answers a person for their history, on the version's path beside its chat endpoint. `<v>` is
+`/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}`. A client calls them with the person's token, as it calls the chat
+endpoint; the person is the token's `sub`, no parameter names another person, and a person the
+airlock no longer admits reads and deletes nothing.
+
+| Request | Does | Success |
+|---|---|---|
+| `GET <v>/conversations?limit=&cursor=` | The person's conversations in this airlock, newest first | 200, the list |
+| `GET <v>/conversations/{id}?limit=&cursor=` | One conversation's exchanges, oldest first | 200, the read |
+| `DELETE <v>/conversations/{id}` | Removes that conversation | 204 |
+| `DELETE <v>/conversations` | Removes all of the person's conversations in this airlock | 204 |
+
+`{id}` is `default` or a conversation id (`[A-Za-z0-9_-]{8,64}`). `limit` is a whole number from 1 to 100, 50 when left out; `cursor` is the `next_cursor` of the page before, which a client never builds. A read's page holds up to `limit` exchanges, each answer up to the install's `AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES` (262,144 bytes by default), so its answers alone can reach `limit` times that: 12.5 MiB for 50 exchanges at the default, 25 MiB for 100. A client that wants smaller pages asks a smaller `limit`. The documents are the backend's, in [The history requests](#the-history-requests), relayed byte for byte with `Content-Type: application/json`. The first check to fail answers:
+
+| Order | Check | Status, `detail` |
+|---|---|---|
+| 1 | A valid token | 401 |
+| 2 | `limit` and `cursor` are well formed | 400 `limit`, `cursor` |
+| 3 | The version is this pod's, in that space, and no gateway: a gateway keeps no conversations | 404 |
+| 4 | Admission: the roles, callers and clients, and a draft's testers, as a question is admitted | 403 |
+| 5 | The pod's airlock keeps conversations, and the pod has the backend's URL: a headless install has none | 404 |
+| 6 | For the two requests that name one: the id is `default` or a conversation id; any other is no conversation of the person's | 404 |
+| 7 | The backend answers | below |
+
+The pod relays the backend's 200 and 204. Its 400 is 400 `cursor`; its 401 is 401; its 404 and 409 are 404; anything else, no answer within ten seconds (two to connect) or none at all is 503, and the pod logs `conversation history not served for <space>/<airlock>: <the backend's status, or the exception's class>` ([Observability](observability.md#metrics)). The pod makes one attempt. Every answer, refusals included, carries `Cache-Control: no-store`, and the browser preflight for `DELETE` succeeds on both runtimes.
+
+No handler runs and the model is not asked. A history request writes no audit line and asks for no audit key, so it does not wait on the audit buffer, and the person's own reading of their history is not an event the trail records. Admission is the question's, for the roles, callers, clients and testers; a draft's history is its airlock's, read through the draft's own path by its testers.
 
 ## The trace endpoints
 
@@ -1081,12 +1190,12 @@ Errors are RFC 9457 problem documents.
 | Status | When |
 |---|---|
 | 400 | An invalid form, with field errors; a blank or too long message; a conversation id that breaks its rule; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match`; a conversation call whose body or field is refused, naming the field; an erasure of conversations whose `subject`, `space` or `airlock` is refused, naming it |
-| 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`. On the ingest port's conversation calls: no ingest token, or a person's token the open refuses |
+| 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`. On the ingest port's conversation calls: no ingest token, or a person's token the open or a history request refuses. At an airlock pod, the history endpoints answer a request without a valid token 401 as the chat endpoint does |
 | 403 | `forbidden`; on the openings, `not your opening` and `an approver never decides their own request`, and `forbidden` to an operators' token without a `sub` ([The openings endpoints](#the-openings-endpoints)). At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
 | 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`, `unknown opening`, `no audit line carries this key` (a request for an opening); at a pod, any path but its own |
-| 409 | On the openings, a step or a read on an opening that does not allow it: `the opening is <state>`. An open or an append for an airlock that keeps no conversations. On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
+| 409 | On the openings, a step or a read on an opening that does not allow it: `the opening is <state>`. An open, an append or a history request, at the backend's ingest port, for an airlock that keeps no conversations (the pod answers its person 404). On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
 | 503 | A read within an opening: `waiting for the key service` or `the record cannot be written` ([Reading within an opening](#reading-within-an-opening)) |
-| 500, 503 | The conversation calls' 503: the users' identity provider or the key service cannot serve. The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
+| 500, 503 | The conversation calls' 503, the history endpoints' included (an airlock pod answers 503 when the backend gave no usable answer): the users' identity provider or the key service cannot serve. The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 
 ## The deploy call
 

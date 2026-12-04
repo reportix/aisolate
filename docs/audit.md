@@ -89,7 +89,10 @@ A line's `conversation` is the id the chat request named, `null` when it named n
 the backend keeps no column for it and no filter on it. Removing a conversation removes
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
 (`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
-question, sealed or, on a line stored before sealing, in clear. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
+question, sealed or, on a line stored before sealing, in clear. A person's reading and deleting of their own history
+([API](api.md#the-persons-conversations)) writes no line either: a history request is admitted as a question is, by the
+airlock's roles, callers, clients and a draft's testers, but it is no exchange, so it asks for no audit key and does not wait
+on the audit buffer, and nothing in the trail records that a person read or deleted a conversation. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
 
 ### Gateway lines
 

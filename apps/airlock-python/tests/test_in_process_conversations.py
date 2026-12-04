@@ -38,7 +38,7 @@ def test_given_eight_records_at_once_when_opened_then_all_eight():
 
     def record(n: int) -> None:
         together.wait()
-        asyncio.run(opened[n].record(AT, None, f"Question {n}"))
+        asyncio.run(opened[n].record(AT, None, f"Question {n}", None))
 
     threads = [threading.Thread(target=record, args=(n,)) for n in range(8)]
 
@@ -56,11 +56,11 @@ async def test_given_an_open_conversation_when_another_exchange_is_recorded_in_i
     # Arrange: a handler of the first exchange still reading its view
     memory = InProcessConversations()
     first = memory.open("u-1", "conversation-v")
-    await first.record(AT, None, "What is my notice period?")
+    await first.record(AT, None, "What is my notice period?", '{"answer":"Three months."}')
     second = memory.open("u-1", "conversation-v")
 
     # Act
-    await second.record(AT, None, "And for a manager?")
+    await second.record(AT, None, "And for a manager?", None)
 
     # Assert
     assert first.view.questions == ()
@@ -69,7 +69,7 @@ async def test_given_an_open_conversation_when_another_exchange_is_recorded_in_i
 
 
 async def _record_in(memory: InProcessConversations, id: str, question: str) -> None:
-    await memory.open("u-1", id).record(AT, None, question)
+    await memory.open("u-1", id).record(AT, None, question, None)
 
 
 def _questions_of(memory: InProcessConversations, id: str) -> list[str]:

@@ -602,6 +602,38 @@ class ConfigurationLoaderTest {
         .doesNotContain("prompt");
   }
 
+  @Test
+  void givenOneAirlockThatKeepsConversations_whenDiscovered_thenOnlyItSaysSo() throws IOException {
+    // Arrange: hr-assistant keeps conversations; founders-finance says nothing of them
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n  conversations: {keep: true}"));
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert
+    assertThat(discovered)
+        .extracting(DiscoveredAirlock::id, DiscoveredAirlock::conversations)
+        .containsExactly(tuple("hr-assistant", true), tuple("founders-finance", false));
+  }
+
+  @Test
+  void givenDiscoveryJsonWithoutConversationsKey_whenRead_thenItReadsFalse() {
+    // Arrange: a ConfigMap the controller wrote before the key existed
+    String json =
+        "[{\"id\":\"a\",\"space\":\"s\",\"name\":\"A\",\"description\":\"\","
+            + "\"roles\":[],\"callers\":[],\"versions\":[]}]";
+
+    // Act
+    List<DiscoveredAirlock> read = DiscoveredAirlock.fromJson(json);
+
+    // Assert
+    assertThat(read).extracting(DiscoveredAirlock::conversations).containsExactly(false);
+  }
+
   static Stream<List<String>> testerLists() {
     // The second is a draft nobody can ask: still a draft, wherever its document travels
     return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());

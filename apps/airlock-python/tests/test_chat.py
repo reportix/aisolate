@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from dataclasses import replace
@@ -12,7 +13,7 @@ from aisolate import Conversation, Stage
 from aisolate.build import Handler
 from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend, ConversationBackend, Model,
                      ModelUnavailable, People, Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames,
-                     harness, lines, open_sealed, person, record_submissions, tool_call)
+                     harness, lines, open_sealed, person, pod_log, record_submissions, tool_call)
 
 from aisolate_airlock import audit, prompts
 from aisolate_airlock.audit_keys import AuditKeys
@@ -941,7 +942,8 @@ async def test_given_an_append_cancelled_at_shutdown_when_it_stops_then_counted_
     conversation = await Conversations(conversation_backend.url, ingest_token_file).open_for(
         KEEPER, "u-eric", ERIC, "conversation-0035")
     failed = APPENDS.labels(airlock="keeper", result="failed", version="v1")._value.get()
-    recording = asyncio.ensure_future(conversation.record(datetime.now(UTC), None, "What is my notice period?"))
+    recording = asyncio.ensure_future(conversation.record(datetime.now(UTC), None, "What is my notice period?",
+                                                         None))
     while [path for path, _, _ in conversation_backend.requests] != [OPENED, APPENDED]:
         await asyncio.sleep(0.01)
 
@@ -1035,7 +1037,7 @@ class BrokenConversation:
             raise RuntimeError("a bug in the conversation's code")
         return None
 
-    async def record(self, at: datetime, trace_id: str | None, question: str) -> None:
+    async def record(self, at: datetime, trace_id: str | None, question: str, answer: str | None) -> None:
         pass
 
 
@@ -1084,7 +1086,7 @@ class RaisingRecord:
     requested = "conversation-0015"
     view = Conversation("conversation-0015", ())
 
-    async def record(self, at: datetime, trace_id: str | None, question: str) -> None:
+    async def record(self, at: datetime, trace_id: str | None, question: str, answer: str | None) -> None:
         raise RuntimeError(f"could not store {question!r} of {self.requested}")
 
 
@@ -1165,7 +1167,7 @@ async def test_given_an_answer_whose_question_is_no_utf8_when_asked_then_handed_
     # Arrange: a question's text with a byte UTF-8 has no place for, which Java replaces and does not refuse
     conversation_backend.open_answer = (
         b'{"conversation":"conversation-0017","questions":[{"text":"What is my \xff notice?",'
-        b'"at":"2026-12-03T10:15:30.123Z"}],"ticket":"t-1"}')
+        b'"at":"2026-12-03T10:15:30.123Z"}],"ticket":"t-1","max_answer_bytes":262144}')
     model = Model("Three months.")
     client, _ = lab(model, conversation_backend, ingest_token_file)
 
@@ -1226,3 +1228,248 @@ async def test_given_bytes_that_are_no_utf8_anywhere_in_the_body_when_asked_then
     # Assert
     assert response.status_code == 400
     assert (out.getvalue(), model.calls) == ("", [])
+
+
+# ── the answer an exchange is recorded with (the twins of ConversationChatIntegrationTest's) ──
+
+@pytest.mark.parametrize("said", ["Drei Monate – für Führungskräfte sechs 📅.",
+                                  "Drei Monate \ud800 für Führungskräfte."], ids=["beyond-ascii", "a-lone-surrogate"])
+async def test_given_a_json_caller_when_answered_then_the_stored_answer_is_its_body_byte_for_byte(
+        said, conversation_backend, ingest_token_file):
+    # Arrange: a lone surrogate, which UTF-8 cannot hold, is an escape in the body, as Jackson writes it to bytes
+    client, _ = lab(Model(said), conversation_backend, ingest_token_file)
+
+    # Act
+    response = await ask(client, KEEPER, ERIC, "And for managers?", "conversation-0051", "application/json")
+
+    # Assert: the backend holds the very bytes the caller was sent
+    assert response.status_code == 200, response.text
+    [stored] = conversation_backend.stored
+    assert stored["question"] == "And for managers?"
+    assert stored["answer"].encode("utf-8") == response.content
+    # The append's own body holds the answer's characters as themselves, never as escapes: the backend's bound on it
+    # assumes a JSON string at most doubles the document. The question is ASCII, so only the answer can hold them
+    assert "für Führungskräfte" in conversation_backend.requests[-1][2]
+
+
+async def test_given_a_streaming_caller_when_answered_then_the_stored_answer_is_the_document_a_json_caller_gets(
+        conversation_backend, ingest_token_file):
+    # Arrange: the same answer, however asked
+    said = "Drei Monate – für Führungskräfte sechs."
+    client, _ = lab(Model(said, said), conversation_backend, ingest_token_file)
+
+    # Act: the same question, streamed, then as JSON
+    streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0052"))
+    collected = await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0053", "application/json")
+
+    # Assert: each document names its own exchange's trace, and is otherwise the other's, byte for byte
+    assert collected.status_code == 200, collected.text
+    first, second = conversation_backend.stored
+    assert re.fullmatch("[0-9a-f]{32}", first["trace_id"]) and first["trace_id"] != second["trace_id"]
+    assert json.loads(first["answer"])["trace_id"] == first["trace_id"]
+    assert second["answer"].encode("utf-8") == collected.content
+    assert first["answer"].replace(first["trace_id"], second["trace_id"]) == second["answer"]
+
+
+async def test_given_an_answer_that_cannot_be_written_when_recorded_then_its_question_is_kept_without_it(
+        conversation_backend, ingest_token_file, caplog, monkeypatch):
+    # Arrange: a document that no writer takes, as a bug in what makes it would give
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    monkeypatch.setattr("aisolate_airlock.exchange.chat_answer",
+                        lambda events, revision, trace_id: {"answer": object()})
+
+    # Act
+    events = streamed(await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0054"))
+
+    # Assert: the person has the answer, the conversation its question; the log names the class alone
+    assert events[-1][0] == "done"
+    [stored] = conversation_backend.stored
+    assert (stored["question"], stored["answer"]) == ("What is my notice period?", None)
+    assert [r.getMessage() for r in caplog.records if "answer not kept" in r.getMessage()] == [
+        "conversation answer not kept for memory-lab/keeper: TypeError"]
+
+
+# ── a person's history, beside the chat endpoint (the twins of ConversationHistoryIntegrationTest) ──
+
+CONVERSATION = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/conversations/{id}"
+"""H4's route of one conversation, as a span or a log line may name it."""
+
+
+async def history(client, token, method, path=""):
+    """A history request: ``path`` after ``…/conversations``, empty for the airlock's."""
+    return await client.request(method, f"/v1/spaces/memory-lab/airlocks/keeper/versions/v1/conversations{path}",
+                                headers={"Authorization": f"Bearer {token}"})
+
+
+def ids(listed) -> list[str]:
+    assert listed.status_code == 200, listed.text
+    return [conversation["id"] for conversation in listed.json()["conversations"]]
+
+
+class CountingRecall(ConversationRecall):
+    """The airlock's one conversation memory, counting each recall."""
+
+    def __init__(self):
+        self.ran = 0
+
+    def recall(self, exchange, aisolate):
+        self.ran += 1
+        super().recall(exchange, aisolate)
+
+
+async def test_given_two_people_when_each_lists_then_each_sees_their_own(conversation_backend, ingest_token_file):
+    # Arrange: each asked once, in a conversation of their own
+    client, _ = lab(Model("Three months.", "Twenty days."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+    await ask(client, KEEPER, LEO, "How many days of leave?", "conversation-of-leo", "application/json")
+
+    # Act
+    erics = await history(client, ERIC, "GET")
+    leos = await history(client, LEO, "GET")
+
+    # Assert: the person is the token's sub, and the backend was handed that very token
+    assert ids(erics) == ["conversation-of-eric"]
+    assert ids(leos) == ["conversation-of-leo"]
+    assert [headers["aisolate-user-token"] for method, _, headers in conversation_backend.history_requests
+            if method == "GET"] == [ERIC, LEO]
+
+
+async def test_given_a_person_the_airlock_no_longer_admits_when_they_list_read_or_delete_then_403_and_the_backend_is_not_called(
+        conversation_backend, ingest_token_file):
+    # Arrange: leo asked while his token held the airlock's role; his new one holds none of its
+    client, _ = lab(Model("Twenty days."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, LEO, "How many days of leave?", "conversation-of-leo", "application/json")
+    leo_without_the_role = person("u-leo", "leo@acme.example", ["intern"])
+    before = len(conversation_backend.requests)
+
+    # Act
+    statuses = [(await history(client, leo_without_the_role, method, path)).status_code
+                for method, path in (("GET", ""), ("GET", "/conversation-of-leo"), ("DELETE", "/conversation-of-leo"),
+                                     ("DELETE", ""))]
+
+    # Assert: refused at admission, so his token went nowhere, and his conversation is still there
+    assert statuses == [403, 403, 403, 403]
+    assert len(conversation_backend.requests) == before
+    assert ids(await history(client, LEO, "GET")) == ["conversation-of-leo"]
+
+
+async def test_given_a_history_request_when_served_then_no_handler_ran_and_no_line_was_written(
+        conversation_backend, ingest_token_file):
+    # Arrange: one exchange, which ran the memory and wrote its line
+    recall = CountingRecall()
+    model = Model("Three months.")
+    client, out = harness(model, airlock=KEEPER, verifier=People(),
+                          handlers=[Handler("ConversationRecall", Stage.CONVERSATION_MEMORY, 0, None, recall)],
+                          conversations=Conversations(conversation_backend.url, ingest_token_file))
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+    recall.ran = 0
+    written = len(lines(out))
+
+    # Act: each of the four
+    statuses = [(await history(client, ERIC, method, path)).status_code
+                for method, path in (("GET", ""), ("GET", "/conversation-of-eric"),
+                                     ("DELETE", "/conversation-of-eric"), ("DELETE", ""))]
+
+    # Assert
+    assert statuses == [200, 200, 204, 204]
+    assert recall.ran == 0
+    assert len(lines(out)) == written
+    assert len(model.calls) == 1
+
+
+async def test_given_a_history_request_when_traced_then_no_span_carries_the_id(conversation_backend,
+                                                                               ingest_token_file):
+    # Arrange
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+    SPANS.clear()
+
+    # Act
+    read = await history(client, ERIC, "GET", "/conversation-of-eric")
+    deleted = await history(client, ERIC, "DELETE", "/conversation-of-eric")
+
+    # Assert: the server span names the route, never the path, and nothing else holds the id
+    assert (read.status_code, deleted.status_code) == (200, 204)
+    traced = SPANS.get_finished_spans()
+    assert [span.name for span in traced if span.name.startswith("http ")] == [
+        f"http get {CONVERSATION}", f"http delete {CONVERSATION}"]
+    assert [span.attributes["http.route"] for span in traced if span.name.startswith("http ")] == [CONVERSATION] * 2
+    for span in traced:
+        text = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
+                           "events": [e.name for e in span.events], "status": span.status.description})
+        assert "conversation-of-eric" not in text and "/v1/spaces/memory-lab" not in text, text
+
+
+async def test_given_a_refused_history_request_when_logged_then_the_line_names_no_id(
+        conversation_backend, ingest_token_file, caplog, capsys):
+    # Arrange: eric reads his own; leo without the airlock's role; then eric with the backend down
+    caplog.set_level(logging.DEBUG)
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+    leo_without_the_role = person("u-leo", "leo@acme.example", ["intern"])
+
+    # Act
+    served = await history(client, ERIC, "GET", "/conversation-of-eric")
+    forbidden = await history(client, leo_without_the_role, "GET", "/conversation-of-leo")
+    conversation_backend.stop()
+    unavailable = await history(client, ERIC, "GET", "/conversation-of-eric")
+
+    # Assert: each line names the airlock and the route, never the path, the id or the token
+    assert (served.status_code, forbidden.status_code, unavailable.status_code) == (200, 403, 503)
+    log = pod_log(caplog) + capsys.readouterr().out
+    assert f"403 GET {CONVERSATION}: memory-lab/keeper does not admit roles" in log
+    assert "conversation history not served for memory-lab/keeper: ConnectError" in log
+    for secret in ("conversation-of-leo", "conversation-of-eric", leo_without_the_role, ERIC, INGEST_TOKEN,
+                   "/v1/spaces/memory-lab"):
+        assert secret not in log, secret
+
+
+async def test_given_ssl_cert_file_names_no_bundle_when_a_person_asks_and_lists_then_both_reach_the_backend(
+        conversation_backend, ingest_token_file, tmp_path, monkeypatch):
+    # Arrange: a pod whose environment names a CA bundle that is not there, which an SSL context reading the
+    # environment fails to load
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "no-such-bundle.pem"))
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+
+    # Act
+    listed = await history(client, ERIC, "GET")
+
+    # Assert: the open, the append and the history request each trust the system's CAs alone, as the Java pod does
+    # (docs/configuration.md)
+    assert ids(listed) == ["conversation-of-eric"]
+
+
+async def test_given_no_audit_key_and_a_full_buffer_when_a_person_reads_their_history_then_served_and_no_key_asked(
+        backend, conversation_backend, ingest_token_file, tmp_path):
+    # Arrange: a pod failing closed whose audit trail can keep nothing now, after eric's exchange
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+    backend.answer_keys(503, "")
+    sink, keys = _sealing(backend, tmp_path, max_bytes=0)
+    sealed, out = harness(Model(), airlock=KEEPER, verifier=People(), handlers=[RECALL], sink=sink, keys=keys,
+                          conversations=Conversations(conversation_backend.url, ingest_token_file))
+
+    # Act
+    listed = await history(sealed, ERIC, "GET")
+
+    # Assert: reading one's history is no exchange, so the trail neither waits for room nor asks a key (decision 2)
+    assert ids(listed) == ["conversation-of-eric"]
+    assert backend.key_requests == []
+    assert out.getvalue() == ""
+
+
+async def test_given_another_origin_when_it_preflights_a_delete_then_allowed():
+    # Arrange: the sample chat deletes a conversation from its own origin
+    client, _ = harness(Model())
+
+    # Act
+    response = await client.options(
+        "/v1/spaces/acme/airlocks/hr/versions/v1/conversations/9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+        headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "DELETE",
+                 "Access-Control-Request-Headers": "authorization"})
+
+    # Assert: without DELETE among the allowed methods the browser never sends the delete
+    assert response.status_code in (200, 204)
+    assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "DELETE" in [method.strip() for method in response.headers["access-control-allow-methods"].split(",")]
