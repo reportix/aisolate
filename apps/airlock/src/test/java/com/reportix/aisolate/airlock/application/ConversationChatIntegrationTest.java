@@ -1,6 +1,8 @@
 package com.reportix.aisolate.airlock.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
@@ -8,6 +10,7 @@ import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
 import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
 import com.reportix.aisolate.airlock.infrastructure.conversation.BackendConversations;
 import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
+import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -65,6 +68,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -432,6 +436,25 @@ class ConversationChatIntegrationTest {
     // This context's own, not the enclosing class's
     @LocalServerPort int brokenPort;
     @Autowired ScriptedChatModel brokenModel;
+
+    /** The pod's own, which a test can make fail. */
+    @MockitoSpyBean ExchangeManagerFactory brokenManagers;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/event-stream", "application/json"})
+    void givenWhatTheExchangeNeedsCannotBeBuilt_whenAsked_thenAnErrorStatusAndNoEmptyAnswer(
+        String accept) {
+      // Arrange: a bug before the agent loop, which writes the exchange's frames and its line
+      doThrow(new IllegalStateException("no manager")).when(brokenManagers).createFor(any(), any());
+
+      // Act
+      HttpResponse<String> response =
+          chat(brokenPort, KEEPER, eric, accept, "What is my notice period?", "conversation-0035");
+
+      // Assert: the failure reaches the container as a failure, never a 200 with nothing in it
+      assertThat(response.statusCode()).isEqualTo(500);
+      assertThat(brokenModel.prompts()).isEmpty();
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"text/event-stream", "application/json"})

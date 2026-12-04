@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
 import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
 import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.airlock.infrastructure.stream.SseStream;
+import com.reportix.aisolate.sdk.AIsolateManager;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -94,17 +95,21 @@ public class ChatController {
           // nowhere.
           OpenConversation conversation =
               conversations.openFor(admitted.airlock(), jwt, request.conversation());
+          AIsolateManager manager = managers.createFor(admitted.airlock(), jwt);
+          SseStream stream = new SseStream(response, jsonMapper).open();
           try {
             agentLoop.answerUserMessage(
                 admitted.airlock(),
                 request.message(),
-                managers.createFor(admitted.airlock(), jwt),
+                manager,
                 jwt.getClaimAsString("azp"),
                 admitted.sealingKey(),
                 conversation,
-                new SseStream(response, jsonMapper).open());
+                stream);
           } catch (RuntimeException broken) {
-            // The stream has its closing error frame already, where the exchange had begun
+            // A conversation that broke its contract, thrown out of the loop: the stream has its
+            // closing error frame and the audit trail its line already, where the exchange had
+            // begun
             logByItsClass(admitted.airlock(), broken);
           }
           return null;
@@ -128,17 +133,21 @@ public class ChatController {
           Admitted admitted =
               airlockAdmission.admit(
                   spaceId, airlockId, version, jwt, request.message(), request.conversation());
+          OpenConversation conversation =
+              conversations.openFor(admitted.airlock(), jwt, request.conversation());
+          AIsolateManager manager = managers.createFor(admitted.airlock(), jwt);
           try {
             return agentLoop.collectAnswer(
                 admitted.airlock(),
                 request.message(),
-                managers.createFor(admitted.airlock(), jwt),
+                manager,
                 jwt.getClaimAsString("azp"),
                 admitted.sealingKey(),
-                conversations.openFor(admitted.airlock(), jwt, request.conversation()));
+                conversation);
           } catch (ExchangeFailedException failed) {
             throw failed;
           } catch (RuntimeException broken) {
+            // A conversation that broke its contract, thrown out of the loop after its line
             logByItsClass(admitted.airlock(), broken);
             // Told as any failure is told: the could-not-complete sentence, 500
             throw new ExchangeFailedException(ChatEvent.Error.COULD_NOT_COMPLETE);
