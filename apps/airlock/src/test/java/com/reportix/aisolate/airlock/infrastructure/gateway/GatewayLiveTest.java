@@ -93,8 +93,10 @@ class GatewayLiveTest {
   /**
    * Room for a reasoning model to answer, and still cents a run: the questions need a few words,
    * but a model such as gpt-oss spends its tokens on reasoning first, which the answer does not
-   * carry. Measured on 2026-12-04 with gpt-oss-20b on Bedrock, cut at 64, both cases spent all 64:
-   * the plain answer was empty and the streamed one came in a single piece.
+   * carry. Measured on 2026-12-04 with gpt-oss-20b on Bedrock: cut at 64, both cases spent all 64
+   * and the plain answer came back empty. Its streamed answer came in a single piece at 64 and
+   * again at 512, so not for the limit: Bedrock sends gpt-oss's visible answer as one text delta,
+   * which the gateway relays as one chunk.
    */
   static final long MAX_TOKENS = 512;
 
