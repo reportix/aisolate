@@ -135,7 +135,7 @@ source, the rows, the rule version, the rules, the two hashes, the error, and a 
 or the arguments themselves within an opening that opened them) in place of the question, the answer and the model; a
 refusal at the door says it was refused at the tools' door, and its Tools section names the call the request asked
 for, which never ran.
-**Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
+**Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings
 
@@ -268,7 +268,9 @@ report that breaks it is not a valid AIsolate Audit report; an XBRL processor ch
 ## Export
 
 **Export as** on an audit event's page downloads that exchange alone, through
-`GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`.
+`GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`. The
+XBRL report holds exchanges and refusals alone, so a `tool_call` event's menu leaves its XBRL item out: through the
+API, its report has no fact.
 The report of every line a search finds over a period comes from the API, and, for an opening's lines, from the opening's page (**Lines**), through `GET /v1/audit/export` with the
 list's `q`, `from`, `to` and `space`, and `airlock` and `key_id`: `aisolate-audit-<UTC date>.xbrl`. Both have the access
 of the audit endpoints ([The audit endpoints](api.md#the-audit-endpoints)), and both take `opening=<id>`: the export

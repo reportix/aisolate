@@ -105,7 +105,8 @@ log what it sees too ([Residual risks](security.md#residual-risks)).
 ### In the AIsolate UI
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
-time, each with its outcome, duration, tokens, model calls and tool calls; the list has no search of the text,
+time, each with its outcome (a call through the door reads as the Audit page reads it, `Tool call: answered`),
+duration, tokens, model calls and tool calls; the list has no search of the text,
 which is sealed. One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
@@ -114,7 +115,9 @@ they develop; the auditor reads the **Audit** pages instead.
 The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
 exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
 and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
-arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. The steps come from the trace store, which the
+arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. A request at the
+door, a call it relayed or one it refused, asked no question: what the audit line gives of it is its call, the tool
+and its arguments, sealed or in clear as the line keeps them, with the outcome. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query
 API, Jaeger's (`http://jaeger.monitoring.svc:16686`) or any store that answers Jaeger's `GET /api/traces/{id}`
 alike, and `platform.tracing.egress` the NetworkPolicy peer the backend reaches it at, that host and port only.

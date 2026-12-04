@@ -8,6 +8,7 @@ import {
   auditFiltersOf,
   auditSearch,
   eventsQuery,
+  exportFormatsOf,
   outcomeLabel,
   traceLink,
 } from "../audit";
@@ -158,6 +159,20 @@ describe("audit words", () => {
 
     // Assert
     expect(said).toBe("Refused · not a tester of the draft");
+  });
+});
+
+describe("exportFormatsOf", () => {
+  it.each([
+    ["exchange", ["pdf", "json", "xbrl"]],
+    ["refusal", ["pdf", "json", "xbrl"]],
+    ["tool_call", ["pdf", "json"]],
+  ] as const)("givenA_%s_whenExported_thenItsFormats", (event, formats) => {
+    // Arrange / Act: the XBRL report holds exchanges and refusals alone, so a tool_call's is empty
+    const offered = exportFormatsOf({ event });
+
+    // Assert
+    expect(offered).toEqual(formats);
   });
 });
 

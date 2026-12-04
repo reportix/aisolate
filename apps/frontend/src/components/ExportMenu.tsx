@@ -23,14 +23,19 @@ export function saveFile(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-type Props = { onExport: (format: ExportFormat) => void; busy: boolean };
+type Props = {
+  onExport: (format: ExportFormat) => void;
+  busy: boolean;
+  /** The formats offered, in the menu's order; all three unless given. */
+  formats?: ExportFormat[];
+};
 
 /**
- * "Export as" and its menu of the three formats, in the user menu's panel. Opening it focuses the
- * first; the arrows move, Escape closes it back onto the button, and a click elsewhere or leaving
- * it closes it.
+ * "Export as" and its menu of the formats, the three unless fewer are given, in the user menu's
+ * panel. Opening it focuses the first; the arrows move, Escape closes it back onto the button, and
+ * a click elsewhere or leaving it closes it.
  */
-export function ExportMenu({ onExport, busy }: Props) {
+export function ExportMenu({ onExport, busy, formats }: Props) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -92,20 +97,22 @@ export function ExportMenu({ onExport, busy }: Props) {
           aria-label="Export as"
           className="absolute top-full right-0 z-50 mt-1 w-32 rounded-lg border border-hairline bg-paper p-1 shadow-overlay"
         >
-          {FORMATS.map(([format, label]) => (
-            <button
-              key={format}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                close();
-                onExport(format);
-              }}
-              className="flex w-full rounded px-3 py-2 text-sm text-ink-secondary transition-colors duration-150 hover:bg-desk hover:text-ink"
-            >
-              {label}
-            </button>
-          ))}
+          {FORMATS.filter(([format]) => !formats || formats.includes(format)).map(
+            ([format, label]) => (
+              <button
+                key={format}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onExport(format);
+                }}
+                className="flex w-full rounded px-3 py-2 text-sm text-ink-secondary transition-colors duration-150 hover:bg-desk hover:text-ink"
+              >
+                {label}
+              </button>
+            ),
+          )}
         </div>
       )}
     </div>

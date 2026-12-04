@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { ExchangeIo, TraceSteps } from "@/components/TraceSteps";
 import { api } from "@/lib/api";
-import { outcomeLabel, outcomeOf } from "@/lib/audit";
+import { outcomeCell, outcomeLabel } from "@/lib/audit";
 import { number, shortId } from "@/lib/text";
 import { useTabTitle } from "@/lib/title";
 import { type TraceDetail, duration, ioOf, rowsOf, spansMessage, when } from "@/lib/trace";
@@ -58,8 +58,9 @@ function Trace({ detail }: { detail: TraceDetail }) {
         </p>
         <dl className="flex flex-wrap gap-2">
           <Fact label="Outcome">
+            {/* A call through the door reads as the audit views read it, "Tool call: answered" */}
             <span className={OUTCOME_INK[e.outcome]} title={outcomeLabel(e)}>
-              {outcomeOf(e.outcome)}
+              {outcomeCell(e)}
             </span>
           </Fact>
           <Fact label="Duration">{duration(e.duration_ms * 1000)}</Fact>

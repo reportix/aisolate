@@ -174,6 +174,20 @@ export type AuditFilters = { q?: string; period?: Period };
 /** The export's files: a PDF to read, the lines as JSON, the AIsolate Audit XBRL report. */
 export type ExportFormat = "pdf" | "json" | "xbrl";
 
+/**
+ * What one event exports as: a `tool_call` line has no XBRL report, which holds exchanges and
+ * refusals alone, so its item is not offered rather than giving an empty report.
+ */
+export const exportFormatsOf = ({ event }: Pick<AuditLine, "event">): ExportFormat[] =>
+  event === "tool_call" ? ["pdf", "json"] : ["pdf", "json", "xbrl"];
+
+/**
+ * A refusal at the tools' door: a door request has no question, where a chat refusal keeps its
+ * own, sealed or in clear.
+ */
+export const isDoorRefusal = (e: Pick<AuditLine, "event" | "question" | "sealed">) =>
+  e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+
 /** The filters a page address names; a trace viewer's `?trace_id=` link becomes the search. */
 export function auditFiltersOf(search: string): AuditFilters {
   const read = new URLSearchParams(search);

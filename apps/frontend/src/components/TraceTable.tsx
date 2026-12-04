@@ -1,13 +1,16 @@
 import { EmptyRow, Table, Td, Th, Tr, cx, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
-import { type Outcome, outcomeOf } from "@/lib/audit";
+import { type Outcome, outcomeCell } from "@/lib/audit";
 import { number } from "@/lib/text";
 import { type TraceSummary, duration, rowTime, stepsLabel, totalTokens } from "@/lib/trace";
 
 const HEADS = ["Time", "Airlock", "Version", "User", "Outcome", "Duration", "Tokens", "Steps"];
 const RIGHT = new Set(["Duration", "Tokens"]);
 
-/** An outcome as a chip: its state's ink on a wash of it, the word always beside the hue. */
+/**
+ * An outcome as a chip: its state's ink on a wash of it, the word always beside the hue; a call
+ * through the door reads as the audit list reads it, "Tool call: answered".
+ */
 const TONE: Record<Outcome, string> = {
   answered: "bg-ok/10 text-ok",
   dont_know: "bg-warn/10 text-warn",
@@ -15,12 +18,15 @@ const TONE: Record<Outcome, string> = {
   error: "bg-error-wash text-error",
 };
 
-function OutcomeChip({ outcome }: { outcome: Outcome }) {
+function OutcomeChip({ trace }: { trace: TraceSummary }) {
   return (
     <span
-      className={cx("inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium", TONE[outcome])}
+      className={cx(
+        "inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium",
+        TONE[trace.outcome],
+      )}
     >
-      {outcomeOf(outcome)}
+      {outcomeCell(trace)}
     </span>
   );
 }
@@ -66,7 +72,7 @@ export function TraceTable({ traces, now }: { traces: TraceSummary[]; now: Date 
             <Td className="font-normal">{t.version ?? "—"}</Td>
             <Td className="font-normal">{t.user ?? "—"}</Td>
             <Td>
-              <OutcomeChip outcome={t.outcome} />
+              <OutcomeChip trace={t} />
             </Td>
             <Td className="text-right font-normal">
               {t.duration_ms === null ? "—" : duration(t.duration_ms * 1000)}

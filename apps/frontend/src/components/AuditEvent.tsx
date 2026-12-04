@@ -26,6 +26,7 @@ import {
   type ChainStatus,
   type Opened,
   chainLine,
+  isDoorRefusal,
   isSealed,
   outcomeLabel,
   tokens,
@@ -64,7 +65,7 @@ export function AuditEventView({
   const sealed = isSealed(stored) && opened?.status !== "opened";
   const toolCall = e.event === "tool_call";
   // A door request has no question: refused, it says where, in place of the question a chat refusal shows.
-  const doorRefusal = e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+  const doorRefusal = isDoorRefusal(e);
   const call = e.tools[0];
   return (
     <>
