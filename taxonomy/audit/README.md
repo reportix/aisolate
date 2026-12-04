@@ -9,7 +9,7 @@ One report per organisation and period: one XBRL 2.1 instance, a `.xbrl` file (x
 each row a context of its own and the row's facts:
 
 - exchanges: one row per question put to an airlock, named by its space and airlock: who asked,
-  what (not on a sealed line, which has no Question and no Answer), what the airlock answered, the outcome, the model, its tokens and the time it took.
+  what (not on a sealed line, which has no Question and no Answer, unless the report is exported within an opening that opened it), what the airlock answered, the outcome, the model, its tokens and the time it took.
 - tool calls: one row per tool call the airlock made for it: the tool, the data source, how many rows came back
   (never the rows themselves).
 - verifiers: one row per check run on the answer before it was given, and its verdict.
@@ -82,8 +82,8 @@ audit event lacks is no fact; the counts have the unit `xbrli:pure` and `decimal
 | `Airlock` | string |  | the airlock the question was put to: its id |
 | `ExchangeTime` | dateTime |  | when the question reached the airlock, UTC |
 | `User` | string |  | who asked: the e-mail, a machine client by its client id |
-| `Question` | string |  | as asked; absent on a sealed line |
-| `Answer` | string |  | as given; absent unless answered, and on a sealed line |
+| `Question` | string |  | as asked; absent on a sealed line, unless the export's opening opened it |
+| `Answer` | string |  | as given; absent unless answered, and on a sealed line unless the export's opening opened it |
 | `Outcome` | string |  | `answered`, `dont_know`, `refused` or `error` |
 | `Model` | string |  | `provider/model`, e.g. `ollama/granite4.1:8b`; absent on a refusal |
 | `InputTokens`, `OutputTokens` | non-negative integer |  | absent when the provider reported none, not zero |
@@ -136,7 +136,9 @@ cd taxonomy/audit && rm -f aisolate-audit-2026-10-26.zip && zip -qrX aisolate-au
 
 Every fact comes from an audit event, and nothing else: no row, no prompt, no document. An airlock pod with the
 backend seals the text of its audit lines with the asker's key, and a sealed line reports no Question and no Answer:
-the exchange's other facts are there. The report of a line stored before sealing, and the examples below, hold each
+the exchange's other facts are there. A report exported within an opening (`opening=<id>` on the export,
+[Audit, Export](../../docs/audit.md#export)) has the Question and Answer facts of the lines the opening covers and opened;
+a covered line that cannot be opened reports as a sealed one does. The report of a line stored before sealing, and the examples below, hold each
 question and answer as asked and given, so a hospital's holds what its doctors asked about patients and what they
 were told: it stays inside the organisation, read by its own auditors, as the audit trail does.
 

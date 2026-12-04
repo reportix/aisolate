@@ -16,7 +16,7 @@
       },
       {
         "name": "aisolate-auditor",
-        "description": "AIsolate UI: reads the audit trail and nothing else"
+        "description": "AIsolate UI: reads the audit trail and requests to read a person's audit text"
       },
       {
         "name": "aisolate-audit-approver",

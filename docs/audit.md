@@ -8,7 +8,8 @@ audit report, an XBRL report built from those lines, of one exchange or of every
 **The audit record** is one JSON line per exchange and per refused request, written by the airlock pod. It says
 who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
-key of the person who asked, and AIsolate cannot show it yet ([Security, Sealed text](security.md#sealed-text)). An
+key of the person who asked, and AIsolate shows it only within an approved, recorded opening
+([Openings](#openings)). An
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
@@ -79,17 +80,110 @@ oldest month kept anchors the chain: verify starts at its first line.
 
 | Who | What |
 |---|---|
-| `aisolate-auditor` (realm role) | The **Audit** page of the AIsolate UI and the audit endpoints, every space's, nothing else |
-| `aisolate-admin` (realm role) | The same, beside everything else the admin may do |
-| A developer of a space | The same for the spaces they develop: the list holds only their events, another space's event or chain is 403 |
+| `aisolate-auditor` (realm role) | The **Audit** page of the AIsolate UI and the audit endpoints, every space's, and the **Openings** page: the auditor requests to read a person's text ([Openings](#openings)) |
+| `aisolate-audit-approver` (realm role) | The **Openings** page and the openings' endpoints, to approve or deny the requests; no audit line, so no **Audit** page and no audit endpoint |
+| `aisolate-admin` (realm role) | The audit as the auditor reads it, and the openings and their record, beside everything else the admin may do; the admin requests no opening, so reads no sealed text |
+| A developer of a space | The same audit for the spaces they develop: the list holds only their events, another space's event or chain is 403; no opening |
 
 The **Audit** page lists the lines newest first (time, space, airlock, version, user, client, outcome, figures by
 provenance, tokens), with filters; its search looks in the space, airlock, version, user, client and trace id, not in
 the text. One opens the exchange: for a sealed line a note that its question, answer and tool arguments are sealed
-with the asker's key and not readable here, the tools by name with their data sources and row counts, the verdicts, the tokens, the key's id,
+with the asker's key, and for an auditor `Request opening` (the form is filled from the line: its key id, its day,
+its space and its airlock; [Openings](#openings)), the tools by name with their data sources and row counts, the verdicts, the tokens, the key's id,
 its trace (Monitoring's trace page when the install has a trace store, else a configured trace viewer), and whether
 its airlock's chain is intact. A line stored before sealing is shown as it was: the question, the answer with each
-figure's provenance and the tools with their arguments. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). The API: [The audit endpoints](api.md#the-audit-endpoints).
+figure's provenance and the tools with their arguments. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
+
+## Openings
+
+The text of a line is sealed with the key of the person who asked, and the readable fields of the line say whose
+key it is (`key_id`). An **opening** is how AIsolate reads that text for somebody else: a request, a decision,
+and a window in which the person's lines of one period can be read, with every step on a record that cannot be
+changed.
+
+**Who requests.** An auditor (realm role `aisolate-auditor`), for any space's lines. The admin reads what the
+auditor reads but requests nothing, and a space's developer requests nothing yet. A request names the `key_id` of a
+line, a period of whole UTC days (`from` and `to`, both included, at most
+`platform.audit.openings.maxDays` days, default 31), optionally a space, or an airlock of that space, and a written
+reason of at most 2,000 characters. The auditor makes it with `Request opening` on a sealed audit event, which fills
+the form from the line, or through the API. The request keeps the `user` and the `client` of the newest line under
+the key, who the opening concerns; the opening's page also shows the person's `subject` from the key directory,
+which a grant of their key names.
+
+**Who approves.** A person who holds the realm role `aisolate-audit-approver`, never for their own request (403): the
+requester and the approver are told apart by the token's `sub`, so a person who holds both roles approves other
+people's requests only. An approver may leave a note, and a refusal requires one. By default one approver is
+enough. An install that sets `platform.audit.openings.approvals` to `1` approves a request as it is made: the record
+then holds the `requested` event and an `approved` event with no person and the note `this install opens a request
+without a second person`. The approver reads no audit line: they see the request, not the text.
+
+**The states.** An opening is in one of seven, and every answer gives its state as of now:
+
+| State | When |
+|---|---|
+| `requested` | The request was made |
+| `approved` | An approver other than the requester agreed, or at once with `approvals: 1`; the opening serves its lines until `expires_at` |
+| `denied` | An approver refused, with a note |
+| `withdrawn` | The requester took the request back before a decision |
+| `lapsed` | Nobody decided within `platform.audit.openings.lapseDays` (default 7) of the request |
+| `closed` | The requester ended an approved opening early |
+| `expired` | `platform.audit.openings.hours` (default 8) after approval |
+
+Only `requested` and `approved` are not ends. An action on an opening whose time ran out is 409, and an opening
+serves nothing from its `expires_at` on, whether the `expired` event is written yet or not. A job every minute
+(`aisolate.audit.openings.interval`) writes the `lapsed` and `expired` events.
+
+**How a read names its opening.** The endpoints that return lines take `opening=<id>`: the list, one event and the
+exports ([The audit endpoints](api.md#the-audit-endpoints)). The AIsolate UI names it for the requester on the
+opening's page (**Lines**) and on an event's page (`?opening=<n>`). The backend checks that the opening is the
+caller's, approved and not ended, then serves the text of the lines that carry its key id and fall within its
+period and scope. Every other line comes back sealed, as without an opening. Nobody else reads under an opening: not
+another auditor, not the admin, not the approver.
+
+**What it serves, and what comes back sealed.** A line the opening covers has `opened` beside the line: its
+question, its answer, its grounding and each tool call's arguments, as the person's key opens them. The stored
+`event` stays the line as stored, so its hash still verifies from what the reader received. A line opens whole or
+not at all: one that does not open is `{"status": "unreadable"}` and carries no part of its text. A line the opening
+does not cover has no `opened` and stays sealed. The list carries the question alone; the rest is read line by line.
+
+**The five minutes.** The person's private key is wrapped in the key directory. The first read of an opening asks
+the key service to unwrap it, and the backend keeps it in memory until five minutes after the unwrap, the opening's end or a
+restart, whichever comes first. It never writes it anywhere. A read after that unwraps it again, which is recorded
+again, and two openings of one person unwrap separately.
+
+**When it fails.** While the key service refuses or does not answer, a read is 503 `waiting for the key service`,
+and nothing is shown or recorded. A line that does not open comes back `unreadable`, never a part of its text, with an
+`unreadable` event; a key that does not open (another master key, another provider, a damaged row or none) leaves
+every covered line `unreadable`. When the record cannot be written, the read is 503 `the record cannot be written`:
+no text is served without its record, and the key is not kept.
+
+**The record.** `audit_opening_events` holds one row per event, protected as `audit_events` is: the backend writes it
+as `aisolate_audit_writer`, which may INSERT and SELECT and nothing else, and a trigger refuses UPDATE, DELETE and
+TRUNCATE. The events are chained in one chain for the install, `hash = sha256(prev_hash || body)`, the first
+event's `prev_hash` 64 zeros, and the table is partitioned by month and dropped with the audit trail's months, so it is
+kept as long as the trail; the oldest month kept anchors the chain. `GET /v1/audit/openings/verify` walks it again.
+The ten events:
+
+| Event | When | What it carries besides `at`, `event`, `opening` and `actor` |
+|---|---|---|
+| `requested` | A request was made | `role`, `key_id`, `user`, `client`, `from`, `to`, `space`, `airlock`, `reason` |
+| `approved` | A decision, or at once with `approvals: 1` | `note` |
+| `denied` | A refusal | `note` |
+| `withdrawn`, `lapsed`, `closed`, `expired` | The opening ended | nothing |
+| `key_unwrapped` | The person's key was unwrapped for a read | `provider`, `master_key_ref` |
+| `read` | At least one line was served with its text | `lines`, and `first_id` and `last_id`, the lowest and the highest id served |
+| `unreadable` | A line, or a key, did not open | `reason` and, for `line`, `line_id`; for `key_changed`, `provider_changed`, `damaged` and `no_key`, `lines` |
+
+`actor` is who acted, named as the record of building names a person (the e-mail as sent, else the username); the job
+that ends an opening names none. An event never holds a question, an answer, a tool argument, a grounding or a key.
+Each event is also printed to stdout as one JSON line, its body, after its commit, on the logger
+`aisolate.audit.openings`, for a SIEM. The auditors, the approvers and the admin read the record. `DELETE /v1/spaces`
+leaves the openings and their record as they are.
+
+**The Openings page.** **My requests** for an auditor, **Waiting for my approval** for an approver, and **History**
+and the record, with its chain's state, for every reader. An opening's page shows the request and the decision; the
+requester withdraws a request or closes an approved opening there, an approver approves or denies there, and the
+requester reads the opening's **Lines** there, which they can export.
 
 ## The taxonomy
 
@@ -102,7 +196,7 @@ one period. Its facts form three tables, the taxonomy's three hypercubes:
 
 - **Exchanges**, one row per question put to an airlock: the space, the airlock, the version, the time, the
   user, the question and the answer (absent unless answered; a sealed line has neither, so its row has no
-  Question and no Answer fact), the outcome (`answered`, `dont_know`, `refused`,
+  Question and no Answer fact, unless the export names an opening that opened it), the outcome (`answered`, `dont_know`, `refused`,
   `error`), the model, its input and output tokens and the duration.
 - **Tool calls**, one row per tool call of an exchange: the tool, the data source and the rows returned.
 - **Verifiers**, one row per verifier run on an exchange's answer: its name and verdict (`pass`, `warn`,
@@ -124,8 +218,9 @@ report that breaks it is not a valid AIsolate Audit report; an XBRL processor ch
 **Export as** on an audit event's page downloads that exchange alone, through
 `GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`.
 The report of every line a search finds over a period comes from the API alone, `GET /v1/audit/export` with the
-list's `q`, `from`, `to` and `space`: `aisolate-audit-<UTC date>.xbrl`. Both have the access of the audit
-endpoints ([The audit endpoints](api.md#the-audit-endpoints)).
+list's `q`, `from`, `to` and `space`, and `airlock` and `key_id`: `aisolate-audit-<UTC date>.xbrl`. Both have the access
+of the audit endpoints ([The audit endpoints](api.md#the-audit-endpoints)), and both take `opening=<id>`: the export
+is then one read on the opening's record.
 
 The `.xbrl` file is plain XML text, not an archive: open it in a text editor or a browser, or load it in an XBRL
 processor with the taxonomy package ([The taxonomy](#the-taxonomy)).
@@ -142,7 +237,15 @@ What each format holds of a line depends on whether it is sealed:
 | PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
-No format holds sealed text in clear: it cannot be read in AIsolate until openings exist. The report
+Within an opening (`opening=<id>`, an approved one of the caller's), a line the opening covers holds its text:
+
+| Format | A covered line | A covered line that cannot be opened |
+|---|---|---|
+| JSON | `opened` beside the stored `event`, which stays as stored | `opened` is `{"status": "unreadable"}` |
+| PDF | The Question and the Answer, and the Tools with their arguments; the heading gains an `Opening <id>` line | `Text cannot be opened`, and the Tools without arguments |
+| XBRL | The exchange's facts with a Question and an Answer fact | The facts of a sealed line, without those two |
+
+A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report
 of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
 holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
 audit trail does.
