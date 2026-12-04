@@ -249,8 +249,12 @@ clear, not "<value>"`; an unset or blank value is `sealed`, so an absent setting
 - **A pod without an ingest** (`headless`) writes clear lines whatever the setting: it has no backend, so no key
   directory.
 
-A sealing install never writes a clear line, in the table, the buffer or stdout. Use `clear` for development only:
-never on an install that answers real people.
+A sealing install never writes a clear line, in the table, the buffer or stdout, once every airlock pod runs with
+`sealed`. After a switch from `clear`, a pod started while the install was clear writes clear lines to its stdout and its
+buffer until the controller renders it again: the backend refuses those lines, but a SIEM that collects stdout keeps
+their text, and clear lines written before the switch stay readable ([Install, A development
+install](install.md#a-development-install)). Use `clear` for development only: never on an install that answers real
+people.
 
 ## The taxonomy
 

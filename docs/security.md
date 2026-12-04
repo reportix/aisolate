@@ -590,7 +590,11 @@ which tools ran, without what was said.
   tool argument as the line holds them. The setting is the install's alone: no space, airlock or version changes
   it, and a value that is neither `sealed` nor `clear` stops what starts with it, so an absent or mistyped setting
   never makes an install clear. The AIsolate UI says so on every page. A sealing install never writes a clear
-  line, in the table, the buffer or stdout.
+  line, in the table, the buffer or stdout, once every airlock pod runs with `sealed`. After a switch from `clear`, a
+  pod started while the install was clear writes clear lines to its stdout and its buffer until the controller renders
+  it again; the backend refuses those lines, but a SIEM that collects stdout keeps their text. Clear lines written
+  before the switch stay readable, in the table and in the SIEM ([Install, A development
+  install](install.md#a-development-install)).
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
 - **A sealed line opens within an opening, and nowhere else.** Only the person's private key opens it, and neither
