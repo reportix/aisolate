@@ -42,6 +42,27 @@ rule off it runs and its line is dropped), 500 otherwise. An exchange runs at
 most `AISOLATE_EXCHANGE_MAX_DURATION` (eight minutes by default), so give the HTTP step a longer timeout than
 that. The other statuses are the stream's: [Errors](api.md#errors).
 
+## Read a person's conversations
+
+A client that shows a person their earlier chats asks discovery first. Each airlock of `GET /v1/airlocks` carries
+`conversations`, `true` when the airlock keeps them (its `spec.conversations.keep`), `false` otherwise, on an install
+with a backend and on a headless one alike. For an airlock that does, the client names each conversation itself, with an
+id of its own in the chat request ([API](api.md#the-chat-endpoint)), and reads the person's history at that airlock's
+version, with the person's token:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "$AISOLATE/v1/spaces/acme/airlocks/hr/versions/v1/conversations?limit=20"
+```
+
+The list is the person's conversations in that airlock, newest first; `GET …/conversations/<id>` reads one's
+exchanges, oldest first, each with its question and its answer document; `DELETE …/conversations/<id>` removes one and
+`DELETE …/conversations` all of them. The person is the token's `sub`: a client sees no one else's, and a person the
+airlock no longer admits reads and deletes nothing. Pages carry `next_cursor`, which the client sends back as `cursor`.
+A headless install keeps no history for a client to read, and answers these endpoints 404, as it does an airlock that
+keeps none; a client then keeps its chats itself. The endpoints, their documents and statuses are in
+[API](api.md#the-persons-conversations).
+
 ## Sign in
 
 The workflow signs in with the identity provider's password grant and sends the access token on the call. With
