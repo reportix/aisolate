@@ -82,9 +82,7 @@ export function AuditEventView({
             <DefinitionRow label="Rule version">
               <Mono value={call?.rule_version ?? ""} />
             </DefinitionRow>
-            <DefinitionRow label="Rules">
-              <MonoChips names={call?.rules ?? []} />
-            </DefinitionRow>
+            {/* Its rules and fingerprint are in Technical details, per call, as an exchange's are */}
             <DefinitionRow label="Statement hash">
               <Mono value={call?.sql_hash ?? ""} />
             </DefinitionRow>

@@ -11,7 +11,7 @@ import {
 } from "@/lib/__tests__/audit.fixture";
 import { spaceOf } from "@/lib/__tests__/airlock.fixture";
 import type { AuditDetail, AuditLine } from "@/lib/audit";
-import { mayRequestFor, mayRequestOpenings } from "@/lib/roles";
+import { mayRequestFor } from "@/lib/roles";
 import type { Space } from "@/lib/types";
 import {
   AuditEventView,
@@ -520,6 +520,7 @@ describe("AuditEventView", () => {
       rows: 3 as number | null,
       rule_version: "1.7b2280eab4b5" as string | null,
       rules: ["own-record"] as string[] | null,
+      obligations_hash: "faadcc93".padEnd(64, "0") as string | null,
       sql_hash: "3f9a1c0d2b7e" as string | null,
       rows_hash: "5c1e9b0a" as string | null,
       error: null as "failed" | null,
@@ -566,7 +567,6 @@ describe("AuditEventView", () => {
         "Data source",
         "Rows",
         "Rule version",
-        "Rules",
         "Statement hash",
         "Rows hash",
         "Error",
@@ -632,16 +632,74 @@ describe("AuditEventView", () => {
 
     it("givenASealedToolCall_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyAndItsUtcDay", () => {
       // Arrange / Act
-      const html = renderToStaticMarkup(
-        createElement(RequestOpening, {
-          detail: call,
-          requester: mayRequestOpenings(["aisolate-auditor"]),
-        }),
-      );
+      const html = offer(call, ["aisolate-auditor"]);
 
       // Assert
       expect(html).toContain(
         'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+      );
+    });
+
+    it.each<[string, AuditDetail]>([
+      ["ToolCall", call],
+      [
+        "DoorRefusal",
+        lineOf({
+          event: "refusal",
+          outcome: "refused",
+          reason: "limit",
+          question: null,
+          tools: [
+            {
+              ...toolEntry,
+              data_source: null,
+              rows: null,
+              rule_version: null,
+              rules: null,
+              obligations_hash: null,
+              sql_hash: null,
+              rows_hash: null,
+            },
+          ],
+        }),
+      ],
+    ])(
+      "givenASealed%sOfTheirSpace_whenADeveloperReadsIt_thenRequestOpeningAsForAnyLine",
+      (_, line) => {
+        // Arrange: the line's space, as a developer's overview holds it
+        const acme = spaceOf({ id: "acme", caller_role: "developer" });
+
+        // Act
+        const html = offer(line, ["default-roles-acme"], acme);
+
+        // Assert: a door line asks for an opening by its key, airlock and day, as an exchange does
+        expect(html).toContain(
+          'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+        );
+      },
+    );
+
+    it("givenADeveloperOfAnotherSpace_whenReadingASealedToolCall_thenNoRequestOpening", () => {
+      // Arrange / Act: their overview holds their own spaces alone, so this line's finds none
+      const html = offer(call, ["default-roles-acme"], null);
+
+      // Assert
+      expect(html).toBe("");
+    });
+
+    it("givenAToolCall_whenRendered_thenItsRulesAndFingerprintOnceInThePerCallRows", () => {
+      // Arrange / Act
+      const html = view(intact, call);
+      const [page, technical] = html.split("<details");
+
+      // Assert: the call's section names neither; Technical details does, as for a call the model made
+      expect(page).not.toContain(">Rules</dt>");
+      expect(html.split(">Rules</dt>")).toHaveLength(2);
+      expect(technical.split(">Rules</dt>")[1].split("</dd>")[0]).toContain(
+        "read_my_records: own-record",
+      );
+      expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(
+        `read_my_records: ${"faadcc93".padEnd(64, "0")}`,
       );
     });
 
@@ -782,6 +840,7 @@ describe("AuditEventView", () => {
           rows: null,
           rule_version: null,
           rules: null,
+          obligations_hash: null,
           sql_hash: null,
           rows_hash: null,
           error: "failed",
