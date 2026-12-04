@@ -5,6 +5,7 @@ import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.INVALI
 import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.MODEL;
 import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.UNSUPPORTED;
 
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditSeal;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -16,7 +17,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.exc.StreamConstraintsException;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.cfg.JsonNodeFeature;
@@ -28,11 +32,13 @@ import tools.jackson.databind.node.ObjectNode;
  * checked, sealed as the request line's {@code request} and sent to the model's server.
  *
  * <p>{@link #parse} refuses the first fault in this order: a body that is not one JSON object in
- * UTF-8 with each key once ({@code invalid}); a field the gateway does not admit or a shape it does
- * not take ({@code field}); a model it does not offer ({@code model}, 404); a field the model's
- * provider cannot honour ({@code unsupported}). Nothing is dropped: what the gateway does not take
- * is refused. A field set to null counts as absent, so a required one set to null is refused and an
- * optional one passes every rule; a field the gateway does not admit is refused whatever its value.
+ * UTF-8 with each key once, or nested deeper than {@value #MAX_DEPTH} ({@code invalid}); one whose
+ * canonical form, which its request line seals, is past the limit ({@code size}, 413); a field the
+ * gateway does not admit or a shape it does not take ({@code field}); a model it does not offer
+ * ({@code model}, 404); a field the model's provider cannot honour ({@code unsupported}). Nothing
+ * is dropped: what the gateway does not take is refused. A field set to null counts as absent, so a
+ * required one set to null is refused and an optional one passes every rule; a field the gateway
+ * does not admit is refused whatever its value.
  *
  * @param body the request as received, never changed: {@link #upstreamBody} copies it
  * @param modelId the gateway's id of the model asked for, one of its models
@@ -53,12 +59,27 @@ public record GatewayRequest(
     long bytes) {
 
   /**
+   * How deep a body may nest, the body itself the first level. Its request line holds it a level
+   * deeper, and a reader that opens the line holds it deeper again in its own answer, while Jackson
+   * reads and writes 500 levels and no more by default: a body near that limit would pass every
+   * check and leave a line that cannot be built, or one no reader can open. 128 leaves that room
+   * several times over and is far deeper than a tool's parameters or a response format's schema
+   * need.
+   */
+  public static final int MAX_DEPTH = 128;
+
+  /**
    * A duplicate key refused, since it could be read one way here and another way by the model's
-   * server; numbers as written, so that {@code 0.70} reaches the model as {@code 0.70} and a number
-   * past a double's range or precision keeps its value; one value and nothing after it.
+   * server; no deeper than {@link #MAX_DEPTH}; numbers as written, so that {@code 0.70} reaches the
+   * model as {@code 0.70} and a number past a double's range or precision keeps its value; one
+   * value and nothing after it.
    */
   private static final JsonMapper JSON =
-      JsonMapper.builder()
+      JsonMapper.builder(
+              JsonFactory.builder()
+                  .streamReadConstraints(
+                      StreamReadConstraints.builder().maxNestingDepth(MAX_DEPTH).build())
+                  .build())
           .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -102,7 +123,15 @@ public record GatewayRequest(
           Map.entry("user", Set.of("role", "content", "name")),
           Map.entry(
               ASSISTANT,
-              Set.of("role", "content", "name", "tool_calls", "refusal", "audio", "function_call")),
+              Set.of(
+                  "role",
+                  "content",
+                  "name",
+                  "tool_calls",
+                  "refusal",
+                  "audio",
+                  "function_call",
+                  "annotations")),
           Map.entry(TOOL, Set.of("role", "content", "tool_call_id")));
 
   private static final String ROLES = "system, developer, user, assistant or tool";
@@ -118,14 +147,25 @@ public record GatewayRequest(
   /**
    * Parses and checks what a caller sent.
    *
-   * @param received the body as it came
+   * @param received the body as it came, within {@code maxBytes}
+   * @param maxBytes {@code platform.gateway.maxRequestBytes}, which also bounds the canonical form
+   *     the request line seals: written as a decimal, a number can be longer than it came ({@code
+   *     1e-6} is {@code 0.000001}), and {@code parameters} and {@code schema} take any JSON, so a
+   *     body within the limit could make a line the backend refuses for good, after its model was
+   *     called
    * @param gatewayModels the gateway's models by id, the only ones a caller may name
    * @param providerOf the catalogue's provider of each of the gateway's models
    * @throws GatewayRefusal for the first fault, in the order above
    */
   public static GatewayRequest parse(
-      byte[] received, List<String> gatewayModels, UnaryOperator<String> providerOf) {
+      byte[] received,
+      long maxBytes,
+      List<String> gatewayModels,
+      UnaryOperator<String> providerOf) {
     ObjectNode body = jsonObject(received);
+    if (AuditSeal.canonical(body).length > maxBytes) {
+      throw GatewayRefusal.tooLarge();
+    }
     checkShapes(body);
     String modelId = body.get("model").stringValue();
     if (!gatewayModels.contains(modelId)) {
@@ -185,6 +225,12 @@ public record GatewayRequest(
       // From the decoded text, not the bytes, which the parser would take for UTF-16 or UTF-32 if
       // they looked like it
       parsed = JSON.readTree(text);
+    } catch (StreamConstraintsException e) {
+      // The depth, or a number of more than 1000 characters: the parser's own limits
+      throw new GatewayRefusal(
+          INVALID,
+          null,
+          "the body nests deeper than " + MAX_DEPTH + " or holds a number past what is read");
     } catch (JacksonException e) {
       // The parser's message may quote the body, a duplicate key among it: none of it goes on
       throw new GatewayRefusal(INVALID, null, "the body is not one JSON value with each key once");
@@ -293,6 +339,12 @@ public record GatewayRequest(
       if (field.given()) {
         throw field.refuse("must be null");
       }
+    }
+    // OpenAI's answers hold annotations, an empty list without citations, which OpenAI's Python
+    // client writes back as it read them; a citation is no request either
+    At annotations = message.get("annotations");
+    if (annotations.given() && !(annotations.value().isArray() && annotations.value().isEmpty())) {
+      throw annotations.refuse("must be null or empty");
     }
     At content = message.get("content");
     if (!content.given() && callCount == 0) {

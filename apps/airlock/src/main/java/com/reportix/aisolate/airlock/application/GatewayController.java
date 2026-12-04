@@ -1,7 +1,5 @@
 package com.reportix.aisolate.airlock.application;
 
-import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.SIZE;
-
 import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockNotFoundException;
 import com.reportix.aisolate.airlock.domain.airlock.AuditUnavailableException;
@@ -67,7 +65,10 @@ public class GatewayController {
     Answer handle() throws IOException;
   }
 
-  /** The gateway's models, in its own order; stops after admission, so it writes no line. */
+  /**
+   * The gateway's models, in its own order. It stops after admission: answered, it writes no line;
+   * refused there, the refusal writes its line, as admission writes every refusal.
+   */
   @GetMapping(BASE + "/models")
   public void models(
       @PathVariable String space,
@@ -130,6 +131,7 @@ public class GatewayController {
                   parsed =
                       GatewayRequest.parse(
                           bounded(request),
+                          properties.gateway().maxRequestBytes(),
                           admitted.gateway().gateway().models(),
                           llms::providerOf);
                 } catch (GatewayRefusal refused) {
@@ -173,20 +175,16 @@ public class GatewayController {
   private byte[] bounded(HttpServletRequest request) throws IOException {
     long limit = properties.gateway().maxRequestBytes();
     if (request.getContentLengthLong() > limit) {
-      throw tooLarge();
+      throw GatewayRefusal.tooLarge();
     }
     // One byte past the limit is enough to know, and no more is asked for; a limit beyond what
     // one array holds is read as that much
     byte[] body =
         request.getInputStream().readNBytes((int) Math.min(limit, Integer.MAX_VALUE - 9) + 1);
     if (body.length > limit) {
-      throw tooLarge();
+      throw GatewayRefusal.tooLarge();
     }
     return body;
-  }
-
-  private static GatewayRefusal tooLarge() {
-    return new GatewayRefusal(SIZE, null, "the request is larger than this gateway takes");
   }
 
   /**

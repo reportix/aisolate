@@ -49,10 +49,11 @@ import tools.jackson.databind.node.ObjectNode;
  * the account; a request Bedrock refuses as invalid, a schema the model refuses among them, 400
  * with the service's message, and a throttled one 429 with it, since it can quote only what the
  * caller sent; any other refusal 502 {@code upstream_error} naming the status, and an endpoint that
- * cannot be reached 502 {@code upstream_error}; no answer within the model read timeout, or the
- * exchange's maximum duration, 504 {@code timeout}. A model that refuses structured output is not
- * asked again without it: the caller asked for the schema. The log names the model, the status and
- * the error code, never what the service said.
+ * cannot be reached, or no connection of the pod's pool free in time, 502 {@code upstream_error}:
+ * the model never heard of the call; no answer within the model read timeout, or the exchange's
+ * maximum duration, 504 {@code timeout}. A model that refuses structured output is not asked again
+ * without it: the caller asked for the schema. The log names the model, the status and the error
+ * code, never what the service said.
  *
  * <p>A streamed answer opens to the caller once Bedrock answered 200 with its headers; a failure
  * before that is the caller's as above. ConverseStream's events reach the request's thread through
@@ -68,6 +69,11 @@ public final class BedrockRoute implements ModelRoute {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static final String BROKEN_OFF = "the model's server broke off its answer";
+
+  /**
+   * What the SDK's Netty client's pool says when no connection frees within its acquire timeout.
+   */
+  private static final String ACQUIRE_TIMEOUT = "Acquire operation took longer";
 
   private final LlmCatalog.Entry entry;
   private final BedrockRuntimeClient sync;
@@ -281,7 +287,10 @@ public final class BedrockRoute implements ModelRoute {
    * read, or the Netty client's, which it reports as an {@code IOException} caused by Netty's own.
    * A connection not made in time is the endpoint unreachable, as for a forwarded call: the Apache
    * client's {@code ConnectTimeoutException} holds the socket's {@code SocketTimeoutException} as
-   * its cause, so it is told apart first.
+   * its cause, so it is told apart first. So is a connection the pod's own pool could not give in
+   * time, which never reached the model: the Apache client's {@code ConnectionPoolTimeoutException}
+   * is a {@code ConnectTimeoutException}, and the Netty client's is a {@code TimeoutException} that
+   * the SDK itself tells apart by its message.
    */
   private static boolean timeout(Throwable failure) {
     if (failure instanceof ApiCallTimeoutException) {
@@ -289,7 +298,8 @@ public final class BedrockRoute implements ModelRoute {
     }
     for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
       if (cause instanceof org.apache.http.conn.ConnectTimeoutException
-          || cause instanceof io.netty.channel.ConnectTimeoutException) {
+          || cause instanceof io.netty.channel.ConnectTimeoutException
+          || acquireTimeout(cause)) {
         return false;
       }
       if (cause instanceof SocketTimeoutException
@@ -299,6 +309,13 @@ public final class BedrockRoute implements ModelRoute {
       }
     }
     return false;
+  }
+
+  /** As the SDK's {@code NettyUtils} knows its pool's acquire timeout: by its type and message. */
+  private static boolean acquireTimeout(Throwable cause) {
+    return cause instanceof TimeoutException
+        && cause.getMessage() != null
+        && cause.getMessage().contains(ACQUIRE_TIMEOUT);
   }
 
   /**

@@ -101,20 +101,22 @@ class SecurityConfigTest {
     String openAi =
         "{\"error\":{\"message\":\"unauthorized\",\"type\":\"invalid_request_error\","
             + "\"param\":null,\"code\":\"invalid_api_key\"}}";
+    // JSON is UTF-8: a servlet container names ISO-8859-1 for a writer given no charset
+    String json = "application/json;charset=UTF-8";
+    String problemJson = "application/problem+json;charset=UTF-8";
     return Stream.of(
-        Arguments.of(version + "/openai/v1/models", "application/json", openAi),
-        Arguments.of(version + "/openai/v1/chat/completions", "application/json", openAi),
+        Arguments.of(version + "/openai/v1/models", json, openAi),
+        Arguments.of(version + "/openai/v1/chat/completions", json, openAi),
         // The base URL itself, which an OpenAI client is given
-        Arguments.of(version + "/openai/v1", "application/json", openAi),
+        Arguments.of(version + "/openai/v1", json, openAi),
         // Encoded, routed as decoded: %6F is o
-        Arguments.of(version + "/%6Fpenai/v1/models", "application/json", openAi),
-        Arguments.of(version + "/chat", "application/problem+json", problem),
-        Arguments.of("/v1/airlocks", "application/problem+json", problem),
-        Arguments.of("/v1/spaces/acme", "application/problem+json", problem),
+        Arguments.of(version + "/%6Fpenai/v1/models", json, openAi),
+        Arguments.of(version + "/chat", problemJson, problem),
+        Arguments.of("/v1/airlocks", problemJson, problem),
+        Arguments.of("/v1/spaces/acme", problemJson, problem),
         // The backend's paths of an airlock named openai and its version v1: no gateway's route
-        Arguments.of(
-            "/v1/spaces/acme/build/versions/openai/v1/ask", "application/problem+json", problem),
-        Arguments.of("/v1/code/acme/openai/v1/sha256:9f2c", "application/problem+json", problem));
+        Arguments.of("/v1/spaces/acme/build/versions/openai/v1/ask", problemJson, problem),
+        Arguments.of("/v1/code/acme/openai/v1/sha256:9f2c", problemJson, problem));
   }
 
   @ParameterizedTest

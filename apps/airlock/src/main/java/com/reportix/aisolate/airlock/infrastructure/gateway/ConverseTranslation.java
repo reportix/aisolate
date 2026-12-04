@@ -250,7 +250,7 @@ final class ConverseTranslation {
               ContentBlock.fromToolResult(
                   ToolResultBlock.builder()
                       .toolUseId(message.get("tool_call_id").stringValue())
-                      .content(ToolResultContentBlock.fromText(text(message.get("content"))))
+                      .content(toolResult(message.get("content")))
                       .build()));
           continue;
         }
@@ -259,12 +259,9 @@ final class ConverseTranslation {
           results = new ArrayList<>();
         }
         switch (role) {
-          case "system", "developer" -> {
-            String text = text(message.get("content"));
-            if (!text.isBlank()) {
-              system.add(SystemContentBlock.fromText(text));
-            }
-          }
+          case "system", "developer" ->
+              texts(message.get("content"))
+                  .forEach(text -> system.add(SystemContentBlock.fromText(text)));
           case "assistant" -> {
             List<ContentBlock> blocks = textBlocks(message.get("content"));
             JsonNode calls = message.get("tool_calls");
@@ -288,27 +285,49 @@ final class ConverseTranslation {
       return Message.builder().role(role).content(content).build();
     }
 
-    /** One text block of the content's text; none when blank, which Converse refuses. */
+    /** A text block for each of the content's texts. */
     private static List<ContentBlock> textBlocks(JsonNode content) {
       List<ContentBlock> blocks = new ArrayList<>();
-      String text = text(content);
-      if (!text.isBlank()) {
-        blocks.add(ContentBlock.fromText(text));
-      }
+      texts(content).forEach(text -> blocks.add(ContentBlock.fromText(text)));
       return blocks;
     }
 
-    /** A content's text: the string, or its text parts joined; empty when null. */
-    private static String text(JsonNode content) {
+    /**
+     * A content's texts as the caller split them: the string, or each text part on its own, since
+     * joined they would run together ({@code Hello} and {@code world} read {@code Helloworld}) and
+     * Converse takes several text blocks in one message. A blank one is left out, which Converse
+     * refuses; none when null.
+     */
+    private static List<String> texts(JsonNode content) {
+      List<String> texts = new ArrayList<>();
       if (content == null || content.isNull()) {
-        return "";
+        return texts;
       }
       if (content.isString()) {
-        return content.stringValue();
+        texts.add(content.stringValue());
+      } else {
+        content.forEach(part -> texts.add(part.get("text").stringValue()));
       }
-      StringBuilder text = new StringBuilder();
-      content.forEach(part -> text.append(part.get("text").stringValue()));
-      return text.toString();
+      texts.removeIf(String::isBlank);
+      return texts;
+    }
+
+    /**
+     * A tool result's texts, each a block of its own; a result with no text but blank is sent as it
+     * came, one block, since a tool result holds at least one.
+     */
+    private static List<ToolResultContentBlock> toolResult(JsonNode content) {
+      List<String> texts = texts(content);
+      if (texts.isEmpty()) {
+        StringBuilder blank = new StringBuilder();
+        if (content.isString()) {
+          blank.append(content.stringValue());
+        } else {
+          content.forEach(part -> blank.append(part.get("text").stringValue()));
+        }
+        texts.add(blank.toString());
+      }
+      return texts.stream().map(ToolResultContentBlock::fromText).toList();
     }
 
     private static ContentBlock toolUse(JsonNode call) {

@@ -29,6 +29,7 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -130,14 +131,51 @@ class GatewayServiceTest {
     assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
   }
 
+  /**
+   * A body as deep as the gateway takes: its request line, a level deeper, is built, sealed and
+   * kept, so the call goes ahead even failing closed.
+   */
+  @Test
+  void
+      givenABodyNestedToTheGatewaysDepth_whenCompletedFailingClosed_thenItsLineKeptAndTheModelCalled()
+          throws Exception {
+    // Arrange: a buffer the disk takes
+    Files.createDirectories(dir.resolve("buffer"));
+    GatewayService service = service(true, dir.resolve("buffer"));
+    int inner = GatewayRequest.MAX_DEPTH - 5;
+    String body =
+        "{\"model\":\"granite\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],"
+            + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":"
+            + "{\"a\":".repeat(inner)
+            + "{}"
+            + "}".repeat(inner)
+            + "}}]}";
+
+    // Act
+    service.complete(admission(), KEY, request(body), caller());
+
+    // Assert: both lines in the buffer, none dropped
+    assertThat(calls).hasSize(1);
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+    try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
+      assertThat(files.map(file -> JSON.readTree(file.toFile()).path("event").asString()))
+          .containsExactlyInAnyOrder("gateway_request", "gateway_answer");
+    }
+  }
+
   /** A sealing pod's trail whose buffer the disk refuses, and granite's route, which answers. */
   private GatewayService service(boolean failClosed) throws IOException {
+    return service(failClosed, dir.resolve("gone"));
+  }
+
+  /** A sealing pod's trail buffered in that directory, and granite's route, which answers. */
+  private GatewayService service(boolean failClosed, Path buffer) throws IOException {
     Path token = Files.writeString(dir.resolve("token"), "the-ingest-token\n");
     AuditSink refusing =
         new AuditSink(
             URI.create("http://127.0.0.1:9/v1/audit/events"),
             token,
-            dir.resolve("gone"),
+            buffer,
             1024 * 1024,
             failClosed,
             Duration.ofSeconds(1),
@@ -173,9 +211,14 @@ class GatewayServiceTest {
   }
 
   private static GatewayRequest request() {
+    return request(
+        "{\"model\":\"granite\",\"messages\":[{\"role\":\"user\",\"content\":\"Which room?\"}]}");
+  }
+
+  private static GatewayRequest request(String body) {
     return GatewayRequest.parse(
-        "{\"model\":\"granite\",\"messages\":[{\"role\":\"user\",\"content\":\"Which room?\"}]}"
-            .getBytes(StandardCharsets.UTF_8),
+        body.getBytes(StandardCharsets.UTF_8),
+        1_048_576,
         List.of("granite"),
         id -> AirlockVersionDocument.OLLAMA);
   }

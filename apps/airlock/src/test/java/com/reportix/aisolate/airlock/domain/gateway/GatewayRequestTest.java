@@ -15,6 +15,7 @@ import com.openai.models.chat.completions.ChatCompletion;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionFunctionTool;
 import com.openai.models.chat.completions.ChatCompletionToolMessageParam;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditSeal;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -108,8 +110,11 @@ class GatewayRequestTest {
   }
 
   static GatewayRequest parse(byte[] body) {
-    return GatewayRequest.parse(body, MODELS, PROVIDER_OF::get);
+    return GatewayRequest.parse(body, LIMIT, MODELS, PROVIDER_OF::get);
   }
+
+  /** {@code platform.gateway.maxRequestBytes}' default, far past every body here but the size's. */
+  static final long LIMIT = 1_048_576;
 
   static GatewayRefusal refusal(String body) {
     return refusal(body.getBytes(UTF_8));
@@ -473,6 +478,23 @@ class GatewayRequestTest {
             "audio null on a user message",
             "'messages':[{'role':'user','content':'Hello','audio':null}]",
             "messages[0].audio"),
+        // An empty list is what OpenAI's Python client writes back; a citation is no request
+        refused(
+            "an assistant's annotations, a citation among them",
+            "'messages':[{'role':'user','content':'Hello'},"
+                + "{'role':'assistant','content':'Hi','annotations':[{'type':'url_citation',"
+                + "'url_citation':{'url':'https://example.com','title':'x','start_index':0,"
+                + "'end_index':2}}]}]",
+            "messages[1].annotations"),
+        refused(
+            "an assistant's annotations, no list",
+            "'messages':[{'role':'user','content':'Hello'},"
+                + "{'role':'assistant','content':'Hi','annotations':{}}]",
+            "messages[1].annotations"),
+        refused(
+            "annotations on a user message",
+            "'messages':[{'role':'user','content':'Hello','annotations':[]}]",
+            "messages[0].annotations"),
         // The model
         refused("model null", "'model':null," + HELLO, "model"),
         refused("model a number", "'model':7," + HELLO, "model"),
@@ -721,6 +743,49 @@ class GatewayRequestTest {
                 request("gpt", HELLO + ",'\\udc00':1").getBytes(UTF_8))));
   }
 
+  /**
+   * A request whose deepest value is {@code depth} levels down, the body itself the first: a tool's
+   * parameters, the caller's own JSON, nested object in object.
+   */
+  static String nested(int depth) {
+    // body, tools, the tool, function, parameters: five levels before the nesting
+    int inner = depth - 5;
+    return request(
+        "gpt",
+        HELLO
+            + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+            + "{'a':".repeat(inner)
+            + "{}"
+            + "}".repeat(inner)
+            + "}}]");
+  }
+
+  @Test
+  void givenABodyNestedToTheGatewaysDepth_whenParsed_thenAdmitted() {
+    // Act
+    GatewayRequest request = parse(nested(GatewayRequest.MAX_DEPTH));
+
+    // Assert
+    assertThat(request.toolCount()).isEqualTo(1);
+  }
+
+  /**
+   * Its request line puts the body a level deeper, and the line could not be built at the parser's
+   * own limit: refused as invalid, with its refusal line, before the request line.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {GatewayRequest.MAX_DEPTH + 1, 500})
+  void givenABodyNestedPastTheGatewaysDepth_whenParsed_thenRefusedAsInvalid(int depth) {
+    // Act
+    GatewayRefusal refusal = refusal(nested(depth));
+
+    // Assert
+    assertThat(refusal.status()).isEqualTo(400);
+    assertThat(refusal.reason()).isEqualTo("invalid");
+    assertThat(refusal.param()).isNull();
+    assertThat(refusal.getMessage()).contains(String.valueOf(GatewayRequest.MAX_DEPTH));
+  }
+
   static String contentWith(String text) {
     return request("gpt", "'messages':[{'role':'user','content':'" + text + "'}]");
   }
@@ -736,6 +801,93 @@ class GatewayRequestTest {
     assertThat(refusal.reason()).isEqualTo("invalid");
     assertThat(refusal.code()).isEqualTo("invalid");
     assertThat(refusal.param()).isNull();
+  }
+
+  /**
+   * Bodies whose canonical form, which the request line seals, is longer than they came: a number
+   * as a decimal writes it, whitespace gone. {@code parameters} and {@code schema} take any JSON.
+   */
+  static Stream<Arguments> longerWhenSealed() {
+    String tenths = ",1e-6".repeat(200).substring(1);
+    String thousands = ",1e3".repeat(200).substring(1);
+    return Stream.of(
+        arguments(
+            named(
+                "1e-6, written 0.000001, in a tool's parameters",
+                request(
+                    "gpt",
+                    HELLO
+                        + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+                        + "{'enum':["
+                        + tenths
+                        + "]}}}]"))),
+        arguments(
+            named(
+                "1e3, written 1E+3, in a response format's schema",
+                request(
+                    "gpt",
+                    HELLO
+                        + ",'response_format':{'type':'json_schema','json_schema':{'name':'r',"
+                        + "'schema':{'enum':["
+                        + thousands
+                        + "]}}}"))));
+  }
+
+  /**
+   * The body as received is within the limit, the value the request line seals is not: refused
+   * before any line of the call, so no request line can pass what the backend takes.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("longerWhenSealed")
+  void givenABodyWithinTheLimitWhoseCanonicalFormIsPastIt_whenParsed_thenRefusedAsSize(
+      String body) {
+    // Arrange: the limit the body as received just meets
+    byte[] received = body.getBytes(UTF_8);
+    assertThat(AuditSeal.canonical(EXACT.readTree(received))).hasSizeGreaterThan(received.length);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> GatewayRequest.parse(received, received.length, MODELS, PROVIDER_OF::get));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(GatewayRefusal.class);
+    GatewayRefusal refusal = (GatewayRefusal) thrown;
+    assertThat(refusal.status()).isEqualTo(413);
+    assertThat(refusal.reason()).isEqualTo("size");
+    assertThat(refusal.code()).isEqualTo("request_too_large");
+    assertThat(refusal.param()).isNull();
+  }
+
+  @Test
+  void givenACanonicalFormOfExactlyTheLimit_whenParsed_thenAdmittedAndOneByteLessRefused() {
+    // Arrange
+    byte[] received = request("gpt", HELLO + ",'temperature':1e-6,'top_p':1e3").getBytes(UTF_8);
+    int sealed = AuditSeal.canonical(EXACT.readTree(received)).length;
+
+    // Act
+    GatewayRequest admitted = GatewayRequest.parse(received, sealed, MODELS, PROVIDER_OF::get);
+    Throwable refused =
+        catchThrowable(() -> GatewayRequest.parse(received, sealed - 1, MODELS, PROVIDER_OF::get));
+
+    // Assert: request_bytes stays the body as received
+    assertThat(admitted.bytes()).isEqualTo(received.length);
+    assertThat(refused).isInstanceOf(GatewayRefusal.class);
+    assertThat(((GatewayRefusal) refused).reason()).isEqualTo("size");
+  }
+
+  @Test
+  void givenACanonicalFormPastTheLimitBesideAFieldNotAdmitted_whenParsed_thenRefusedAsSize() {
+    // Arrange: the size before what the body holds, as the received size is
+    byte[] received = request("gpt", HELLO + ",'n':2,'temperature':1e-6").getBytes(UTF_8);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> GatewayRequest.parse(received, received.length, MODELS, PROVIDER_OF::get));
+
+    // Assert
+    assertThat(((GatewayRefusal) thrown).reason()).isEqualTo("size");
   }
 
   static Stream<Arguments> notOffered() {
@@ -1227,6 +1379,44 @@ class GatewayRequestTest {
     // Assert: admitted, holding what the client wrote back
     assertThat(request.messageCount()).isEqualTo(3);
     assertThat(request.body().at(writtenBack).isMissingNode()).isFalse();
+  }
+
+  /**
+   * An answer's message as OpenAI's Python client 3.57.0 sends it back, measured against that
+   * client: appended to {@code messages} as the object it read, and as its {@code model_dump()}.
+   * Both carry {@code annotations: []}, which OpenAI's answers hold.
+   */
+  static Stream<Arguments> writtenBackByPython() {
+    String asRead =
+        "'messages':[{'role':'user','content':'Which room is free?'},"
+            + "{'annotations':[],'content':null,'refusal':null,'role':'assistant','tool_calls':"
+            + "[{'function':{'arguments':'{}','name':'find_rooms'},'id':'call_1',"
+            + "'type':'function'}]},{'role':'tool','tool_call_id':'call_1','content':'Kestrel'}],"
+            + "'tools':[{'type':'function','function':{'name':'find_rooms'}}]";
+    String dumped =
+        "'messages':[{'role':'user','content':'Hi'},{'annotations':[],'audio':null,"
+            + "'content':'Kestrel','function_call':null,'refusal':null,'role':'assistant',"
+            + "'tool_calls':null},{'role':'user','content':'And?'}]";
+    return Stream.of(
+            arguments("the message object it read, a tool round trip", asRead),
+            arguments("its model_dump()", dumped))
+        .flatMap(row ->
+            AirlockVersionDocument.PROVIDERS.stream()
+                .map(provider ->
+                    arguments(
+                        named(row.get()[0] + " for " + provider, MODEL_ON.get(provider)),
+                        row.get()[1])));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("writtenBackByPython")
+  void givenAnAnswerWrittenBackByOpenAisPythonClient_whenParsed_thenAdmitted(
+      String model, String rest) {
+    // Act
+    GatewayRequest request = parse(request(model, rest));
+
+    // Assert: admitted, holding what the client wrote back
+    assertThat(request.body().at("/messages/1/annotations").isArray()).isTrue();
   }
 
   static Stream<Arguments> counts() {

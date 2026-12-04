@@ -318,9 +318,10 @@ def _blank(value: Any) -> bool:
 
 def _numbers_as_written(spec: Any) -> None:
     """A whole number among a gateway's models or clients is read as written, as Java's reader reads a scalar where a
-    string stands: ``onBehalfOf: [7]`` is the client ``7``, ``[010]`` the client ``010``. Any other scalar stays
-    refused: this reader's YAML 1.1 reads ``yes`` or ``1.50`` otherwise than Java's YAML 1.2, and a list the two
-    read differently would let a client name the person in one runtime only."""
+    string stands: ``onBehalfOf: [7]`` is the client ``7``, ``[010]`` the client ``010``. A scalar this reader's
+    YAML 1.1 takes for a boolean, a decimal or null (``yes``, ``1.50``, ``~``) stays refused, since Java's YAML 1.2
+    reads it otherwise. Not every difference is caught: ``1e3`` is text here and ``1000.0`` to Java, and ``-0`` keeps
+    its text here while Java reads ``0``. A Python pod refuses a gateway, so no admission reads these lists."""
     gateway = _get(spec, "gateway")
     for key in ("models", "onBehalfOf"):
         if isinstance(entries := _get(gateway, key), list):

@@ -112,13 +112,22 @@ class ConverseTranslationTest {
                 "'messages':[{'role':'system','content':'Be brief.'},"
                     + "{'role':'developer','content':[{'type':'text','text':'In '},"
                     + "{'type':'text','text':'English.'}]},{'role':'user','content':'Hello'}]"),
-            "'system':[{'text':'Be brief.'},{'text':'In English.'}]," + HELLO_SENT),
+            "'system':[{'text':'Be brief.'},{'text':'In '},{'text':'English.'}]," + HELLO_SENT),
         arguments(
             named(
-                "a user message of text parts as one text block",
+                "a user message's text parts, each a text block of its own",
+                "'messages':[{'role':'user','content':[{'type':'text','text':'Hello'},"
+                    + "{'type':'text','text':'world'}]}]"),
+            "'messages':[{'role':'user','content':[{'text':'Hello'},{'text':'world'}]}]"),
+        arguments(
+            named(
+                "a blank text part among others: no block of its own",
                 "'messages':[{'role':'user','content':[{'type':'text','text':'Which room '},"
-                    + "{'type':'text','text':'is free?'}]}]"),
-            "'messages':[" + QUESTION_SENT + "]"),
+                    + "{'type':'text','text':' '},{'type':'text','text':'is free?'}]},"
+                    + "{'role':'assistant','content':[{'type':'text','text':''},"
+                    + "{'type':'text','text':'Kestrel.'}]}]"),
+            "'messages':[{'role':'user','content':[{'text':'Which room '},{'text':'is free?'}]},"
+                + "{'role':'assistant','content':[{'text':'Kestrel.'}]}]"),
         arguments(
             named(
                 "a conversation, two user messages in a row kept two",
@@ -154,7 +163,7 @@ class ConverseTranslationTest {
                 + "'floor':2,'ratio':0.70}}}]},"
                 + "{'role':'user','content':[{'toolResult':{'toolUseId':'call_b','content':"
                 + "[{'text':'Kestrel'}]}},{'toolResult':{'toolUseId':'call_a','content':"
-                + "[{'text':'Booked for you'}]}}]},"
+                + "[{'text':'Booked'},{'text':' for you'}]}}]},"
                 + "{'role':'user','content':[{'text':'Thanks.'}]}],"
                 + "'toolConfig':{"
                 + TOOL_SPECS
@@ -172,11 +181,12 @@ class ConverseTranslationTest {
             roundTripSent()),
         arguments(
             named(
-                "what OpenAI's client writes back: the call's index, and refusal, audio and"
-                    + " function_call null, have no place",
+                "what OpenAI's clients write back: the call's index, refusal, audio and"
+                    + " function_call null, and annotations empty, have no place",
                 "'messages':["
                     + QUESTION
                     + ",{'role':'assistant','content':null,'refusal':null,'audio':null,"
+                    + "'annotations':[],"
                     + "'function_call':null,'tool_calls':[{'id':'call_b','index':0,"
                     + "'type':'function','function':{'name':'find_rooms',"
                     + "'arguments':'{\\'wing\\':\\'north\\'}'}}]},"
@@ -602,6 +612,7 @@ class ConverseTranslationTest {
   static GatewayRequest parse(String rest) {
     return GatewayRequest.parse(
         json("{'model':'" + GATEWAY_MODEL + "'," + rest + "}").getBytes(UTF_8),
+        1_048_576,
         List.of(GATEWAY_MODEL),
         id -> BEDROCK);
   }

@@ -428,6 +428,79 @@ class GatewayAdmissionIntegrationTest {
     assertThat(MODEL_CALLS).isEmpty();
   }
 
+  /**
+   * A body within the limit as it came, whose canonical form, which its request line would seal, is
+   * past it: 1e-6 is written 0.000001. Refused like a body past the limit, before any line of the
+   * call, so no request line can be longer than the backend takes.
+   */
+  @Test
+  void givenABodyWithinTheLimitWhoseSealedFormIsPastIt_whenCompleted_then413AndALineSize()
+      throws Exception {
+    // Arrange: a valid request, its tool's parameters padded with numbers
+    String eric = Tokens.forUser("eric", "password");
+    String frame =
+        "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],"
+            + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":"
+            + "{\"enum\":[%s]}}}]}";
+    String body = frame.formatted(",1e-6".repeat(700).substring(1));
+    assertThat(body.length()).isLessThanOrEqualTo(MAX_REQUEST_BYTES);
+
+    // Act
+    HttpResponse<String> response =
+        Http.send(
+            Http.bearer(
+                    HttpRequest.newBuilder(
+                            URI.create(baseUrl(port, "team-models") + "/chat/completions"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)),
+                    eric)
+                .build());
+
+    // Assert: the refusal's line alone; no request line, no model
+    assertThat(response.statusCode()).isEqualTo(413);
+    assertThat(JSON.readTree(response.body()).path("error").path("code").asString())
+        .isEqualTo("request_too_large");
+    refusalLine("size");
+    assertThat(MODEL_CALLS).isEmpty();
+  }
+
+  /**
+   * A body nested past the gateway's depth: its request line, a level deeper, could not be built at
+   * the parser's own limit, so the body is refused as invalid, with its refusal line.
+   */
+  @Test
+  void givenABodyNestedPastTheGatewaysDepth_whenCompleted_then400InvalidAndALineInvalid()
+      throws Exception {
+    // Arrange: body, tools, the tool, function, parameters, then objects in objects
+    String eric = Tokens.forUser("eric", "password");
+    int inner = 129 - 5;
+    String body =
+        "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],"
+            + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":"
+            + "{\"a\":".repeat(inner)
+            + "{}"
+            + "}".repeat(inner)
+            + "}}]}";
+
+    // Act
+    HttpResponse<String> response =
+        Http.send(
+            Http.bearer(
+                    HttpRequest.newBuilder(
+                            URI.create(baseUrl(port, "team-models") + "/chat/completions"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)),
+                    eric)
+                .build());
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()).path("error").path("code").asString())
+        .isEqualTo("invalid");
+    refusalLine("invalid");
+    assertThat(MODEL_CALLS).isEmpty();
+  }
+
   static Stream<Arguments> keyEndpointFailures() {
     return Stream.of(
         arguments(named("refusing, the person's own key", 503), 1, false),

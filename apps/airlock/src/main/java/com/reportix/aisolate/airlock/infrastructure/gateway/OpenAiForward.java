@@ -255,7 +255,7 @@ public final class OpenAiForward implements ModelRoute {
     try {
       return new Sent<>(pending.get(bound.toNanos(), TimeUnit.NANOSECONDS), null);
     } catch (TimeoutException slow) {
-      pending.cancel(true);
+      abandon(pending);
       return new Sent<>(null, timedOut(relay));
     } catch (ExecutionException failed) {
       Throwable cause = failed.getCause();
@@ -270,7 +270,7 @@ public final class OpenAiForward implements ModelRoute {
       relay.reject(502, AnswerRelay.unreachable());
       return new Sent<>(null, new Ending(Outcome.UPSTREAM_ERROR, 502));
     } catch (InterruptedException stopped) {
-      pending.cancel(true);
+      abandon(pending);
       Thread.currentThread().interrupt();
       return new Sent<>(null, failed(relay, "the call to the model's server was stopped"));
     }
@@ -361,6 +361,20 @@ public final class OpenAiForward implements ModelRoute {
     } catch (JacksonException notJson) {
       return null;
     }
+  }
+
+  /**
+   * A call no longer waited for. Cancelling does nothing to a response that came as the wait ended,
+   * so a stream it opened is closed too, which stops the model's server; a plain answer's body was
+   * read whole and holds no connection.
+   */
+  private static <T> void abandon(CompletableFuture<HttpResponse<T>> pending) {
+    pending.cancel(true);
+    pending.thenAccept(response -> {
+      if (response.body() instanceof InputStream stream) {
+        close(stream);
+      }
+    });
   }
 
   /** Closes the stream's body, from the watchdog's thread or the reader's. */

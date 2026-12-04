@@ -459,6 +459,24 @@ class AuditLogTest {
     assertThat(audit.lines()).isEmpty();
   }
 
+  @Test
+  void givenABufferThatCannotWriteFailingClosed_whenAnAnswerLineIsRecorded_thenNotKeptYetOnStdout()
+      throws Exception {
+    // Arrange: the buffer's directory is gone, so the disk refuses the line
+    AuditLog log = sealingInto(dir.resolve("gone"), 1024 * 1024, true);
+
+    // Act
+    log.record(GatewayLineTest.answer(), KEY);
+
+    // Assert: its request did reach the model, so the stdout copy, the only one left, is written
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(audit.events()).hasSize(1);
+    JsonNode printed = audit.events().getFirst();
+    assertThat(printed.path("event").asString()).isEqualTo("gateway_answer");
+    assertThat(printed.path("sealed").path("parts").path("answer").has("sha256")).isTrue();
+    assertThat(gatewayRequestsCounted()).isEqualTo(1);
+  }
+
   @ParameterizedTest
   @EnumSource(GatewayLine.Outcome.class)
   void givenAnAnswerLine_whenRecorded_thenItsRequestCountsByAirlockVersionModelAndOutcome(

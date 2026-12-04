@@ -781,8 +781,10 @@ A number among the `models` or the `onBehalfOf` clients is read as written, as J
 string stands: `onBehalfOf: [7]` is the client `7` (`on-behalf-of-a-number`), `models: [7]` the id `7`, looked up
 (`model-a-number`). The Python loader keeps a whole number's text, so `010`, `0x1F`, `1_000`, `+7` and `1:30` read
 as written in both. Other scalars Java also reads as text, `true`, `yes`, `1.50` (Java: `1.5`) and `~`, which this
-reader's YAML 1.1 reads as a boolean, a number or null, the Python loader refuses: a client list the two read
-differently would let a client name the person in one runtime only. No case pins those.
+reader's YAML 1.1 reads as a boolean, a decimal or null, the Python loader refuses: a client list the two read
+differently would let a client name the person in one runtime only. Not every such scalar is refused: `1e3` is text
+to the Python loader and `1000.0` to Java's, and `-0` keeps its text in Python while Java reads `0`, so those two
+still read differently. A Python pod refuses a gateway, so no admission reads these lists. No case pins those.
 
 ## Grounding
 

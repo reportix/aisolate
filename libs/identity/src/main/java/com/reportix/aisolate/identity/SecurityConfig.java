@@ -1,6 +1,7 @@
 package com.reportix.aisolate.identity;
 
 import jakarta.servlet.http.HttpServletResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -135,6 +136,8 @@ public class SecurityConfig {
       response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
       // RFC 9728: tell generic clients where the discovery document is.
       response.setHeader("WWW-Authenticate", challenge);
+      // JSON is UTF-8 (RFC 8259); a writer given no charset is ISO-8859-1 and says so in the header
+      response.setCharacterEncoding(StandardCharsets.UTF_8.name());
       if (GATEWAY_PATHS.matches(request)) {
         response.setContentType("application/json");
         response.getWriter().write(OPENAI_UNAUTHORIZED);

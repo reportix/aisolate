@@ -99,4 +99,9 @@ public final class GatewayRefusal extends RuntimeException {
   public String param() {
     return param;
   }
+
+  /** 413 {@code size}: the body, or the value its request line seals, past the gateway's limit. */
+  public static GatewayRefusal tooLarge() {
+    return new GatewayRefusal(SIZE, null, "the request is larger than this gateway takes");
+  }
 }

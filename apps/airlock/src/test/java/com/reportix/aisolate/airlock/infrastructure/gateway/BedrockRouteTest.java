@@ -23,8 +23,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import org.apache.http.conn.ConnectTimeoutException;
+import org.apache.http.conn.ConnectionPoolTimeoutException;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -81,7 +83,32 @@ class BedrockRouteTest {
                 "Netty's read timeout, as the SDK reports it",
                 wrapped(new IOException("Read timed out", ReadTimeoutException.INSTANCE))),
             timedOut()),
-        arguments(named("the call's own bound", ApiCallTimeoutException.create(1000)), timedOut()));
+        arguments(named("the call's own bound", ApiCallTimeoutException.create(1000)), timedOut()),
+        // The pod's own pool full: no connection was had, so the model never heard of the call
+        arguments(
+            named(
+                "Apache's pool timeout",
+                wrapped(
+                    new ConnectionPoolTimeoutException(
+                        "Timeout waiting for connection from pool"))),
+            unreachable()),
+        arguments(
+            named("Netty's pool acquire timeout, as the SDK reports it", nettyAcquireTimeout()),
+            unreachable()));
+  }
+
+  /**
+   * The SDK's Netty client (2.55) when no connection of its pool frees in time: {@code
+   * NettyUtils.decorateException} wraps the pool's {@code TimeoutException} in a {@code Throwable}
+   * of its own, which the SDK wraps again.
+   */
+  private static SdkClientException nettyAcquireTimeout() {
+    return wrapped(
+        new Throwable(
+            "Acquire operation took longer than the configured maximum time. This indicates that a"
+                + " request cannot get a connection from the pool within the specified maximum"
+                + " time.",
+            new TimeoutException("Acquire operation took longer than 10000 milliseconds.")));
   }
 
   static Stream<Arguments> unansweredByPath() {
@@ -159,6 +186,7 @@ class BedrockRouteTest {
                     + stream
                     + "}")
                 .getBytes(UTF_8),
+            1_048_576,
             List.of("nova"),
             id -> AirlockVersionDocument.BEDROCK);
     return new GatewayCall(

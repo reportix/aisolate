@@ -626,7 +626,7 @@ class ChatEndpointSecurityTest {
                 .contains(
                     "resource_metadata=\"http://localhost:8080/.well-known/oauth-protected-resource\""));
     assertThat(response.headers().firstValue("Content-Type"))
-        .hasValueSatisfying(ct -> assertThat(ct).startsWith("application/problem+json"));
+        .hasValue("application/problem+json;charset=UTF-8");
     assertThat(response.body()).isEqualTo("{\"status\":401,\"title\":\"Unauthorized\"}");
   }
 
@@ -666,7 +666,7 @@ class ChatEndpointSecurityTest {
             "Bearer"
                 + " resource_metadata=\"http://localhost:8080/.well-known/oauth-protected-resource\"");
     assertThat(response.headers().firstValue("Content-Type"))
-        .hasValueSatisfying(ct -> assertThat(ct).startsWith("application/json"));
+        .hasValue("application/json;charset=UTF-8");
     assertThat(response.body())
         .isEqualTo(
             "{\"error\":{\"message\":\"unauthorized\",\"type\":\"invalid_request_error\","
