@@ -149,8 +149,10 @@ public class OpeningRepository {
   /**
    * Every opening whose time ran out by {@code now} ended in the state {@link Opening#stateAt}
    * gives it, {@code lapsed} or {@code expired}, ended at {@code now}. The rule is {@link
-   * #STATE_NOW}'s, the list's: a row a step holds is waited for and judged again as that step left
-   * it, so a request approved meanwhile does not lapse, and two runs at once end each row once.
+   * #STATE_NOW}'s, the list's. A row another transaction holds (a step, a read, another run) is
+   * skipped rather than waited for: {@code now} would be stale by the time it was released, and the
+   * row is judged again by the next run or ended by the step that holds it. Two runs at once end
+   * each row once.
    *
    * @return the rows ended, as stored, by id
    */
@@ -163,9 +165,9 @@ public class OpeningRepository {
         db.sql(
                 "UPDATE audit_openings SET state = "
                     + STATE_NOW
-                    + ", ended_at = ? WHERE "
+                    + ", ended_at = ? WHERE id IN (SELECT id FROM audit_openings WHERE "
                     + STATE_NOW
-                    + " <> state RETURNING "
+                    + " <> state FOR UPDATE SKIP LOCKED) RETURNING "
                     + COLUMNS)
             .params(cut, instant, instant, cut, instant)
             .query(OpeningRepository::read)

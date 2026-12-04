@@ -197,7 +197,8 @@ public class OpeningService {
 
   /**
    * The lapses and expiries due now, each with its event, the backend's own: no person is named. A
-   * row a step holds is waited for, and judged again as the step left it.
+   * row a step or a read holds is left for the next run, so the run never waits and never stamps an
+   * end with an instant read before a wait; a step that holds one ends it itself.
    *
    * @return how many openings ended
    */
@@ -217,9 +218,9 @@ public class OpeningService {
   /**
    * The caller's opening, approved as of now, read under the row's shared lock in the caller's
    * transaction (Task 6's read, which writes its record in that transaction): a close or a lapse
-   * committed before it is seen, and one asked after it waits for the read to commit. Nothing is
-   * written: an expiry the job has not recorded yet is refused all the same, and recorded by the
-   * job or the next step.
+   * committed before it is seen, a step asked after it waits for the read to commit, and the job
+   * leaves the row to its next run. Nothing is written: an expiry the job has not recorded yet is
+   * refused all the same, and recorded by the job or the next step.
    *
    * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening}; 409 {@code
    *     the opening is <state>}; each marks the caller's transaction for rollback
@@ -265,27 +266,37 @@ public class OpeningService {
   /**
    * The step's outcome, told after its transaction: a refusal after a lapse or an expiry was ended
    * must not roll that end back.
+   *
+   * @param at the instant the step was judged and stamped as of
    */
-  private record Outcome(Opening opening, AuditException refusal) {}
+  private record Outcome(Opening opening, Instant at, AuditException refusal) {
+
+    static Outcome refused(AuditException refusal) {
+      return new Outcome(null, null, refusal);
+    }
+  }
 
   /**
    * {@code step} on the row, under its lock, when {@code who} may take it and the row is in {@code
    * from} as of now; the row ended first when its time ran out.
    */
   private OpeningDTO step(long id, Who who, Opening.State from, Step step) {
-    Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     // Never null behind the endpoints' roles; were it, no step is taken in nobody's name
     String caller = Objects.requireNonNull(access.callerSubject(), "a step names who takes it");
     Outcome outcome =
         transactions.execute(status -> {
           Optional<Opening> locked = openings.lock(id);
+          // Read once the lock is held: a step that waited for a read or another step is judged
+          // and stamped as of when it acts, so a time that ran out meanwhile is seen, and its end
+          // never predates what the record stamped while it waited
+          Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
           if (locked.isEmpty()) {
-            return new Outcome(null, new AuditException(HttpStatus.NOT_FOUND, "unknown opening"));
+            return Outcome.refused(new AuditException(HttpStatus.NOT_FOUND, "unknown opening"));
           }
           Opening row = locked.get();
           AuditException refused = who.refusal(row, caller);
           if (refused != null) {
-            return new Outcome(null, refused);
+            return Outcome.refused(refused);
           }
           Opening.State asOfNow = row.stateAt(now, lapse());
           if (asOfNow != row.state()) {
@@ -293,14 +304,14 @@ public class OpeningService {
             record.append(id, eventOf(asOfNow), null, new HashMap<>());
           }
           if (row.state() != from) {
-            return new Outcome(null, conflict(row.state()));
+            return Outcome.refused(conflict(row.state()));
           }
-          return new Outcome(step.take(now), null);
+          return new Outcome(step.take(now), now, null);
         });
     if (outcome.refusal() != null) {
       throw outcome.refusal();
     }
-    return dto(outcome.opening(), now, new HashMap<>());
+    return dto(outcome.opening(), outcome.at(), new HashMap<>());
   }
 
   /** The requester's own end of their opening: withdrawn or closed. */

@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -9,7 +10,9 @@ import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.AuditException;
 import com.reportix.aisolate.backend.domain.opening.Opening;
 import com.reportix.aisolate.backend.domain.opening.Opening.State;
+import com.reportix.aisolate.backend.domain.opening.OpeningEvent;
 import com.reportix.aisolate.backend.domain.opening.OpeningExpiry;
+import com.reportix.aisolate.backend.domain.opening.OpeningRecord;
 import com.reportix.aisolate.backend.domain.opening.OpeningRepository;
 import com.reportix.aisolate.backend.domain.opening.OpeningService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -24,8 +27,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +72,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -96,12 +103,24 @@ import tools.jackson.databind.node.ObjectNode;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class OpeningIntegrationTest {
 
+  /**
+   * One clock for the class's contexts, the nested one's included: they append to one record, whose
+   * ids and instants must rise together, so a context started after the others moved the clock
+   * starts where they left it.
+   *
+   * <p>The time budget: the tests move it on by three lapses of 7 days and three expiries of 8
+   * hours, 22 days in all. The record's partitions hold this month and the next, so the total must
+   * stay under 28 days whatever day the class starts on; {@link MovableClock#advance} refuses to go
+   * further, naming the cause. A test that can make its row due through the table moves nothing.
+   */
+  private static final MovableClock CLOCK = new MovableClock();
+
   @TestConfiguration
   static class Time {
     @Bean
     @Primary
     MovableClock movableClock() {
-      return new MovableClock();
+      return CLOCK;
     }
   }
 
@@ -139,6 +158,7 @@ class OpeningIntegrationTest {
   @Autowired OpeningExpiry expiry;
   @Autowired MovableClock clock;
   @Autowired TransactionOperations transactions;
+  @Autowired OpeningRecord record;
 
   /** This test's callers, each with a token fetched once a test: a token lives five minutes. */
   private Backend backend;
@@ -957,6 +977,55 @@ class OpeningIntegrationTest {
     assertThat(recordedAfterTheJob).isEqualTo(recordedByTheClose);
   }
 
+  @Test
+  void givenARequestPastItsLapse_whenApprovedOrWithdrawn_then409AndLapsedRecordedOnce() {
+    // Arrange: seven days without a decision, the job not run since
+    long id = requested("auditor");
+    clock.advance(LAPSE);
+
+    // Act
+    HttpResponse<String> approve = step("approver", id, "approve", note(NOTE));
+    List<JsonNode> recordedByTheApproval = events("auditor", id);
+    HttpResponse<String> withdraw = step("auditor", id, "withdraw", "");
+
+    // Assert: the first step records the lapse, the second finds it recorded
+    assertThat(approve.statusCode()).as(approve.body()).isEqualTo(409);
+    assertThat(detail(approve)).isEqualTo("the opening is lapsed");
+    assertThat(kinds(recordedByTheApproval)).containsExactly("lapsed", "requested");
+    assertThat(recordedByTheApproval.getFirst().path("event").path("actor").isNull()).isTrue();
+    assertThat(withdraw.statusCode()).as(withdraw.body()).isEqualTo(409);
+    assertThat(detail(withdraw)).isEqualTo("the opening is lapsed");
+    assertThat(events("auditor", id)).isEqualTo(recordedByTheApproval);
+    assertThat(repository.find(id).orElseThrow().state()).isEqualTo(State.LAPSED);
+  }
+
+  // The job never waits for a row a step or a read holds: it would stamp the end with an instant
+  // read before the wait. The next run ends it.
+  @Test
+  void givenADueRowHeld_whenTheJobRuns_thenItIsLeftForTheNextRun() throws Exception {
+    // Arrange: approved by the table alone to expire as it is approved, so no clock moves
+    long id = requested("auditor");
+    Instant at = repository.find(id).orElseThrow().requestedAt();
+    repository.approve(id, null, null, at, "due at once", at);
+
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      // Act: a run while a step holds the row, then one after
+      transactions.execute(status -> {
+        repository.lock(id);
+        Future<?> run = pool.submit(expiry::run);
+        // Assert: the run ends without waiting, and leaves the row as it is
+        assertThatCode(() -> run.get(10, TimeUnit.SECONDS)).doesNotThrowAnyException();
+        assertThat(kinds(events("auditor", id))).containsExactly("requested");
+        return null;
+      });
+      expiry.run();
+    }
+
+    // Assert
+    assertThat(repository.find(id).orElseThrow().state()).isEqualTo(State.EXPIRED);
+    assertThat(kinds(events("auditor", id))).containsExactly("expired", "requested");
+  }
+
   // After every test above: the record holds every step they took, and its chain still verifies.
   @Test
   @Order(Integer.MAX_VALUE)
@@ -1062,6 +1131,8 @@ class OpeningIntegrationTest {
     String requester = repository.find(id).orElseThrow().requesterSub();
     opening("auditor", id);
 
+    List<Instant> heldUntil = new ArrayList<>();
+
     try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
       // Act: the close sent while a read holds the row
       Future<HttpResponse<String>> close =
@@ -1075,13 +1146,81 @@ class OpeningIntegrationTest {
                     // Assert: it waits for the read
                     assertThatThrownBy(() -> pending.get(1, TimeUnit.SECONDS))
                         .isInstanceOf(TimeoutException.class);
+                    heldUntil.add(clock.instant().truncatedTo(ChronoUnit.MICROS));
                     return pending;
                   }));
 
-      // Assert: then takes its step once the read is done
-      assertThat(close.get(30, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+      // Assert: then takes its step once the read is done, stamped as of then
+      HttpResponse<String> closed = close.get(30, TimeUnit.SECONDS);
+      assertThat(closed.statusCode()).as(closed.body()).isEqualTo(200);
+      assertThat(Instant.parse(JSON.readTree(closed.body()).path("ended_at").asString()))
+          .isAfterOrEqualTo(heldUntil.getFirst());
     }
     assertThat(opening("auditor", id).path("state").asString()).isEqualTo("closed");
+  }
+
+  // A step judges the time once it holds the row: an opening that expired while the close waited
+  // for a read is expired, not closed, and its expiry is recorded.
+  @Test
+  void givenAnOpeningThatExpiresWhileTheCloseWaits_whenTheReadEnds_then409AndExpiredRecorded()
+      throws Exception {
+    // Arrange: the requester's token fetched first, so the close leaves at once
+    long id = approved("auditor");
+    String requester = repository.find(id).orElseThrow().requesterSub();
+    opening("auditor", id);
+
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      // Act: the close waits for the read, during which the opening's hours run out
+      Future<HttpResponse<String>> close =
+          as(
+              requester,
+              () ->
+                  transactions.execute(status -> {
+                    service.lockReadable(id);
+                    Future<HttpResponse<String>> pending =
+                        pool.submit(() -> step("auditor", id, "close", ""));
+                    assertThatThrownBy(() -> pending.get(1, TimeUnit.SECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                    clock.advance(HOURS);
+                    return pending;
+                  }));
+      HttpResponse<String> answer = close.get(30, TimeUnit.SECONDS);
+
+      // Assert
+      assertThat(answer.statusCode()).as(answer.body()).isEqualTo(409);
+      assertThat(detail(answer)).isEqualTo("the opening is expired");
+    }
+    assertThat(kinds(events("auditor", id))).containsExactly("expired", "approved", "requested");
+    assertThat(repository.find(id).orElseThrow().state()).isEqualTo(State.EXPIRED);
+  }
+
+  // The read's transaction is lost with its refusal: a caller that catches it and writes on
+  // commits nothing, so no read is recorded for an opening that was not readable.
+  @Test
+  void givenARefusedRead_whenTheCallerCatchesItAndWritesOn_thenNothingCommits() {
+    // Arrange: a request, which no read opens
+    long id = requested("auditor");
+    String requester = repository.find(id).orElseThrow().requesterSub();
+    Map<String, Object> read = new HashMap<>();
+    read.put("lines", 1);
+    read.put("first_id", 1);
+    read.put("last_id", 1);
+
+    // Act / Assert
+    assertThatThrownBy(() ->
+            as(
+                requester,
+                () ->
+                    transactions.execute(status -> {
+                      try {
+                        service.lockReadable(id);
+                      } catch (AuditException refused) {
+                        // a caller that goes on as if it had not been refused
+                      }
+                      return record.append(id, OpeningEvent.Kind.READ, "auditor@example.com", read);
+                    })))
+        .isInstanceOf(UnexpectedRollbackException.class);
+    assertThat(kinds(events("auditor", id))).containsExactly("requested");
   }
 
   /** An install whose requests open without a second person: a context of its own. */
@@ -1093,9 +1232,14 @@ class OpeningIntegrationTest {
 
     @Test
     void givenOneApprovalSufficing_whenRequested_thenApprovedAtOnce() {
-      // Arrange
+      // Arrange: the record's newest instant, which this context's clock must not go back from
       Backend one = new Backend(onePort);
       String form = form(KEY, "2026-10-16", "2026-10-16", "acme", null, REASON);
+      Instant newest =
+          db.sql("SELECT coalesce(max(at), to_timestamp(0)) FROM audit_opening_events")
+              .query(OffsetDateTime.class)
+              .single()
+              .toInstant();
 
       // Act
       HttpResponse<String> response = one.send("auditor", "POST", OPENINGS, form);
@@ -1124,6 +1268,9 @@ class OpeningIntegrationTest {
       assertThat(approved.path("note").asString()).isEqualTo(AT_ONCE);
       assertThat(events.getLast().path("event").path("actor").asString())
           .isEqualTo("auditor@example.com");
+      assertThat(events)
+          .allSatisfy(event ->
+              assertThat(Instant.parse(event.path("at").asString())).isAfterOrEqualTo(newest));
     }
   }
 
