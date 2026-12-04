@@ -12,7 +12,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
-| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
+| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
@@ -68,9 +68,10 @@ kept true.
 
 ## admission/airlock.json
 
-Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients}` (`clients` absent: none). A case: `airlock`,
-`claims` (the validated token's claims), optionally `testers` (the version asked is a draft and these are its
-testers; absent: it is no draft), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
+Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients, toolCallers}` (`clients` and `toolCallers`
+absent: none). A case: `airlock`, `claims` (the validated token's claims), optionally `testers` (the version asked is
+a draft and these are its testers; absent: it is no draft), optionally `door` (`true`: judged by the door's admission;
+absent: by the chat's), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
 
 The runner computes the allowed roles as the space's roles followed by the airlock's own, without duplicates
 (`Configuration.accessOf`), the callers and clients as the airlock's, the testers as the case's (absent: `null` /
@@ -92,6 +93,21 @@ a dotless `ı` into `i`). The cases added for this hold their letters outside AS
 Kelvin sign), so that no editor normalises one into the plain letter it must not be taken for; the dotless `ı`, which no
 normalisation changes, is written as it is.
 So every draft refuses a machine client and a token without an e-mail, and a draft with no testers admits nobody.
+
+A case marked `"door": true` is judged by the door's admission instead (`Principal.toolCallerAdmissionFailure`,
+Python `Principal.tool_caller_admission_failure`): the admission of a call to the airlock's tools through its door,
+and the tool server's of a call its airlock pod relays from there. The runner passes the airlock's `toolCallers` in
+the place of its `callers`, the rest as above. A token without a string `email` whose `azp` is one of the clients is
+admitted only when that `azp` is one of the tool callers as well, else the refusal is `client`, roles not consulted.
+Any other token needs one of its roles listed (`role`, checked first) and its `azp` among the tool callers, else
+`client`. The tool callers are matched exactly and case-sensitively, `*` among them no wildcard: an agent is named
+before it may call. A draft's testers are then checked as at the chat, so a draft's door
+answers its testers alone: a machine client that is a tool caller is refused `tester`, one that is not `client`. A
+case without `door` never reads `toolCallers`: a tool caller is no caller of the chat
+(`tool-callers-open-no-chat`).
+The Python tool server's runner judges a `door` case with the same method over the `Policy` it builds for the
+version; which calls the tool server judges so is `admission/tool-server.json`'s.
+
 The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
 `admission/tool-server.json`.
