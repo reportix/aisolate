@@ -312,6 +312,18 @@ export type BuiltVersion = {
   opened: OpenedVersion;
 };
 
+/**
+ * What an airlock holds of its people's conversations: numbers alone, never a question or an
+ * answer. `retention_days` is the idle days in force; `oldest` is null with no conversation.
+ */
+export type ConversationStats = {
+  retention_days: number;
+  conversations: number;
+  people: number;
+  exchanges: number;
+  oldest: string | null;
+};
+
 /** What a built version's exchanges came to: numbers alone, never what was asked or answered. */
 export type Counts = {
   exchanges: number;
