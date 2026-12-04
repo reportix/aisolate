@@ -354,9 +354,11 @@ class DoorIntegrationTest {
     assertThat(response.statusCode()).isEqualTo(500);
     assertThat(JSON.readTree(response.body()))
         .isEqualTo(JSON.readTree("{\"title\":\"Internal Server Error\",\"status\":500}"));
-    assertThat(log.getAll())
-        .contains("the door of hr-acme/acme-hr/v1 failed: IllegalStateException")
-        .doesNotContain("\tat ");
+    String failed = "the door of hr-acme/acme-hr/v1 failed: IllegalStateException";
+    assertThat(log.getAll()).contains(failed);
+    // From the failure on: no frame of its trace (a context started for this test may log its own
+    // before it)
+    assertThat(log.getAll().substring(log.getAll().indexOf(failed))).doesNotContain("\tat ");
     assertThat(List.of(response.body(), log.getAll()))
         .allSatisfy(text -> assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE));
     assertThat(((FakeToolClient) toolServer).relays()).hasSize(relaysBefore);
