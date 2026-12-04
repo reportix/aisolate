@@ -201,6 +201,34 @@ export function AuditEventView({
               <Quiet>none</Quiet>
             )}
           </DefinitionRow>
+          <DefinitionRow label="Rules">
+            {e.tools.some((t) => Array.isArray(t.rules)) ? (
+              <span className="grid gap-1 break-all">
+                {e.tools.map(
+                  (t, i) =>
+                    Array.isArray(t.rules) && (
+                      <span
+                        key={i}
+                      >{`${t.name}: ${t.rules.length ? t.rules.join(", ") : "none"}`}</span>
+                    ),
+                )}
+              </span>
+            ) : (
+              <Quiet>none</Quiet>
+            )}
+          </DefinitionRow>
+          <DefinitionRow label="Obligations hashes">
+            {e.tools.some((t) => t.obligations_hash) ? (
+              <span className="grid gap-1 break-all">
+                {e.tools.map(
+                  (t, i) =>
+                    t.obligations_hash && <span key={i}>{`${t.name}: ${t.obligations_hash}`}</span>,
+                )}
+              </span>
+            ) : (
+              <Quiet>none</Quiet>
+            )}
+          </DefinitionRow>
           {e.sealed && (
             <DefinitionRow label="Sealing key">
               <Mono value={e.sealed.key_id} />

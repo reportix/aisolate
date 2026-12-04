@@ -479,3 +479,78 @@ describe("AuditEventView", () => {
     expect(html).toContain("No tool was called.");
   });
 });
+
+describe("an event lists each call's rules and its obligations hash, and none for a failed call", () => {
+  it("givenACompletedAndAFailedCall_whenRendered_thenOnlyTheCompletedOneHasEntries", () => {
+    // Arrange
+    const failed = {
+      name: "read_records",
+      data_source: "hr",
+      rows: null,
+      rule_version: null,
+      sql_hash: null,
+      rows_hash: null,
+      rules: null,
+      obligations_hash: null,
+      error: "unreachable" as const,
+    };
+    const both: AuditDetail = {
+      ...detail,
+      event: { ...detail.event, tools: [...detail.event.tools, failed] },
+    };
+
+    // Act
+    const html = view(intact, both);
+    const [, technical] = html.split("<details");
+    const rules = technical.split(">Rules</dt>")[1].split("</dd>")[0];
+    const hashes = technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0];
+
+    // Assert
+    expect(rules).toContain("read_my_records: own_records, hide_salary_band");
+    expect(rules).not.toContain("read_records");
+    expect(hashes).toContain(
+      "read_my_records: a41f0c7e2b9d8365f1e0a7c4b2d9e8f61357a0c4e2b9d8f7615a3c0e9b8d7f2a",
+    );
+    expect(hashes).not.toContain("read_records");
+  });
+
+  it("givenACallThatMatchedNoRule_whenRendered_thenItsRulesAreNoneAndItHasNoHash", () => {
+    // Arrange
+    const [first] = detail.event.tools;
+    const quiet: AuditDetail = {
+      ...detail,
+      event: { ...detail.event, tools: [{ ...first, rules: [], obligations_hash: "" }] },
+    };
+
+    // Act
+    const [, technical] = view(intact, quiet).split("<details");
+    const rules = technical.split(">Rules</dt>")[1].split("</dd>")[0];
+    const hashes = technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0];
+
+    // Assert
+    expect(rules).toContain("read_my_records: none");
+    expect(hashes).toContain(">none<");
+  });
+
+  it("givenALineWrittenBeforeBothFields_whenRendered_thenBothRowsAreNone", () => {
+    // Arrange
+    const old: AuditDetail = {
+      ...detail,
+      event: {
+        ...detail.event,
+        tools: detail.event.tools.map((t) => ({
+          ...t,
+          rules: undefined,
+          obligations_hash: undefined,
+        })),
+      },
+    };
+
+    // Act
+    const [, technical] = view(intact, old).split("<details");
+
+    // Assert
+    expect(technical.split(">Rules</dt>")[1].split("</dd>")[0]).toContain(">none<");
+    expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(">none<");
+  });
+});
