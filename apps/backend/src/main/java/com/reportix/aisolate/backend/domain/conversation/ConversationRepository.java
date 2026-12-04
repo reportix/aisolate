@@ -44,6 +44,13 @@ public class ConversationRepository {
   public record Place(String space, String airlock) {}
 
   /**
+   * An airlock's conversations as its operators count them: how many, of how many people, holding
+   * how many exchanges, and when the one idle the longest last had an exchange, null when there is
+   * none. Readable facts alone: nothing sealed is read.
+   */
+  public record Stats(int conversations, int people, long exchanges, Instant oldest) {}
+
+  /**
    * A conversation as the person's list shows it, and its oldest kept question as it was sealed, at
    * its position: null, and 0, for a conversation that holds no exchange.
    */
@@ -201,6 +208,32 @@ public class ConversationRepository {
                 rs.getObject("at", OffsetDateTime.class).toInstant(),
                 rs.getBytes("question")))
         .list();
+  }
+
+  /** The airlock's counts, whoever's its conversations are. */
+  public Stats stats(String space, String airlock) {
+    // One statement, so the numbers are of one moment: an exchange appended between two reads
+    // would count in one and not the other. The exchanges are counted per conversation, on their
+    // primary key, so conversations and people are counted over conversations alone, not made
+    // distinct again over every exchange a join would give.
+    return db.sql(
+            "SELECT count(*)::int AS conversations, count(DISTINCT c.subject)::int AS people,"
+                + " coalesce(sum(held.exchanges), 0)::bigint AS exchanges,"
+                + " min(c.last_exchange_at) AS oldest"
+                + " FROM conversations c CROSS JOIN LATERAL ("
+                + "SELECT count(*) AS exchanges FROM conversation_exchanges e"
+                + " WHERE e.conversation = c.id) held"
+                + " WHERE c.space = ? AND c.airlock = ?")
+        .params(space, airlock)
+        .query((rs, n) -> {
+          OffsetDateTime oldest = rs.getObject("oldest", OffsetDateTime.class);
+          return new Stats(
+              rs.getInt("conversations"),
+              rs.getInt("people"),
+              rs.getLong("exchanges"),
+              oldest == null ? null : oldest.toInstant());
+        })
+        .single();
   }
 
   // A person's history: what they see of their own, and what they remove.

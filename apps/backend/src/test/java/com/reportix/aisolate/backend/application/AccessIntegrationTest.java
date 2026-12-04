@@ -52,6 +52,10 @@ class AccessIntegrationTest {
   /** Who asks airlocks, signed in at the users' identity provider: a draft's testers among them. */
   private static final Set<String> PEOPLE = Set.of("eric");
 
+  /** An airlock of each space, whose conversations are counted: a count needs one that exists. */
+  private static final Map<String, String> COUNTED =
+      Map.of("roles-lab", "roles-lab-counted", "roles-other", "roles-other-counted");
+
   @LocalServerPort int port;
   @Autowired ConversationRepository conversations;
   @Autowired TransactionOperations transactions;
@@ -72,6 +76,16 @@ class AccessIntegrationTest {
         }) {
       assertThat(send("andrew", "POST", "/v1/spaces", space).statusCode()).isIn(201, 409);
     }
+    COUNTED.forEach((space, airlock) ->
+        assertThat(
+                send(
+                        "andrew",
+                        "POST",
+                        "/v1/spaces/" + space + "/airlocks",
+                        "{\"id\":\"%s\",\"name\":\"%s\",\"conversations\":{\"keep\":true}}"
+                            .formatted(airlock, airlock))
+                    .statusCode())
+            .isIn(201, 409));
   }
 
   @ParameterizedTest(name = "{0} {1} {2}: allowed {3}")
@@ -265,6 +279,34 @@ class AccessIntegrationTest {
                 .query(Long.class)
                 .single())
         .isZero();
+  }
+
+  @ParameterizedTest(name = "{0} in {1}: {2}")
+  @CsvSource({
+    // The admin, and the developers of the airlock's space
+    "andrew,    roles-lab,   200",
+    "jasmine,   roles-lab,   200",
+    // jasmine develops roles-lab alone: another space's developer
+    "jasmine,   roles-other, 403",
+    // guest builds in roles-lab, which opens no count, and is nothing in roles-other
+    "guest,     roles-lab,   403",
+    "guest,     roles-other, 403",
+    "auditor,   roles-lab,   403",
+    // eric holds a person's token from the users' identity provider, which the API does not take
+    "eric,      roles-lab,   401",
+    "anonymous, roles-lab,   401"
+  })
+  void givenCaller_whenAnAirlocksConversationsAreCounted_thenAllowedOrRefused(
+      String caller, String space, int status) {
+    // Arrange: an airlock that exists, so that the admin and its developers are answered
+    String path =
+        "/v1/spaces/" + space + "/airlocks/" + COUNTED.get(space) + "/conversations/stats";
+
+    // Act
+    HttpResponse<String> response = send(caller, "GET", path, "");
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
   }
 
   @Test
