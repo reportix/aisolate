@@ -80,12 +80,7 @@ public class AirlockAdmissionService {
       throw new AuditUnavailableException();
     }
     Instant began = Instant.now();
-    AirlockDefinition airlock =
-        airlocks
-            .findAirlock(airlockId, version)
-            .filter(found -> found.spaceId().equals(spaceId))
-            .orElseThrow(
-                () -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
+    AirlockDefinition airlock = served(spaceId, airlockId, version);
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
     span.asked(airlock, user.azp());
     SealingKey key;
@@ -95,12 +90,7 @@ public class AirlockAdmissionService {
     } catch (AuditKeyUnavailableException unavailable) {
       throw new AuditUnavailableException();
     }
-    Optional<Principal.AdmissionFailure> failure =
-        user.admissionFailure(
-            airlock.access().roles(),
-            airlock.access().callers(),
-            airlock.access().clients(),
-            airlock.testers());
+    Optional<Principal.AdmissionFailure> failure = failure(airlock, user);
     if (failure.isPresent()) {
       String reason = failure.get().name().toLowerCase(Locale.ROOT);
       span.refused(reason);
@@ -119,19 +109,67 @@ public class AirlockAdmissionService {
               reason,
               Duration.between(began, Instant.now()).toMillis()),
           key);
-      throw new ForbiddenException(
-          airlock.spaceId()
-              + "/"
-              + airlock.id()
-              + " does not admit "
-              + switch (failure.get()) {
-                case ROLE -> "roles " + new TreeSet<>(user.roles()) + " from client " + user.azp();
-                case CLIENT -> "client " + user.azp();
-                case TESTER ->
-                    "client " + user.azp() + ": not a tester of draft " + airlock.version();
-              });
+      throw forbidden(airlock, user, failure.get());
     }
     return new Admitted(airlock, key);
+  }
+
+  /**
+   * H4's checks 3 and 4 for a request of the person's history: the version (404), then the roles,
+   * callers and clients, and a draft's testers (403), exactly as a question is admitted. No audit
+   * key is asked, no line written and the audit buffer not looked at (decision 2): the audit trail
+   * records exchanges, and reading one's own history is none, so a trail that cannot keep a line
+   * does not keep a person from their history.
+   *
+   * @param userToken the validated bearer token of the person, as Spring Security decoded it
+   * @return the version asked, its airlock's settings with it
+   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws ForbiddenException the airlock does not admit the token, or the version is a draft and
+   *     the token not one of its testers (403)
+   */
+  public AirlockDefinition admitToHistory(
+      String spaceId, String airlockId, String version, Jwt userToken) {
+    AirlockDefinition airlock = served(spaceId, airlockId, version);
+    Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
+    Optional<Principal.AdmissionFailure> failure = failure(airlock, user);
+    if (failure.isPresent()) {
+      throw forbidden(airlock, user, failure.get());
+    }
+    return airlock;
+  }
+
+  /** The version this pod serves under that label, in that space, else 404. */
+  private AirlockDefinition served(String spaceId, String airlockId, String version) {
+    return airlocks
+        .findAirlock(airlockId, version)
+        .filter(found -> found.spaceId().equals(spaceId))
+        .orElseThrow(() -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
+  }
+
+  /** {@link Principal#admissionFailure} over the version's access and a draft's testers. */
+  private static Optional<Principal.AdmissionFailure> failure(
+      AirlockDefinition airlock, Principal user) {
+    return user.admissionFailure(
+        airlock.access().roles(),
+        airlock.access().callers(),
+        airlock.access().clients(),
+        airlock.testers());
+  }
+
+  /** The refusal's reason for the pod's log, which names the airlock and never the person. */
+  private static ForbiddenException forbidden(
+      AirlockDefinition airlock, Principal user, Principal.AdmissionFailure failure) {
+    return new ForbiddenException(
+        airlock.spaceId()
+            + "/"
+            + airlock.id()
+            + " does not admit "
+            + switch (failure) {
+              case ROLE -> "roles " + new TreeSet<>(user.roles()) + " from client " + user.azp();
+              case CLIENT -> "client " + user.azp();
+              case TESTER ->
+                  "client " + user.azp() + ": not a tester of draft " + airlock.version();
+            });
   }
 
   /**

@@ -678,7 +678,8 @@ class ConversationChatIntegrationTest {
                 Duration.ofSeconds(2),
                 Duration.ofMillis(500),
                 Duration.ofSeconds(3),
-                BackendConversations.Waits.DEFAULT.pauses()));
+                BackendConversations.Waits.DEFAULT.pauses(),
+                BackendConversations.Waits.DEFAULT.history()));
       }
     }
 

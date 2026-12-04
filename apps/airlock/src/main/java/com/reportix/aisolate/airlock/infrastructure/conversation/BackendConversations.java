@@ -35,23 +35,24 @@ import tools.jackson.databind.node.ObjectNode;
  * A person's conversation kept at the backend: opened (C2) with the version's ingest token and the
  * person's token, then each answered exchange appended (C4) with the ingest token and the ticket
  * the open gave, never with the person's token: its question, and its answer document when that is
- * no longer than the open said the backend keeps (H2, H3).
+ * no longer than the open said the backend keeps (H2, H3). And the person's history (H5), asked
+ * with both tokens, whose answer is relayed as H6 says.
  *
  * <p>Memory never fails an exchange: whatever the backend does, the open gives a conversation,
  * empty when it could not be opened, and nothing is appended to one that was not; neither call
  * throws. Each open and each append is counted ({@code aisolate.conversation.opens}, {@code
  * .appends}, labelled by the served version alone), and a failure is logged by its status or its
- * exception's class.
+ * exception's class. History is counted by nothing (decision 14), and its failure logged alike.
  *
  * <p>Beside the MCP client, the one class that reads the person's raw token: it goes into the
- * open's {@value #USER_TOKEN} header and nowhere else, and is not kept once the open is sent.
- * Nothing here logs, counts or throws a token, the ticket, a question, an answer or the
- * conversation's id.
+ * {@value #USER_TOKEN} header of the open and of a history request and nowhere else, and is not
+ * kept once the request is sent. Nothing here logs, counts or throws a token, the ticket, a
+ * question, an answer or the conversation's id.
  */
 @Slf4j
 public final class BackendConversations {
 
-  /** The header the person's token travels in, on the open alone. */
+  /** The header the person's token travels in, on the open and on a history request alone. */
   static final String USER_TOKEN = "AIsolate-User-Token";
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -77,27 +78,32 @@ public final class BackendConversations {
 
   /**
    * How long the pod waits for the backend, the person waiting with it: the open is one attempt,
-   * the append is tried again after each pause, on a network failure, a wait run out or a 5xx.
+   * the append is tried again after each pause, on a network failure, a wait run out or a 5xx; a
+   * history request is one attempt (decision 15).
    *
    * @param connect to connect, within an attempt's wait
    * @param open the open's one attempt, whole: connected, sent and answered
    * @param append each attempt of the append, whole
    * @param pauses between the append's attempts: one fewer than its attempts
+   * @param history a history request's one attempt, whole: its body read to the end
    */
-  public record Waits(Duration connect, Duration open, Duration append, List<Duration> pauses) {
+  public record Waits(
+      Duration connect, Duration open, Duration append, List<Duration> pauses, Duration history) {
 
     public static final Waits DEFAULT =
         new Waits(
             Duration.ofSeconds(2),
             Duration.ofSeconds(3),
             Duration.ofSeconds(3),
-            List.of(Duration.ofMillis(200), Duration.ofSeconds(1)));
+            List.of(Duration.ofMillis(200), Duration.ofSeconds(1)),
+            Duration.ofSeconds(10));
 
     public Waits {
       pauses = List.copyOf(pauses);
     }
   }
 
+  private final String endpoints;
   private final URI open;
   private final URI exchanges;
   private final Path tokenFile;
@@ -111,7 +117,7 @@ public final class BackendConversations {
    *     around it removed and nothing else
    */
   public BackendConversations(URI base, Path tokenFile, MeterRegistry meters, Waits waits) {
-    String endpoints = base.toString().replaceAll("/+$", "");
+    this.endpoints = base.toString().replaceAll("/+$", "");
     this.open = URI.create(endpoints + "/open");
     this.exchanges = URI.create(endpoints + "/exchanges");
     this.tokenFile = tokenFile;
@@ -328,6 +334,100 @@ public final class BackendConversations {
         .build();
   }
 
+  /**
+   * What the pod answers a history request (H6): 200 with the backend's body as it came, 204, or
+   * 400, 401, 404, 503 with an empty body, the pod's own problem document then said instead. The
+   * backend's refusals are never relayed: their {@code instance} holds the path asked, the
+   * conversation's id in it.
+   *
+   * @param status the pod's status
+   * @param body the backend's body for a 200, else empty
+   */
+  public record Relayed(int status, byte[] body) {
+
+    private static final byte[] NONE = new byte[0];
+  }
+
+  /**
+   * H5 then H6, once the pod has admitted the person and checked what it was asked (H4): one
+   * attempt, bounded whole by {@link Waits#history}, its body read to the end before it is relayed.
+   * The backend's URL is built of the configured endpoints, the space, the airlock and the id, each
+   * already a name or a checked id, and of the version, the limit and the cursor, in that order:
+   * nothing in it is encoded from free text. Never throws: what H6 does not relay answers 503,
+   * logged by the backend's status or the exception's class.
+   *
+   * @param method {@code GET} or {@code DELETE}
+   * @param jwt the admitted person's token, whose value the backend checks itself
+   * @param id the conversation, {@code default} or an id; null for the list and the delete of all
+   * @param limit the page's size as the person sent it, already checked; null when not given
+   * @param cursor where the page starts as the person sent it, already checked; null when not given
+   */
+  public Relayed history(
+      String method, AirlockDefinition airlock, Jwt jwt, String id, String limit, String cursor) {
+    String failure;
+    try {
+      HttpResponse<byte[]> answer =
+          send(
+              historyRequest(method, airlock, jwt.getTokenValue(), id, limit, cursor),
+              HttpResponse.BodyHandlers.ofByteArray(),
+              waits.history());
+      switch (answer.statusCode()) {
+        case 200 -> {
+          return new Relayed(200, answer.body());
+        }
+        case 204, 400, 401 -> {
+          return new Relayed(answer.statusCode(), Relayed.NONE);
+        }
+        case 404, 409 -> {
+          // Gone, or not kept here: either way the person has no such conversation
+          return new Relayed(404, Relayed.NONE);
+        }
+        default -> failure = String.valueOf(answer.statusCode());
+      }
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      failure = stopped.getClass().getSimpleName();
+    } catch (IOException | RuntimeException failed) {
+      // The class alone: a message could quote the request, the conversation's id in its path.
+      failure = failed.getClass().getSimpleName();
+    }
+    log.warn(
+        "conversation history not served for {}/{}: {}", airlock.spaceId(), airlock.id(), failure);
+    return new Relayed(503, Relayed.NONE);
+  }
+
+  private HttpRequest historyRequest(
+      String method,
+      AirlockDefinition airlock,
+      String userToken,
+      String id,
+      String limit,
+      String cursor)
+      throws IOException {
+    StringBuilder url =
+        new StringBuilder(endpoints)
+            .append('/')
+            .append(airlock.spaceId())
+            .append('/')
+            .append(airlock.id());
+    if (id != null) {
+      url.append('/').append(id);
+    }
+    url.append("?version=").append(airlock.version());
+    if (limit != null) {
+      url.append("&limit=").append(limit);
+    }
+    if (cursor != null) {
+      url.append("&cursor=").append(cursor);
+    }
+    return HttpRequest.newBuilder(URI.create(url.toString()))
+        .timeout(waits.history())
+        .header("Authorization", "Bearer " + ingestToken())
+        .header(USER_TOKEN, userToken)
+        .method(method, HttpRequest.BodyPublishers.noBody())
+        .build();
+  }
+
   /** Read for every call, so that a new one is picked up. */
   private String ingestToken() throws IOException {
     return trimmed(Files.readString(tokenFile));
@@ -363,8 +463,13 @@ public final class BackendConversations {
    */
   private HttpResponse<String> send(HttpRequest request, Duration wait)
       throws IOException, InterruptedException {
-    CompletableFuture<HttpResponse<String>> pending =
-        http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+    return send(request, HttpResponse.BodyHandlers.ofString(), wait);
+  }
+
+  private <T> HttpResponse<T> send(
+      HttpRequest request, HttpResponse.BodyHandler<T> body, Duration wait)
+      throws IOException, InterruptedException {
+    CompletableFuture<HttpResponse<T>> pending = http.sendAsync(request, body);
     try {
       return pending.get(wait.toNanos(), TimeUnit.NANOSECONDS);
     } catch (TimeoutException late) {

@@ -82,7 +82,8 @@ class ConversationsPodConformanceTest {
           millis("append_ms"),
           stream(POD.path("waits").path("pauses_ms"))
               .map(pause -> Duration.ofMillis(pause.asLong()))
-              .toList());
+              .toList(),
+          BackendConversations.Waits.DEFAULT.history());
 
   /** Every address the process's proxy selector was asked about. */
   private static final List<URI> ASKED = new CopyOnWriteArrayList<>();
