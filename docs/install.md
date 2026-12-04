@@ -443,8 +443,8 @@ realm, for a gateway's on-behalf-of opt-in, its secret the key `reporting-secret
 with `platform.keycloak.demoUsers` adds `reporting-secret` to its Secret before it upgrades, or Keycloak's pod cannot
 start. Keycloak imports a realm only when it does not exist yet, so an install whose users realm is already imported
 does not gain the client from the upgrade: create `reporting` in Keycloak's admin console (confidential, client
-credentials alone with a service account, the `aisolate` client scope among its defaults), or delete the claim
-`keycloak` to import the realms again.
+credentials alone with a service account, the `aisolate` client scope among its defaults) and set its secret to the
+Secret's `reporting-secret`, or delete the claim `keycloak` to import the realms again.
 
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
 and a backend older than the release that brought builders does not know built versions: it applies every one of them,
