@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
@@ -196,9 +197,8 @@ class AwsKmsKeyServiceTest {
     Throwable thrown =
         catchThrowable(() -> service.unwrap(SUBJECT, KeyPurpose.AUDIT_TEXT, WRAPPED, ARN));
 
-    // Assert: KMS's refusal is the cause either way, so a log says what KMS answered
-    mapped.check(thrown);
-    assertThat(thrown.getCause()).isSameAs(refusal);
+    // Assert
+    mapped.check(thrown, refusal);
   }
 
   /**
@@ -214,52 +214,61 @@ class AwsKmsKeyServiceTest {
         arguments(
             refused(IncorrectKeyException.builder(), "IncorrectKeyException"), Mapped.DAMAGED),
         // what a key policy or a grant not yet in effect answers
-        arguments(refused(KmsException.builder(), "AccessDeniedException"), Mapped.UNAVAILABLE),
-        arguments(refused(KmsException.builder(), "ThrottlingException"), Mapped.UNAVAILABLE),
-        arguments(refused(NotFoundException.builder(), "NotFoundException"), Mapped.UNAVAILABLE),
-        arguments(refused(DisabledException.builder(), "DisabledException"), Mapped.UNAVAILABLE),
+        arguments(refused(KmsException.builder(), "AccessDeniedException"), Mapped.REFUSED),
+        arguments(refused(KmsException.builder(), "ThrottlingException"), Mapped.REFUSED),
+        arguments(refused(NotFoundException.builder(), "NotFoundException"), Mapped.REFUSED),
+        arguments(refused(DisabledException.builder(), "DisabledException"), Mapped.REFUSED),
         arguments(
             refused(KmsInvalidStateException.builder(), "KMSInvalidStateException"),
-            Mapped.UNAVAILABLE),
+            Mapped.REFUSED),
         arguments(
-            refused(KeyUnavailableException.builder(), "KeyUnavailableException"),
-            Mapped.UNAVAILABLE),
+            refused(KeyUnavailableException.builder(), "KeyUnavailableException"), Mapped.REFUSED),
         arguments(
             refused(DependencyTimeoutException.builder(), "DependencyTimeoutException"),
-            Mapped.UNAVAILABLE),
-        arguments(
-            refused(KmsInternalException.builder(), "KMSInternalException"), Mapped.UNAVAILABLE),
+            Mapped.REFUSED),
+        arguments(refused(KmsInternalException.builder(), "KMSInternalException"), Mapped.REFUSED),
         arguments(
             refused(InvalidKeyUsageException.builder(), "InvalidKeyUsageException"),
-            Mapped.UNAVAILABLE),
-        arguments(noCredentials(), Mapped.UNAVAILABLE));
+            Mapped.REFUSED),
+        arguments(noCredentials(), Mapped.UNREACHABLE));
   }
 
   /** What a refusal of KMS becomes. */
   enum Mapped {
+    /** The wrapped key's fault, with KMS's refusal as the cause, as plan A's damage has its own. */
     DAMAGED {
       @Override
-      void check(Throwable thrown) {
+      void check(Throwable thrown, Throwable refusal) {
         assertThat(thrown)
             .isInstanceOfSatisfying(
                 KeyUnreadableException.class,
-                refusal -> assertThat(refusal.reason()).isEqualTo(Reason.DAMAGED));
+                unreadable -> assertThat(unreadable.reason()).isEqualTo(Reason.DAMAGED));
+        assertThat(thrown.getCause()).isSameAs(refusal);
       }
     },
-    UNAVAILABLE {
+    /** Refused by an AWS service: no cause, whose message would be AWS's whole text. */
+    REFUSED {
       @Override
-      void check(Throwable thrown) {
+      void check(Throwable thrown, Throwable refusal) {
+        assertThat(thrown).isInstanceOf(KeyServiceUnavailableException.class).hasNoCause();
+      }
+    },
+    /** Not reached: the SDK's own failure is the cause, and says which step failed. */
+    UNREACHABLE {
+      @Override
+      void check(Throwable thrown, Throwable refusal) {
         assertThat(thrown).isInstanceOf(KeyServiceUnavailableException.class);
+        assertThat(thrown.getCause()).isSameAs(refusal);
       }
     };
 
-    abstract void check(Throwable thrown);
+    abstract void check(Throwable thrown, Throwable refusal);
   }
 
   @ParameterizedTest
   @MethodSource("creationRefusals")
   void givenKmsRefusesACreation_whenAKeyIsMade_thenUnavailable(
-      KeyPurpose purpose, RuntimeException refusal) {
+      KeyPurpose purpose, RuntimeException refusal, Mapped mapped) {
     // Arrange
     switch (purpose.kind()) {
       case KEY_PAIR -> kms.refusesKeyPairs(refusal);
@@ -269,9 +278,8 @@ class AwsKmsKeyServiceTest {
     // Act
     Throwable thrown = catchThrowable(() -> create(purpose));
 
-    // Assert
-    assertThat(thrown).isInstanceOf(KeyServiceUnavailableException.class);
-    assertThat(thrown.getCause()).isSameAs(refusal);
+    // Assert: either way unavailable
+    mapped.check(thrown, refusal);
     assertThat(kms.requests()).hasSize(1);
   }
 
@@ -279,13 +287,24 @@ class AwsKmsKeyServiceTest {
     return Stream.of(KeyPurpose.values())
         .flatMap(purpose ->
             Stream.of(
+                arguments(
+                    purpose,
                     refused(KmsException.builder(), "AccessDeniedException"),
-                    // RSA_3072 pairs are a few a second per account and Region
+                    Mapped.REFUSED),
+                // RSA_3072 pairs are a few a second per account and Region
+                arguments(
+                    purpose,
                     refused(KmsException.builder(), "ThrottlingException"),
+                    Mapped.REFUSED),
+                arguments(
+                    purpose,
                     refused(DisabledException.builder(), "DisabledException"),
+                    Mapped.REFUSED),
+                arguments(
+                    purpose,
                     refused(KmsInvalidStateException.builder(), "KMSInvalidStateException"),
-                    noNetwork())
-                .map(refusal -> arguments(purpose, refusal)));
+                    Mapped.REFUSED),
+                arguments(purpose, noNetwork(), Mapped.UNREACHABLE)));
   }
 
   @Test
@@ -304,18 +323,77 @@ class AwsKmsKeyServiceTest {
                     .errorMessage(said)
                     .build())
             .statusCode(400)
+            .requestId("0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d")
             .build());
 
     // Act
     Throwable thrown =
         catchThrowable(() -> service.unwrap(SUBJECT, KeyPurpose.AUDIT_TEXT, WRAPPED, ARN));
 
-    // Assert
+    // Assert: the request id finds the call in CloudTrail
     assertThat(thrown)
         .isInstanceOf(KeyServiceUnavailableException.class)
-        .hasMessageStartingWith("AWS KMS refused Decrypt: AccessDeniedException (")
-        .hasMessageContaining(said)
+        .hasMessageStartingWith("AWS KMS refused Decrypt: AccessDeniedException (User: ")
+        .hasMessageEndingWith(") [request 0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d]")
         .hasMessageNotContaining(SUBJECT);
+  }
+
+  @Test
+  void givenARefusalOfTwoLines_whenItsMessageIsRead_thenItsFirstLineAloneAndNoCause() {
+    // Arrange: an AWS service refusing a signature may answer with the canonical request, whose
+    // signed headers hold the session token
+    String first = "The request signature we calculated does not match the signature you provided.";
+    kms.refusesDecrypts(
+        refusal(
+            "InvalidSignatureException",
+            first
+                + "\n"
+                + "The canonical request should have been 'POST / host:kms.eu-west-2.amazonaws.com"
+                + " x-amz-security-token:FwoGZXIvYXdzEXAMPLETOKEN'"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.unwrap(SUBJECT, KeyPurpose.AUDIT_TEXT, WRAPPED, ARN));
+
+    // Assert: no cause either, whose message is AWS's whole text
+    assertThat(thrown)
+        .isInstanceOf(KeyServiceUnavailableException.class)
+        .hasMessageContaining("InvalidSignatureException")
+        .hasMessageContaining(first)
+        .hasMessageNotContaining("FwoGZXIvYXdzEXAMPLETOKEN")
+        .hasNoCause();
+  }
+
+  @Test
+  void givenARefusalOverTwoHundredCharacters_whenItsMessageIsRead_thenItIsCut() {
+    // Arrange
+    String said = "x".repeat(200) + "beyond";
+    kms.refusesDataKeys(refusal("AccessDeniedException", said));
+
+    // Act
+    Throwable thrown = catchThrowable(() -> service.createDataKey(SUBJECT, KeyPurpose.MEMORY));
+
+    // Assert
+    assertThat(thrown)
+        .hasMessage(
+            "AWS KMS refused GenerateDataKeyWithoutPlaintext: AccessDeniedException ("
+                + "x".repeat(200)
+                + ")");
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "  "})
+  void givenARefusalWithoutAMessage_whenItsMessageIsRead_thenTheCodeAlone(String nothingSaid) {
+    // Arrange
+    kms.refusesDecrypts(refusal("AccessDeniedException", nothingSaid));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.unwrap(SUBJECT, KeyPurpose.AUDIT_TEXT, WRAPPED, ARN));
+
+    // Assert: no "(null)" and no empty parenthesis
+    assertThat(thrown).hasMessage("AWS KMS refused Decrypt: AccessDeniedException");
   }
 
   @Test
@@ -513,6 +591,15 @@ class AwsKmsKeyServiceTest {
                 .statusCode(400)
                 .build();
     return named(code, refusal);
+  }
+
+  /** A refusal AWS words as {@code said}, with no request id. */
+  private static KmsException refusal(String code, String said) {
+    return (KmsException)
+        KmsException.builder()
+            .awsErrorDetails(AwsErrorDetails.builder().errorCode(code).errorMessage(said).build())
+            .statusCode(400)
+            .build();
   }
 
   private static Named<SdkClientException> noCredentials() {

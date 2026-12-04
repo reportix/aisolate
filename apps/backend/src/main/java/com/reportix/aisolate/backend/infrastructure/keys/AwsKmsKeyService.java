@@ -58,6 +58,7 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
   private static final Duration ATTEMPT_TIMEOUT = Duration.ofSeconds(6);
   // an airlock pod waits 10 s for a key: the backend answers 503 before it gives up
   private static final Duration CALL_TIMEOUT = Duration.ofSeconds(9);
+  private static final int MOST_OF_AWS_MESSAGE = 200;
 
   private final KmsClient kms;
   private final String keyArn;
@@ -221,9 +222,9 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
   }
 
   /**
-   * What a refusal of KMS, or a failure to reach it, says: the operation and AWS's error code, or
-   * the SDK's reason, which names the source of credentials that failed. Not the request: its
-   * encryption context holds the subject.
+   * What a refusal of KMS, or a failure to reach it, says: the operation, AWS's error code, the
+   * first line of AWS's message and the request id, or the SDK's reason, which names the source of
+   * credentials that failed. Not the request: its encryption context holds the subject.
    */
   private static KeyServiceUnavailableException unavailable(String operation, SdkException e) {
     if (e instanceof KmsException refused) {
@@ -233,12 +234,30 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
           details == null || details.errorCode() == null
               ? refused.getClass().getSimpleName()
               : details.errorCode();
-      String said = details == null ? refused.getMessage() : details.errorMessage();
-      return new KeyServiceUnavailableException(
-          "AWS KMS refused " + operation + ": " + code + " (" + said + ")", refused);
+      StringBuilder message =
+          new StringBuilder("AWS KMS refused ").append(operation).append(": ").append(code);
+      String said = firstLine(details == null ? refused.getMessage() : details.errorMessage());
+      if (!said.isBlank()) {
+        message.append(" (").append(said).append(')');
+      }
+      if (refused.requestId() != null && !refused.requestId().isBlank()) {
+        message.append(" [request ").append(refused.requestId()).append(']');
+      }
+      // no cause: its message is AWS's whole text, and an AWS service refusing a signature may
+      // answer with the canonical request, whose signed headers hold the session token
+      return new KeyServiceUnavailableException(message.toString(), null);
     }
     return new KeyServiceUnavailableException(
         "AWS KMS cannot be reached for " + operation + ": " + e.getMessage(), e);
+  }
+
+  /**
+   * AWS's message up to its first line break, and at most {@value #MOST_OF_AWS_MESSAGE} characters
+   * of that: what a refusal names lies there, and a canonical request, when AWS echoes one, after.
+   */
+  private static String firstLine(String said) {
+    String first = said == null ? "" : said.lines().findFirst().orElse("");
+    return first.length() > MOST_OF_AWS_MESSAGE ? first.substring(0, MOST_OF_AWS_MESSAGE) : first;
   }
 
   /**
