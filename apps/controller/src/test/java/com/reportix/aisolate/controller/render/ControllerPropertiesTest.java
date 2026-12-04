@@ -276,6 +276,36 @@ class ControllerPropertiesTest {
             new ControllerProperties.Gateway(maxRequestBytes, maxAnswerBytes, auditBufferBytes));
   }
 
+  /**
+   * The buffer's emptyDir holds the buffer and, beyond it, what admitted calls still write once it
+   * is full, failing closed: half the buffer, or eight of the largest lines the backend takes (four
+   * calls, each its request and answer line), whichever is more.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    // The defaults: half the buffer is the more, 384 MiB as before
+    "1048576, 1048576, 268435456, 402653184",
+    // The chart's floor for the buffer: eight lines of 1,463,660 bytes beyond it, not half of 1 MiB
+    "1048576, 1048576, 1048576, 12757856",
+    // The larger limit decides the line, the answer's as the request's: 8 × 5,657,964 beyond it
+    "4194304, 1048576, 1048576, 46312288",
+    "1048576, 4194304, 1048576, 46312288",
+    // Small limits: a line is never below the backend's 1 MiB
+    "2048, 4096, 1000, 8389608",
+  })
+  void givenAGatewaysLimits_whenItsBuffersVolumeIsSized_thenTheBufferAndRoomForAdmittedCallsBeyond(
+      long maxRequestBytes, long maxAnswerBytes, long auditBufferBytes, long sizeLimit) {
+    // Arrange
+    ControllerProperties.Gateway gateway =
+        new ControllerProperties.Gateway(maxRequestBytes, maxAnswerBytes, auditBufferBytes);
+
+    // Act
+    long sized = gateway.auditBufferSizeLimit();
+
+    // Assert
+    assertThat(sized).isEqualTo(sizeLimit);
+  }
+
   @ParameterizedTest
   @CsvSource({
     "maxRequestBytes, 0",

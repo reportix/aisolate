@@ -283,11 +283,28 @@ public record ControllerProperties(
     }
 
     /**
-     * The size limit of the emptyDir the buffer is kept in, in bytes: half again the buffer's
-     * bound, as an airlock's 96Mi is to its 64 MB, so an admitted request's line still fits.
+     * The size limit of the emptyDir the buffer is kept in, in bytes: the buffer's bound and,
+     * beyond it, room for what admitted calls still write once it is full, which failing closed the
+     * pod keeps: half the buffer, as an airlock's 96Mi is to its 64 MB, or {@value #LINES_BEYOND}
+     * of the largest lines the backend takes, whichever is more. At a small buffer half of it holds
+     * less than one call's two lines, and an emptyDir past its limit gets the pod evicted, its
+     * buffered lines lost with it.
      */
     public long auditBufferSizeLimit() {
-      return auditBufferBytes * 3 / 2;
+      return auditBufferBytes + Math.max(auditBufferBytes / 2, LINES_BEYOND * largestLine());
+    }
+
+    /** Four calls admitted as the buffer filled, each its request line and its answer line. */
+    static final int LINES_BEYOND = 8;
+
+    /**
+     * The largest line the backend takes for these limits, as its {@code AuditService.maxLine}
+     * computes it: base64 of the larger part with its 16-byte tag, 64 KiB for the readable part,
+     * and never below 1 MiB.
+     */
+    long largestLine() {
+      long part = Math.max(maxRequestBytes, maxAnswerBytes) + 16;
+      return Math.max(1024 * 1024, 4 * Math.ceilDiv(part, 3) + 65536);
     }
 
     // Below one byte a gateway would refuse every request, cut every answer or keep no line.

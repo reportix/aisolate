@@ -761,7 +761,14 @@ class RendererTest {
             "2048",
             "4096",
             "1000",
-            "1500"));
+            "8389608"),
+        Arguments.of(
+            "the buffer at the chart's floor",
+            new ControllerProperties.Gateway(1048576L, null, 1048576L),
+            "1048576",
+            "1048576",
+            "1048576",
+            "12757856"));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -781,8 +788,8 @@ class RendererTest {
     Deployment pod = findDeployment(limited.render(release, GW, OWNERS), GW_POD);
     Deployment chat = findDeployment(limited.render(release, HR_V1, OWNERS), HR_POD);
 
-    // Assert: plain numbers of bytes; the buffer's volume half again its bound, as a chat
-    // version's 96Mi is to its 64 MB, which stays as it was
+    // Assert: plain numbers of bytes; the buffer's volume its bound and room beyond for what
+    // admitted calls still write (ControllerPropertiesTest); a chat version's 96Mi stays as it was
     assertThat(findEnv(pod, "AISOLATE_GATEWAY_MAX_REQUEST_BYTES")).isEqualTo(maxRequestBytes);
     assertThat(findEnv(pod, "AISOLATE_GATEWAY_MAX_ANSWER_BYTES")).isEqualTo(maxAnswerBytes);
     assertThat(findEnv(pod, "AISOLATE_AUDIT_BUFFER_MAX")).isEqualTo(auditBufferBytes);
