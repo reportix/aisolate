@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,12 +28,14 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.support.TransactionOperations;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Who may call what, GitLab's group model: andrew is the admin; in roles-lab jasmine is a
  * developer; in roles-other jasmine is only a user; the auditor reads the audit and develops none;
- * guest has no role and develops none. Bodies are empty, so an allowed call fails its own checks
+ * guest has no role, develops none and is a builder of roles-lab, which opens the building
+ * endpoints to them and nothing else. Bodies are empty, so an allowed call fails its own checks
  * (400, 404) and changes nothing: only the guard's 403 counts.
  */
 @SpringBootTest(
@@ -55,8 +58,9 @@ class AccessIntegrationTest {
     for (String space :
         new String[] {
           """
-          {"id":"roles-lab","name":"Roles lab",
-           "developers":["jasmine@example.com"],"roles":["employee"]}
+          {"id":"roles-lab","name":"Roles lab","description":"Where roles are tried.",
+           "developers":["jasmine@example.com"],"builders":["guest@example.com"],
+           "roles":["employee"]}
           """,
           """
           {"id":"roles-other","name":"Roles other","roles":["employee"]}
@@ -93,11 +97,65 @@ class AccessIntegrationTest {
     "auditor,    GET,    /v1/audit/events,                    true",
     "jasmine,    GET,    /v1/audit/events?space=roles-lab,    true",
     "jasmine,    GET,    /v1/audit/events?space=roles-other,  false",
-    "guest,      GET,    /v1/audit/events,                    false",
     // Credentials: the admin reveals, after a fresh sign-in
     "andrew,     POST,   /v1/credentials/x/reveal,            true",
     "jasmine,    POST,   /v1/credentials/x/reveal,            false",
-    "auditor,    POST,   /v1/credentials/x/reveal,            false"
+    "auditor,    POST,   /v1/credentials/x/reveal,            false",
+    // A builder: the spaces they build in, and nothing a developer, the auditor or the admin
+    // reaches, of the space they build in least of all
+    "guest,      GET,    /v1/build/spaces,                    true",
+    "guest,      GET,    /v1/spaces/roles-lab,                false",
+    "guest,      GET,    /v1/spaces/roles-lab/airlocks,       false",
+    "guest,      POST,   /v1/spaces/roles-lab/airlocks,       false",
+    "guest,      GET,    /v1/llms,                            false",
+    "guest,      GET,    /v1/data-sources,                    false",
+    "guest,      GET,    /v1/audit/events,                    false",
+    "guest,      GET,    /v1/audit/events?space=roles-lab,    false",
+    "guest,      GET,    /v1/traces,                          false",
+    "guest,      GET,    /v1/metrics,                         false",
+    "guest,      GET,    /v1/monitoring,                      false",
+    "guest,      POST,   /v1/credentials/any/reveal,          false",
+    "guest,      PUT,    /v1/spaces/roles-lab,                false",
+    "guest,      DEPLOY, /v1/spaces/roles-lab/deploy,         false",
+    "guest,      PUT,    /v1/spaces/roles-lab/airlocks/a/versions/v/opened, false",
+    // The versions opened for building: the space's builders, its developers and the admin
+    "guest,      GET,    /v1/spaces/roles-lab/build/opened,   true",
+    "guest,      GET,    /v1/spaces/roles-other/build/opened, false",
+    "jasmine,    GET,    /v1/spaces/roles-lab/build/opened,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/opened,   false",
+    // Built versions, to list, build, read and save: the same three, in their space alone
+    "guest,      GET,    /v1/spaces/roles-lab/build/versions, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions, true",
+    "guest,      GET,    /v1/spaces/roles-other/build/versions, false",
+    "auditor,    POST,   /v1/spaces/roles-lab/build/versions, false",
+    "guest,      GET,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "guest,      PUT,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "jasmine,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, true",
+    "guest,      POST,   /v1/spaces/roles-other/build/versions, false",
+    "guest,      GET,    /v1/spaces/roles-other/build/versions/a/v, false",
+    "guest,      PUT,    /v1/spaces/roles-other/build/versions/a/v, false",
+    "jasmine,    GET,    /v1/spaces/roles-other/build/versions, false",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions, false",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v, false",
+    "auditor,    PUT,    /v1/spaces/roles-lab/build/versions/a/v, false",
+    // A built version's states: its builder asks, stops, restarts and withdraws; a developer of
+    // the space or the admin approves and refuses, which a builder who is no developer never does
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/approve, false",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/refuse, false",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/ask, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/stop, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/restart, true",
+    "guest,      POST,   /v1/spaces/roles-lab/build/versions/a/v/withdraw, true",
+    "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/approve, true",
+    "jasmine,    POST,   /v1/spaces/roles-lab/build/versions/a/v/refuse, true",
+    "auditor,    POST,   /v1/spaces/roles-lab/build/versions/a/v/ask, false",
+    "guest,      POST,   /v1/spaces/roles-other/build/versions/a/v/withdraw, false",
+    // The record of the space's versions: those who build in it, and the auditor; the counts of
+    // a built version's exchanges: those who build in it alone
+    "guest,      GET,    /v1/spaces/roles-lab/build/events,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/events,   true",
+    "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v/counts, false",
+    "jasmine,    GET,    /v1/spaces/roles-other/build/events, false"
   })
   void givenCallerRole_whenEndpointCalled_thenAllowedOrForbidden(
       String caller, String method, String path, boolean allowed) {
@@ -208,6 +266,106 @@ class AccessIntegrationTest {
     assertThat(JSON.readTree(response.body()).path("detail").asString())
         .isEqualTo(
             "You are not a developer of space roles-other: ask its admin to add you as Developer.");
+  }
+
+  // The refusal through the route, end to end: the check throws it, and the answer says it. A space
+  // that does not exist is refused in the same words, so the answer tells nobody which spaces do.
+  @ParameterizedTest(name = "{0} in {1}")
+  @CsvSource({"auditor, roles-lab", "auditor, roles-nowhere", "guest, roles-nowhere"})
+  void givenNoRoleInTheSpaceOrNoSuchSpace_whenOpenedAreListed_then403SayingWhomToAsk(
+      String caller, String space) {
+    // Arrange: the auditor is nothing in roles-lab; guest builds there and nowhere else
+
+    // Act
+    HttpResponse<String> response =
+        send(caller, "GET", "/v1/spaces/" + space + "/build/opened", "");
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(403);
+    assertThat(JSON.readTree(response.body()).path("detail").asString())
+        .isEqualTo(
+            "You are not a builder of space " + space + ": ask its admin to add you as Builder.");
+  }
+
+  // The spaces' own list carries each space's developers, models and data sources: a builder is
+  // shown none of it, so the list stays empty for them.
+  @Test
+  void givenABuilderOnly_whenSpacesAreListed_thenNone() {
+    // Arrange: guest builds in roles-lab and develops no space
+
+    // Act
+    HttpResponse<String> response = send("guest", "GET", "/v1/spaces", "");
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body())).isEqualTo(JSON.createArrayNode());
+  }
+
+  @Test
+  void givenABuilderOnly_whenBuildSpacesAreListed_thenIdNameDescriptionAndRoleAlone() {
+    // Arrange: guest builds in roles-lab, where jasmine develops and employees ask
+
+    // Act
+    HttpResponse<String> response = send("guest", "GET", "/v1/build/spaces", "");
+
+    // Assert: roles-lab by its four fields and no other, so no developer, role, model or data
+    // source of it; roles-other, where guest builds nothing, not at all
+    assertThat(response.statusCode()).isEqualTo(200);
+    List<JsonNode> spaces = JSON.readTree(response.body()).valueStream().toList();
+    assertThat(spaces)
+        .contains(
+            JSON.readTree(
+                """
+                {"id":"roles-lab","name":"Roles lab","description":"Where roles are tried.",
+                 "caller_role":"builder"}
+                """));
+    assertThat(spaces)
+        .allSatisfy(space ->
+            assertThat(space.propertyNames())
+                .containsExactlyInAnyOrder("id", "name", "description", "caller_role"));
+    assertThat(spaces)
+        .extracting(space -> space.path("id").asString())
+        .doesNotContain("roles-other");
+  }
+
+  @ParameterizedTest(name = "{0}: roles-lab as {1}, roles-other as {2}")
+  @CsvSource(
+      nullValues = "-",
+      value = {
+        "andrew,  admin,     admin",
+        "jasmine, developer, -",
+        "guest,   builder,   -",
+        "auditor, -,         -"
+      })
+  void givenCaller_whenBuildSpacesAreListed_thenTheSpacesTheyBuildInEachWithTheirRole(
+      String caller, String inLab, String inOther) {
+    // Arrange: who may build where; the auditor reads and builds nowhere
+    Map<String, String> expected = new HashMap<>();
+    expected.put("roles-lab", inLab);
+    expected.put("roles-other", inOther);
+
+    // Act
+    HttpResponse<String> response = send(caller, "GET", "/v1/build/spaces", "");
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(200);
+    Map<String, String> roles = new HashMap<>(expected);
+    roles.replaceAll((space, role) -> null);
+    JSON.readTree(response.body())
+        .valueStream()
+        .filter(space -> roles.containsKey(space.path("id").asString()))
+        .forEach(
+            space -> roles.put(space.path("id").asString(), space.path("caller_role").asString()));
+    assertThat(roles).isEqualTo(expected);
+  }
+
+  @Test
+  void givenNoToken_whenBuildSpacesAreListed_then401() {
+    // Arrange / Act
+    HttpResponse<String> response = send("anonymous", "GET", "/v1/build/spaces", "");
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(401);
   }
 
   /** DEPLOY is a POST of the CLI's multipart form, without its parts. */

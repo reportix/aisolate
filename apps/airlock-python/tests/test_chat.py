@@ -23,6 +23,8 @@ from conftest import SPANS, conformance_dir
 pytestmark = pytest.mark.anyio
 SCHEMA = json.loads((conformance_dir() / "audit" / "audit-event.schema.json").read_text(encoding="utf-8"))
 ASK = {"message": "What is my gross salary?"}
+DRAFT = replace(AIRLOCK, version="trial", testers=("eric@example.com",))
+DRAFT_PATH = PATH.replace("/versions/v1/", "/versions/trial/")
 _SERVER = "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
 
 
@@ -135,6 +137,84 @@ async def test_given_machine_client_when_asked_then_admitted_by_its_client_id_al
     assert response.status_code == status
     assert [r.getMessage().split(": ", 1)[1] for r in caplog.records if "does not admit" in r.getMessage()] == (
         [logged] if logged else [])
+
+
+async def test_given_draft_when_admitted_non_tester_asks_then_403_and_refusal_line_with_reason_tester(caplog):
+    # Arrange: the airlock admits nora, by its role and its client; the draft's testers do not list her
+    model = Model()
+    client, out = harness(model, verifier=Verifier(email="nora@example.com"), airlock=DRAFT)
+    before = audit.REFUSALS.labels(airlock="hr", version="trial", reason="tester")._value.get()
+
+    # Act
+    response = await client.post(DRAFT_PATH, json=ASK, headers=GOOD)
+
+    # Assert: the 403 of any refusal, and the one line that says why
+    assert (response.status_code, response.json()["detail"]) == (403, "forbidden")
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["event"], line["outcome"], line["reason"], line["user"], line["airlock"], line["version"],
+            line["question"]) == ("refusal", "refused", "tester", "nora@example.com", "hr", "trial", ASK["message"])
+    assert model.calls == []
+    assert audit.REFUSALS.labels(airlock="hr", version="trial", reason="tester")._value.get() == before + 1
+    assert [r.getMessage().split(": ", 1)[1] for r in caplog.records if "does not admit" in r.getMessage()] == [
+        "acme/hr does not admit client acme-chat: not a tester of draft trial"]
+
+
+async def test_given_draft_when_tester_asks_then_admitted():
+    # Arrange: eric holds the airlock's role and is the draft's tester, in whatever case of the letters A to Z
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY),
+                          verifier=Verifier(email="Eric@Example.com"), airlock=DRAFT)
+
+    # Act
+    response = await client.post(DRAFT_PATH, json=ASK, headers=GOOD)
+
+    # Assert: answered, and nothing refused
+    assert response.status_code == 200
+    assert [line["event"] for line in lines(out)] == ["exchange"]
+
+
+@pytest.mark.parametrize(("claims", "testers", "reason", "user"), [
+    ({"email": "eric@example.com", "realm_access": {"roles": ["intern"]}}, ("eric@example.com",), "role",
+     "eric@example.com"),
+    ({"email": "eric@example.com", "azp": "n8n"}, ("eric@example.com",), "client", "eric@example.com"),
+    ({"email": None, "azp": "knime"}, ("eric@example.com",), "tester", "u-1"),
+    ({"email": None}, ("eric@example.com",), "tester", "u-1"),
+    ({"email": ""}, ("eric@example.com",), "tester", ""),
+    ({"email": "eric@example.com"}, (), "tester", "eric@example.com"),
+], ids=["a tester without the role", "a tester from another client", "the machine client", "no e-mail", "an empty e-mail",
+        "a draft nobody can ask"])
+async def test_given_draft_when_asked_then_the_airlock_decides_first_and_its_testers_after(claims, testers, reason,
+                                                                                         user):
+    # Arrange: knime is the airlock's machine client, admitted by its client id alone where the version is no draft
+    model = Model()
+    client, out = harness(model, verifier=Verifier(**claims), airlock=replace(DRAFT, clients=("knime",), testers=testers))
+
+    # Act
+    response = await client.post(DRAFT_PATH, json=ASK, headers=GOOD)
+
+    # Assert: the line names the e-mail claim as sent, an empty one too, and the sub only of a token without one
+    assert response.status_code == 403
+    assert [(line["reason"], line["user"]) for line in lines(out)] == [(reason, user)]
+    assert model.calls == []
+
+
+@pytest.mark.parametrize(("claims", "user"), [
+    ({"email": "Eric@Example.com"}, "Eric@Example.com"),
+    ({"email": ""}, ""),
+    ({"email": None, "azp": "knime", "sub": "sa-1"}, "sa-1"),
+], ids=["an e-mail, its case kept", "an empty e-mail", "no e-mail: the machine client's sub"])
+async def test_given_admitted_token_when_answered_then_the_exchange_line_names_its_email_as_sent(claims, user):
+    # Arrange: the airlock admits by role, so a token whose e-mail claim is the empty string is answered; the
+    # schema's user is the claim as sent, and Java writes it so (AgentLoopService)
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY), verifier=Verifier(**claims),
+                          airlock=replace(AIRLOCK, clients=("knime",)))
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert
+    assert response.status_code == 200
+    assert [(line["event"], line["user"]) for line in lines(out)] == [("exchange", user)]
 
 
 @pytest.mark.parametrize(("path", "body", "status", "detail"), [
@@ -272,6 +352,23 @@ async def test_given_a_refused_role_when_asked_then_its_refusal_is_sealed(backen
     [line] = lines(out)
     jsonschema.validate(line, SCHEMA)
     assert (line["text"], line["outcome"]) == ("sealed", "refused")
+    assert open_sealed(line, AuditBackend.private_key())["question"] == '"What does Eric earn?"'
+
+
+async def test_given_draft_when_admitted_non_tester_asks_then_its_refusal_is_sealed(backend, tmp_path):
+    # Arrange: the airlock admits nora, by its role and its client; the draft's testers do not list her
+    sink, keys = _sealing(backend, tmp_path)
+    client, out = harness(Model(), sink=sink, keys=keys, airlock=DRAFT, verifier=Verifier(email="nora@example.com"))
+
+    # Act
+    response = await client.post(DRAFT_PATH, json={"message": "What does Eric earn?"}, headers=GOOD)
+
+    # Assert: sealed for her as a refused role's line is, its reason readable beside it
+    assert (response.status_code, response.json()["detail"]) == (403, "forbidden")
+    assert "What does Eric earn?" not in out.getvalue()
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["text"], line["outcome"], line["reason"]) == ("sealed", "refused", "tester")
     assert open_sealed(line, AuditBackend.private_key())["question"] == '"What does Eric earn?"'
 
 

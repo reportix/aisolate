@@ -174,6 +174,8 @@ export const REASONS: Record<string, string> = {
   role: "no listed role",
   user: "user not listed",
   client: "client not admitted",
+  // The airlock admitted the asker; the draft that answered admits its testers alone.
+  tester: "not a tester of the draft",
   llm_unavailable: "model unavailable",
   no_model_endpoint: "no model endpoint",
   deadline: "out of time",

@@ -123,6 +123,7 @@ class DeployServiceTest {
             "",
             List.of(),
             List.of(),
+            List.of(),
             List.of(
                 LlmFormDTO.of(
                     new Llm(
@@ -169,6 +170,7 @@ class DeployServiceTest {
                 List.of(),
                 null,
                 List.of(new Llm("qwen", "ollama", "http://ollama:11434", "qwen3.6:27b")),
+                null,
                 null));
 
     // Act
@@ -217,8 +219,8 @@ class DeployServiceTest {
                 List.of()));
     Space space =
         new Space(
-            "acme", "Acme", "", List.of(), List.of(), List.of(), List.of(), "seed", null, null,
-            null, null);
+            "acme", "Acme", "", List.of(), List.of(), List.of(), List.of(), List.of(), "seed", null,
+            null, null, null);
     Airlock airlock =
         new Airlock(
             "hr",
@@ -244,6 +246,7 @@ class DeployServiceTest {
                 List.of(),
                 null,
                 List.of(),
+                null,
                 null));
 
     // Act

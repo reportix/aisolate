@@ -40,6 +40,9 @@ class Policy:
     revision: str
     access: Access
     tools: tuple[str, ...]
+    testers: tuple[str, ...] | None
+    """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft,
+    which is why it has no default."""
 
     @property
     def rule_version(self) -> str:
@@ -58,7 +61,7 @@ class PolicySource:
     def of(cls, configuration: Configuration) -> PolicySource:
         return cls(
             configuration.revision,
-            [Policy(v.airlock, v.label, configuration.revision, v.access, v.tools)
+            [Policy(v.airlock, v.label, configuration.revision, v.access, v.tools, v.testers)
              for v in configuration.versions.values()],
         )
 
@@ -158,9 +161,12 @@ class GovernedQueries:
         if policy is None:
             return Result.empty("", "")
         caller = Principal.of(claims, self.roles_claim)
-        # Gate 2 again on this server's own reading of the token, then gate 3: no lookup, no query before.
+        # Gate 2 again on this server's own reading of the token, a draft's testers with it, so that a
+        # draft's data is no more open here than its chat is at the airlock pod; then gate 3. No
+        # lookup, no query before.
         access = policy.access
-        if caller.admission_failure(access.roles, access.callers, access.clients) is not None or tool not in policy.tools:
+        refused = caller.admission_failure(access.roles, access.callers, access.clients, testers=policy.testers)
+        if refused is not None or tool not in policy.tools:
             return Result.empty("", policy.rule_version)
         plugin, published = self._tools[tool]
         _tag(span, "aisolate.data_source", plugin.data_source)

@@ -28,7 +28,9 @@ def test_given_airlock_case_when_tool_server_admits_then_same_gate_as_the_airloc
     own = CASES["airlocks"][case["airlock"]]
     access = Access(tuple(dict.fromkeys(CASES["space"]["roles"] + own["roles"])), tuple(own["callers"]),
                     tuple(own.get("clients", ())))
-    policy = Policy(case["airlock"], "v1", REVISION, access, ("read_records",))
+    # A case without testers is a version that is no draft, never a draft with none.
+    testers = None if case.get("testers") is None else tuple(case["testers"])
+    policy = Policy(case["airlock"], "v1", REVISION, access, ("read_records",), testers)
     service = GovernedQueries(PolicySource(REVISION, [policy]), Catalog("c", (_Plugin(),), ()), {}, RecordingDatabase())
     meta = {"airlock": case["airlock"], "version": "v1", "revision": REVISION}
 

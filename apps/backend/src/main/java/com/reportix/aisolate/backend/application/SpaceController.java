@@ -26,10 +26,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Spaces as the AIsolate UI edits them: the admin creates a space and names its developers (by
- * e-mail), the roles that may ask its airlocks, and its LLM and data sources, which those who ask
- * never see. A developer sees the spaces they develop, each read-only here. Every write is applied
- * to the cluster before it answers ({@link ClusterHeader}).
+ * Spaces as the AIsolate UI edits them: the admin creates a space and names its developers and its
+ * builders (each by e-mail), the roles that may ask its airlocks, and its LLM and data sources,
+ * which those who ask never see. A developer sees the spaces they develop, each read-only here; a
+ * builder sees none of this ({@link BuildController} lists theirs). Every write is applied to the
+ * cluster before it answers ({@link ClusterHeader}).
  */
 @RestController
 @RequestMapping("/v1")
@@ -40,7 +41,10 @@ public class SpaceController {
   private final ClusterSyncService clusterSync;
   private final Access access;
 
-  /** Those the caller develops, every space for the admin; none for anyone else. */
+  /**
+   * Those the caller develops, every space for the admin; none for anyone else, one who only builds
+   * in a space included.
+   */
   @GetMapping("/spaces")
   @PreAuthorize(Access.SIGNED_IN)
   public List<Space> list() {

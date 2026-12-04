@@ -22,7 +22,7 @@ export default function NewSpacePage() {
       {banner && <Banner message={banner} />}
       <IdentityForm
         initial={{ id: "", name: "", description: "" }}
-        lists={["developers", "roles"]}
+        lists={["developers", "builders", "roles"]}
         id="new"
         url={{ label: "Space URL", path: "/spaces/" }}
         label="Save space"

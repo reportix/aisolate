@@ -190,6 +190,32 @@ spec:
 | Code and file | Every tool in `tools` is published by the code, and every handler the file lists is a handler of the code for that stage. A tool of the code the file does not list, and a handler listed nowhere, are warnings in the deploy result. |
 | Data sources | Every data source a tool plugin names in `dataSource()` is defined on the airlock, its space or globally. |
 
+## A draft's testers
+
+A version built in the AIsolate UI ([Build a version](build.md)) while it is a draft carries its testers:
+
+```yaml
+spec:
+  draft:
+    testers: [nora@example.com, eric@example.com]   # lower-cased, its builder first
+```
+
+`spec.draft.testers` is present on a draft and on a version awaiting approval, and absent on every other version,
+a built version that is published included. Of the people its airlock admits, a draft answers its testers alone
+([The gates](security.md#the-gates)). An empty list is a draft nobody can ask. A `draft` without `testers` is refused,
+by the loader and by the CRD, and never read as a version that is no draft, which would answer everyone its airlock
+admits. A document without `draft` is written exactly as before, so no existing version changes its revision.
+
+The backend writes `spec.draft.testers` from the builder's list, with the letters A to Z lower-cased as admission
+compares them, and never a developer's `aisolate.yaml`: a deploy reads no `draft` from a project file. A built version's
+document has no code of its own either: its handlers and its `jar` are those of the version it follows, as that
+version is now, and it carries the models that version defines for itself, for its handlers.
+
+The e-mails are none blank, none with a space, each with an `@`, none repeated (two that differ in the case of A to Z
+alone are one). A document that holds U+0085, U+2028 or U+2029, line breaks that YAML 1.1 reads and Java's writer leaves
+as they are, is refused by the Python loader; the backend refuses those characters in what a builder writes, the prompt,
+the description and the testers.
+
 ## .env
 
 `.env` at the project root holds what the CLI and `aisolate.yaml` read. A variable set in the shell wins.
@@ -273,6 +299,8 @@ The loader refuses a set of documents and names the file, the document and the f
   `<airlock>-<version>`; without `prompt`; without `llm`, or whose `llm` resolves to nothing (`hr-contracts-v1:
   llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an `access`
   or a `dataSources` of its own, unknown fields there;
+- an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or no
+  `@`, or one twice;
 - a second `Global`, or one not named `aisolate`;
 - an LLM without an id, with a bad id or one its list holds twice, without a `url` or a `model`, or with a
   provider the airlock pod has no client for (`ollama`, `openai` and `bedrock` are the providers), or with an

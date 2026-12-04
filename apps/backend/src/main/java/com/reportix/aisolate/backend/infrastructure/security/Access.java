@@ -1,8 +1,13 @@
 package com.reportix.aisolate.backend.infrastructure.security;
 
+import com.reportix.aisolate.backend.domain.Creator;
+import com.reportix.aisolate.backend.domain.builder.BuildSpaceDTO;
+import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
+import com.reportix.aisolate.identity.Emails;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +25,11 @@ import org.springframework.web.context.request.RequestContextHolder;
  * airlocks and deploys; the auditor the audit. Developer is the space's list, not the token's: the
  * admin makes anyone with a sign-in a developer of a space. Every endpoint names one of these
  * expressions (ArchitectureTest).
+ *
+ * <p>A space's builders are a second list on the space, by e-mail too. Being on it opens the
+ * building endpoints of that space ({@link #BUILDER}, {@link #RECORD_READER}) and nothing else: no
+ * other check here asks who builds, so a builder who is no developer passes none of them, and
+ * {@link #visible} shows them no space.
  *
  * <p>The checks that read every space ({@link #developerAnywhere}, {@link #developedSpaces}, so the
  * audit, trace and metrics reads) list them once per request: a handler runs one such check in its
@@ -44,6 +54,15 @@ public class Access {
   /** The admin and the auditor read all of it, a developer the events of their spaces. */
   public static final String AUDIT_READER = "@access.auditReader()";
 
+  /**
+   * Building in the space {@code spaceId}: the admin, its developers and its builders. The building
+   * endpoints alone name it (ArchitectureTest).
+   */
+  public static final String BUILDER = "@access.builder(#spaceId)";
+
+  /** The record of the versions of the space {@code spaceId}: those, and the auditor. */
+  public static final String RECORD_READER = "@access.recordReader(#spaceId)";
+
   /** Anyone signed in; the answer holds only what they may see. */
   public static final String SIGNED_IN = "isAuthenticated()";
 
@@ -60,6 +79,14 @@ public class Access {
   }
 
   /**
+   * The auditor (realm role {@code aisolate-auditor}): reads the audit and the record of every
+   * space, and changes nothing. The admin's role does not answer for it.
+   */
+  public boolean auditor() {
+    return has(AUDITOR_AUTHORITY);
+  }
+
+  /**
    * @throws NotDeveloperException neither the admin nor a developer of it, a space that does not
    *     exist included, so a refusal says nothing about which do
    */
@@ -68,6 +95,30 @@ public class Access {
       return true;
     }
     throw new NotDeveloperException(spaceId);
+  }
+
+  /**
+   * @throws NotBuilderException none of the admin, a developer and a builder of it, a space that
+   *     does not exist included, so a refusal says nothing about which do
+   */
+  public boolean builder(String spaceId) {
+    if (admin() || find(spaceId).map(this::developsOrBuilds).orElse(false)) {
+      return true;
+    }
+    throw new NotBuilderException(spaceId);
+  }
+
+  /**
+   * @throws NotBuilderException none of those {@link #builder} admits nor the auditor, refused as
+   *     it refuses
+   */
+  public boolean recordReader(String spaceId) {
+    if (admin()
+        || has(AUDITOR_AUTHORITY)
+        || find(spaceId).map(this::developsOrBuilds).orElse(false)) {
+      return true;
+    }
+    throw new NotBuilderException(spaceId);
   }
 
   public boolean developerAnywhere() {
@@ -86,6 +137,34 @@ public class Access {
   /** {@code admin}, {@code developer}, or null for whoever may not open it in the AIsolate UI. */
   public Space withCallerRole(Space space) {
     return space.withCallerRole(admin() ? Space.ADMIN : develops(space) ? Space.DEVELOPER : null);
+  }
+
+  /**
+   * The spaces the caller builds in, each with their role in it and no more of it than the building
+   * pages show: every space for the admin, those they develop, and those that list them as a
+   * builder. One a space lists as both is its developer.
+   */
+  public List<BuildSpaceDTO> buildSpaces(List<Space> all) {
+    List<BuildSpaceDTO> theirs = new ArrayList<>();
+    for (Space space : all) {
+      String role = buildRole(space);
+      if (role != null) {
+        theirs.add(BuildSpaceDTO.of(space, role));
+      }
+    }
+    return List.copyOf(theirs);
+  }
+
+  private String buildRole(Space space) {
+    if (admin()) {
+      return Space.ADMIN;
+    }
+    return develops(space) ? Space.DEVELOPER : builds(space) ? Space.BUILDER : null;
+  }
+
+  /** Whether the caller may do in the space what its developers do: they, and the admin. */
+  public boolean developsOrAdmin(Space space) {
+    return admin() || develops(space);
   }
 
   /** The spaces whose audit the caller reads; null for every space (the admin, the auditor). */
@@ -136,11 +215,58 @@ public class Access {
     return space.develops(email());
   }
 
+  // By callerEmail, not email(): who builds is told by the letters A to Z alone, as a draft's
+  // testers are. Who develops is older than builders and compared without case; it stays so.
+  private boolean builds(Space space) {
+    return space.builds(callerEmail());
+  }
+
+  private boolean developsOrBuilds(Space space) {
+    return develops(space) || builds(space);
+  }
+
   private static String email() {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     return auth != null && auth.getPrincipal() instanceof Jwt jwt
         ? jwt.getClaimAsString("email")
         : null;
+  }
+
+  /**
+   * The caller's e-mail as a space's builders and a built version name a person: the token's, its
+   * letters {@code A} to {@code Z} lower-cased ({@link Emails#lower}). Null when the token carries
+   * none, and a claim that is no string or is blank is none.
+   */
+  public String callerEmail() {
+    Jwt jwt = token();
+    return jwt != null && jwt.getClaims().get("email") instanceof String email && !email.isBlank()
+        ? Emails.lower(email)
+        : null;
+  }
+
+  /**
+   * Who is acting, as a record names them: the token's e-mail as it sent it, else the username
+   * ({@link Creator#actor}), what {@code credential_events} names its actor by. Null when nobody is
+   * signed in.
+   */
+  public String actor() {
+    Jwt jwt = token();
+    return jwt == null ? null : Creator.actor(jwt.getClaims());
+  }
+
+  /**
+   * Who is acting, as a row records its creator ({@link Creator#of}): what a controller reads from
+   * the token it is handed, for a step whose service is given no token. Null when nobody is signed
+   * in.
+   */
+  public Creator creator() {
+    Jwt jwt = token();
+    return jwt == null ? null : Creator.of(jwt.getClaims());
+  }
+
+  private static Jwt token() {
+    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+    return auth != null && auth.getPrincipal() instanceof Jwt jwt ? jwt : null;
   }
 
   /** Who is acting, for a trail line: the token's email, else its login name, else its subject. */

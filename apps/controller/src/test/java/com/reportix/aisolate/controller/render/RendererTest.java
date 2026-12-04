@@ -727,6 +727,12 @@ class RendererTest {
             "the version's jar digest",
             "airlock-versions.yaml",
             (UnaryOperator<String>) y -> y.replace("sha256:784c", "sha256:884c"),
+            true),
+        // Its pods read the list at start: without a new revision they would keep the old one
+        Arguments.of(
+            "the version's testers",
+            "airlock-versions.yaml",
+            (UnaryOperator<String>) y -> addDraft(y, "[eric@example.com]"),
             true));
   }
 
@@ -772,6 +778,53 @@ class RendererTest {
         .doesNotContain("secretRef")
         .doesNotContain("models.example.com");
     assertThat(discovery.getMetadata().getOwnerReferences()).containsExactly(space);
+  }
+
+  @Test
+  void givenDraftVersion_whenRendered_thenItsServedDocumentCarriesTheTesters() throws IOException {
+    // Arrange: hr-assistant-v1 as a draft; founders-finance-v1 stays what it was
+    Configuration release = parseWithDraft("[eric@example.com, nora@example.com]");
+
+    // Act
+    Map<String, String> served =
+        of(renderer.render(release, HR_V1, OWNERS), ConfigMap.class).getFirst().getData();
+    Map<String, String> sibling =
+        of(renderer.render(release, FF_V1, OWNERS), ConfigMap.class).getFirst().getData();
+
+    // Assert: the document its pods mount, where their admission reads the list
+    assertThat(served.get("AirlockVersion-hr-assistant-v1.yaml"))
+        .contains("  draft:\n    testers:\n    - eric@example.com\n    - nora@example.com\n");
+    assertThat(ConfigurationLoader.parse(served).airlockVersions().get(HR_V1).spec().draft())
+        .isEqualTo(
+            new AirlockVersionDocument.Draft(List.of("eric@example.com", "nora@example.com")));
+    assertThat(sibling.get("AirlockVersion-founders-finance-v1.yaml")).doesNotContain("draft");
+  }
+
+  @Test
+  void givenDraftVersion_whenDiscoveryRendered_thenItsEntryCarriesTheTesters() throws IOException {
+    // Arrange
+    Configuration release = parseWithDraft("[eric@example.com, nora@example.com]");
+
+    // Act
+    String listed =
+        of(
+                renderer.renderDiscovery(List.of(release), List.of(spaceOwner("hr-acme"))),
+                ConfigMap.class)
+            .getFirst()
+            .getData()
+            .get("hr-acme.json");
+
+    // Assert: on the draft's entry alone; a version that is no draft is listed as it was
+    assertThat(listed)
+        .containsOnlyOnce("testers")
+        .contains("\"testers\":[\"eric@example.com\",\"nora@example.com\"]");
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.fromJson(listed);
+    assertThat(discovered.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::testers)
+        .containsExactly(List.of("eric@example.com", "nora@example.com"));
+    assertThat(discovered.get(1).versions())
+        .extracting(DiscoveredAirlock.Version::testers)
+        .containsOnlyNulls();
   }
 
   // Survives beside the golden as a regeneration guard: discovery pods hold no airlock's code.
@@ -861,6 +914,15 @@ class RendererTest {
     }
     files.computeIfPresent(file, (k, v) -> edit.apply(v));
     return ConfigurationLoader.parse(files);
+  }
+
+  /** The fixture documents with hr-assistant-v1 a draft of {@code testers}, a YAML list. */
+  private static Configuration parseWithDraft(String testers) throws IOException {
+    return parse("airlock-versions.yaml", y -> addDraft(y, testers));
+  }
+
+  private static String addDraft(String versions, String testers) {
+    return versions.replaceFirst("version: v1", "version: v1\n  draft: {testers: " + testers + "}");
   }
 
   /** Each egress peer as {@code cidr:port} or {@code label=value,...:port}. */

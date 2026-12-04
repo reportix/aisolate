@@ -129,6 +129,7 @@ class ReleaseTest {
                     List.of(),
                     null,
                     s.llms(),
+                    null,
                     null));
 
     // Act
@@ -467,7 +468,8 @@ class ReleaseTest {
                     v1.tools(),
                     v1.postLLM(),
                     v1.llms(),
-                    v1.jar())));
+                    v1.jar(),
+                    v1.draft())));
 
     // Act
     Release release =
@@ -538,7 +540,8 @@ class ReleaseTest {
                 v1.tools(),
                 v1.postLLM(),
                 v1.llms(),
-                v1.jar())));
+                v1.jar(),
+                v1.draft())));
 
     // Act
     Release mine =
@@ -572,7 +575,8 @@ class ReleaseTest {
         s.tools(),
         s.postLLM(),
         s.llms(),
-        s.jar());
+        s.jar(),
+        s.draft());
   }
 
   private static GlobalDocument withGlobalLlms(List<Llm> llms) {

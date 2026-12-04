@@ -8,11 +8,11 @@ import java.util.List;
  * One version of an airlock, what runs, in the order an exchange runs: what runs before the model,
  * the LLM that answers with its prompt and tools, what runs after, and the LLMs its code reads
  * beside its airlock's, its space's and the global ones. Who may ask, and the data sources, are its
- * airlock's: a data source needs a login, and a version holds no credential. Its name is {@code
- * <airlock>-<version>}, unique across the install: the backend refuses a version whose name another
- * airlock's version already carries ({@code hr-assistant} with {@code eu-v1} against {@code
- * hr-assistant-eu} with {@code v1}). Handlers and tools are listed by class simple name and tool
- * name, and are its code's.
+ * airlock's: a data source needs a login, and a version holds no credential. A draft only narrows
+ * who may ask, to its testers. Its name is {@code <airlock>-<version>}, unique across the install:
+ * the backend refuses a version whose name another airlock's version already carries ({@code
+ * hr-assistant} with {@code eu-v1} against {@code hr-assistant-eu} with {@code v1}). Handlers and
+ * tools are listed by class simple name and tool name, and are its code's.
  */
 public record AirlockVersionDocument(Metadata metadata, Spec spec) {
 
@@ -56,6 +56,8 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
    * @param llms its own LLMs, beside its airlock's, its space's and the global ones; none with a
    *     key, a version holds no credential
    * @param jar the code deployed to it; null for a version without code
+   * @param draft its testers while it is a draft; null for a version that is none, and then left
+   *     out of the document, so such a version's documents, and their revision, stay as they were
    */
   public record Spec(
       String airlock,
@@ -67,10 +69,45 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
       List<String> tools,
       PostLlm postLLM,
       List<Llm> llms,
-      Jar jar) {
+      Jar jar,
+      Draft draft) {
     public Spec {
       tools = tools == null ? List.of() : List.copyOf(tools);
       llms = llms == null ? List.of() : List.copyOf(llms);
+    }
+
+    /**
+     * Its testers when it is a draft, none for a draft nobody can ask; null when it is no draft.
+     * Whatever admits by a document reads the list here, so that a draft is never taken for a
+     * version that is none.
+     *
+     * @throws IllegalStateException a draft without its list, which the loader refuses: read as
+     *     null it would answer everyone its airlock admits
+     */
+    public List<String> draftTesters() {
+      if (draft == null) {
+        return null;
+      }
+      if (draft.testers() == null) {
+        throw new IllegalStateException(
+            airlock + "/" + version + ": spec.draft.testers is required");
+      }
+      return draft.testers();
+    }
+  }
+
+  /**
+   * What makes a version a draft: of those its airlock admits, only its testers may ask it.
+   *
+   * @param testers their e-mails, compared with the letters A to Z lower-cased and nothing else
+   *     folded; none is a draft nobody can ask. Null only in a document the loader refuses.
+   */
+  public record Draft(List<String> testers) {
+    public Draft {
+      // A missing list stays null, unlike the other lists: read as an empty one it would load, and
+      // the loader could no longer tell a draft written without its testers from one meant to
+      // have none.
+      testers = testers == null ? null : List.copyOf(testers);
     }
   }
 

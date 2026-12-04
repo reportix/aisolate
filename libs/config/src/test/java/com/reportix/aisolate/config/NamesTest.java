@@ -120,6 +120,17 @@ class NamesTest {
         arguments(
             named("one e-mail in two cases", List.of("eric@example.com", "Eric@Example.com")),
             List.of("lists eric@example.com twice")),
+        // only the letters A to Z tell a repeat: admission holds each of these pairs for two people
+        arguments(
+            named(
+                "two e-mails that differ in a capital with an accent",
+                List.of("jos\u00e9@example.com", "jos\u00c9@example.com")),
+            List.of()),
+        arguments(
+            named(
+                "two e-mails that differ in the Kelvin sign for a k",
+                List.of("erik@example.com", "eri\u212a@example.com")),
+            List.of()),
         // a star is no e-mail like any other word
         arguments(
             named("no addresses", List.of("eric", "*", "eric")),

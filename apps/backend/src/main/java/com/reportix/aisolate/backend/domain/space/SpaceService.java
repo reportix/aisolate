@@ -9,6 +9,8 @@ import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.audit.AuditRetention;
+import com.reportix.aisolate.backend.domain.builder.VersionEvents;
+import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.domain.conversation.ConversationRetention;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository.Event;
@@ -32,6 +34,9 @@ import org.springframework.transaction.support.TransactionOperations;
 @RequiredArgsConstructor
 public class SpaceService {
 
+  /** The note of the {@code withdrawn} row the reset writes for each built version it ends. */
+  static final String RESET_NOTE = "the spaces were reset";
+
   private final SpaceRepository spaces;
   private final AirlockRepository airlocks;
   private final AirlockVersionRepository versions;
@@ -44,6 +49,8 @@ public class SpaceService {
   private final AuditRetention audit;
   private final ConversationRetention conversations;
   private final Optional<PrometheusClient> metrics;
+  private final VersionEvents events;
+  private final Access access;
 
   public List<Space> listSpaces() {
     return spaces.list();
@@ -63,8 +70,10 @@ public class SpaceService {
     return transactions.execute(status -> {
       spaces.lockNames();
       SpaceFormDTO form =
-          submitted.withIdFromName(
-              id -> spaces.find(id).isPresent() || airlockService.clusterNameOwner(id).isPresent());
+          submitted
+              .withIdFromName(id ->
+                  spaces.find(id).isPresent() || airlockService.clusterNameOwner(id).isPresent())
+              .withBuildersIfAbsent(List.of());
       DataSourceSecrets.Owner owner = DataSourceSecrets.Owner.ofSpace(form.id());
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), List.of()));
@@ -84,7 +93,8 @@ public class SpaceService {
   /**
    * The stored row is read locked, so a concurrent save cannot keep a Secret this one replaces. A
    * save that would leave a version without its main LLM or a data source its code reads is refused
-   * ({@link AirlockService#requireVersionsStillResolve}).
+   * ({@link AirlockService#requireVersionsStillResolve}). A request that names no builders keeps
+   * those the space has ({@link SpaceFormDTO#withBuildersIfAbsent}).
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
@@ -101,7 +111,8 @@ public class SpaceService {
           submitted
               .withDataSources(
                   DataSourceSecrets.keepRefs(stored.dataSources(), submitted.dataSources()))
-              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()));
+              .withLlms(DataSourceSecrets.keepRefs(stored.llms(), submitted.llms()))
+              .withBuildersIfAbsent(stored.builders());
       List<String> errors = new ArrayList<>(form.validate());
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
@@ -124,7 +135,8 @@ public class SpaceService {
    * Every space with all it holds, children first: no foreign key cascades. With a cluster, then
    * everything applied there, once the delete committed. Then every conversation of everyone. Last,
    * Monitoring's stores: the audit trail (its Tracing list and the Audit page) and the product's
-   * series in the metrics store.
+   * series in the metrics store. The record of building stays, and says, in the same transaction as
+   * the delete, that each built version not withdrawn already was withdrawn by the admin who reset.
    */
   public SpacesDeletedDTO deleteAll() {
     List<CredentialRepository.Row> gone = new ArrayList<>();
@@ -143,6 +155,19 @@ public class SpaceService {
 
   private SpacesDeletedDTO deleteRows(List<CredentialRepository.Row> gone) {
     gone.addAll(rows.deleteSpacesAndAirlocks());
+    // The record outlives the rows: without these, a version the reset ended would stand there as
+    // still running.
+    String actor = access.actor();
+    for (AirlockVersionRepository.Row ended : versions.lockBuiltNotWithdrawn()) {
+      events.record(
+          actor,
+          Action.WITHDRAWN,
+          ended.spaceId(),
+          ended.airlockId(),
+          ended.version(),
+          ended.built().by(),
+          RESET_NOTE);
+    }
     int versionCount = versions.deleteAll();
     int airlockCount = airlocks.deleteAll();
     // conversations counted once the pods are gone (deleteAll)

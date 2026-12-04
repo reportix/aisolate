@@ -1,10 +1,12 @@
 import { ApiError, Unauthorized, Unreachable } from "@aisolate/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STALE, api, clusterTookLastWrite, onApiError } from "../api";
+import { STALE, api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError } from "../api";
 import { forgetAndLogin } from "../auth";
 import { reportDown } from "../connection";
 import type { ExportFormat } from "../audit";
-import type { AirlockForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
+import { DRAFTS_KEPT_OUT, notTakenNotice } from "../build";
+import { NOT_APPLIED } from "../notice";
+import type { AirlockForm, BuildForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
 import { emptyVersionForm } from "../version";
 
 // The sign-in itself needs a browser; only whether a 401 starts it matters here.
@@ -43,6 +45,7 @@ const space: SpaceForm = {
   name: "HR Acme",
   description: "",
   developers: ["eric@example.com"],
+  builders: ["nora@example.com"],
   roles: ["staff"],
   llms: [GRANITE],
   data_sources: [],
@@ -343,6 +346,271 @@ describe("call", () => {
     expect(body).not.toHaveProperty("id");
     expect(body).toEqual({ ...form, id: undefined });
   });
+});
+
+describe("api.build", () => {
+  const BUILT = "/spaces/hr-acme/build/versions/hr-assistant/v2";
+  const draft: BuildForm = {
+    airlock_id: "hr-assistant",
+    from: "v1",
+    version: "v2",
+    description: "Shorter answers.",
+    llm: "granite",
+    prompt: "Answer in two sentences.",
+    tools: ["find_contract"],
+    testers: ["eric@example.com"],
+  };
+
+  it.each([
+    ["spaces", () => api.build.spaces("token"), "GET", "/build/spaces", undefined, undefined],
+    [
+      "opened",
+      () => api.build.opened("token", "hr-acme"),
+      "GET",
+      "/spaces/hr-acme/build/opened",
+      undefined,
+      undefined,
+    ],
+    [
+      "list",
+      () => api.build.list("token", "hr-acme"),
+      "GET",
+      "/spaces/hr-acme/build/versions",
+      undefined,
+      undefined,
+    ],
+    [
+      "list_of_an_airlock_in_a_state",
+      () => api.build.list("token", "hr-acme", { airlock: "hr-assistant", state: "draft" }),
+      "GET",
+      "/spaces/hr-acme/build/versions?airlock=hr-assistant&state=draft",
+      undefined,
+      undefined,
+    ],
+    [
+      "get",
+      () => api.build.get("token", "hr-acme", "hr-assistant", "v2"),
+      "GET",
+      BUILT,
+      undefined,
+      undefined,
+    ],
+    [
+      "create",
+      () => api.build.create("token", "hr-acme", draft),
+      "POST",
+      "/spaces/hr-acme/build/versions",
+      draft,
+      undefined,
+    ],
+    [
+      "save",
+      () => api.build.save("token", "hr-acme", draft, READ_AT),
+      "PUT",
+      BUILT,
+      draft,
+      READ_AT,
+    ],
+    [
+      "ask",
+      () => api.build.ask("token", "hr-acme", "hr-assistant", "v2", "Ready for the HR team."),
+      "POST",
+      `${BUILT}/ask`,
+      { note: "Ready for the HR team." },
+      undefined,
+    ],
+    [
+      "stop",
+      () => api.build.stop("token", "hr-acme", "hr-assistant", "v2"),
+      "POST",
+      `${BUILT}/stop`,
+      undefined,
+      undefined,
+    ],
+    [
+      "restart",
+      () => api.build.restart("token", "hr-acme", "hr-assistant", "v2"),
+      "POST",
+      `${BUILT}/restart`,
+      undefined,
+      undefined,
+    ],
+    [
+      "withdraw",
+      () => api.build.withdraw("token", "hr-acme", "hr-assistant", "v2"),
+      "POST",
+      `${BUILT}/withdraw`,
+      undefined,
+      undefined,
+    ],
+    // An approval names the save it approves: the backend refuses it once the builder saved since.
+    [
+      "approve",
+      () => api.build.approve("token", "hr-acme", "hr-assistant", "v2", READ_AT),
+      "POST",
+      `${BUILT}/approve`,
+      undefined,
+      READ_AT,
+    ],
+    [
+      "refuse",
+      () => api.build.refuse("token", "hr-acme", "hr-assistant", "v2", "Name the contract types."),
+      "POST",
+      `${BUILT}/refuse`,
+      { note: "Name the contract types." },
+      undefined,
+    ],
+    [
+      "counts",
+      () => api.build.counts("token", "hr-acme", "hr-assistant", "v2"),
+      "GET",
+      `${BUILT}/counts`,
+      undefined,
+      undefined,
+    ],
+    [
+      "events",
+      () => api.build.events("token", "hr-acme"),
+      "GET",
+      "/spaces/hr-acme/build/events",
+      undefined,
+      undefined,
+    ],
+    [
+      "events_of_a_version_before_a_row",
+      () =>
+        api.build.events("token", "hr-acme", {
+          airlock: "hr-assistant",
+          version: "v2",
+          before: 1042,
+        }),
+      "GET",
+      "/spaces/hr-acme/build/events?airlock=hr-assistant&version=v2&before=1042",
+      undefined,
+      undefined,
+    ],
+    [
+      "setOpened",
+      () => api.versions.setOpened("token", "hr-acme", "hr-assistant", "v1", true),
+      "PUT",
+      "/spaces/hr-acme/airlocks/hr-assistant/versions/v1/opened",
+      { opened: true },
+      undefined,
+    ],
+  ])(
+    "given_%s_when_called_then_its_method_and_path",
+    async (_, send, method, path, body, readAt) => {
+      // Arrange
+      const call = stubFetch();
+
+      // Act
+      await send();
+
+      // Assert
+      const [sent, init] = call();
+      expect(sent).toBe(`http://backend.test/v1${path}`);
+      expect(init.method).toBe(method);
+      expect((init.headers as Record<string, string>)["If-Match"]).toBe(
+        readAt === undefined ? undefined : `"${readAt}"`,
+      );
+      expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toStrictEqual(
+        body,
+      );
+    },
+  );
+
+  it.each([
+    [
+      "KeptADraftOutForAReason",
+      { "AIsolate-Cluster": "not applied", "AIsolate-Cluster-Reason": "definition-drops-draft" },
+      false,
+      "definition-drops-draft",
+    ],
+    ["NotAppliedWithoutAWord", { "AIsolate-Cluster": "not applied" }, false, null],
+    ["Applied", { "AIsolate-Cluster": "applied" }, true, null],
+  ])(
+    "givenTheClusterAnswer%s_whenADraftIsSaved_thenWhetherAndWhyItTookTheLastWrite",
+    async (_, headers, took, reason) => {
+      // Arrange: the write before was kept out for a reason, which this one must not inherit
+      stubFetch(() =>
+        Response.json(
+          {},
+          {
+            headers: {
+              "AIsolate-Cluster": "not applied",
+              "AIsolate-Cluster-Reason": "definition-drops-draft",
+            },
+          },
+        ),
+      );
+      await api.build.stop("token", "hr-acme", "hr-assistant", "v2");
+      stubFetch(() => Response.json({}, { headers }));
+
+      // Act
+      await api.build.save("token", "hr-acme", draft, READ_AT);
+
+      // Assert
+      expect(clusterTookLastWrite()).toBe(took);
+      expect(clusterReasonOfLastWrite()).toBe(reason);
+    },
+  );
+});
+
+// The cluster's reason is the space's: what a write it did not take says must hold for whoever
+// wrote, and promise no retry where none mends it.
+describe("what a write the cluster did not take says", () => {
+  const writers: [string, () => Promise<unknown>][] = [
+    ["ADeveloperSavingTheAirlock", () => api.airlocks.update("token", "hr-acme", airlock, READ_AT)],
+    [
+      "ADeveloperSavingAVersionOnItsPage",
+      () => api.versions.update("token", "hr-acme", "hr-assistant", version, READ_AT),
+    ],
+    ["TheAdminSavingTheSpace", () => api.spaces.update("token", space, READ_AT)],
+    [
+      "AReviewerApproving",
+      () => api.build.approve("token", "hr-acme", "hr-assistant", "v2", READ_AT),
+    ],
+    ["ABuilderStopping", () => api.build.stop("token", "hr-acme", "hr-assistant", "v2")],
+    ["ABuilderWithdrawing", () => api.build.withdraw("token", "hr-acme", "hr-assistant", "v2")],
+  ];
+
+  it.each(writers)(
+    "given%s_whenTheClusterKeepsTheSpacesDraftsOut_thenTheSpacesSentence",
+    async (_, write) => {
+      // Arrange
+      stubFetch(() =>
+        Response.json(
+          {},
+          {
+            headers: {
+              "AIsolate-Cluster": "not applied",
+              "AIsolate-Cluster-Reason": "definition-drops-draft",
+            },
+          },
+        ),
+      );
+
+      // Act
+      await write();
+
+      // Assert
+      expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(DRAFTS_KEPT_OUT);
+    },
+  );
+
+  it.each(writers)(
+    "given%s_whenTheClusterDidNotTakeItWithoutAWord_thenTheSentenceOfEveryPage",
+    async (_, write) => {
+      // Arrange
+      stubFetch(() => Response.json({}, { headers: { "AIsolate-Cluster": "not applied" } }));
+
+      // Act
+      await write();
+
+      // Assert
+      expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(NOT_APPLIED);
+    },
+  );
 });
 
 describe("a space's models", () => {

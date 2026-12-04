@@ -1,6 +1,8 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import com.reportix.aisolate.backend.domain.Creator;
+import com.reportix.aisolate.backend.domain.builder.BuiltVersionRecheck;
+import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.space.Space;
@@ -19,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -45,6 +48,7 @@ public class AirlockService {
   private final IdentityProperties properties;
   private final ClusterSyncService clusterSync;
   private final DataSourceSecrets secrets;
+  private final BuiltVersionRecheck builtVersions;
   private final TransactionOperations transactions;
 
   public List<Airlock> listAirlocks(String spaceId) {
@@ -234,7 +238,14 @@ public class AirlockService {
 
   /**
    * Saves the version in place; its revision counts the save. Its name is fixed once created. The
-   * stored row is read locked, as for an airlock.
+   * stored row is read locked, as for an airlock. A version built in the AIsolate UI is not saved
+   * here, by a developer's form or by a deploy: only its builder changes it, on the Build page, and
+   * it takes no code of its own.
+   *
+   * <p>The versions built from it follow it: in the same transaction each is checked against it as
+   * just saved ({@link BuiltVersionRecheck}), by a form's save and a deploy alike, so the space's
+   * sync that follows the save renders what still fits with the new code and takes what does not
+   * out of the cluster.
    *
    * @param code what a deploy brings in place of the stored code; null keeps it
    */
@@ -252,6 +263,10 @@ public class AirlockService {
               .lock(airlockId, version)
               .orElseThrow(
                   () -> new AirlockNotFoundException(airlockId + "/" + version, "unknown version"));
+      if (stored.built() != null) {
+        throw new InvalidFormException(
+            List.of("version: a built version is changed on the Build page"));
+      }
       if (!version.equals(submitted.version())) {
         throw new InvalidFormException(List.of("version: cannot change; create a version"));
       }
@@ -265,7 +280,9 @@ public class AirlockService {
       if (!errors.isEmpty()) {
         throw new InvalidFormException(errors);
       }
-      return buildVersion(versions.update(airlockId, form, code), airlock, space, global);
+      AirlockVersionRepository.Row saved = versions.update(airlockId, form, code);
+      builtVersions.recheck(spaceId, airlockId, version);
+      return buildVersion(saved, airlock, space, global);
     });
   }
 
@@ -325,6 +342,18 @@ public class AirlockService {
       GlobalDocument global, Space space, Airlock airlock, VersionFormDTO form) {
     Map<String, List<Llm>> levels = new LinkedHashMap<>();
     levels.put("version", LlmFormDTO.toLlms(form.llms()));
+    levels.putAll(airlockLlmLevels(global, space, airlock));
+    return levels;
+  }
+
+  /**
+   * The LLMs every version of the airlock sees, by level, nearest first: the airlock's, its space's
+   * and the global ones. A version's own come before them ({@link #llmLevels}) and are seen by that
+   * version alone.
+   */
+  public static Map<String, List<Llm>> airlockLlmLevels(
+      GlobalDocument global, Space space, Airlock airlock) {
+    Map<String, List<Llm>> levels = new LinkedHashMap<>();
     levels.put("airlock", LlmFormDTO.toLlms(airlock.llms()));
     levels.put("space", LlmFormDTO.toLlms(space.llms()));
     levels.put("global", global.spec().llms());
@@ -385,7 +414,10 @@ public class AirlockService {
   /**
    * What a save leaves the versions beneath it without that they resolve today, each with the
    * versions it hits, by label ({@code space/airlock/version}). Problems a version already had are
-   * not this save's.
+   * not this save's. Each version counts for what it runs ({@link Effective}): a version built in
+   * the AIsolate UI for the model its builder chose and the data sources the code it follows reads,
+   * like any version; one that runs nothing (stopped, withdrawn or Invalid) for nothing, so it
+   * keeps no model and no data source from being taken away.
    *
    * @param stored the airlocks beneath the save, as stored
    * @param edit each stored airlock as the save leaves it
@@ -400,10 +432,20 @@ public class AirlockService {
     Map<Unresolved, Set<String>> lost = new LinkedHashMap<>();
     for (Airlock airlock : stored) {
       Airlock edited = edit.apply(airlock);
-      for (AirlockVersionRepository.Row row : versions.list(airlock.id())) {
-        VersionFormDTO form = VersionFormDTO.from(row, json);
-        List<Unresolved> now = unresolved(globalBefore, before, airlock, form, row.jar());
-        unresolved(globalAfter, after, edited, form, row.jar()).stream()
+      List<AirlockVersionRepository.Row> rows = versions.list(airlock.id());
+      Map<String, AirlockVersionRepository.Row> byName =
+          rows.stream()
+              .collect(
+                  Collectors.toMap(AirlockVersionRepository.Row::version, Function.identity()));
+      for (AirlockVersionRepository.Row row : rows) {
+        Optional<Effective> runs = Effective.of(row, byName::get);
+        if (runs.isEmpty()) {
+          continue;
+        }
+        VersionFormDTO form = runs.get().form();
+        JarInspector.Contents jar = runs.get().jar();
+        List<Unresolved> now = unresolved(globalBefore, before, airlock, form, jar);
+        unresolved(globalAfter, after, edited, form, jar).stream()
             .filter(problem -> !now.contains(problem))
             .forEach(problem ->
                 lost.computeIfAbsent(problem, p -> new TreeSet<>())
@@ -475,11 +517,12 @@ public class AirlockService {
 
   /**
    * The name is free on the airlock, in full across the install (the full name is the version's
-   * resource name) and as a cluster name.
+   * resource name) and as a cluster name. Whoever creates a version asks under {@link
+   * SpaceRepository#lockNames}, so no two creates both pass.
    *
    * @throws ConflictException it is not
    */
-  private void requireNameFree(String spaceId, String airlockId, String version) {
+  public void requireNameFree(String spaceId, String airlockId, String version) {
     if (versions.find(airlockId, version).isPresent()) {
       throw new ConflictException(
           "version", "A version named " + version + " already exists in this airlock.");
@@ -521,6 +564,7 @@ public class AirlockService {
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
     VersionFormDTO form = VersionFormDTO.from(row, json);
+    AirlockVersionRepository.Built built = row.built();
     return new AirlockVersion(
         row.airlockId(),
         row.version(),
@@ -533,6 +577,11 @@ public class AirlockService {
         row.updatedAt(),
         form,
         AirlockVersion.MainLlm.of(form.llm(), llmLevels(global, space, airlock, form)),
-        row.jar());
+        row.jar(),
+        row.opened(),
+        built == null ? null : built.from(),
+        built == null ? null : built.by(),
+        built == null ? null : built.state(),
+        built == null ? null : built.invalidReason());
   }
 }

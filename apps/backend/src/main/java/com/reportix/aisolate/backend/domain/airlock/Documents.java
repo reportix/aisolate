@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
+import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.config.AirlockDocument;
@@ -9,30 +10,40 @@ import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.config.SpaceDocument;
 import java.util.ArrayList;
 import java.util.List;
-import tools.jackson.databind.json.JsonMapper;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * The rows of one space as {@code aisolate.dev/v1} documents, the shapes the AIsolate UI defines:
  * the Space with its roles, LLMs and data sources; every Airlock naming its space, with who may ask
  * it besides the space's roles, its own LLMs and data sources and what it keeps of conversations,
  * versions or not; and every AirlockVersion naming its airlock, what runs, from its definition,
- * with its code's digest and tools once a deploy brought them.
+ * with its code's digest and tools once a deploy brought them. A version built in the AIsolate UI
+ * is rendered from what it runs ({@link Effective}): the handlers and the current code of the
+ * version it follows; while it is a draft its document names its testers, and one that runs nothing
+ * has no document.
  */
 public final class Documents {
 
-  private static final JsonMapper JSON = JsonMapper.builder().build();
-
   /**
-   * @param versions every version of the space's airlocks
-   * @return the Space, then the Airlocks, then the AirlockVersions: the Global is the install's,
-   *     applied once, not per space
+   * @param versions every version of the space's airlocks: a built version is rendered from the row
+   *     of the version it follows, which is among them
+   * @return the Space, then the Airlocks, then the AirlockVersions of the versions that run: the
+   *     Global is the install's, applied once, not per space
    */
   public static List<Object> toDocuments(
       Space space, List<Airlock> airlocks, List<AirlockVersionRepository.Row> versions) {
     List<Object> documents = new ArrayList<>();
     documents.add(toSpace(space));
     airlocks.forEach(airlock -> documents.add(toAirlock(airlock)));
-    versions.forEach(row -> documents.add(toAirlockVersion(row)));
+    Map<String, AirlockVersionRepository.Row> byLabel =
+        versions.stream()
+            .collect(Collectors.toMap(AirlockVersionRepository.Row::label, Function.identity()));
+    for (AirlockVersionRepository.Row row : versions) {
+      Effective.of(row, version -> byLabel.get(row.airlockId() + "/" + version))
+          .ifPresent(effective -> documents.add(toAirlockVersion(effective, row)));
+    }
     return documents;
   }
 
@@ -71,9 +82,17 @@ public final class Documents {
         : new AirlockDocument.Conversations(form.keep(), form.retentionDays());
   }
 
-  /** One stored version as its document: the flat definition, grouped as the CRD holds it. */
-  public static AirlockVersionDocument toAirlockVersion(AirlockVersionRepository.Row row) {
-    VersionFormDTO form = VersionFormDTO.from(row, JSON);
+  /**
+   * One version that runs as its document: the flat definition, grouped as the CRD holds it. A
+   * draft, and a version that awaits approval, carries its testers, so its pods admit them alone.
+   *
+   * @param effective what the version runs, a built version's handlers and code included
+   * @param row the version's own row: its name, its description and what it records when built
+   */
+  public static AirlockVersionDocument toAirlockVersion(
+      Effective effective, AirlockVersionRepository.Row row) {
+    VersionFormDTO form = effective.form();
+    JarInspector.Contents jar = effective.jar();
     return new AirlockVersionDocument(
         new Metadata(row.name()),
         new AirlockVersionDocument.Spec(
@@ -89,10 +108,23 @@ public final class Documents {
             new AirlockVersionDocument.PostLlm(
                 new AirlockVersionDocument.AnswerVerifier(form.verifiers())),
             LlmFormDTO.toLlms(form.llms()),
-            row.jar() == null
+            jar == null
                 ? null
                 : new AirlockVersionDocument.Jar(
-                    row.jar().digest(), row.jar().toolNames(), documentLanguage(row.jar()))));
+                    jar.digest(), jar.toolNames(), documentLanguage(jar)),
+            toDraft(row.built())));
+  }
+
+  /**
+   * The block that keeps a draft to its testers; null for a version everyone its airlock admits may
+   * ask. A draft whose row names no testers is rendered as one nobody can ask: left without the
+   * block it would answer everyone.
+   */
+  private static AirlockVersionDocument.Draft toDraft(AirlockVersionRepository.Built built) {
+    if (built == null || !built.isDraft()) {
+      return null;
+    }
+    return new AirlockVersionDocument.Draft(built.testers() == null ? List.of() : built.testers());
   }
 
   /**

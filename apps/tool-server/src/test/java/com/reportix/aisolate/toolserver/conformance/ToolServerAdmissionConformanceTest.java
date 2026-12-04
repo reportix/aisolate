@@ -147,7 +147,10 @@ class ToolServerAdmissionConformanceTest {
     }
   }
 
-  /** The case file's space and policies as mounted documents, served at its revision. */
+  /**
+   * The case file's space and policies as mounted documents, served at its revision. Two policies
+   * of one airlock are two versions of it, so they carry the same roles, callers and clients.
+   */
   private static Configuration configuration() {
     Map<String, String> files = new LinkedHashMap<>();
     files.put(
@@ -184,24 +187,20 @@ class ToolServerAdmissionConformanceTest {
                       policy.path("callers"),
                       "clients",
                       policy.has("clients") ? policy.path("clients") : List.of()))));
+      Map<String, Object> spec = new LinkedHashMap<>();
+      spec.put("airlock", airlock);
+      spec.put("version", version);
+      spec.put("llm", "granite");
+      spec.put("prompt", "conformance");
+      spec.put("tools", policy.path("tools"));
+      spec.put("jar", Map.of("digest", "sha256:00", "tools", policy.path("tools")));
+      // Absent is a version that is no draft; an empty list is a draft nobody can ask.
+      if (policy.has("testers")) {
+        spec.put("draft", Map.of("testers", policy.path("testers")));
+      }
       files.put(
           "version-" + airlock + "-" + version + ".yaml",
-          document(
-              "AirlockVersion",
-              airlock + "-" + version,
-              Map.of(
-                  "airlock",
-                  airlock,
-                  "version",
-                  version,
-                  "llm",
-                  "granite",
-                  "prompt",
-                  "conformance",
-                  "tools",
-                  policy.path("tools"),
-                  "jar",
-                  Map.of("digest", "sha256:00", "tools", policy.path("tools")))));
+          document("AirlockVersion", airlock + "-" + version, spec));
     }
     Configuration parsed = ConfigurationLoader.parse(files);
     return new Configuration(

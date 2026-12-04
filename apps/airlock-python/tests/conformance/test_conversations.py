@@ -284,7 +284,7 @@ def _airlock(keep: bool) -> Airlock:
     served = POD["airlock"]
     return Airlock(space=served["space"], id=served["id"], version=served["version"], revision="conformance",
                    model="ollama", roles=(), callers=(), tools=(), data_sources=(),
-                   system_prompt="You answer questions about contracts.", keeps_conversations=keep)
+                   system_prompt="You answer questions about contracts.", keeps_conversations=keep, testers=None)
 
 
 async def _record(conversation, record: dict) -> None:

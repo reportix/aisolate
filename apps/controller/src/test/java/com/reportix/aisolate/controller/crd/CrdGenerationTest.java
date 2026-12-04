@@ -83,6 +83,7 @@ class CrdGenerationTest {
                 "self.spec.version.matches('^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$')",
                 "size(self.spec.llm) > 0",
                 "size(self.spec.prompt) > 0",
+                "!has(self.spec.draft) || has(self.spec.draft.testers)",
                 "jsonPath: \".spec.airlock\"",
                 "jsonPath: \".spec.version\"",
                 "jsonPath: \".status.readyReplicas\""),
@@ -107,7 +108,9 @@ class CrdGenerationTest {
                     "jar",
                     "jar.digest",
                     "jar.tools",
-                    "jar.language"),
+                    "jar.language",
+                    "draft",
+                    "draft.testers"),
                 llms)));
   }
 

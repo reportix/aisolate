@@ -116,8 +116,8 @@ public record AuditEvent(
 
   /**
    * A request the airlock turned away before any exchange: nothing ran, nothing was answered;
-   * {@code reason} is {@code role} or {@code client}. {@code conversation} is the one the request
-   * named, null when it named none, as on an exchange's line.
+   * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}. {@code
+   * conversation} is the one the request named, null when it named none, as on an exchange's line.
    */
   public static AuditEvent refusal(
       Instant ts,

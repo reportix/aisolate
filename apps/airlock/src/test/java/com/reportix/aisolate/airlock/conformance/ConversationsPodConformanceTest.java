@@ -388,7 +388,8 @@ class ConversationsPodConformanceTest {
         List.of(),
         "You answer questions about contracts.",
         TestAirlocks.NO_HANDLERS,
-        keep);
+        keep,
+        null);
   }
 
   private static Jwt jwt(String subject) {

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useEffectEvent, type ReactNode } from "react";
 import { logout } from "@/lib/auth";
-import { NOT_APPLIED, setNotAppliedOn, useNotAppliedOn } from "@/lib/notice";
+import { setNotAppliedOn, useNotAppliedOn } from "@/lib/notice";
 import type { Trail } from "@/lib/rail";
 import { useSession } from "./Session";
 
@@ -13,10 +13,10 @@ import { useSession } from "./Session";
 export function PageFrame({ trail, children }: { trail: Trail; children: ReactNode }) {
   const session = useSession();
   const pathname = usePathname();
-  const notAppliedOn = useNotAppliedOn();
+  const notice = useNotAppliedOn();
   // On a path change only: the save's own navigation lands on the notice, any other leaves it.
   const moved = useEffectEvent(() => {
-    if (notAppliedOn !== pathname) setNotAppliedOn(null);
+    if (notice?.on !== pathname) setNotAppliedOn(null);
   });
   useEffect(() => moved(), [pathname]);
   return (
@@ -32,9 +32,9 @@ export function PageFrame({ trail, children }: { trail: Trail; children: ReactNo
       </div>
       <main className="flex-1">
         <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-          {notAppliedOn === pathname && (
+          {notice?.on === pathname && (
             <Muted role="status" className="mb-6">
-              {NOT_APPLIED}
+              {notice.message}
             </Muted>
           )}
           {children}

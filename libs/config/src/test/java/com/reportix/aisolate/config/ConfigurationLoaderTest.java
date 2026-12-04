@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -127,7 +130,8 @@ class ConfigurationLoaderTest {
         "space.yaml|HR Acme|HR Acme!",
         "airlocks.yaml|Founders finance|Founders' finance",
         "airlock-versions.yaml|You answer the founders only.|You answer the founders.",
-        "airlock-versions.yaml|aggregate_records]}|aggregate_records], language: python}"
+        "airlock-versions.yaml|aggregate_records]}|aggregate_records], language: python}",
+        "airlock-versions.yaml|tools: []|'tools: []\n  draft: {testers: [eric@example.com]}'"
       })
   void givenAChangedValueInAnyKind_whenParsed_thenAnotherRevision(
       String file, String from, String to) throws IOException {
@@ -583,17 +587,60 @@ class ConfigurationLoaderTest {
             new DiscoveredAirlock.Version(
                 "v1",
                 "Pay from the tools, policies from the HR documents.",
-                List.of("read_records", "aggregate_records")),
-            new DiscoveredAirlock.Version("v2", "Second", List.of()),
-            new DiscoveredAirlock.Version("v10", "", List.of()));
+                List.of("read_records", "aggregate_records"),
+                null),
+            new DiscoveredAirlock.Version("v2", "Second", List.of(), null),
+            new DiscoveredAirlock.Version("v10", "", List.of(), null));
     assertThat(discovered.get(1).versions())
-        .containsExactly(new DiscoveredAirlock.Version("v1", "", List.of()));
+        .containsExactly(new DiscoveredAirlock.Version("v1", "", List.of(), null));
     assertThat(discovered)
         .extracting(DiscoveredAirlock::roles)
         .containsExactly(List.of("ceo", "hr", "employee"), List.of("ceo", "hr", "founder"));
     assertThat(DiscoveredAirlock.toJson(discovered))
         .doesNotContain("granite")
         .doesNotContain("prompt");
+  }
+
+  static Stream<List<String>> testerLists() {
+    // The second is a draft nobody can ask: still a draft, wherever its document travels
+    return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());
+  }
+
+  @ParameterizedTest
+  @MethodSource("testerLists")
+  void givenDraftVersion_whenDiscoveredAndReadBack_thenItsTestersSurvive(List<String> testers)
+      throws IOException {
+    // Arrange: hr-assistant's v1 is the draft; founders-finance's v1 is none
+    Configuration configuration =
+        ConfigurationLoader.parse(withDraft("draft: {testers: " + testers + "}"));
+
+    // Act
+    List<DiscoveredAirlock> readBack =
+        DiscoveredAirlock.fromJson(DiscoveredAirlock.toJson(DiscoveredAirlock.of(configuration)));
+
+    // Assert
+    assertThat(readBack.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::testers)
+        .containsExactly(testers);
+    assertThat(readBack.get(1).versions())
+        .extracting(DiscoveredAirlock.Version::testers)
+        .containsOnlyNulls();
+  }
+
+  @Test
+  void givenVersionWithoutDraft_whenWritten_thenNoTestersKey() {
+    // Arrange: the fixtures, where no version is a draft
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(ConfigurationLoader.load(FIXTURES));
+
+    // Act
+    String json = DiscoveredAirlock.toJson(discovered);
+
+    // Assert: a version that is no draft is listed as it was, and reads back as none
+    assertThat(json).doesNotContain("testers");
+    assertThat(DiscoveredAirlock.fromJson(json))
+        .flatExtracting(DiscoveredAirlock::versions)
+        .extracting(DiscoveredAirlock.Version::testers)
+        .containsOnlyNulls();
   }
 
   @Test
@@ -727,6 +774,186 @@ class ConfigurationLoaderTest {
   }
 
   @Test
+  void givenDraftWithTesters_whenLoaded_thenTheSpecCarriesThem() throws IOException {
+    // Arrange
+    Map<String, String> files = withDraft("draft: {testers: [eric@example.com, nora@example.com]}");
+
+    // Act
+    Configuration configuration = ConfigurationLoader.parse(files);
+
+    // Assert: in the document's order, and on that version alone
+    assertThat(configuration.airlockVersions().get("hr-assistant-v1").spec().draft().testers())
+        .containsExactly("eric@example.com", "nora@example.com");
+    assertThat(configuration.airlockVersions().get("founders-finance-v1").spec().draft()).isNull();
+  }
+
+  @Test
+  void givenVersionWithoutDraft_whenCanonical_thenNoDraftKeyAndTheRevisionOfBefore() {
+    // Arrange: the fixtures, whose text and revision below were taken before a version could be a
+    // draft
+    Configuration configuration = ConfigurationLoader.load(FIXTURES);
+
+    // Act
+    String canonical =
+        ConfigurationLoader.canonical(configuration.airlockVersions().get("hr-assistant-v1"));
+
+    // Assert: byte for byte what it was, so the upgrade restarts no pod and renames no revision
+    assertThat(canonical)
+        .isEqualTo(
+            """
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata:
+              name: hr-assistant-v1
+            spec:
+              airlock: hr-assistant
+              version: v1
+              description: "Pay from the tools, policies from the HR documents."
+              preLLM:
+                contextPreparator:
+                  handlers:
+                  - HrDocumentsContextPreparator
+                conversationMemory:
+                  handlers:
+                  - SessionMemory
+              llm: granite
+              prompt: |
+                You are the Acme HR assistant. All amounts are in EUR.
+              tools:
+              - read_records
+              - aggregate_records
+              postLLM:
+                answerVerifier:
+                  handlers:
+                  - SalaryVerifier
+              llms: []
+              jar:
+                digest: sha256:9f2c
+                tools:
+                - read_records
+                - aggregate_records
+            """)
+        .doesNotContain("draft");
+    assertThat(configuration.revision()).isEqualTo("bc236b3f290a");
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "draft: {}|hr-assistant-v1: spec.draft.testers is required",
+        "draft: {testers: [eric]}|hr-assistant-v1: spec.draft.testers eric is no e-mail",
+        "draft: {testers: [eric@example.com], roles: [ceo]}|hr-assistant-v1: Unrecognized"
+            + " property \"roles\"",
+        // The key with nothing under it, or under its list: YAML reads either as null
+        "draft:|hr-assistant-v1: spec.draft.testers is required",
+        "draft: {testers: }|hr-assistant-v1: spec.draft.testers is required",
+        // The empty values a lenient reader would also take for null
+        "draft: []|hr-assistant-v1: Cannot deserialize value of type"
+            + " `com.reportix.aisolate.config.AirlockVersionDocument$Draft` from Array value",
+        "draft: \"\"|hr-assistant-v1: Cannot coerce empty String"
+      })
+  void givenBrokenDraft_whenLoaded_thenRefusedWithItsProblem(String draftYaml, String problem)
+      throws IOException {
+    // Arrange: a draft read as no draft would answer everyone its airlock admits
+    Map<String, String> files = withDraft(draftYaml);
+
+    // Act / Assert
+    assertThatThrownBy(() -> ConfigurationLoader.parse(files))
+        .isInstanceOf(ConfigurationException.class)
+        .hasMessageContaining(problem);
+  }
+
+  static Stream<Arguments> testerPairs() {
+    return Stream.of(
+        arguments(
+            named(
+                "two that differ in the letters A to Z",
+                List.of("eric@example.com", "ERIC@example.com")),
+            List.of(
+                "airlock-versions.yaml: AirlockVersion hr-assistant-v1: spec.draft.testers lists"
+                    + " eric@example.com twice")),
+        // Admission folds no other letter, so it holds each of these pairs for two testers
+        arguments(
+            named(
+                "two that differ in a capital with an accent",
+                List.of("jos\u00e9@example.com", "jos\u00c9@example.com")),
+            List.of()),
+        arguments(
+            named(
+                "two that differ in the Kelvin sign for a k",
+                List.of("erik@example.com", "eri\u212a@example.com")),
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("testerPairs")
+  void givenDraftWithTwoTesters_whenLoaded_thenARepeatIsToldByTheLettersAToZAlone(
+      List<String> testers, List<String> expected) throws IOException {
+    // Arrange: a list admission reads as two testers must load as two, in both languages
+    Map<String, String> files = withDraft("draft: {testers: " + testers + "}");
+    Configuration loaded = null;
+    List<String> problems = List.of();
+
+    // Act
+    try {
+      loaded = ConfigurationLoader.parse(files);
+    } catch (ConfigurationException refused) {
+      problems = refused.problems();
+    }
+
+    // Assert: a pair that loads keeps both entries as they were written
+    assertThat(problems).isEqualTo(expected);
+    if (expected.isEmpty()) {
+      assertThat(loaded.airlockVersions().get("hr-assistant-v1").spec().draftTesters())
+          .isEqualTo(testers);
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("testerLists")
+  void givenDraft_whenCanonicalAndLoadedBack_thenTheSameDraft(List<String> testers)
+      throws IOException {
+    // Arrange: the controller serves a version's pods the canonical form, never the file
+    Configuration configuration =
+        ConfigurationLoader.parse(withDraft("draft: {testers: " + testers + "}"));
+
+    // Act
+    Configuration reloaded =
+        ConfigurationLoader.parse(
+            Map.of(
+                "documents.yaml",
+                ConfigurationLoader.toYaml(
+                    Stream.of(
+                            Stream.of(configuration.global()),
+                            configuration.spaces().values().stream(),
+                            configuration.airlocks().values().stream(),
+                            configuration.airlockVersions().values().stream())
+                        .flatMap(documents -> documents)
+                        .toList())));
+
+    // Assert: the pods read the list the document was written with, an empty one included
+    assertThat(reloaded.airlockVersions().get("hr-assistant-v1").spec().draft())
+        .isEqualTo(new AirlockVersionDocument.Draft(testers));
+    assertThat(reloaded.revision()).isEqualTo(configuration.revision());
+  }
+
+  @Test
+  void givenDraftWithNoTesters_whenLoaded_thenAnEmptyListNotAnAbsentOne() throws IOException {
+    // Arrange: a draft nobody can ask, never an open version
+    Map<String, String> files = withDraft("draft: {testers: []}");
+
+    // Act
+    AirlockVersionDocument.Spec spec =
+        ConfigurationLoader.parse(files).airlockVersions().get("hr-assistant-v1").spec();
+
+    // Assert
+    assertThat(spec.draft()).isNotNull();
+    assertThat(spec.draft().testers()).isNotNull().isEmpty();
+  }
+
+  @Test
   void givenNoGlobal_whenLoad_thenAnEmptyOneAndOnlyTheGlobalLlmIsMissing() throws IOException {
     // Arrange: a space's documents load alone; its versions then see no global LLM
     Map<String, String> files = read(FIXTURES);
@@ -781,6 +1008,11 @@ class ConfigurationLoaderTest {
       }
     }
     return files;
+  }
+
+  /** The fixtures with {@code draft}, one line of YAML, added to hr-assistant-v1's spec. */
+  private static Map<String, String> withDraft(String draft) throws IOException {
+    return edited("version: v1", "version: v1\n  " + draft);
   }
 
   static Stream<String> acceptedDeclarations() {

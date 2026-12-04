@@ -59,7 +59,7 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
                    context_preparators=tuple(v.handlers[Stage.CONTEXT_PREPARATOR]),
                    memories=tuple(v.handlers[Stage.CONVERSATION_MEMORY]),
                    verifiers=tuple(v.handlers[Stage.ANSWER_VERIFIER]), description=v.description or "",
-                   clients=tuple(v.access.clients), keeps_conversations=v.keeps_conversations)
+                   clients=tuple(v.access.clients), keeps_conversations=v.keeps_conversations, testers=v.testers)
 
 
 def main(env=os.environ) -> None:

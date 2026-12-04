@@ -30,7 +30,8 @@ public final class TestAirlocks {
         List.of("acme_hr"),
         "You are the Acme HR assistant.",
         handlers,
-        false);
+        false,
+        null);
   }
 
   private TestAirlocks() {}

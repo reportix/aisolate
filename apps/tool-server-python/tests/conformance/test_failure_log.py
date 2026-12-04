@@ -85,7 +85,8 @@ async def test_given_tool_call_failing_on_messages_that_quote_data_when_called_t
     pools = Pools({FIXTURE["data_source"]: Login(FIXTURE["data_source"], f"jdbc:postgresql://{host}:{port}/postgres",
                                                  user, password)})
     claims = CLAIMS | FIXTURE["claims"]
-    policy = Policy("hr", "v1", REVISION, Access(tuple(claims["realm_access"]["roles"]), ("*",)), (FIXTURE["tool"],))
+    policy = Policy("hr", "v1", REVISION, Access(tuple(claims["realm_access"]["roles"]), ("*",)), (FIXTURE["tool"],),
+                    None)
     queries = GovernedQueries(PolicySource(REVISION, [policy]), Catalog("case", (_plugin(case),), ()),
                               {FIXTURE["entity"]["name"]: RuleSet.parse(json.dumps(FIXTURE["rule_set"]))}, PoolsDatabase(pools))
     expect = case["expect"]

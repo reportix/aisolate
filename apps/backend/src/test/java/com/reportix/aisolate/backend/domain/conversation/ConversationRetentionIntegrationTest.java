@@ -76,7 +76,7 @@ class ConversationRetentionIntegrationTest {
 
   @BeforeEach
   void aSpaceOfItsOwn() {
-    spaces.insert(new SpaceFormDTO(space, null, null, null, null, null, null), ADMIN);
+    spaces.insert(new SpaceFormDTO(space, null, null, null, null, null, null, null), ADMIN);
   }
 
   // The days in force

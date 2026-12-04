@@ -1,9 +1,12 @@
 package com.reportix.aisolate.toolserver.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
+import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.identity.Principal;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,10 +14,13 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PolicySourceTest {
@@ -40,6 +46,74 @@ class PolicySourceTest {
     assertThat(policy.access().roles()).containsExactly("ceo", "employee");
     assertThat(policy.access().callers()).containsExactly("*");
     assertThat(policy.tools()).containsExactly("read_records", "aggregate_records");
+    assertThat(policy.testers()).isNull();
+  }
+
+  static Stream<List<String>> testerLists() {
+    // The second is a draft nobody can ask: still a draft, so an empty list, never null
+    return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());
+  }
+
+  @ParameterizedTest
+  @MethodSource("testerLists")
+  void givenDraft_whenFound_thenItsPolicyCarriesItsTesters(List<String> testers)
+      throws IOException {
+    // Arrange: hr-assistant's v1 is the draft; founders-finance's v1 is none
+    Configuration withDraft =
+        ConfigurationLoader.parse(
+            edited("version: v1", "version: v1\n  draft: {testers: " + testers + "}"));
+    PolicySource drafts = new PolicySource(withDraft);
+
+    // Act
+    Policy draft = drafts.findPolicy("hr-assistant", "v1", withDraft.revision()).orElseThrow();
+
+    // Assert
+    assertThat(draft.testers()).isNotNull().isEqualTo(testers);
+    assertThat(
+            drafts
+                .findPolicy("founders-finance", "v1", withDraft.revision())
+                .orElseThrow()
+                .testers())
+        .isNull();
+  }
+
+  @Test
+  void givenDraftWithoutItsListPastTheLoader_whenPoliciesAreBuilt_thenRefusedNotServedAsNoDraft() {
+    // Arrange: the loader refuses such a document; one built past it must not serve as an open
+    // version
+    Map<String, AirlockVersionDocument> versions =
+        new LinkedHashMap<>(CONFIGURATION.airlockVersions());
+    versions.put(
+        "hr-assistant-v1",
+        new AirlockVersionDocument(
+            new Metadata("hr-assistant-v1"),
+            new AirlockVersionDocument.Spec(
+                "hr-assistant",
+                "v1",
+                null,
+                null,
+                "qwen",
+                "You answer.",
+                null,
+                null,
+                null,
+                null,
+                new AirlockVersionDocument.Draft(null))));
+    Configuration broken =
+        new Configuration(
+            CONFIGURATION.revision(),
+            CONFIGURATION.global(),
+            CONFIGURATION.spaces(),
+            CONFIGURATION.airlocks(),
+            versions);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> new PolicySource(broken));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("hr-assistant/v1: spec.draft.testers is required");
   }
 
   @ParameterizedTest
@@ -84,15 +158,7 @@ class PolicySourceTest {
   void givenNoRoleOnTheSpaceNorTheAirlock_whenPolicyChecked_thenRefused(String role)
       throws IOException {
     // Arrange: the space drops ceo; founders-finance lists no role of its own
-    Map<String, String> files = new LinkedHashMap<>();
-    try (Stream<Path> paths = Files.list(FIXTURES)) {
-      for (Path file : paths.sorted().toList()) {
-        files.put(
-            file.getFileName().toString(),
-            Files.readString(file).replace("roles: [ceo]", "roles: []"));
-      }
-    }
-    Configuration closed = ConfigurationLoader.parse(files);
+    Configuration closed = ConfigurationLoader.parse(edited("roles: [ceo]", "roles: []"));
     Policy policy =
         new PolicySource(closed)
             .findPolicy("founders-finance", "v1", closed.revision())
@@ -137,13 +203,29 @@ class PolicySourceTest {
     assertThat(found).isEmpty();
   }
 
+  /** The fixtures with the first {@code from} of each file replaced by {@code to}. */
+  private static Map<String, String> edited(String from, String to) throws IOException {
+    Map<String, String> files = new LinkedHashMap<>();
+    try (Stream<Path> paths = Files.list(FIXTURES)) {
+      for (Path file : paths.sorted().toList()) {
+        files.put(
+            file.getFileName().toString(),
+            Files.readString(file).replaceFirst(Pattern.quote(from), Matcher.quoteReplacement(to)));
+      }
+    }
+    return files;
+  }
+
   /** Gate 2 as the service runs it: the token's roles, through its client, against the policy. */
   private static boolean admitted(Policy policy, String azp, String role) {
     return Principal.of(
             Map.of("sub", "u-1", "azp", azp, "realm_access", Map.of("roles", List.of(role))),
             Principal.DEFAULT_ROLES_CLAIM)
         .admissionFailure(
-            policy.access().roles(), policy.access().callers(), policy.access().clients())
+            policy.access().roles(),
+            policy.access().callers(),
+            policy.access().clients(),
+            policy.testers())
         .isEmpty();
   }
 }

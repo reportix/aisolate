@@ -14,6 +14,7 @@ import {
   Tile,
   UserMenu,
   VersionsIcon,
+  WrenchIcon,
 } from "@aisolate/ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -26,6 +27,7 @@ import { useSession } from "./Session";
 const ICONS: Record<RailIcon, ComponentType<{ size?: number; className?: string }>> = {
   home: HomeIcon,
   spaces: SpacesIcon,
+  build: WrenchIcon,
   audit: AuditIcon,
   airlocks: AirlockIcon,
   versions: VersionsIcon,

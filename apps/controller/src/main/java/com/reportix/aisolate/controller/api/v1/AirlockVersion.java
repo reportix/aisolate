@@ -28,6 +28,11 @@ import io.fabric8.kubernetes.model.annotation.Version;
 // size(), not trim(): the API server's CEL cost budget; the loader still refuses a blank one.
 @ValidationRule(value = "size(self.spec.llm) > 0", message = "spec.llm is required")
 @ValidationRule(value = "size(self.spec.prompt) > 0", message = "spec.prompt is required")
+// A draft names its testers, an empty list included: without the list it would be refused by the
+// loader only after the API server had stored it.
+@ValidationRule(
+    value = "!has(self.spec.draft) || has(self.spec.draft.testers)",
+    message = "spec.draft.testers is required")
 @Group("aisolate.dev")
 @Version("v1")
 @Kind("AirlockVersion")

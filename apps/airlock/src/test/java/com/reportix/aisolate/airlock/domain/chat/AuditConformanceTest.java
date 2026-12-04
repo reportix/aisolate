@@ -59,7 +59,14 @@ class AuditConformanceTest {
 
   /** A pod without an ingest writes them, as each example shows. */
   @ParameterizedTest
-  @ValueSource(strings = {"exchange.json", "refusal.json", "error.json", "tool-error.json"})
+  @ValueSource(
+      strings = {
+        "exchange.json",
+        "refusal.json",
+        "refusal-tester.json",
+        "error.json",
+        "tool-error.json"
+      })
   void givenExampleLine_whenItsEventIsRecorded_thenTheSameLineInSchemaOrder(String example)
       throws Exception {
     // Arrange: what the line says of its text is AuditLog's, not the event's
@@ -83,7 +90,14 @@ class AuditConformanceTest {
 
   /** The same events on a pod with an ingest, sealed with the key of the vectors. */
   @ParameterizedTest
-  @ValueSource(strings = {"exchange.json", "refusal.json", "error.json", "tool-error.json"})
+  @ValueSource(
+      strings = {
+        "exchange.json",
+        "refusal.json",
+        "refusal-tester.json",
+        "error.json",
+        "tool-error.json"
+      })
   void givenExampleLine_whenItsEventIsRecordedSealed_thenTheSchemasSealedKeysInOrder(
       String example, @TempDir Path dir) throws Exception {
     // Arrange: its sink never sends and its keys are never asked: the key is given
@@ -244,7 +258,8 @@ class AuditConformanceTest {
         List.of(),
         "prompt",
         new AirlockDefinition.HandlerSelection(null, null, null, null),
-        false);
+        false,
+        null);
   }
 
   private static Stream<Arguments> cases(String file) {

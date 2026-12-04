@@ -156,8 +156,10 @@ public class SecurityConfig {
     cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
     // If-Match: the AIsolate UI's saves name what their form was read at.
     cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "If-Match"));
-    // The backend's answer to a save: whether the cluster took it; an export's file name.
-    cors.setExposedHeaders(List.of("AIsolate-Cluster", "Content-Disposition"));
+    // The backend's answer to a save: whether the cluster took it, and for a draft why not; an
+    // export's file name.
+    cors.setExposedHeaders(
+        List.of("AIsolate-Cluster", "AIsolate-Cluster-Reason", "Content-Disposition"));
     cors.setMaxAge(3600L);
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/v1/**", cors);

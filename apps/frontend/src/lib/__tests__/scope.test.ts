@@ -1,10 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { airlockFormOf, conversationsOf, emptyAirlockForm, writeOwner } from "../scope";
+import {
+  airlockFormOf,
+  conversationsOf,
+  emptyAirlockForm,
+  emptySpaceForm,
+  spaceFormOf,
+  writeOwner,
+} from "../scope";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
 const SPACE = spaceOf({
   caller_role: "admin",
+  builders: ["nora@example.com"],
   llms: [{ id: "granite", provider: "ollama", url: "http://ollama:11434", model: "granite4.1:8b" }],
+});
+
+describe("a space's form", () => {
+  it("given_space_form_when_emptied_or_read_then_it_has_builders", () => {
+    // Arrange: SPACE lists a builder. A save that sends [] takes every builder off a space, so
+    // each tab's save must send back the list it read
+
+    // Act
+    const empty = emptySpaceForm();
+    const read = spaceFormOf(SPACE);
+
+    // Assert
+    expect(empty.builders).toEqual([]);
+    expect(read.builders).toEqual(["nora@example.com"]);
+  });
 });
 
 const AIRLOCK = airlockOf({
@@ -100,6 +123,7 @@ describe("writeOwner", () => {
       name: "Acme",
       description: "",
       developers: SPACE.developers,
+      builders: ["nora@example.com"],
       roles: SPACE.roles,
       llms: [nomic],
       data_sources: [],

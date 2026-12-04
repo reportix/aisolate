@@ -28,7 +28,7 @@ def _service(document: dict[str, Any], case: dict[str, Any], database: Any) -> G
     entity = entity_of(fixture["entity"])
     plugin = standard_plugin(entity, "conformance", fixture["identity_attribute"], "SELECT 'the identity join'")
     policy = Policy("conformance", "v1", REVISION, Access(tuple(case["principal"]["roles"]), ("*",)),
-                    ("read_records", "aggregate_records"))
+                    ("read_records", "aggregate_records"), None)
     rule_set = RuleSet.parse(json.dumps(document["rule_sets"][case["rule_set"]]))
     return GovernedQueries(PolicySource(REVISION, [policy]), Catalog("conformance", (plugin,), ()),
                            {entity.name: rule_set}, database)
