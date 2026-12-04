@@ -577,7 +577,7 @@ answers each one and closes the connection.
 - `log`: the lines the pod's conversation code logs, in order, each `level` (`WARN` is Python's `WARNING`) and
   `message`; a message ending in `<class>` ends in an exception's class name there, each runtime its own
   (`ConnectException`, `ConnectError`).
-- `within_ms` (`open-hangs`): the open returned within that many milliseconds.
+- `within_ms` (`open-hangs`, `open-ticket-of-inner-spaces`): the open returned within that many milliseconds.
 - `append_attempts` (`append-unreachable`): the attempts made, which reach nothing: the record lasted at least the
   sum of the first `append_attempts - 1` pauses.
 
@@ -613,7 +613,9 @@ when the request named none; the conversation is opened only by a 200 whose body
 and whose `at` is a string usable by the three rules above: the pattern, a date that exists, an instant within the
 years 0001 to 9999. A ticket is blank when it is empty once every space, tab, CR and LF at its start and at its end
 is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
-`str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Keys the answer
+`str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Telling takes time
+in proportion to the ticket's length, whatever it holds: `open-ticket-of-inner-spaces` holds a run of 200,000 spaces
+between two letters, which a pattern for the trailing ones (`[ \t\r\n]+\z`) takes about a minute over. Keys the answer
 holds that the pod does not know are ignored, and the answer's `conversation` is not read: the view's id is the one
 asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to
 which nothing is appended, counted `refused` for a 401 and `unavailable` otherwise, and logged by the status (a 200

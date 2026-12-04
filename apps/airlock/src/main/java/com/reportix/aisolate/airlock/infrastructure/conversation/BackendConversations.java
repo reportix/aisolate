@@ -73,13 +73,6 @@ public final class BackendConversations {
   private static final Instant LAST = Instant.parse("9999-12-31T23:59:59.999999999Z");
 
   /**
-   * What the token file may have around the token, and all a blank ticket holds: space, tab, CR and
-   * LF, exactly, so that the other runtime strips the same. {@link String#strip} and {@link
-   * String#isBlank} take more, and not what Python's {@code str.strip()} takes.
-   */
-  private static final Pattern AROUND = Pattern.compile("\\A[ \\t\\r\\n]+|[ \\t\\r\\n]+\\z");
-
-  /**
    * How long the pod waits for the backend, the person waiting with it: the open is one attempt,
    * the append is tried again after each pause, on a network failure, a wait run out or a 5xx.
    *
@@ -209,7 +202,7 @@ public final class BackendConversations {
     JsonNode questions = answer.get("questions");
     if (ticket == null
         || !ticket.isString()
-        || AROUND.matcher(ticket.asString()).replaceAll("").isEmpty()
+        || trimmed(ticket.asString()).isEmpty()
         || questions == null
         || !questions.isArray()) {
       return null;
@@ -291,7 +284,31 @@ public final class BackendConversations {
 
   /** Read for every call, so that a new one is picked up. */
   private String ingestToken() throws IOException {
-    return AROUND.matcher(Files.readString(tokenFile)).replaceAll("");
+    return trimmed(Files.readString(tokenFile));
+  }
+
+  /**
+   * The text without the space, tab, CR and LF at its start and at its end: what the token file may
+   * have around the token, and all a blank ticket holds. Those four exactly, so that the other
+   * runtime strips the same: {@link String#strip} and {@link String#isBlank} take more, and not
+   * what Python's {@code str.strip()} takes. One pass from each end, never a pattern: the answer is
+   * the backend's and untrusted, and a pattern for the end tries each start position of a run of
+   * inner spaces against it, which takes the square of the run's length.
+   */
+  private static String trimmed(String text) {
+    int start = 0;
+    int end = text.length();
+    while (start < end && around(text.charAt(start))) {
+      start++;
+    }
+    while (end > start && around(text.charAt(end - 1))) {
+      end--;
+    }
+    return text.substring(start, end);
+  }
+
+  private static boolean around(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
   }
 
   /**
