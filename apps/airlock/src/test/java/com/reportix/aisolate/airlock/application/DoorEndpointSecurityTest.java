@@ -421,8 +421,8 @@ class DoorEndpointSecurityTest {
         arguments(
             named("tools/call", CALL),
             "[{\"name\":\"read_records\",\"args\":{\"entity\":\"hr.compensation\"},"
-                + "\"data_source\":null,\"rows\":null,\"rule_version\":null,\"sql_hash\":null,"
-                + "\"rows_hash\":null,\"error\":null}]"));
+                + "\"data_source\":null,\"rows\":null,\"rule_version\":null,\"rules\":null,"
+                + "\"obligations_hash\":null,\"sql_hash\":null,\"rows_hash\":null,\"error\":null}]"));
   }
 
   @ParameterizedTest(name = "{0}")
