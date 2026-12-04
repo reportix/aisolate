@@ -288,7 +288,7 @@ class AuditSealTest {
     withoutConversation.remove("conversation");
     return Stream.of(
         arguments(named("a line as AuditLog builds it", exchange()), "conversation"),
-        // as the shared vectors' lines are, written before the field existed
+        // as a line written before the field existed
         arguments(named("a line without a conversation", withoutConversation), "client"));
   }
 

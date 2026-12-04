@@ -215,9 +215,9 @@ public final class AuditSeal {
 
   /**
    * The field {@code text} goes after: {@code conversation}, which follows {@code client}, so the
-   * readable names of who asked stay together; {@code client} on a line without one, as the shared
-   * vectors' lines were written before the field. Without {@code client} there is no place for it,
-   * and a line that already has one was marked before.
+   * readable names of who asked stay together; {@code client} on a line without one, as a line
+   * written before the field. Without {@code client} there is no place for it, and a line that
+   * already has one was marked before.
    */
   private static String textFollows(ObjectNode line) {
     if (!line.has("client")) {

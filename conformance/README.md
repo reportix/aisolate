@@ -277,8 +277,8 @@ The scheme:
   in its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`
   and `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry
   per tool call in call order, `null` where the call's `args` is null. No readable field changes. `conversation` is a
-  readable field like `client`, and no part's additional authenticated data names it; the lines of this file were
-  written before the field, so they have none, and `text` follows `client` there.
+  readable field like `client`, and no part's additional authenticated data names it, so the lines of this file
+  carry it, `null`, and their parts are those they had before the field existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.

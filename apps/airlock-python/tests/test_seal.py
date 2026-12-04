@@ -251,7 +251,7 @@ def test_given_a_sealed_line_when_tampered_then_it_does_not_open(tamper, person,
 
 
 def _without_conversation() -> dict:
-    """A line as the shared vectors' are, written before the field existed."""
+    """A line as one written before the field existed."""
     return {name: value for name, value in _exchange().items() if name != "conversation"}
 
 

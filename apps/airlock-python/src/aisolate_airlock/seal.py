@@ -155,7 +155,7 @@ def _require_usable(key: SealingKey) -> None:
 
 def _text_follows(line: dict) -> str:
     """The field ``text`` goes after: ``conversation``, which follows ``client``, so the readable names of who asked
-    stay together; ``client`` on a line without one, as the shared vectors' lines were written before the field.
+    stay together; ``client`` on a line without one, as a line written before the field.
     Without ``client`` there is no place for it, and a line that already has one was marked before."""
     if "client" not in line:
         raise ValueError("the line has no client, which text follows")

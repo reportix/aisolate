@@ -942,15 +942,11 @@ class AuditIntegrationTest {
             "user", user));
   }
 
-  /** The line with the conversation a request named where a pod writes it, right after client. */
+  /** The line naming the conversation a request named, in its place right after client. */
   private static String withConversation(String line, String conversation) {
-    ObjectNode named = JSON.createObjectNode();
-    JSON.readTree(line)
-        .properties()
-        .forEach(field -> {
-          named.set(field.getKey(), field.getValue());
-          if (field.getKey().equals("client")) named.put("conversation", conversation);
-        });
+    ObjectNode named = (ObjectNode) JSON.readTree(line);
+    // the vectors' lines carry the field, null, where a pod writes it: put keeps that place
+    named.put("conversation", conversation);
     return JSON.writeValueAsString(named);
   }
 
