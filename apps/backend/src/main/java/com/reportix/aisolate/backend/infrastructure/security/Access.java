@@ -39,8 +39,9 @@ import org.springframework.web.context.request.RequestContextHolder;
  * is none of them reads their own and the events of their own ({@link #OWN_OPENINGS_READER}).
  *
  * <p>The checks that read every space ({@link #developerAnywhere}, {@link #developedSpaces}, so the
- * audit, trace and metrics reads) list them once per request: a handler runs one such check in its
- * {@code @PreAuthorize} and again in its body.
+ * audit, trace and metrics reads, and {@link #openingRequester}, so the openings' endpoints) list
+ * them once per request: a handler runs one such check in its {@code @PreAuthorize} and again in
+ * its body.
  */
 @Component("access")
 @RequiredArgsConstructor

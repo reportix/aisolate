@@ -68,8 +68,9 @@ public record AuditLine(String body, String digest, Columns columns) {
    * The columns of {@code audit_events} besides id, received_at and the chain's: the readable part
    * of the line, none of its text.
    *
-   * @param keyId the person's key the text is sealed with; null on a line stored before sealing
-   * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param keyId the person's key the text is sealed with; null on a clear line
+   * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing or a
+   *     development install's
    */
   public record Columns(
       Instant ts,

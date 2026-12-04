@@ -56,9 +56,10 @@ public class AuditController {
 
   /**
    * A line's readable part: never its text, which the line holds sealed, or in its body alone when
-   * stored before sealing.
+   * clear.
    *
-   * @param text {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param text {@code sealed}, or {@code clear} for a line stored before sealing or a development
+   *     install's
    * @param keyId the person's key the text is sealed with; null when clear
    * @param opened for a line the read's opening covers, its question; left out for any other
    */

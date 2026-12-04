@@ -22,7 +22,7 @@
     "answer": {"type": ["string", "null"], "description": "The answer chunks concatenated; null when the model never answered. An error after partial chunks keeps them. A clear line's alone."},
     "outcome": {"enum": ["answered", "dont_know", "refused", "error"]},
     "reason": {"enum": [null, "role", "client", "tester", "llm_unavailable", "no_model_endpoint", "deadline", "internal"]},
-    "tools": {"type": "array", "description": "One per tool call the model made, in call order. All but name, data_source and error are null when the call produced no evidence (failed). rules and obligations_hash say what the tool server applied to the call; both are readable on a sealed line as on a clear one, no part of the seal and in no part's additional authenticated data.", "items": {
+    "tools": {"type": "array", "description": "One per tool call the model made, in call order. All but name, data_source and error are null when the call produced no evidence (failed). rules and obligations_hash say what the tool server applied to the call; both are readable on a sealed line as on a clear one: they are in no part of the seal and in no part's additional authenticated data.", "items": {
       "type": "object", "additionalProperties": false,
       "required": ["name", "data_source", "rows", "rule_version", "rules", "obligations_hash", "sql_hash", "rows_hash", "error"],
       "properties": {

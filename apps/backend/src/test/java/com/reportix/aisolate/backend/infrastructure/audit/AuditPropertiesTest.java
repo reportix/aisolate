@@ -17,10 +17,11 @@ import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 /**
- * Whether the install seals its audit text, at start, through the backend's own
- * application.properties and the variable an operator sets: only {@code clear} itself makes a
- * development install, and a value that is neither mode stops the start rather than being read as
- * one.
+ * Whether the install seals its audit text, at start, from the variable an operator sets: only
+ * {@code clear} itself makes a development install, unset or empty is sealed, and a value that is
+ * neither mode stops the start rather than being read as one. It does not prove the line of
+ * application.properties that names the variable: Spring's relaxed binding reads {@code
+ * AISOLATE_AUDIT_TEXT} as {@code aisolate.audit.text} without it.
  */
 class AuditPropertiesTest {
 

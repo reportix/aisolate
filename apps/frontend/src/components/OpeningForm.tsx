@@ -59,6 +59,9 @@ function scopesOf(initial: OpeningForm, spaces: readonly string[] | null) {
   }
   if (spaces.includes(space)) return { offered: line, chosen: line[line.length - 1] };
   const offered = spaces.map((s) => ({ space: s, airlock: "" }));
+  // A developer offered no space (taken off every list since the page loaded) falls back to EVERY,
+  // which the backend refuses them, as a developer requests for one of their spaces alone: the form
+  // shows the refusal rather than offer nothing to send.
   return { offered, chosen: offered[0] ?? EVERY };
 }
 

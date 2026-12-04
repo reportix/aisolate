@@ -8,8 +8,9 @@ import { isAdmin, mayApprove, mayAudit, mayRequestOpenings } from "@/lib/roles";
 
 /**
  * `admin` creates spaces; what one may do inside a space is the space's `caller_role`. `approver`
- * decides the requests of openings; `requester` makes them for any space, holding the auditor role
- * itself, and a space's developer for that space (mayRequestFor over `roles`).
+ * decides the requests of openings; `requester` is the auditor role itself, which requests for any
+ * space. A space's developer requests for that space too, which no role tells: mayRequestFor over
+ * `roles` and the space.
  */
 type Session = {
   name: string;
