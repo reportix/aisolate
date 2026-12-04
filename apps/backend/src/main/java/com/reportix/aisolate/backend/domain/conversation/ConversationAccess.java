@@ -45,8 +45,8 @@ class ConversationAccess {
   }
 
   /**
-   * Each stored text that does not open, in recall and in history (decision 12): one counter, which
-   * Micrometer gives every service that registers it.
+   * Each stored text that does not open, in recall and in history (plan E's decision 12): one
+   * counter, which Micrometer gives every service that registers it.
    */
   static Counter unreadable(MeterRegistry meters) {
     return Counter.builder("aisolate.conversations.unreadable")
@@ -70,7 +70,7 @@ class ConversationAccess {
 
   /**
    * 409 unless the backend's own row says so: the airlock of that id, in that space, keeping
-   * conversations. One that does not exist answers as one that keeps none (decision 12).
+   * conversations. One that does not exist answers as one that keeps none (plan D's decision 12).
    */
   Airlock keeping(String space, String airlock) {
     return airlocks
