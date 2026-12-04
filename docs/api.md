@@ -520,6 +520,7 @@ received. The refusals of a read, in the order the backend decides them:
 | Status | When |
 |---|---|
 | 400 `opening: an opening's id` | `opening` is not a number |
+| 403 `forbidden` | The caller's token carries no `sub`, or a blank one: no opening can be told to be theirs. Nothing is unwrapped and nothing recorded |
 | 404 `unknown opening` | No such opening |
 | 403 `not your opening` | The opening is another person's |
 | 409 `the opening is <state>` | The opening is not approved as of now: `requested`, `denied`, `withdrawn`, `lapsed`, `closed` or `expired` |
@@ -651,6 +652,10 @@ of `aisolate-audit-approver` approves and denies; the admin, the auditor and the
 record. A caller the role refuses is 403, whatever they sent: each parameter and body is read after the role. Every answer gives an
 opening's state as of now. A step that needs an opening's own requester (`withdraw`, `close`) is 403 `not your
 opening` for another person, and `approve` and `deny` are 403 `an approver never decides their own request`.
+An opening is its requester's by the operators' token's `sub`, and an approver is told from the requester by it: a
+token that carries none, or a blank one, is 403 `forbidden` on a request, on each step, on `view=mine` and
+`view=waiting`, and on a read within an opening ([above](#reading-within-an-opening)), before the opening is looked at
+and before anything is written. Each section below says where that refusal falls among the others.
 
 An opening is:
 
@@ -680,7 +685,8 @@ when `platform.audit.openings.approvals` is 1. `key_id` is `pk_` and 16 hex digi
 `to` are dates (`yyyy-MM-dd`), UTC, both included; the period holds at most `platform.audit.openings.maxDays` days. `reason` is
 required, at most 2,000 characters and without U+0000. The refusals, each in its order: 403 to a caller who is no auditor;
 400 `invalid form` with an `errors` array naming each field (`body: a JSON object of key_id, from, to, space, airlock and reason`
-for a body that is no object, `key_id: pk_ and 16 hex digits, as a sealed line names the person's key`); 404
+for a body that is no object, `<field>: text, or null` for a field that is neither); 403 `forbidden` to a token without a `sub`;
+400 `invalid form`, `key_id: pk_ and 16 hex digits, as a sealed line names the person's key`; 404
 `no audit line carries this key`; then 400 `invalid form` for the rest: `space: a space's id: …`, `airlock: only with its space`,
 `airlock: an airlock's id: …`, `from: required, a date (2026-10-16)`, `to: not before from`,
 `to: a period holds at most 31 days, from and to both counted, not 40`, `reason: required`, `reason: at most 2000 characters, not 2001`.
@@ -696,7 +702,8 @@ Openings newest first, a page at a time: `{"openings": […], "next_cursor": "11
 | `cursor` | the `next_cursor` of the page before |
 | `limit` | 1 to 200, default 50 |
 
-Another `view` is 400 `view: mine, waiting or all`; another `state` 400 `state:` followed by the seven; a `cursor` that is not a number
+Another `view` is 400 `view: mine, waiting or all`; then `mine` and `waiting` are 403 `forbidden` to a token without a `sub`;
+then another `state` is 400 `state:` followed by the seven; a `cursor` that is not a number
 400 `cursor: not one this API gave`; a `limit` that is not a number from 1 to 200 400 `limit: 1 to 200`.
 
 ### `GET /v1/audit/openings/{id}`
@@ -707,14 +714,14 @@ One opening. 404 `unknown opening`. An `id` that is no number is 400 `id: an ope
 
 `{"note": "…"}`: the note is optional on `approve` and required on `deny`, at most 2,000 characters and without U+0000 (400
 `invalid form`, `note: required`). 200 with the opening, `approved` with `expires_at` `platform.audit.openings.hours` from now, or `denied`.
-The statuses: 403 to a caller without the approver's role, then, in this order, 400 `id: an opening's id` and the note's 400 `invalid form`, 404 `unknown opening`, 403 `an approver never
+The statuses: 403 to a caller without the approver's role, then, in this order, 400 `id: an opening's id` and the note's 400 `invalid form`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `an approver never
 decides their own request`, 409 `the opening is <state>` for any opening but a request as of now (one whose time ran out is ended as
 `lapsed` first).
 
 ### `POST /v1/audit/openings/{id}/withdraw`, `/close`
 
 No body. `withdraw` takes back a request before a decision, `close` ends an approved opening early; 200 with the opening, `withdrawn` or
-`closed`. The statuses: 403 to a caller who is no auditor, then 400 `id: an opening's id`, 404 `unknown opening`, 403 `not your opening` for another person's,
+`closed`. The statuses: 403 to a caller who is no auditor, then 400 `id: an opening's id`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `not your opening` for another person's,
 409 `the opening is <state>` for a `withdraw` of anything but a request and a `close` of anything but an approved opening, as of now.
 
 ### `GET /v1/audit/openings/events?opening=&before=`
@@ -922,7 +929,7 @@ Errors are RFC 9457 problem documents.
 |---|---|
 | 400 | An invalid form, with field errors; a blank or too long message; a conversation id that breaks its rule; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match`; a conversation call whose body or field is refused, naming the field; an erasure of conversations whose `subject`, `space` or `airlock` is refused, naming it |
 | 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…`. On the ingest port's conversation calls: no ingest token, or a person's token the open refuses |
-| 403 | `forbidden`; on the openings, `not your opening` and `an approver never decides their own request` ([The openings endpoints](#the-openings-endpoints)). At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
+| 403 | `forbidden`; on the openings, `not your opening` and `an approver never decides their own request`, and `forbidden` to an operators' token without a `sub` ([The openings endpoints](#the-openings-endpoints)). At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)). On the ingest port's conversation calls: an ingest token that is not the version's, or `ticket refused` |
 | 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`, `unknown opening`, `no audit line carries this key` (a request for an opening); at a pod, any path but its own |
 | 409 | On the openings, a step or a read on an opening that does not allow it: `the opening is <state>`. An open or an append for an airlock that keeps no conversations. On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
 | 503 | A read within an opening: `waiting for the key service` or `the record cannot be written` ([Reading within an opening](#reading-within-an-opening)) |
