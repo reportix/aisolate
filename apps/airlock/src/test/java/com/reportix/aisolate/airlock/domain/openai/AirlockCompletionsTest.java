@@ -186,10 +186,12 @@ class AirlockCompletionsTest {
     assertThat(content.path("id").asString()).isEqualTo(HEADER.id());
     assertThat(content.path("choices").get(0).path("delta"))
         .isEqualTo(JSON.readTree("{\"role\":\"assistant\",\"content\":\"" + ANSWER + "\"}"));
-    assertThat(content.path("choices").get(0).get("finish_reason").isNull()).isTrue();
+    assertThat(content.path("choices").get(0).path("finish_reason").asString()).isEqualTo("stop");
+    assertThat(content.has("usage")).isFalse();
+    // The last chunk holds no choice, as OpenAI's own usage chunk
     JsonNode last = JSON.readTree(caller.calls.get(2).body());
-    assertThat(last.path("choices").get(0).path("delta").isEmpty()).isTrue();
-    assertThat(last.path("choices").get(0).path("finish_reason").asString()).isEqualTo("stop");
+    assertThat(last.path("choices").isArray()).isTrue();
+    assertThat(last.path("choices").isEmpty()).isTrue();
     assertThat(last.path("usage").path("total_tokens").asInt()).isEqualTo(150);
     assertThat(last.path("aisolate").path("answer").asString()).isEqualTo(ANSWER);
     assertThat(caller.calls.get(3).body()).isEqualTo(Completions.DONE);

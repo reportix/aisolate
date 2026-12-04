@@ -43,7 +43,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
-| `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion, a stream's content chunk and last chunk, each with the usage and the chat endpoint's answer document; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
+| `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -1346,9 +1346,11 @@ Pinned:
 
 - The keys in OpenAI's order: `id`, `object`, `created`, `model`, `choices`, then `usage` and `aisolate`; a choice's
   `index`, `message` or `delta`, `finish_reason`. One choice, `index` 0. A completion's message is `role` `assistant`
-  and the answer as `content`, finish reason `stop`. The content chunk's delta is the same, finish reason `null`, with
-  no `usage` and no `aisolate`. The last chunk's delta is `{}`, finish reason `stop`, with `usage` and `aisolate`,
-  whatever `stream_options` asked.
+  and the answer as `content`, finish reason `stop`. The content chunk's delta is the same, finish reason `stop` too,
+  since the answer is whole, with no `usage` and no `aisolate`. The last chunk holds no choice (`choices: []`), with
+  `usage` and `aisolate`, whatever `stream_options` asked: the shape of OpenAI's own usage chunk, because OpenAI's Java
+  client's stream accumulator takes a chunk that carries `usage` for that chunk, with no choice, and throws when it
+  holds one.
 - `usage`: `prompt_tokens`, `completion_tokens` and their sum, `total_tokens`. A count the provider did not report is 0
   (`completion-one-count`); `usage` is `null` when it reported neither (`completion-no-usage`, `last-chunk-no-usage`).
 - `aisolate` is the document's bytes as they came: never read and written again. A runtime that reads the document

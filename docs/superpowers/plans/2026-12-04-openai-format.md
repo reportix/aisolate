@@ -149,9 +149,11 @@ silent, or the code decides, this plan decides:
 8. **The stream.** It opens, status 200 and its headers flushed, once admission has passed and before the exchange
    runs, as the chat endpoint's stream does; every refusal of decision 4 is therefore a real status. Events are
    `data: <payload>\n\n`, as plan I's channel writes them. The content chunk's delta is
-   `{"role": "assistant", "content": <answer>}`, finish reason `null`; the last chunk's delta is `{}`, finish reason
-   `stop`, with `usage` and `aisolate`; then `data: [DONE]`. An exchange that fails ends the stream with OpenAI's
-   error object as its last event and no `[DONE]`, as plan I's gateway ends one.
+   `{"role": "assistant", "content": <answer>}`, finish reason `stop`; the last chunk has no choice (`choices: []`),
+   with `usage` and `aisolate`, the shape of OpenAI's own usage chunk: OpenAI's Java client's stream accumulator takes
+   a chunk carrying `usage` for that chunk and throws when it also holds a choice; then `data: [DONE]`. An exchange
+   that fails ends the stream with OpenAI's error object as its last event and no `[DONE]`, as plan I's gateway ends
+   one.
 9. **The model list** is admitted as a history request is (`admitToHistory`): no line, no key, no buffer; it answers
    plan I's list format with the airlock's id alone, owned by `aisolate`, created 0.
 10. **A carried conversation.** Its id reads `default`, as a request that names none; each earlier question has

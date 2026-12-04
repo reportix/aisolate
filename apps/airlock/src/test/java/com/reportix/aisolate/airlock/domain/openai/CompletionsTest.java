@@ -70,7 +70,7 @@ class CompletionsTest {
   @Test
   void
       givenNoContent_whenACompletionOrAContentChunkIsWritten_thenRefusedRatherThanAnEmptyMessage() {
-    // Arrange: null is the last chunk's empty delta, which a completion or a content chunk is not
+    // Arrange: a message whose answer is null would tell the caller nothing
     Completions completions = new Completions(JsonMapper.builder().build());
     Completions.Header header =
         new Completions.Header("chatcmpl-4bf92f3577b34da6a3ce929d0e0e4736", 0, "hr-contracts");

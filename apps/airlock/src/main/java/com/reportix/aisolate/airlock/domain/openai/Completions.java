@@ -25,6 +25,10 @@ import tools.jackson.databind.node.ObjectNode;
  * id}, {@code object}, {@code created}, {@code model}, {@code choices}, then {@code usage} and
  * {@code aisolate}; a choice's {@code index}, {@code message} or {@code delta}, {@code
  * finish_reason}.
+ *
+ * <p>A stream is OpenAI's with its usage asked for: the content chunk holds the one choice, whole,
+ * and the last chunk none, as OpenAI's own usage chunk. OpenAI's Java client's stream accumulator
+ * takes a chunk that carries {@code usage} for that chunk, and throws when it holds a choice too.
  */
 @Component
 public final class Completions {
@@ -73,29 +77,33 @@ public final class Completions {
       Integer promptTokens,
       Integer completionTokens,
       byte[] document) {
-    // A null would be the last chunk's empty delta, no message at all
+    // A null would write a message without its answer
     Objects.requireNonNull(content, "content");
     return write(json -> {
       head(json, header, "chat.completion");
-      choices(json, "message", content, "stop");
+      choices(json, "message", content);
       tail(json, promptTokens, completionTokens, document);
     });
   }
 
-  /** A stream's one content chunk: the role and the whole answer, no finish reason yet. */
+  /**
+   * A stream's one content chunk: the role and the whole answer, and {@code stop}, since the answer
+   * is whole; no {@code usage}, which the last chunk carries.
+   */
   public String contentChunk(Header header, String content) {
     Objects.requireNonNull(content, "content");
     return text(
         write(json -> {
           head(json, header, "chat.completion.chunk");
-          choices(json, "delta", content, null);
+          choices(json, "delta", content);
           json.writeEndObject();
         }));
   }
 
   /**
-   * A stream's last chunk: an empty delta, {@code stop}, the usage and the answer document; the
-   * usage is always there, whatever {@code stream_options} asked.
+   * A stream's last chunk: no choice ({@code "choices": []}), the usage and the answer document,
+   * the shape of OpenAI's own usage chunk; the usage is always there, whatever {@code
+   * stream_options} asked.
    *
    * @see #completion
    */
@@ -104,7 +112,9 @@ public final class Completions {
     return text(
         write(json -> {
           head(json, header, "chat.completion.chunk");
-          choices(json, "delta", null, "stop");
+          json.writeName("choices");
+          json.writeStartArray();
+          json.writeEndArray();
           tail(json, promptTokens, completionTokens, document);
         }));
   }
@@ -143,27 +153,21 @@ public final class Completions {
   }
 
   /**
-   * The one choice.
+   * The one choice: the whole answer, the assistant's, and {@code stop}.
    *
    * @param member {@code message} in a completion, {@code delta} in a chunk
-   * @param content the answer, the assistant's; null for the last chunk's empty delta, the answer
-   *     having gone before it
-   * @param finishReason null while the stream goes on
    */
-  private static void choices(
-      JsonGenerator json, String member, String content, String finishReason) {
+  private static void choices(JsonGenerator json, String member, String content) {
     json.writeName("choices");
     json.writeStartArray();
     json.writeStartObject();
     json.writeNumberProperty("index", 0);
     json.writeName(member);
     json.writeStartObject();
-    if (content != null) {
-      json.writeStringProperty("role", "assistant");
-      json.writeStringProperty("content", content);
-    }
+    json.writeStringProperty("role", "assistant");
+    json.writeStringProperty("content", content);
     json.writeEndObject();
-    json.writeStringProperty("finish_reason", finishReason);
+    json.writeStringProperty("finish_reason", "stop");
     json.writeEndObject();
     json.writeEndArray();
   }

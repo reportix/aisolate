@@ -19,6 +19,7 @@ import com.openai.errors.OpenAIServiceException;
 import com.openai.errors.PermissionDeniedException;
 import com.openai.errors.SseException;
 import com.openai.errors.UnauthorizedException;
+import com.openai.helpers.ChatCompletionAccumulator;
 import com.openai.models.FunctionDefinition;
 import com.openai.models.chat.completions.ChatCompletion;
 import com.openai.models.chat.completions.ChatCompletionChunk;
@@ -257,37 +258,39 @@ class OpenAiChatIntegrationTest {
   void givenAStreamedQuestion_whenAsked_thenOneContentChunkThenUsageAndTheDocumentThenDone() {
     // Arrange: one exchange read by OpenAI's client, one read raw, one from the chat endpoint
     model.reportingTokens(120, 30).answer(ANSWER).answer(ANSWER).answer(ANSWER);
+    ChatCompletionAccumulator accumulator = ChatCompletionAccumulator.create();
     long before = Instant.now().getEpochSecond();
 
-    // Act: chunk by chunk, not with OpenAI's ChatCompletionAccumulator, which takes a chunk that
-    // holds the usage for one without choices, as OpenAI's own usage chunk is, and fails on this
-    // last chunk, which holds both
-    List<ChatCompletionChunk> chunks =
-        withClient(
-            eric,
-            client -> {
-              try (StreamResponse<ChatCompletionChunk> stream =
-                  client.chat().completions().createStreaming(question(params -> {}))) {
-                return stream.stream().toList();
-              }
-            });
+    // Act
+    withClient(
+        eric,
+        client -> {
+          try (StreamResponse<ChatCompletionChunk> stream =
+              client.chat().completions().createStreaming(question(params -> {}))) {
+            stream.stream().forEach(accumulator::accumulate);
+          }
+          return null;
+        });
     HttpResponse<String> raw = post(eric, body(QUESTION, true));
     long after = Instant.now().getEpochSecond();
     HttpResponse<String> collected = chatAsJson(QUESTION);
 
-    // Assert: OpenAI's client reads the answer, then the end and its usage
-    assertThat(chunks).hasSize(2);
-    assertThat(chunks.getFirst().choices().getFirst().delta().content()).hasValue(ANSWER);
-    assertThat(chunks.getLast().choices().getFirst().finishReason())
-        .hasValue(ChatCompletionChunk.Choice.FinishReason.STOP);
-    assertThat(chunks.getLast().usage())
+    // Assert: OpenAI's own accumulator assembles the answer, its end and its usage
+    ChatCompletion assembled = accumulator.chatCompletion();
+    assertThat(assembled.choices())
+        .singleElement()
+        .satisfies(choice -> {
+          assertThat(choice.message().content()).hasValue(ANSWER);
+          assertThat(choice.finishReason()).isEqualTo(ChatCompletion.Choice.FinishReason.STOP);
+        });
+    assertThat(assembled.usage())
         .hasValueSatisfying(usage -> {
           assertThat(usage.promptTokens()).isEqualTo(120);
           assertThat(usage.completionTokens()).isEqualTo(30);
           assertThat(usage.totalTokens()).isEqualTo(150);
         });
-    // The bytes: one content chunk, the last chunk with the usage and the chat endpoint's
-    // document, under this exchange's trace, then DONE, each framed as one event
+    // The bytes: one content chunk, whole; the last chunk with no choice, the usage and the chat
+    // endpoint's document, under this exchange's trace; then DONE, each framed as one event
     assertThat(raw.statusCode()).isEqualTo(200);
     assertThat(raw.headers().firstValue("Content-Type"))
         .hasValueSatisfying(type -> assertThat(type).startsWith("text/event-stream"));
@@ -300,19 +303,18 @@ class OpenAiChatIntegrationTest {
     assertThat(created.find()).isTrue();
     assertThat(Long.parseLong(created.group(1))).isBetween(before, after);
     String head =
-        "{\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%s,\"model\":\"keeper\",\"choices\":[{\"index\":0,"
+        "{\"id\":\"chatcmpl-%s\",\"object\":\"chat.completion.chunk\",\"created\":%s,\"model\":\"keeper\",\"choices\":["
             .formatted(traceId, created.group(1));
     assertThat(raw.body())
         .isEqualTo(
             "data: "
                 + head
-                + "\"delta\":{\"role\":\"assistant\",\"content\":\""
+                + "{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\""
                 + ANSWER
-                + "\"},\"finish_reason\":null}]}\n\n"
+                + "\"},\"finish_reason\":\"stop\"}]}\n\n"
                 + "data: "
                 + head
-                + "\"delta\":{},\"finish_reason\":\"stop\"}],"
-                + "\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},"
+                + "],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30,\"total_tokens\":150},"
                 + "\"aisolate\":"
                 + document
                 + "}\n\n"
