@@ -15,8 +15,9 @@ public final class Containers {
               .withDatabaseName("aisolate")
               .withUsername("aisolate")
               .withPassword("aisolate");
-      // every Spring context under test holds its own pool
-      aisolate.withCommand("postgres", "-c", "max_connections=300");
+      // every Spring context under test holds its own pool of 10 connections, and the suite keeps
+      // 30 contexts open at once: 300 refused the next
+      aisolate.withCommand("postgres", "-c", "max_connections=400");
       aisolate.start();
     }
     return aisolate;

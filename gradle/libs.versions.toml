@@ -15,6 +15,8 @@ fabric8 = "8.0.0"
 josdk = "5.7.0"
 json-schema-validator = "3.0.9"
 pdfbox = "3.0.8"
+# The AWS SDK for Java 2: the backend's aws-kms key service
+awssdk = "2.55.14"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -29,6 +31,7 @@ fabric8-crd-generator = { module = "io.fabric8:crd-generator-api-v2", version.re
 josdk = { module = "io.javaoperatorsdk:operator-framework", version.ref = "josdk" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
+awssdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "awssdk" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
