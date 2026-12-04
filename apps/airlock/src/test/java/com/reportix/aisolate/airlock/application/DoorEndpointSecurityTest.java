@@ -234,6 +234,28 @@ class DoorEndpointSecurityTest {
             400,
             invalidParams),
         arguments(
+            named("a tool named by nothing", new Sent("application/json", null, callNamed(""))),
+            400,
+            invalidParams),
+        arguments(
+            named(
+                "a tool name of 129 characters",
+                new Sent("application/json", null, callNamed("a".repeat(129)))),
+            400,
+            invalidParams),
+        arguments(
+            named(
+                "a tool name with a space",
+                new Sent("application/json", null, callNamed("read records"))),
+            400,
+            invalidParams),
+        arguments(
+            named(
+                "a tool name with a letter outside ASCII, a Cyrillic a",
+                new Sent("application/json", null, callNamed("re\u0430d_records"))),
+            400,
+            invalidParams),
+        arguments(
             named(
                 "a protocol of the 2026-07-28 era, as a client's probe sends it",
                 new Sent("application/json", "2026-07-28", DISCOVER)),
@@ -316,6 +338,28 @@ class DoorEndpointSecurityTest {
                 "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,"
                     + "\"message\":\"Parse error\"}}"));
     assertThat(audit.lines()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Read.records-v2_9", "x"})
+  void givenAToolNameWithinTheGrammar_whenARefusedPersonCallsIt_thenItReachesAdmission(
+      String shortName) {
+    // Arrange: the grammar's longest name too; admission refuses eric through acme-chat, so the
+    // name is shown to have passed the body's check by the line naming it
+    for (String name : List.of(shortName, "a".repeat(128))) {
+      int linesBefore = audit.lines().size();
+
+      // Act
+      HttpResponse<String> response = post(DOOR, chat("eric"), callNamed(name));
+
+      // Assert
+      assertThat(response.statusCode()).isEqualTo(403);
+      List<JsonNode> lines = audit.events().subList(linesBefore, audit.events().size());
+      assertThat(lines)
+          .singleElement()
+          .satisfies(line ->
+              assertThat(line.path("tools").path(0).path("name").asString()).isEqualTo(name));
+    }
   }
 
   @Test
@@ -433,6 +477,13 @@ class DoorEndpointSecurityTest {
   /** A person's token through agents, acme-hr's one tool caller. */
   private static String agents(String username) {
     return Tokens.forUser(Keycloak.usersIssuerUri(), "agents", username, "password");
+  }
+
+  /** A call to the tool of this name, its arguments the usual ones. */
+  private static String callNamed(String name) {
+    return "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":"
+        + JSON.writeValueAsString(name)
+        + ",\"arguments\":{\"entity\":\"hr.compensation\"}}}";
   }
 
   /** A person's token through acme-chat, a caller of the chat alone. */

@@ -22,8 +22,8 @@ public final class DoorErrors {
   public static final JSONRPCError INVALID_REQUEST = new JSONRPCError(-32600, "Invalid Request");
 
   /**
-   * A {@code tools/call} whose {@code params} is no object with a string {@code name} and an absent
-   * or object {@code arguments}.
+   * A {@code tools/call} whose {@code params} is no object with a string {@code name} within MCP's
+   * tool-name grammar and an absent or object {@code arguments}.
    */
   public static final JSONRPCError INVALID_PARAMS = new JSONRPCError(-32602, "Invalid params");
 

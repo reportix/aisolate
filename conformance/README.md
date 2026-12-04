@@ -843,7 +843,9 @@ What is pinned:
   `id` that is present and no string nor integer (`null`, `1.5`, `1.0`, `true`, an object), or an integer beyond a
   signed 64-bit one: `-32600 Invalid Request`; `9223372036854775807` and `-9223372036854775808` go on. A `tools/call`
   whose `params` is no object with a string `name` and an absent or object `arguments` (`null` included): `-32602
-  Invalid params`. An `MCP-Protocol-Version` header the door does not speak is refused before the body is parsed
+  Invalid params`; so is a `name` outside MCP's tool-name grammar, `[A-Za-z0-9_.-]{1,128}`, ASCII alone and matched
+  against the whole name (Python `re.fullmatch`, never `\w`), so a caller's text that is no tool name never reaches a
+  line in clear, while a name within it goes on, the longest included. An `MCP-Protocol-Version` header the door does not speak is refused before the body is parsed
   (`protocol-header-first`): `-32600 Unsupported protocol version: <value>`; one it speaks lets the request on.
 - **Admission**, by `admission/airlock.json`'s door rules: an airlock that names no tool caller has no door (404, no
   line); a refused request, whatever its method, a handshake and a notification included, is 403 with one `refusal`
@@ -865,7 +867,8 @@ What is pinned:
 - **The relay**: `_meta` is the version's pin, `airlock`, `version` and `revision`, with `"door": true`; `arguments`
   are those sent, `{}` when the call sent none (`no-arguments`); the bearer is the caller's.
 - **The answer**: the server's text byte for byte as the one content, its parse as `structuredContent`, `isError:
-  false`. The server's error result: its text, `isError: true`, and nothing of its `_meta` (`failed-call`). The server
+  false`, and nothing of the result's `_meta`, which the server's answer to `read_records` carries for that reason.
+  The server's error result: its text, `isError: true`, and nothing of its `_meta` (`failed-call`). The server
   answering the call with an HTTP error: the pod's fixed sentence, `the tool server could not be reached`, or `the tool
   server rejected the request` for a 401 (`tool-server-fails-a-call`, `tool-server-rejects-a-call`). A result that is
   no evidence: `the tool server's answer could not be read` (`unreadable-answer`). Nothing the server or the transport

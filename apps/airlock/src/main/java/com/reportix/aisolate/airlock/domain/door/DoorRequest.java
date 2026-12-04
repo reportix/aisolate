@@ -6,6 +6,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
@@ -21,7 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
  * @param id the request's id, a string or an integer that fits a {@code long}; null for a
  *     notification
  * @param method the JSON-RPC method, as sent
- * @param tool for {@code tools/call}, the tool it names; null for any other method
+ * @param tool for {@code tools/call}, the tool it names, within MCP's tool-name grammar; null for
+ *     any other method
  * @param arguments for {@code tools/call}, the arguments it sends, {@code {}} when it sends none;
  *     null for any other method. Numbers keep their exact value: a decimal is a {@code BigDecimal}
  * @param notification true when the message has no id: nothing answers it
@@ -42,6 +44,13 @@ public record DoorRequest(
           .build();
 
   private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
+
+  /**
+   * MCP's tool names: 1 to 128 ASCII letters, digits, {@code _}, {@code .} and {@code -}, matched
+   * against the whole name. A name outside it is no tool's, and the line of a refused call would
+   * carry it in clear, so the caller's text is refused before it can reach one.
+   */
+  private static final Pattern TOOL_NAME = Pattern.compile("[A-Za-z0-9_.-]{1,128}");
 
   /**
    * A body the door refuses before admission, with the status and the JSON-RPC error it answers.
@@ -89,8 +98,8 @@ public record DoorRequest(
   /**
    * @throws Malformed 400 with {@link DoorErrors#PARSE_ERROR} for a body that is not JSON, {@link
    *     DoorErrors#INVALID_REQUEST} for one that is not one request object, {@link
-   *     DoorErrors#INVALID_PARAMS} for a {@code tools/call} without its name or with arguments that
-   *     are no object
+   *     DoorErrors#INVALID_PARAMS} for a {@code tools/call} without its name, with a name outside
+   *     MCP's tool-name grammar, or with arguments that are no object
    */
   public static DoorRequest parse(String body) {
     JsonNode message;
@@ -118,7 +127,9 @@ public record DoorRequest(
     JsonNode params = message.get("params");
     if (params == null
         || !params.isObject()
-        || !(params.get("name") instanceof JsonNode tool && tool.isString())
+        || !(params.get("name") instanceof JsonNode tool
+            && tool.isString()
+            && TOOL_NAME.matcher(tool.asString()).matches())
         || (params.has("arguments") && !params.get("arguments").isObject())) {
       throw new Malformed(400, DoorErrors.INVALID_PARAMS);
     }
