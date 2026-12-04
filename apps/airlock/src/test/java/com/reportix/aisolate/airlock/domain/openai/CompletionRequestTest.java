@@ -12,10 +12,13 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -94,16 +97,16 @@ class CompletionRequestTest {
         arguments(named("spaces", "   ")),
         arguments(named("a tab", "\t")),
         arguments(named("a newline", "\n")),
-        arguments(named("EM SPACE", " ")),
-        arguments(named("NO-BREAK SPACE", " ")),
-        arguments(named("IDEOGRAPHIC SPACE", "　")),
-        arguments(named("ZERO WIDTH SPACE", "​")),
+        arguments(named("EM SPACE", "\u2003")),
+        arguments(named("NO-BREAK SPACE", "\u00a0")),
+        arguments(named("IDEOGRAPHIC SPACE", "\u3000")),
+        arguments(named("ZERO WIDTH SPACE", "\u200b")),
         arguments(named("NEXT LINE", "\u0085")),
         arguments(named("INFORMATION SEPARATOR FOUR", "\u001c")),
         arguments(named("4000 letters", "a".repeat(4000))),
         arguments(named("4001 letters", "a".repeat(4001))),
-        arguments(named("3998 letters and an emoji", "a".repeat(3998) + "😀")),
-        arguments(named("3999 letters and an emoji", "a".repeat(3999) + "😀")));
+        arguments(named("3998 letters and an emoji", "a".repeat(3998) + "\uD83D\uDE00")),
+        arguments(named("3999 letters and an emoji", "a".repeat(3999) + "\uD83D\uDE00")));
   }
 
   /**
@@ -131,58 +134,60 @@ class CompletionRequestTest {
   static Stream<Arguments> refusals() {
     return Stream.of(
         arguments(
-            named("invalid", CompletionRefusal.invalid("model", "model must be a string")),
+            made("invalid", () -> CompletionRefusal.invalid("model", "model must be a string")),
             400,
             "invalid_request_error",
             "invalid",
             "model",
             "model must be a string"),
         arguments(
-            named("field", CompletionRefusal.field("messages[0].audio")),
+            made("field", () -> CompletionRefusal.field("messages[0].audio")),
             400,
             "invalid_request_error",
             "field",
             "messages[0].audio",
             "messages[0].audio is not a field this airlock takes"),
         arguments(
-            named("unsupported", CompletionRefusal.unsupported("n", "an airlock gives one answer")),
+            made(
+                "unsupported",
+                () -> CompletionRefusal.unsupported("n", "an airlock gives one answer")),
             400,
             "invalid_request_error",
             "unsupported",
             "n",
             "n: an airlock gives one answer"),
         arguments(
-            named("model not found", CompletionRefusal.modelNotFound()),
+            made("model not found", () -> CompletionRefusal.modelNotFound()),
             404,
             "invalid_request_error",
             "model_not_found",
             "model",
             "model: not this airlock's id"),
         arguments(
-            named("not found", CompletionRefusal.notFound()),
+            made("not found", () -> CompletionRefusal.notFound()),
             404,
             "invalid_request_error",
             "not_found",
             null,
             "no airlock version answers at this path"),
         arguments(
-            named("forbidden", CompletionRefusal.forbidden()),
+            made("forbidden", () -> CompletionRefusal.forbidden()),
             403,
             "permission_error",
             "forbidden",
             null,
             "forbidden"),
         arguments(
-            named("audit unavailable", CompletionRefusal.auditUnavailable()),
+            made("audit unavailable", () -> CompletionRefusal.auditUnavailable()),
             503,
             "server_error",
             "audit_unavailable",
             null,
             "audit unavailable"),
         arguments(
-            named(
+            made(
                 "exchange failed",
-                CompletionRefusal.exchangeFailed("The model could not be reached.")),
+                () -> CompletionRefusal.exchangeFailed("The model could not be reached.")),
             502,
             "server_error",
             "exchange_failed",
@@ -190,22 +195,41 @@ class CompletionRequestTest {
             "The model could not be reached."));
   }
 
+  /**
+   * The caller reads OpenAI's error object; a log line or a span that prints the exception reads
+   * its code and status alone, since the caller's sentence may name a key the caller chose.
+   */
   @ParameterizedTest(name = "{0}")
   @MethodSource("refusals")
-  void givenARefusal_whenAnswered_thenItsStatusAndOpenAisErrorObject(
-      CompletionRefusal refusal,
+  void givenARefusal_whenMade_thenOpenAisErrorObjectAndAMessageOfItsCodeAndStatusAlone(
+      Supplier<CompletionRefusal> factory,
       int status,
       String type,
       String code,
       String param,
-      String message) {
-    // Act / Assert
-    assertThat(refusal.status()).isEqualTo(status);
-    assertThat(refusal.type()).isEqualTo(type);
-    assertThat(refusal.code()).isEqualTo(code);
-    assertThat(refusal.param()).isEqualTo(param);
-    assertThat(refusal.getMessage()).isEqualTo(message);
+      String callerMessage) {
+    // Arrange: the error object as the caller must read it
+    List<Object> errorObject = Arrays.asList(status, type, code, param, callerMessage);
+
+    // Act
+    CompletionRefusal refusal = factory.get();
+
+    // Assert
+    assertThat(
+            Arrays.asList(
+                refusal.status(),
+                refusal.type(),
+                refusal.code(),
+                refusal.param(),
+                refusal.callerMessage()))
+        .isEqualTo(errorObject);
+    assertThat(refusal.getMessage()).isEqualTo(code + " (" + status + ")");
     assertThat(refusal.getCause()).isNull();
+  }
+
+  private static Named<Supplier<CompletionRefusal>> made(
+      String name, Supplier<CompletionRefusal> factory) {
+    return named(name, factory);
   }
 
   private static boolean taken(byte[] body) {
@@ -214,7 +238,7 @@ class CompletionRequestTest {
       return true;
     } catch (CompletionRefusal refused) {
       // For the question's rule, and for nothing else the body holds
-      assertThat(refused.getMessage()).endsWith("is blank or longer than 4000 characters");
+      assertThat(refused.callerMessage()).endsWith("is blank or longer than 4000 characters");
       return false;
     }
   }

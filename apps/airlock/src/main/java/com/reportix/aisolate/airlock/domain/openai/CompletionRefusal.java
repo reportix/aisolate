@@ -2,13 +2,16 @@ package com.reportix.aisolate.airlock.domain.openai;
 
 /**
  * A request in OpenAI's chat completion format that an airlock turns away, or an exchange it could
- * not complete: the HTTP status and the {@code type}, {@code code} and {@code param} of OpenAI's
- * error object, whose {@code message} is this exception's.
+ * not complete: the HTTP status and the {@code type}, {@code code}, {@code param} and {@code
+ * message} of OpenAI's error object.
  *
- * <p>The message is the caller's. It names a path of the body and never a value from it; nor is a
- * cause chained, whose message, a parser's, may quote the body. The path of a {@code field} refusal
- * ends in the key the caller sent, since that is what the caller must remove: such a refusal goes
- * back to the caller and nowhere else, never to a log line, a span or a metric.
+ * <p>The error object's {@code message} is {@link #callerMessage()}, not this exception's: it names
+ * a path of the body, and the path of a {@code field} refusal ends in the key the caller sent,
+ * since that is what the caller must remove. {@link #callerMessage()} and {@link #param()} go into
+ * the answer's body and nowhere else. This exception's own message, which a log line, a span or an
+ * error handler may print with it, is the code and the status alone, {@code field (400)}: no key or
+ * value the caller chose. No cause is chained either, whose message, a parser's, may quote the
+ * body.
  */
 public final class CompletionRefusal extends RuntimeException {
 
@@ -18,13 +21,16 @@ public final class CompletionRefusal extends RuntimeException {
   private final String type;
   private final String code;
   private final String param;
+  private final String callerMessage;
 
-  private CompletionRefusal(int status, String type, String code, String param, String message) {
-    super(message);
+  private CompletionRefusal(
+      int status, String type, String code, String param, String callerMessage) {
+    super(code + " (" + status + ")");
     this.status = status;
     this.type = type;
     this.code = code;
     this.param = param;
+    this.callerMessage = callerMessage;
   }
 
   /**
@@ -33,10 +39,10 @@ public final class CompletionRefusal extends RuntimeException {
    *
    * @param param the path of the value at fault, for example {@code messages[2].content}; null for
    *     the body as a whole
-   * @param message the caller's message, naming that path and no value
+   * @param callerMessage the caller's sentence, naming that path and no value
    */
-  public static CompletionRefusal invalid(String param, String message) {
-    return new CompletionRefusal(400, INVALID_REQUEST, "invalid", param, message);
+  public static CompletionRefusal invalid(String param, String callerMessage) {
+    return new CompletionRefusal(400, INVALID_REQUEST, "invalid", param, callerMessage);
   }
 
   /** 400 {@code field}: a key the airlock does not take, at {@code path}. */
@@ -107,8 +113,19 @@ public final class CompletionRefusal extends RuntimeException {
     return code;
   }
 
-  /** The path of the key or value at fault; null when none is. */
+  /**
+   * The path of the key or value at fault; null when none is. It may end in a key the caller chose:
+   * for the answer's body alone.
+   */
   public String param() {
     return param;
+  }
+
+  /**
+   * OpenAI's error {@code message}, the sentence the caller reads. It may name a key the caller
+   * chose: for the answer's body alone, never a log line, a span or a metric.
+   */
+  public String callerMessage() {
+    return callerMessage;
   }
 }

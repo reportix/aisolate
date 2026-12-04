@@ -230,6 +230,8 @@ public record CompletionRequest(
     }
     if (node.isObject()) {
       for (Map.Entry<String, JsonNode> property : node.properties()) {
+        // The key's check is defence alone: Jackson 3.3.0 refuses a lone surrogate in a key while
+        // parsing, so such a body is not one JSON value (lone-surrogate-in-key), never this refusal
         if (!unicode(property.getKey()) || !unicode(property.getValue())) {
           return false;
         }

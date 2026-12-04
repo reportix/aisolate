@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
-import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.sdk.PastQuestion;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -42,10 +41,10 @@ class CompletionRequestConformanceTest {
     // Arrange
     byte[] body =
         request.has("body_base64")
-            ? Base64.getDecoder().decode(request.path("body_base64").asString())
-            : request.path("body").asString().getBytes(StandardCharsets.UTF_8);
-    String airlock = FILE.path("airlock").asString();
-    JsonNode expect = request.path("expect");
+            ? Base64.getDecoder().decode(request.get("body_base64").asString())
+            : request.get("body").asString().getBytes(StandardCharsets.UTF_8);
+    String airlock = FILE.get("airlock").asString();
+    JsonNode expect = request.get("expect");
 
     // Act
     Object outcome;
@@ -57,30 +56,46 @@ class CompletionRequestConformanceTest {
 
     // Assert
     if (expect.has("status")) {
+      assertThat(expect.propertyNames())
+          .containsExactlyInAnyOrder("status", "type", "code", "param", "message");
       assertThat(outcome).isInstanceOf(CompletionRefusal.class);
       CompletionRefusal refusal = (CompletionRefusal) outcome;
-      assertThat(refusal.status()).isEqualTo(expect.path("status").asInt());
-      assertThat(refusal.type()).isEqualTo(expect.path("type").asString());
-      assertThat(refusal.code()).isEqualTo(expect.path("code").asString());
-      assertThat(expect.has("param")).as("the case gives param, null when none").isTrue();
+      assertThat(refusal.status()).isEqualTo(expect.get("status").asInt());
+      assertThat(refusal.type()).isEqualTo(expect.get("type").asString());
+      assertThat(refusal.code()).isEqualTo(expect.get("code").asString());
       assertThat(refusal.param()).isEqualTo(text(expect.get("param")));
-      assertThat(refusal.getMessage()).isEqualTo(expect.path("message").asString());
+      assertThat(refusal.callerMessage()).isEqualTo(expect.get("message").asString());
+      // What a log line or a span may print with the exception: the code, one of a closed set, and
+      // the status, so neither the caller's sentence nor a key the caller chose
+      assertThat(refusal.getMessage())
+          .isEqualTo(refusal.code() + " (" + refusal.status() + ")")
+          .doesNotContain(refusal.callerMessage());
+      assertThat(refusal.toString()).doesNotContain(refusal.callerMessage());
+      if ("field".equals(refusal.code())) {
+        // The param ends in the caller's key here; elsewhere it is a word of the airlock's own
+        // (model, n) that the code may hold
+        assertThat(refusal.toString()).doesNotContain(refusal.param());
+      }
       // A parser's exception may quote the body: none is chained
       assertThat(refusal.getCause()).isNull();
       return;
     }
+    assertThat(expect.propertyNames())
+        .containsExactlyInAnyOrder("question", "earlier", "caller_system_text", "stream");
     assertThat(outcome).isInstanceOf(CompletionRequest.class);
     CompletionRequest read = (CompletionRequest) outcome;
-    List<String> earlier = strings(expect.path("earlier"));
-    assertThat(read.question()).isEqualTo(expect.path("question").asString());
+    List<String> earlier = strings(expect.get("earlier"));
+    boolean systemText = expect.get("caller_system_text").asBoolean();
+    assertThat(read.question()).isEqualTo(expect.get("question").asString());
     assertThat(read.earlierQuestions()).isEqualTo(earlier);
-    assertThat(read.callerSystemText()).isEqualTo(expect.path("caller_system_text").asBoolean());
-    assertThat(read.stream()).isEqualTo(expect.path("stream").asBoolean());
+    assertThat(read.callerSystemText()).isEqualTo(systemText);
+    assertThat(read.stream()).isEqualTo(expect.get("stream").asBoolean());
     // What a handler is handed, and what the audit line names
     assertThat(read.conversation().view().questions())
         .extracting(PastQuestion::text)
         .isEqualTo(earlier);
-    assertThat(read.format()).isEqualTo(RequestFormat.openAi(read.callerSystemText()));
+    assertThat(read.format().format()).isEqualTo("openai");
+    assertThat(read.format().callerSystemText()).isEqualTo(systemText ? "ignored" : null);
   }
 
   private static String text(JsonNode node) {
