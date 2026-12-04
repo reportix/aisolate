@@ -446,6 +446,7 @@ public final class Renderer {
     if (t.runsMcpServer()) {
       env.add(buildEnv("AISOLATE_TOOL_SERVER_URL", "http://" + t.mcpServer() + ":8081/mcp"));
     }
+    env.addAll(buildDoorEnv());
     env.add(buildEnv("AISOLATE_PUBLIC_URL", settings.ingress().publicUrl()));
     env.add(buildEnv("AISOLATE_CORS_ALLOWED_ORIGINS", settings.corsAllowedOrigins()));
     env.addAll(buildLlmEnv(t));
@@ -852,6 +853,19 @@ public final class Renderer {
                 AuditIngestToken.KEY,
                 Base64.getEncoder().encodeToString(token.getBytes(StandardCharsets.UTF_8))))
         .build();
+  }
+
+  /**
+   * The install's tool call limit and how many airlock pods of the version share it. A pod keeps no
+   * count with its siblings, so each admits its share, {@code max(1, ⌊callsPerMinute / pods⌋)}, and
+   * the version's pods together never pass the install's figure. Every airlock pod gets both,
+   * whatever its version's tools, so none falls back on the pod's own defaults.
+   */
+  private List<EnvVar> buildDoorEnv() {
+    return List.of(
+        buildEnv(
+            "AISOLATE_TOOLS_CALLS_PER_MINUTE", String.valueOf(settings.tools().callsPerMinute())),
+        buildEnv("AISOLATE_TOOLS_PODS", String.valueOf(settings.airlockPods().replicas())));
   }
 
   /** Without an ingest the pod prints its lines to stdout alone. */

@@ -16,6 +16,7 @@ import com.reportix.aisolate.controller.support.TestSettings;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.LabelSelector;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
@@ -26,6 +27,8 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicy;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyEgressRule;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyIngressRule;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPeer;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -676,6 +680,96 @@ class RendererTest {
         .contains("app=backend:" + Renderer.AUDIT_INGEST_PORT);
   }
 
+  @Test
+  void givenAToolCallLimitAndReplicas_whenEveryVersionRendered_thenEachAirlockPodAloneIsToldBoth() {
+    // Arrange: neither the default limit nor one pod, so a value taken from anywhere but the
+    // settings shows
+    Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
+
+    // Act
+    List<HasMetadata> hr = limited.render(RELEASE, HR_V1, OWNERS);
+    List<HasMetadata> ff = limited.render(RELEASE, FF_V1, OWNERS);
+    List<HasMetadata> discovery =
+        limited.renderDiscovery(List.of(RELEASE), List.of(spaceOwner("hr-acme")));
+
+    // Assert: the install's figure and how many pods share it, as each pod keeps no count with its
+    // siblings; on every version's airlock pod, founders-finance's too though it runs no MCP
+    // server, and on no other pod
+    assertThat(findToolsEnv(hr, ff, discovery))
+        .isEqualTo(
+            Map.of(
+                HR_POD + "/airlock",
+                List.of("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3"),
+                HR_MCP + "/tools",
+                List.of(),
+                FF_POD + "/airlock",
+                List.of("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3"),
+                Renderer.DISCOVERY + "/discovery",
+                List.of()));
+    assertThat(Stream.of(findDeployment(hr, HR_POD), findDeployment(ff, FF_POD)))
+        .allSatisfy(d -> assertThat(d.getSpec().getReplicas()).isEqualTo(3));
+  }
+
+  @Test
+  void givenAirlockWithToolCallers_whenRendered_thenItsPoliciesAndIngressAreThoseWithoutThem()
+      throws IOException {
+    // Arrange: hr-assistant opens its door to two tool callers
+    Configuration release = parseWithToolCallers();
+
+    // Act
+    List<HasMetadata> door = renderer.render(release, HR_V1, OWNERS);
+    List<HasMetadata> before = renderer.render(RELEASE, HR_V1, OWNERS);
+
+    // Assert: the door is a path of the airlock pod, so the MCP server stays reached from that
+    // pod alone, on its port, and by the scraper on the management port
+    assertThat(release.accessOf("hr-assistant").toolCallers())
+        .containsExactly("agents", "reporting");
+    NetworkPolicy mcpServer = findPolicy(door, HR_MCP);
+    assertThat(ingressPeers(mcpServer))
+        .containsExactly(
+            "{aisolate.dev/airlock=hr-assistant,aisolate.dev/role=airlock,aisolate.dev/version=v1}"
+                + ":8081",
+            "{}/{aisolate.dev/scraper=true}:" + Renderer.MANAGEMENT_PORT);
+    assertThat(of(door, NetworkPolicy.class))
+        .extracting(NetworkPolicy::getSpec)
+        .isEqualTo(of(before, NetworkPolicy.class).stream().map(NetworkPolicy::getSpec).toList());
+    // The version's Prefix path already routes .../versions/v1/mcp to the airlock pod
+    assertThat(of(door, Ingress.class))
+        .extracting(Ingress::getSpec)
+        .isEqualTo(of(before, Ingress.class).stream().map(Ingress::getSpec).toList());
+    assertThat(
+            of(door, Ingress.class).getFirst().getSpec().getRules().getFirst().getHttp().getPaths())
+        .singleElement()
+        .satisfies(path -> {
+          assertThat(path.getPathType()).isEqualTo("Prefix");
+          assertThat(path.getPath())
+              .isEqualTo("/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/");
+        });
+  }
+
+  /**
+   * {@code <deployment>/<container>} of every container of every Deployment, init containers too,
+   * to its {@code AISOLATE_TOOLS_*} variables as {@code name=value}, in their order.
+   */
+  @SafeVarargs
+  private static Map<String, List<String>> findToolsEnv(List<HasMetadata>... objects) {
+    Map<String, List<String>> env = new HashMap<>();
+    for (List<HasMetadata> some : objects) {
+      for (Deployment deployment : of(some, Deployment.class)) {
+        var pod = deployment.getSpec().getTemplate().getSpec();
+        Stream.concat(pod.getInitContainers().stream(), pod.getContainers().stream())
+            .forEach(container ->
+                env.put(
+                    deployment.getMetadata().getName() + "/" + container.getName(),
+                    container.getEnv().stream()
+                        .filter(e -> e.getName().startsWith("AISOLATE_TOOLS_"))
+                        .map(e -> e.getName() + "=" + e.getValue())
+                        .toList()));
+      }
+    }
+    return env;
+  }
+
   /**
    * {@code <deployment>/<container>} of every container of every Deployment, init containers too,
    * to its {@code AISOLATE_CONVERSATIONS_URL}.
@@ -804,13 +898,7 @@ class RendererTest {
   void givenAirlockWithToolCallers_whenRendered_thenItsVersionsServedDocumentCarriesThem()
       throws IOException {
     // Arrange: hr-assistant names two tool callers; founders-finance names none
-    Configuration release =
-        parse(
-            "airlocks.yaml",
-            y ->
-                y.replaceFirst(
-                    "callers: \\[\"\\*\"\\]",
-                    "callers: [\"*\"]\n    toolCallers: [agents, reporting]"));
+    Configuration release = parseWithToolCallers();
 
     // Act
     Map<String, String> served =
@@ -950,6 +1038,55 @@ class RendererTest {
 
   private static String addDraft(String versions, String testers) {
     return versions.replaceFirst("version: v1", "version: v1\n  draft: {testers: " + testers + "}");
+  }
+
+  /** The fixture documents with hr-assistant naming two tool callers, the first airlock alone. */
+  private static Configuration parseWithToolCallers() throws IOException {
+    return parse(
+        "airlocks.yaml",
+        y ->
+            y.replaceFirst(
+                "callers: \\[\"\\*\"\\]",
+                "callers: [\"*\"]\n    toolCallers: [agents, reporting]"));
+  }
+
+  /**
+   * Each ingress peer as {@code {label=value,...}:port}, a namespace selector's labels before a
+   * slash; {@code *} for every source or every port.
+   */
+  private static List<String> ingressPeers(NetworkPolicy policy) {
+    return policy.getSpec().getIngress().stream()
+        .flatMap((NetworkPolicyIngressRule rule) -> {
+          String ports =
+              rule.getPorts().isEmpty()
+                  ? "*"
+                  : rule.getPorts().stream()
+                      .map(p -> String.valueOf(p.getPort().getIntVal()))
+                      .collect(Collectors.joining(","));
+          return rule.getFrom().isEmpty()
+              ? Stream.of("*:" + ports)
+              : rule.getFrom().stream().map(peer -> describePeer(peer) + ":" + ports);
+        })
+        .toList();
+  }
+
+  private static String describePeer(NetworkPolicyPeer peer) {
+    if (peer.getIpBlock() != null) {
+      return peer.getIpBlock().getCidr();
+    }
+    String pods = peer.getPodSelector() == null ? "*" : describeLabels(peer.getPodSelector());
+    return peer.getNamespaceSelector() == null
+        ? pods
+        : describeLabels(peer.getNamespaceSelector()) + "/" + pods;
+  }
+
+  private static String describeLabels(LabelSelector selector) {
+    Map<String, String> labels =
+        selector.getMatchLabels() == null ? Map.of() : selector.getMatchLabels();
+    return new TreeMap<>(labels)
+        .entrySet().stream()
+            .map(e -> e.getKey() + "=" + e.getValue())
+            .collect(Collectors.joining(",", "{", "}"));
   }
 
   /** Each egress peer as {@code cidr:port} or {@code label=value,...:port}. */

@@ -8,7 +8,8 @@ import java.util.Map;
 /**
  * An installation's settings as the chart writes them, for every controller test: the model on the
  * model host, the HR database and the trace collector mapped to peers, a hosted model and Bedrock
- * in one Region behind the egress proxy, and Bedrock held to model ids and geography profiles.
+ * in one Region behind the egress proxy, Bedrock held to model ids and geography profiles, and the
+ * chart's default tool call limit.
  */
 public final class TestSettings {
 
@@ -74,7 +75,8 @@ public final class TestSettings {
               "http://backend.aisolate.svc:8085/v1/conversations"),
           new ControllerProperties.Scheduling(Map.of(), List.of()),
           new ControllerProperties.Llms(
-              new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)));
+              new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)),
+          new ControllerProperties.Tools(30));
 
   /** The same installation with the egress proxy on or off. */
   public static ControllerProperties withProxy(ControllerProperties s, boolean enabled) {
@@ -97,7 +99,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.tools());
   }
 
   /** The same installation sending its traces to {@code endpoint}; blank for nowhere. */
@@ -116,7 +119,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.tools());
   }
 
   /** The same installation with every pod the controller renders under {@code runtimeClass}. */
@@ -135,7 +139,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.tools());
   }
 
   /**
@@ -157,7 +162,8 @@ public final class TestSettings {
         new ControllerProperties.Code(""),
         new ControllerProperties.Conversations(""),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.tools());
   }
 
   /**
@@ -180,7 +186,8 @@ public final class TestSettings {
         s.code(),
         conversations,
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.tools());
   }
 
   /**
@@ -202,7 +209,32 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         scheduling,
-        s.llms());
+        s.llms(),
+        s.tools());
+  }
+
+  /**
+   * The same installation with {@code callsPerMinute} as its tool call limit and {@code replicas}
+   * airlock pods for each version.
+   */
+  public static ControllerProperties withToolCallLimit(
+      ControllerProperties s, int callsPerMinute, int replicas) {
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        new ControllerProperties.AirlockPods(replicas, s.airlockPods().runtimeClassName()),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        new ControllerProperties.Tools(callsPerMinute));
   }
 
   private TestSettings() {}
