@@ -283,15 +283,16 @@ describe("a gateway's lines in words", () => {
     expect(said).toBe(word);
   });
 
+  // In lower case, as the airlock's reasons beside them: "Refused · no listed role"
   it.each([
-    ["on_behalf_of_unlisted", "On-behalf-of client not listed"],
-    ["on_behalf_of_person", "On-behalf-of header beside a person's token"],
-    ["on_behalf_of_invalid", "Invalid on-behalf-of subject"],
-    ["invalid", "Malformed request"],
-    ["field", "Field not allowed"],
-    ["unsupported", "Field the model cannot honour"],
-    ["model", "Unknown model"],
-    ["size", "Request too large"],
+    ["on_behalf_of_unlisted", "on-behalf-of client not listed"],
+    ["on_behalf_of_person", "on-behalf-of header beside a person's token"],
+    ["on_behalf_of_invalid", "invalid on-behalf-of subject"],
+    ["invalid", "malformed request"],
+    ["field", "field not allowed"],
+    ["unsupported", "field the model cannot honour"],
+    ["model", "unknown model"],
+    ["size", "request too large"],
   ])("givenARefusalOfTheGateway_%s_whenLabelled_thenRefusedWith_%s", (reason, words) => {
     // Arrange / Act
     const said = outcomeLabel({ outcome: "refused", reason });

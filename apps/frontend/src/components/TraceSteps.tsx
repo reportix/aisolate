@@ -3,7 +3,7 @@
 import { CpuIcon, DatabaseIcon, DotIcon, Section, WrenchIcon, cx, tableFrame } from "@aisolate/ui";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
-import { type AuditLine, type GatewayLine, isGatewayLine, outcomeOf } from "@/lib/audit";
+import { type AuditLine, type GatewayLine, outcomeOf } from "@/lib/audit";
 import { number } from "@/lib/text";
 import { CopyButton } from "./CopyButton";
 import {
@@ -14,7 +14,8 @@ import {
   detailsOf,
   duration,
   extentOf,
-  ioOf,
+  gatewayIoOf,
+  gatewayLinesOf,
 } from "@/lib/trace";
 
 const ICON = { model: CpuIcon, tool: WrenchIcon, data: DatabaseIcon, step: DotIcon };
@@ -200,24 +201,33 @@ function StepDetails({
 }
 
 /**
- * A gateway call's request with its answer beside it, each a link to its audit event, or "No answer
- * recorded" when the pod stopped mid-call; then what the audit record holds of their text.
+ * A gateway call's request with its answer beside it, each a link to its audit event; "No answer
+ * recorded" when the pod stopped mid-call, "No request recorded" when only its answer line is
+ * stored; then what the audit record holds of their text. A count a line does not hold is a dash.
  */
 export function GatewayCall({ detail }: { detail: TraceDetail }) {
-  const { event: request, answer_event: answer } = detail;
-  if (!isGatewayLine(request)) return null;
+  const call = gatewayLinesOf(detail);
+  if (!call) return null;
+  const { request, requestId, answer, answerId } = call;
+  const count = (n: number | undefined) => (n == null ? "—" : number(n));
   return (
     <Section title="Request and answer">
       <div className="grid gap-4 px-4 py-3">
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
           <Half label="Request">
-            <EventLink id={detail.event_id} />
-            {` · ${request.model.id} · ${request.message_count ?? 0} messages · ${number(request.request_bytes ?? 0)} bytes`}
+            {request && requestId !== null ? (
+              <>
+                <EventLink id={requestId} />
+                {` · ${request.model.id} · ${count(request.message_count)} messages · ${count(request.request_bytes)} bytes`}
+              </>
+            ) : (
+              <span className="text-ink-tertiary">No request recorded</span>
+            )}
           </Half>
           <Half label="Answer">
-            {answer && detail.answer_event_id !== null ? (
+            {answer && answerId !== null ? (
               <>
-                <EventLink id={detail.answer_event_id} />
+                <EventLink id={answerId} />
                 {` · ${outcomeOf(answer.outcome ?? null)} · status ${answer.status ?? "—"}`}
               </>
             ) : (
@@ -225,7 +235,7 @@ export function GatewayCall({ detail }: { detail: TraceDetail }) {
             )}
           </Half>
         </dl>
-        <ExchangeIo io={ioOf(request, answer)} />
+        <ExchangeIo io={gatewayIoOf(request, answer)} />
       </div>
     </Section>
   );

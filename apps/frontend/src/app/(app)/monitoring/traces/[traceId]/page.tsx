@@ -12,6 +12,7 @@ import {
   type TraceDetail,
   type TraceSummary,
   duration,
+  gatewayLinesOf,
   ioOf,
   rowsOf,
   spansMessage,
@@ -51,10 +52,10 @@ function Trace({ detail }: { detail: TraceDetail }) {
   const space = overview?.spaces.find((s) => s.id === e.space)?.name ?? e.space;
   const rows = detail.steps ? rowsOf(detail.steps) : [];
   const message = spansMessage(detail.spans_status);
-  // A gateway's call: its request line, its answer line beside it; how it ended and what it cost
-  // are the answer line's.
+  // A gateway's call: its request line, its answer line beside it, either one maybe not stored; how
+  // it ended and what it cost are the answer line's.
   const gateway = isGatewayLine(e);
-  const answer = detail.answer_event;
+  const answer = gatewayLinesOf(detail)?.answer ?? null;
   const ended = gateway ? answer : e;
   const outcome: TraceSummary["outcome"] = gateway ? (answer?.outcome ?? "no_answer") : e.outcome;
   const spent = ended?.model;

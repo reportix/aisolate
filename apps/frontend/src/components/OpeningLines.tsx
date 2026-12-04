@@ -77,6 +77,9 @@ function Lines({ opening }: { opening: Opening }) {
   );
 }
 
+/** The PDF and the XBRL report are an airlock's: a gateway's lines are in the JSON alone. */
+const REPORTS_LEAVE_OUT = { pdf: "no gateway lines", xbrl: "no gateway lines" };
+
 type ViewProps = {
   opening: Opening;
   /** The pages read so far; null while the first loads. */
@@ -109,7 +112,7 @@ export function LinesView({
       <Section
         title="Lines"
         description="The lines this opening covers, newest first, with their questions. Each read, here, on a line's page or in an export, goes on the record."
-        action={<ExportMenu onExport={onExport} busy={exporting} />}
+        action={<ExportMenu onExport={onExport} busy={exporting} hints={REPORTS_LEAVE_OUT} />}
         loading={!lines && { rows: 3, cols: 10 }}
       >
         {lines && <AuditTable events={lines.items} opening={opening.id} />}

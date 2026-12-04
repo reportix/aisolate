@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { AuditLine } from "../audit";
 import {
   type Step,
+  type TraceDetail,
   detailsOf,
   duration,
   filtersSearch,
+  gatewayIoOf,
+  gatewayLinesOf,
   ioOf,
   rowsOf,
   spansMessage,
@@ -302,6 +305,52 @@ describe("the tracing filters keep no question", () => {
   });
 });
 
+describe("a gateway call's two lines from its trace", () => {
+  const traced = (
+    event: TraceDetail["event"],
+    answer: TraceDetail["answer_event"],
+  ): TraceDetail => ({
+    trace_id: "9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c",
+    event_id: 2001,
+    event,
+    answer_event_id: answer ? 2002 : null,
+    answer_event: answer,
+    spans_status: "held",
+    steps: [],
+  });
+
+  it("givenARequestLineWithItsAnswerLine_whenRead_thenEachInItsPlace", () => {
+    // Arrange / Act
+    const call = gatewayLinesOf(traced(gatewayRequestDetail.event, gatewayAnswerDetail.event));
+
+    // Assert
+    expect(call).toEqual({
+      request: gatewayRequestDetail.event,
+      requestId: 2001,
+      answer: gatewayAnswerDetail.event,
+      answerId: 2002,
+    });
+  });
+
+  it("givenAnAnswerLineAlone_whenRead_thenItIsTheAnswerAndNoRequest", () => {
+    // Arrange / Act: the backend gives the answer line as the trace's event
+    const call = gatewayLinesOf(traced(gatewayAnswerDetail.event, null));
+
+    // Assert
+    expect(call).toEqual({
+      request: null,
+      requestId: null,
+      answer: gatewayAnswerDetail.event,
+      answerId: 2001,
+    });
+  });
+
+  it("givenAnExchange_whenRead_thenNoGatewayCall", () => {
+    // Arrange / Act / Assert
+    expect(gatewayLinesOf(traced(sealedDetail.event, null))).toBeNull();
+  });
+});
+
 describe("a gateway call's inputs and outputs", () => {
   it("givenASealedRequestAndItsSealedAnswer_whenShown_thenSealedAndTheAnswersOutcomeAndStatus", () => {
     // Arrange / Act
@@ -311,6 +360,15 @@ describe("a gateway call's inputs and outputs", () => {
     expect(JSON.parse(io.inputs)).toEqual({ text: "sealed" });
     expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", status: 200 });
     expect(io.note).toBe("From the audit record. Its request and answer are sealed.");
+  });
+
+  it("givenAnAnswerLineWithoutItsRequestLine_whenShown_thenNoRequestAndTheAnswersOutcome", () => {
+    // Arrange / Act
+    const io = gatewayIoOf(null, gatewayAnswerDetail.event);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ request: "not recorded" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", status: 200 });
   });
 
   it("givenARequestWithoutAnAnswerLine_whenShown_thenNoAnswer", () => {

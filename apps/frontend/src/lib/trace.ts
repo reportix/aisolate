@@ -266,6 +266,33 @@ export type Io = { inputs: string; outputs: string; note: string };
  * keep what stays readable. A gateway's call reads its request from its request line and its
  * answer from `answer`, its answer line, each as its own line keeps it.
  */
+/** A gateway call's two lines, either one null when it is not stored, each with its event's id. */
+export type GatewayLines = {
+  request: GatewayLine | null;
+  requestId: number | null;
+  answer: GatewayLine | null;
+  answerId: number | null;
+};
+
+/**
+ * A gateway call's two lines from its trace; null for any other trace. The backend reads a call as
+ * its request line with its answer line beside it, and a call whose request line is not stored (not
+ * kept with `failClosed` off, or refused by the backend) as its answer line alone, which is then the
+ * trace's event: that line is the answer, never the request.
+ */
+export function gatewayLinesOf(detail: TraceDetail): GatewayLines | null {
+  const e = detail.event;
+  if (!isGatewayLine(e)) return null;
+  return e.event === "gateway_answer"
+    ? { request: null, requestId: null, answer: e, answerId: detail.event_id }
+    : {
+        request: e,
+        requestId: detail.event_id,
+        answer: detail.answer_event,
+        answerId: detail.answer_event_id,
+      };
+}
+
 export function ioOf(event: AuditLine | GatewayLine, answer: GatewayLine | null = null): Io {
   if (isGatewayLine(event)) return gatewayIoOf(event, answer);
   const sealed = isSealed(event);
@@ -289,11 +316,16 @@ export function ioOf(event: AuditLine | GatewayLine, answer: GatewayLine | null 
   };
 }
 
-function gatewayIoOf(request: GatewayLine, answer: GatewayLine | null): Io {
-  const sealed = isSealed(request) || (answer !== null && isSealed(answer));
+/** A gateway call's inputs and outputs; either line null when it is not stored. */
+export function gatewayIoOf(request: GatewayLine | null, answer: GatewayLine | null): Io {
+  const sealed = (request !== null && isSealed(request)) || (answer !== null && isSealed(answer));
   return {
     inputs: JSON.stringify(
-      isSealed(request) ? { text: "sealed" } : { request: request.request },
+      request === null
+        ? { request: "not recorded" }
+        : isSealed(request)
+          ? { text: "sealed" }
+          : { request: request.request },
       null,
       2,
     ),

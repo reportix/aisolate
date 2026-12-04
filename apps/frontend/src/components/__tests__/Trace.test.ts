@@ -104,4 +104,40 @@ describe("GatewayCall shows the request with its answer beside it", () => {
     expect(html).toContain("No answer recorded");
     expect(html).not.toContain('href="/audit/2002"');
   });
+
+  it("givenAnAnswerLineWithoutItsRequestLine_whenShown_thenNoRequestRecordedAndTheAnswerLinked", () => {
+    // Arrange: the backend reads such a trace as its answer line alone, as its event
+    const detail: TraceDetail = {
+      ...trace(null),
+      event_id: 2002,
+      event: gatewayAnswerDetail.event,
+    };
+
+    // Act
+    const html = call(detail);
+
+    // Assert: the answer is the answer, never taken for the request
+    expect(html).toContain("No request recorded");
+    expect(html).toContain('href="/audit/2002"');
+    expect(html).toContain("Answered · status 200");
+    expect(html).not.toContain("No answer recorded");
+    expect(html).not.toContain("0 messages");
+    expect(html).not.toContain("0 bytes");
+  });
+
+  it("givenARequestLineWithoutItsCounts_whenShown_thenADashNotZero", () => {
+    // Arrange: a line that holds no count says nothing of it
+    const uncounted = {
+      ...gatewayRequestDetail.event,
+      message_count: undefined,
+      request_bytes: undefined,
+    };
+
+    // Act
+    const html = call({ ...trace(null), event: uncounted });
+
+    // Assert
+    expect(html).toContain("— messages");
+    expect(html).toContain("— bytes");
+  });
 });

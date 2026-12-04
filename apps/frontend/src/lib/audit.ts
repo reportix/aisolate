@@ -290,14 +290,14 @@ export const REASONS: Record<string, string> = {
   deadline: "out of time",
   internal: "internal",
   // A request the gateway turned away; it reached no model.
-  on_behalf_of_unlisted: "On-behalf-of client not listed",
-  on_behalf_of_person: "On-behalf-of header beside a person's token",
-  on_behalf_of_invalid: "Invalid on-behalf-of subject",
-  invalid: "Malformed request",
-  field: "Field not allowed",
-  unsupported: "Field the model cannot honour",
-  model: "Unknown model",
-  size: "Request too large",
+  on_behalf_of_unlisted: "on-behalf-of client not listed",
+  on_behalf_of_person: "on-behalf-of header beside a person's token",
+  on_behalf_of_invalid: "invalid on-behalf-of subject",
+  invalid: "malformed request",
+  field: "field not allowed",
+  unsupported: "field the model cannot honour",
+  model: "unknown model",
+  size: "request too large",
 };
 
 /**
