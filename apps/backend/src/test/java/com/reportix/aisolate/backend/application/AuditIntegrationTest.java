@@ -308,7 +308,9 @@ class AuditIntegrationTest {
         "/v1/audit/keys",
         // the API's conversations, and the open's path asked as no open is
         "/v1/conversations",
-        "/v1/conversations/open"
+        "/v1/conversations/open",
+        // the building routes
+        "/v1/build/spaces"
       })
   void givenAUsersToken_whenTheApiIsAskedOnTheIngestPort_then404(String path) {
     // Arrange: a pod holds its users' tokens; the ingest port must not lead it to the API
