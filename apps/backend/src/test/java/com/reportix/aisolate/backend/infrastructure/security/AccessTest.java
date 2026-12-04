@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -511,7 +512,8 @@ class AccessTest {
   // The admin requests nothing, even on a space's list (decision 6): the auditor's role itself
   // answers for a request, as for auditor(), and a space's list for its developers; a builder, who
   // develops nothing, and the approver request nothing. A developer reads no opening but their own,
-  // which the service tells.
+  // which the service tells. Deciding and reading are roles alone: neither reads a space, so they
+  // are asked before the request, which reads the lists.
   @ParameterizedTest(name = "{0}")
   @MethodSource("openingRoles")
   void givenRoles_whenOpeningsAreAsked_thenWhoMay(
@@ -521,14 +523,16 @@ class AccessTest {
     when(spaces.list()).thenReturn(List.of(hr, legal));
 
     // Act
-    boolean mayRequest = access.openingRequester();
     boolean mayDecide = access.approver();
     boolean mayRead = access.openingsReader();
+    int spacesReadByTheRoles = mockingDetails(spaces).getInvocations().size();
+    boolean mayRequest = access.openingRequester();
 
     // Assert
     assertThat(mayRequest).isEqualTo(requester);
     assertThat(mayDecide).isEqualTo(approver);
     assertThat(mayRead).isEqualTo(reader);
+    assertThat(spacesReadByTheRoles).isZero();
   }
 
   // The space a developer's request names: one whose list names them, and never for the admin

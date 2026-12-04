@@ -61,6 +61,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -189,7 +190,7 @@ class OpeningIntegrationTest {
   private Backend backend;
 
   @BeforeAll
-  void theVectorsLinesAndASpaceJasmineDevelops() {
+  void theLinesTheVectorsAndTwoSpaces() {
     // The person's lines in jasmine's space, then in the other, before the vectors': the newest
     // under the key is elena's in acme, then ruth's in the other space, so a developer's request
     // shows that it looks within its scope
@@ -204,6 +205,8 @@ class OpeningIntegrationTest {
             SealedLines.JSON.readTree(
                 SealedLines.sealed(
                     "exchange", inThe(OTHER, "other", "paul@example.com", "other-portal")));
+    // Its key rewritten without sealing the line again: a request looks the key up and opens no
+    // line, so the seal under the old key matters to no test
     ((ObjectNode) othersOnly.get("sealed")).put("key_id", OTHERS_ONLY);
     lines.add(SealedLines.JSON.writeValueAsString(othersOnly));
     // Decision 4 takes the newest line by id: no-trace-id, elena's, goes last (ruling 3)
@@ -403,17 +406,21 @@ class OpeningIntegrationTest {
   }
 
   // Decision 6: the auditor's role decides, so an auditor whom a space's list names requests as
-  // the auditor, with the auditor's scope: every space, the person the newest line anywhere's
-  @Test
-  void givenADeveloperWhoAudits_whenRequestingForEverySpace_thenAsAuditor() {
-    // Arrange: the auditor on a space's list
+  // the auditor, with the auditor's scope, whether naming no space or the one they develop: the
+  // person is the newest line anywhere's, where a developer naming that space, which holds no line,
+  // would be 404
+  @ParameterizedTest(name = "space {0}")
+  @NullSource
+  @ValueSource(strings = "openings-audited")
+  void givenADeveloperWhoAudits_whenRequesting_thenAsAuditor(String space) {
+    // Arrange: the auditor on a space's list; the first row makes the space, the second finds it
     String audited =
         """
         {"id":"openings-audited","name":"Openings audited","developers":["auditor@example.com"],
          "roles":["employee"]}
         """;
-    assertThat(backend.send("andrew", "POST", "/v1/spaces", audited).statusCode()).isEqualTo(201);
-    String form = form(KEY, "2026-10-16", "2026-10-16", null, null, REASON);
+    assertThat(backend.send("andrew", "POST", "/v1/spaces", audited).statusCode()).isIn(201, 409);
+    String form = form(KEY, "2026-10-16", "2026-10-16", space, null, REASON);
 
     // Act
     HttpResponse<String> response = backend.send("auditor", "POST", OPENINGS, form);
@@ -422,7 +429,8 @@ class OpeningIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
     JsonNode opening = JSON.readTree(response.body());
     assertThat(opening.path("requester_role").asString()).isEqualTo("auditor");
-    assertThat(opening.path("space").isNull()).isTrue();
+    assertThat(opening.path("space").isNull() ? null : opening.path("space").asString())
+        .isEqualTo(space);
     assertThat(opening.path("user").asString()).isEqualTo("elena@example.com");
     JsonNode requested = events("auditor", opening.path("id").asLong()).getFirst().path("event");
     assertThat(requested.path("role").asString()).isEqualTo("auditor");
