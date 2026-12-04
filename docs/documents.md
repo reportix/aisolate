@@ -108,7 +108,6 @@ spec:
   description: "Employment contracts: position, pay, working time, notice and confidentiality."
   access:
     roles: [ceo, employee]   # its own roles, besides the space's; the rules decide what each sees
-    # toolCallers: [agents]  # the OAuth clients that may call the tools directly (azp, exact); to close the door write []: left out, the airlock keeps its tool callers
   conversations:               # to stop keeping, write false: left out, the airlock keeps its setting
     keep: true                 # each person's questions and answers, sealed, per conversation
 ---
