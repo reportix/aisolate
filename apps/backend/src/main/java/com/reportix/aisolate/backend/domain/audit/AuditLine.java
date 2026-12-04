@@ -32,10 +32,10 @@ public record AuditLine(String body, String digest, Columns columns) {
   public static final String GENESIS = "0".repeat(64);
 
   /** A gateway's line written before the model is called, and so without an outcome. */
-  static final String GATEWAY_REQUEST = "gateway_request";
+  public static final String GATEWAY_REQUEST = "gateway_request";
 
   /** A gateway's line written when the call ends. */
-  static final String GATEWAY_ANSWER = "gateway_answer";
+  public static final String GATEWAY_ANSWER = "gateway_answer";
 
   static final List<String> EVENTS =
       List.of("exchange", "refusal", GATEWAY_REQUEST, GATEWAY_ANSWER);

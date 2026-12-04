@@ -43,7 +43,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * version), so unknown fields and dangling references are refused in its own words, an LLM provider
  * the airlock pod has no client for included; a main LLM that resolves to nothing is refused as the
  * AIsolate UI's form refuses it. Only the stored rows reach the pods: the project's documents
- * become rows, never files of their own.
+ * become rows, never files of their own. A deploy brings code, so its AirlockVersion is never a
+ * gateway: one is created in the AIsolate UI or through the API.
  */
 public final class DocumentForms {
 
@@ -108,7 +109,7 @@ public final class DocumentForms {
    * @param documentsYaml the project file as one YAML stream; null or blank for none
    * @throws InvalidFormException an unset variable, a key written twice, a document of another kind
    *     or API group, not exactly one AirlockVersion, more than one Airlock or one of another
-   *     airlock, no airlock, or a field that is not the developer's to set
+   *     airlock, no airlock, a field that is not the developer's to set, or a gateway block
    */
   public static Project scan(String documentsYaml, Map<String, String> variables) {
     ProjectDocuments.Split split;
@@ -163,6 +164,13 @@ public final class DocumentForms {
     refuseSecretRefs(spec, where, refused);
     if (spec.has("jar")) {
       refused.add(where + "spec.jar is the deploy's to set");
+    }
+    // The key alone makes a gateway, its block empty or null, as the loader reads it.
+    if (spec.has("gateway")) {
+      refused.add(
+          where
+              + "spec.gateway: a gateway takes no code; create it in the AIsolate UI or through the"
+              + " API");
     }
     ObjectNode airlockDocument = airlocks.isEmpty() ? null : airlocks.getFirst();
     if (airlockDocument != null) {
@@ -357,7 +365,10 @@ public final class DocumentForms {
     }
   }
 
-  /** The version as the form saves it: its models keyless, as a project never holds a key. */
+  /**
+   * The version as the form saves it: its models keyless, as a project never holds a key. A chat
+   * version: the scan refuses a gateway.
+   */
   public static VersionFormDTO toForm(AirlockVersionDocument version) {
     AirlockVersionDocument.Spec spec = version.spec();
     return new VersionFormDTO(
@@ -369,7 +380,8 @@ public final class DocumentForms {
         spec.prompt(),
         spec.tools(),
         version.verifierHandlers(),
-        rows(spec.llms()));
+        rows(spec.llms()),
+        null);
   }
 
   /** A document's models as form rows: no key, which a project never holds. */

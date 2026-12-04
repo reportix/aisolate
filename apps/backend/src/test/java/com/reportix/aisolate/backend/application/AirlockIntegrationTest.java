@@ -1084,6 +1084,103 @@ class AirlockIntegrationTest {
     assertThat(get(jasmine, "/v1/llms/gemma").statusCode()).isEqualTo(404);
   }
 
+  @Test
+  @Order(39)
+  void givenGatewayForm_whenCreated_thenItReadsBackAsSavedWithItsModelsAndItsOpenAiBaseUrl() {
+    // Arrange: granite is the seeded space's; reporting may name the person it asks for
+    assertThat(
+            post(jasmine, SPACE + "/airlocks", "{\"id\":\"gateway-catalogue\",\"name\":\"Models\"}")
+                .statusCode())
+        .isEqualTo(201);
+    String versions = SPACE + "/airlocks/gateway-catalogue/versions";
+    String gateway =
+        """
+        {"version":"v1","description":"The models our systems call.",
+         "gateway":{"models":["granite"],"on_behalf_of":["reporting"]}}
+        """;
+
+    // Act
+    HttpResponse<String> created = post(jasmine, versions, gateway);
+    HttpResponse<String> withPrompt =
+        post(jasmine, versions, gateway.replace("\"v1\"", "\"v2\",\"prompt\":\"Be brief.\""));
+    HttpResponse<String> nowhere =
+        post(jasmine, versions, gateway.replace("\"v1\"", "\"v2\"").replace("granite", "gemma"));
+    JsonNode v1 = JSON.readTree(get(jasmine, versions + "/v1").body());
+
+    // Assert: what an OpenAI client is given, and the models with where each is defined
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+    assertThat(v1).isEqualTo(JSON.readTree(created.body()));
+    assertThat(v1.path("form").path("gateway"))
+        .isEqualTo(JSON.readTree("{\"models\":[\"granite\"],\"on_behalf_of\":[\"reporting\"]}"));
+    assertThat(v1.path("form").path("prompt").asString()).isEmpty();
+    assertThat(v1.path("form").path("llm").asString()).isEmpty();
+    assertThat(v1.path("endpoint").asString())
+        .endsWith("/v1/spaces/hr-acme/airlocks/gateway-catalogue/versions/v1/openai/v1");
+    assertThat(v1.path("main_llm").isNull()).isTrue();
+    assertThat(v1.path("gateway_models")).hasSize(1);
+    assertThat(v1.path("gateway_models").path(0).path("id").asString()).isEqualTo("granite");
+    assertThat(v1.path("gateway_models").path(0).path("from").asString()).isEqualTo("space");
+    assertThat(withPrompt.statusCode()).isEqualTo(400);
+    assertThat(errors(withPrompt))
+        .containsExactly(
+            "prompt: a gateway tells the model nothing; its callers send their own messages");
+    assertThat(nowhere.statusCode()).isEqualTo(400);
+    assertThat(errors(nowhere))
+        .containsExactly(
+            "gateway.models: no model named gemma in this airlock's space or globally");
+    // A chat version lists no models of a gateway
+    JsonNode chat = JSON.readTree(get(jasmine, SEEDED + "/versions/v1").body());
+    assertThat(chat.path("gateway_models").isNull()).isTrue();
+    assertThat(chat.path("form").path("gateway").isNull()).isTrue();
+  }
+
+  @Test
+  @Order(40)
+  void givenGatewayOfferingTheSpacesModel_whenSpaceThenAirlockSavedWithoutIt_then400NamingIt() {
+    // Arrange: models of gateway-home offers the space's granite and nothing else defines it
+    String space =
+        """
+        {"id":"gateway-home","name":"Gateway home","roles":["employee"]%s}
+        """;
+    String llm =
+        ",\"llms\":[{\"id\":\"granite\",\"provider\":\"ollama\",\"url\":\"http://ollama:11434\","
+            + "\"model\":\"granite4.1:8b\"}]";
+    String home = "/v1/spaces/gateway-home";
+    String airlock =
+        """
+        {"id":"gateway-hub","name":"Hub","callers":["*"]%s}
+        """;
+    assertThat(post(rita, "/v1/spaces", space.formatted(llm)).statusCode()).isEqualTo(201);
+    assertThat(post(rita, home + "/airlocks", airlock.formatted("")).statusCode()).isEqualTo(201);
+    HttpResponse<String> gateway =
+        post(
+            rita,
+            home + "/airlocks/gateway-hub/versions",
+            "{\"version\":\"models\",\"gateway\":{\"models\":[\"granite\"]}}");
+    assertThat(gateway.statusCode()).as(gateway.body()).isEqualTo(201);
+
+    // Act: the space's save first; then granite moves to the airlock, whose save comes last
+    HttpResponse<String> spaceSave = put(rita, home, space.formatted(""));
+    HttpResponse<String> moved = put(rita, home + "/airlocks/gateway-hub", airlock.formatted(llm));
+    HttpResponse<String> spaceCleared = put(rita, home, space.formatted(""));
+    HttpResponse<String> airlockSave =
+        put(rita, home + "/airlocks/gateway-hub", airlock.formatted(""));
+
+    // Assert: the words a chat version's model gets
+    assertThat(spaceSave.statusCode()).isEqualTo(400);
+    assertThat(errors(spaceSave))
+        .containsExactly(
+            "llms: gateway-home/gateway-hub/models would have no model granite; define it on their"
+                + " airlock or version first");
+    assertThat(moved.statusCode()).as(moved.body()).isEqualTo(200);
+    assertThat(spaceCleared.statusCode()).as(spaceCleared.body()).isEqualTo(200);
+    assertThat(airlockSave.statusCode()).isEqualTo(400);
+    assertThat(errors(airlockSave))
+        .containsExactly(
+            "llms: gateway-home/gateway-hub/models would have no model granite; define it on their"
+                + " space or version first");
+  }
+
   /** What runs is a version's: v1 of the airlock, created or saved, answering with that model. */
   private void answersWith(String spacePath, String airlockId, String llm) {
     String versions = spacePath + "/airlocks/" + airlockId + "/versions";

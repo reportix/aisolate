@@ -410,6 +410,41 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
+  @Order(10)
+  void givenGatewayCreatedThroughTheApi_whenApplied_thenItsDocumentHoldsItsBlockAlone() {
+    // Arrange: a space of its own, so the other tests' saves of cluster-lab's models stay theirs
+    String space =
+        SPACE_FORM
+            .formatted("")
+            .replace("\"id\":\"cluster-lab\"", "\"id\":\"gateway-lab\"")
+            .replace("\"name\":\"Cluster lab\"", "\"name\":\"Gateway lab\"");
+    assertThat(admin("POST", "/v1/spaces", space, null).statusCode()).isIn(201, 409);
+    assertThat(
+            post(
+                    "/v1/spaces/gateway-lab/airlocks",
+                    "{\"id\":\"gateway-models\",\"name\":\"Models\"}")
+                .statusCode())
+        .isIn(201, 409);
+
+    // Act
+    HttpResponse<String> response =
+        post(
+            "/v1/spaces/gateway-lab/airlocks/gateway-models/versions",
+            "{\"version\":\"v1\",\"gateway\":{\"models\":[\"granite\"],"
+                + "\"on_behalf_of\":[\"reporting\"]}}");
+
+    // Assert: what the controller renders a gateway from; nothing of a chat version beside it
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    assertThat(response.headers().firstValue("AIsolate-Cluster")).contains("applied");
+    GenericKubernetesResource version = resource(AIRLOCK_VERSIONS, "gateway-models-v1");
+    assertThat(version.<Map<String, Object>>get("spec", "gateway"))
+        .isEqualTo(Map.of("models", List.of("granite"), "onBehalfOf", List.of("reporting")));
+    Map<String, Object> spec = version.get("spec");
+    assertThat(spec).doesNotContainKeys("llm", "prompt", "preLLM", "postLLM", "jar", "draft");
+    assertThat((List<String>) version.get("spec", "tools")).isEmpty();
+  }
+
+  @Test
   @Order(11)
   void givenJarAboveTheFormerConfigMapCeiling_whenDeployed_thenStoredAndApplied() {
     // Arrange: the same jar with a 1.2 MB random resource (zeros would deflate away), past 1 MiB

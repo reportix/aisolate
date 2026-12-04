@@ -36,6 +36,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * One deploy of a project into its space: the project is one AirlockVersion, saved with its jar in
@@ -44,9 +45,10 @@ import tools.jackson.databind.JsonNode;
  * it writes over the stored one on every deploy, as the UI's form would, with a Secret for each
  * data source whose credentials the file carries. The file and the jar must agree: what the file
  * lists, the code carries; the loader and the version's own checks refuse otherwise, each once.
- * Everything or nothing: one transaction, the airlock's save included. The result says where each
- * Bedrock model the version sees processes its requests, and when its conversation memory handlers
- * will remember nothing because its airlock keeps no conversations.
+ * Everything or nothing: one transaction, the airlock's save included. A gateway takes no code: a
+ * deploy onto one is refused before anything is saved. The result says where each Bedrock model the
+ * version sees processes its requests, and when its conversation memory handlers will remember
+ * nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -70,6 +72,7 @@ public class DeployService {
   private final ClusterSyncService clusterSync;
   private final ClusterProperties cluster;
   private final TransactionOperations transactions;
+  private final JsonMapper json;
 
   /**
    * @param jar the project's code: its jar, or the zip of a Python project
@@ -131,6 +134,18 @@ public class DeployService {
               + " is not in space "
               + spaceId
               + ": add its Airlock document to aisolate.yaml, or create it in the AIsolate UI");
+    }
+    if (found.isPresent()) {
+      // Before the airlock's save, so nothing of the deploy is stored.
+      versions
+          .find(found.get().id(), project.version())
+          .filter(stored -> VersionFormDTO.from(stored, json).isGateway())
+          .ifPresent(gateway -> {
+            throw prefixed(
+                "AirlockVersion " + project.name(),
+                new InvalidFormException(
+                    List.of("version: " + gateway.label() + " is a gateway, which takes no code")));
+          });
     }
     Airlock airlock = found.orElse(null);
     boolean airlockCreated = false;

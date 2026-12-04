@@ -46,6 +46,8 @@ public class AuditRepository {
 
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
+   * @param oneRowPerTrace a gateway call's request line left out once its answer line is stored, so
+   *     the call is listed once
    */
   public record Filter(
       String space,
@@ -57,7 +59,8 @@ public class AuditRepository {
       String traceId,
       String search,
       Instant from,
-      Instant to) {}
+      Instant to,
+      boolean oneRowPerTrace) {}
 
   /** What the Audit page's one search box looks in: the readable columns, the text being sealed. */
   private static final List<String> SEARCHED =
@@ -157,6 +160,17 @@ public class AuditRepository {
     add(where, params, "ts >= ?", f.from() == null ? null : Timestamp.from(f.from()));
     add(where, params, "ts < ?", f.to() == null ? null : Timestamp.from(f.to()));
     add(where, params, "id < ?", before);
+    if (f.oneRowPerTrace()) {
+      // Its answer line, of the same version, as the pod that wrote both lines tells it.
+      where.append(
+          " AND NOT (event = '"
+              + AuditLine.GATEWAY_REQUEST
+              + "' AND EXISTS (SELECT 1 FROM audit_events answer WHERE answer.event = '"
+              + AuditLine.GATEWAY_ANSWER
+              + "' AND answer.trace_id = audit_events.trace_id AND answer.space ="
+              + " audit_events.space AND answer.airlock = audit_events.airlock AND answer.version"
+              + " = audit_events.version))");
+    }
     params.add(limit);
     return db.sql(
             "SELECT "

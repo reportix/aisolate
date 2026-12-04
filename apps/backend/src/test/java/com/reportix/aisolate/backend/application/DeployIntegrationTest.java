@@ -373,6 +373,63 @@ class DeployIntegrationTest {
   }
 
   @Test
+  @Order(26)
+  void givenAProjectFileWhoseVersionIsAGateway_whenDeploy_then400AndNothingStored() {
+    // Arrange: a deploy brings code, which a gateway never runs; the file would create its airlock
+    String documents =
+        airlockOf("gateway-deployed", "")
+            + """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: gateway-deployed-v1}
+            spec:
+              airlock: gateway-deployed
+              version: v1
+              gateway: {models: [granite]}
+            """;
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, BLOCK + "/deploy", PROJECT_JAR, documents);
+
+    // Assert
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "aisolate.yaml: AirlockVersion gateway-deployed-v1: spec.gateway: a gateway takes no"
+                + " code; create it in the AIsolate UI or through the API");
+    assertThat(get(jasmine, BLOCK + "/airlocks/gateway-deployed").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  @Order(27)
+  void givenAGatewayCreatedInTheUi_whenAProjectIsDeployedOntoIt_then400AndNothingStored() {
+    // Arrange: v1 of gateway-kept is a gateway; the file would save the airlock, then v1 with code
+    create(BLOCK + "/airlocks", "{\"id\":\"gateway-kept\",\"name\":\"Gateway kept\"}");
+    create(
+        BLOCK + "/airlocks/gateway-kept/versions",
+        "{\"version\":\"v1\",\"gateway\":{\"models\":[\"granite\"]}}");
+    String documents =
+        airlockOf("gateway-kept", "  description: Never saved.\n") + versionOf("gateway-kept");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, BLOCK + "/deploy", PROJECT_JAR, documents);
+
+    // Assert: refused before the airlock's save; v1 is the gateway it was, without code
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "AirlockVersion gateway-kept-v1: version: gateway-kept/v1 is a gateway, which takes no"
+                + " code");
+    JsonNode airlock = JSON.readTree(get(jasmine, BLOCK + "/airlocks/gateway-kept").body());
+    assertThat(airlock.path("description").asString()).isEmpty();
+    assertThat(airlock.path("revision").asInt()).isEqualTo(1);
+    JsonNode v1 = JSON.readTree(get(jasmine, BLOCK + "/airlocks/gateway-kept/versions/v1").body());
+    assertThat(v1.path("revision").asInt()).isEqualTo(1);
+    assertThat(v1.path("jar").isNull()).isTrue();
+    assertThat(strings(v1.path("form").path("gateway").path("models"))).containsExactly("granite");
+  }
+
+  @Test
   @Order(6)
   void givenJarAndProjectFile_whenDeploy_then200WithAirlockVersionJarAndNoWarning() {
     // Arrange / Act

@@ -117,6 +117,43 @@ public class AuditService {
       String to,
       String cursor,
       int limit) {
+    return page(
+        space, spaces, airlock, version, user, outcome, traceId, search, from, to, cursor, limit,
+        false);
+  }
+
+  /**
+   * Monitoring's traces: {@link #list} with one line per trace. A gateway call writes two lines
+   * under one trace id, and its answer line stands for it; its request line, only while no answer
+   * line is stored.
+   */
+  public Page traces(
+      String space,
+      List<String> spaces,
+      String airlock,
+      String version,
+      String from,
+      String to,
+      String cursor,
+      int limit) {
+    return page(
+        space, spaces, airlock, version, null, null, null, null, from, to, cursor, limit, true);
+  }
+
+  private Page page(
+      String space,
+      List<String> spaces,
+      String airlock,
+      String version,
+      String user,
+      String outcome,
+      String traceId,
+      String search,
+      String from,
+      String to,
+      String cursor,
+      int limit,
+      boolean oneRowPerTrace) {
     if (outcome != null && !AuditLine.OUTCOMES.contains(outcome)) {
       throw AuditException.invalid("outcome: " + AuditLine.oneOf(AuditLine.OUTCOMES));
     }
@@ -140,7 +177,8 @@ public class AuditService {
             blankToNull(traceId),
             blankToNull(search),
             bound("from", from, false),
-            bound("to", to, true));
+            bound("to", to, true),
+            oneRowPerTrace);
     Long page = before;
     List<AuditRepository.Row> rows =
         transactions.execute(status -> {

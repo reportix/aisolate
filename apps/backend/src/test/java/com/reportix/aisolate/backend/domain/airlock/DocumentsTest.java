@@ -247,6 +247,62 @@ class DocumentsTest {
         .isEqualTo(new AirlockDocument.Conversations(false, 30));
   }
 
+  @Test
+  void givenAGateway_whenToDocuments_thenItsDocumentHoldsItsBlockAndNothingOfAChatVersion() {
+    // Arrange: models of hr-models offers AIsolate's granite and the space's nomic, and lets
+    // reporting name the person it asks for; a gateway's form holds blanks where a chat version's
+    // has its fields
+    String definition =
+        """
+        {"llm":"","prompt":"","tools":[],"context_preparators":[],"memory_handlers":[],
+         "verifiers":[],"llms":[],
+         "gateway":{"models":["granite","nomic"],"on_behalf_of":["reporting"]}}
+        """;
+    AirlockFormDTO form =
+        new AirlockFormDTO(
+            "hr-models", "HR models", "", List.of(), List.of("*"), null, null, null, null);
+    AirlockVersionRepository.Row row =
+        new AirlockVersionRepository.Row(
+            "hr-models",
+            "hr-space",
+            "models",
+            "The models our systems call.",
+            1,
+            "jasmine",
+            null,
+            null,
+            null,
+            JSON.readTree(definition),
+            null,
+            false,
+            null);
+
+    // Act
+    List<Object> documents = new ArrayList<>();
+    documents.add(GLOBAL);
+    documents.addAll(Documents.toDocuments(SPACE, List.of(airlock(form, 1)), List.of(row)));
+    Configuration configuration =
+        ConfigurationLoader.parse(Map.of("documents.yaml", ConfigurationLoader.toYaml(documents)));
+    JsonNode spec =
+        YAML.readTree(ConfigurationLoader.toYaml(List.of(documents.getLast()))).path("spec");
+
+    // Assert: the loader takes it as a gateway; no llm, prompt, handler or tool beside the block
+    assertThat(spec.has("llm") || spec.has("prompt") || spec.has("preLLM") || spec.has("postLLM"))
+        .isFalse();
+    AirlockVersionDocument models = configuration.airlockVersions().get("hr-models-models");
+    assertThat(models.isGateway()).isTrue();
+    assertThat(models.spec().gateway())
+        .isEqualTo(
+            new AirlockVersionDocument.Gateway(List.of("granite", "nomic"), List.of("reporting")));
+    assertThat(models.spec().llm()).isNull();
+    assertThat(models.spec().prompt()).isNull();
+    assertThat(models.spec().preLLM()).isNull();
+    assertThat(models.spec().postLLM()).isNull();
+    assertThat(models.tools()).isEmpty();
+    assertThat(models.spec().jar()).isNull();
+    assertThat(models.spec().draft()).isNull();
+  }
+
   /** hr-contracts of hr-space: where the versions built in the AIsolate UI stand below. */
   private static final Airlock CONTRACTS =
       airlock(

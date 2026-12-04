@@ -123,7 +123,7 @@ class BuildFormDTOTest {
       String name, List<String> expected) {
     // Arrange: a developer's form that breaks no other rule
     VersionFormDTO developers =
-        new VersionFormDTO(name, "", null, null, "granite", "", null, null, null);
+        new VersionFormDTO(name, "", null, null, "granite", "", null, null, null, null);
 
     // Act
     List<String> rule = VersionFormDTO.nameProblems(name);
@@ -319,7 +319,8 @@ class BuildFormDTOTest {
                 "You answer about summer contracts.",
                 List.of("read_records"),
                 List.of(),
-                List.of()));
+                List.of(),
+                null));
   }
 
   @Test

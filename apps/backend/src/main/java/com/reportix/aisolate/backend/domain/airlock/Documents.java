@@ -19,10 +19,10 @@ import java.util.stream.Collectors;
  * the Space with its roles, LLMs and data sources; every Airlock naming its space, with who may ask
  * it besides the space's roles, its own LLMs and data sources and what it keeps of conversations,
  * versions or not; and every AirlockVersion naming its airlock, what runs, from its definition,
- * with its code's digest and tools once a deploy brought them. A version built in the AIsolate UI
- * is rendered from what it runs ({@link Effective}): the handlers and the current code of the
- * version it follows; while it is a draft its document names its testers, and one that runs nothing
- * has no document.
+ * with its code's digest and tools once a deploy brought them, or a gateway's block alone. A
+ * version built in the AIsolate UI is rendered from what it runs ({@link Effective}): the handlers
+ * and the current code of the version it follows; while it is a draft its document names its
+ * testers, and one that runs nothing has no document.
  */
 public final class Documents {
 
@@ -84,7 +84,10 @@ public final class Documents {
 
   /**
    * One version that runs as its document: the flat definition, grouped as the CRD holds it. A
-   * draft, and a version that awaits approval, carries its testers, so its pods admit them alone.
+   * draft, and a version that awaits approval, carries its testers, so its pods admit them alone. A
+   * gateway's carries its block and nothing of a chat version: no handler stage, model that
+   * answers, prompt or tool, which the loader refuses beside the block (its form refuses them
+   * first).
    *
    * @param effective what the version runs, a built version's handlers and code included
    * @param row the version's own row: its name, its description and what it records when built
@@ -93,27 +96,36 @@ public final class Documents {
       Effective effective, AirlockVersionRepository.Row row) {
     VersionFormDTO form = effective.form();
     JarInspector.Contents jar = effective.jar();
+    boolean gateway = form.isGateway();
     return new AirlockVersionDocument(
         new Metadata(row.name()),
         new AirlockVersionDocument.Spec(
             row.airlockId(),
             row.version(),
             row.description(),
-            new AirlockVersionDocument.PreLlm(
-                new AirlockVersionDocument.ContextPreparator(form.contextPreparators()),
-                new AirlockVersionDocument.ConversationMemory(form.memoryHandlers())),
+            gateway
+                ? null
+                : new AirlockVersionDocument.PreLlm(
+                    new AirlockVersionDocument.ContextPreparator(form.contextPreparators()),
+                    new AirlockVersionDocument.ConversationMemory(form.memoryHandlers())),
             orNull(form.llm()),
-            form.prompt(),
+            // A gateway's blank prompt leaves its document; a chat version's is rendered as stored
+            gateway ? orNull(form.prompt()) : form.prompt(),
             form.tools(),
-            new AirlockVersionDocument.PostLlm(
-                new AirlockVersionDocument.AnswerVerifier(form.verifiers())),
+            gateway
+                ? null
+                : new AirlockVersionDocument.PostLlm(
+                    new AirlockVersionDocument.AnswerVerifier(form.verifiers())),
             LlmFormDTO.toLlms(form.llms()),
             jar == null
                 ? null
                 : new AirlockVersionDocument.Jar(
                     jar.digest(), jar.toolNames(), documentLanguage(jar)),
             toDraft(row.built()),
-            null));
+            gateway
+                ? new AirlockVersionDocument.Gateway(
+                    form.gateway().models(), form.gateway().onBehalfOf())
+                : null));
   }
 
   /**

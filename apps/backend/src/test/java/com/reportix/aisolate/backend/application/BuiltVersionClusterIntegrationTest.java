@@ -1020,7 +1020,8 @@ class BuiltVersionClusterIntegrationTest {
             "You are the HR assistant.",
             List.of("read_records"),
             List.of(),
-            List.of());
+            List.of(),
+            null);
     BuildFormDTO choosingPayslips = form(airlock, "summer").withTools(BOTH_TOOLS);
     List<Future<Object>> outcomes = new ArrayList<>();
     try (ExecutorService callers = Executors.newFixedThreadPool(2)) {
