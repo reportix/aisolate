@@ -25,7 +25,7 @@ export function ConversationCounts({ keep, stats }: Props) {
     <div className="grid">
       <p className="px-4 py-3 text-sm font-medium">
         {keep
-          ? `Kept for ${number(stats.retention_days)} idle days`
+          ? `Kept for ${number(stats.retention_days)} idle ${stats.retention_days === 1 ? "day" : "days"}`
           : "This airlock keeps no conversations"}
       </p>
       {(keep || held) && (

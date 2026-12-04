@@ -37,6 +37,14 @@ describe("ConversationCounts", () => {
     expect(html).toContain("Numbers alone: no question or answer is shown to anyone here.");
   });
 
+  it("given_a_retention_of_one_day_when_rendered_then_day_in_the_singular", () => {
+    // Act
+    const html = render(true, { ...stats, retention_days: 1 });
+
+    // Assert
+    expect(html).toContain("Kept for 1 idle day<");
+  });
+
   it("given_keep_off_and_figures_above_zero_when_rendered_then_the_figures_still_show", () => {
     // Act
     const html = render(false, stats);
