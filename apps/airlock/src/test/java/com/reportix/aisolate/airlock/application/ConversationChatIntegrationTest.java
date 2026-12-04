@@ -18,9 +18,13 @@ import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.HandlerJars;
 import com.reportix.aisolate.plugins.testing.PluginJars;
 import com.reportix.aisolate.sdk.Conversation;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -28,12 +32,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -453,6 +460,128 @@ class ConversationChatIntegrationTest {
               assertThat(line)
                   .endsWith("exchange failed for memory-lab/keeper: IllegalStateException"));
       assertThat(output.getAll()).doesNotContain("could not read what", "conversation-0033 asked");
+    }
+  }
+
+  /**
+   * The same pod against a backend whose answer never ends: its headers at once, then its body a
+   * byte a tenth of a second, each byte within any read's timeout. Only a wait that bounds the
+   * open's attempt whole, body and all, ends it sooner; the open's wait is half a second here.
+   */
+  @Nested
+  @Import(WithABackendWhoseAnswerNeverEnds.HalfASecondToOpen.class)
+  class WithABackendWhoseAnswerNeverEnds {
+
+    static final TricklingBackend TRICKLING = TricklingBackend.start();
+
+    @TestConfiguration
+    static class HalfASecondToOpen {
+      @Bean
+      @Primary
+      ConversationsFactory halfASecondToOpen() {
+        return new ConversationsFactory(
+            TRICKLING.url(),
+            RELEASE.resolve("ingest-token").toString(),
+            new SimpleMeterRegistry(),
+            new BackendConversations.Waits(
+                Duration.ofSeconds(2),
+                Duration.ofMillis(500),
+                Duration.ofSeconds(3),
+                BackendConversations.Waits.DEFAULT.pauses()));
+      }
+    }
+
+    // This context's own, not the enclosing class's
+    @LocalServerPort int tricklingPort;
+    @Autowired ScriptedChatModel tricklingModel;
+
+    @BeforeEach
+    void resetTheModel() {
+      tricklingModel.reset();
+    }
+
+    @AfterAll
+    static void stopTheBackend() {
+      TRICKLING.close();
+    }
+
+    @Test
+    void givenABackendWhoseAnswerNeverEnds_whenAsked_thenTheAnswerOnceTheOpensWaitIsOver(
+        CapturedOutput output) {
+      // Arrange
+      tricklingModel.answer("Three months.");
+
+      // Act
+      long started = System.nanoTime();
+      List<String> streamed =
+          frames(
+              chat(tricklingPort, KEEPER, eric, "What is my notice period?", "conversation-0034"));
+      Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+
+      // Assert: the wait bounds the open whole, so the backend holds no exchange
+      assertThat(elapsed).isLessThan(Duration.ofMillis(2500));
+      assertThat(streamed.getLast()).contains("\"type\":\"done\"");
+      assertThat(tricklingModel.prompts().getFirst().getContents())
+          .contains("Conversation conversation-0034, asked before:")
+          .doesNotContain("asked before: [");
+      assertThat(output.getOut().lines().filter(line -> line.contains("conversation not opened")))
+          .singleElement()
+          .satisfies(line ->
+              assertThat(line)
+                  .endsWith("conversation not opened for memory-lab/keeper: HttpTimeoutException"));
+    }
+  }
+
+  /**
+   * Answers each request at once and sends its body a byte a tenth of a second, for five seconds:
+   * each byte comes within any read's timeout.
+   */
+  static final class TricklingBackend implements AutoCloseable {
+
+    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+    private final HttpServer server;
+
+    private TricklingBackend(HttpServer server) {
+      this.server = server;
+      server.createContext("/", TricklingBackend::trickle);
+      server.setExecutor(threads);
+      server.start();
+    }
+
+    static TricklingBackend start() {
+      try {
+        return new TricklingBackend(HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0));
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+
+    String url() {
+      return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/conversations";
+    }
+
+    private static void trickle(HttpExchange exchange) throws IOException {
+      try (exchange) {
+        exchange.getRequestBody().readAllBytes();
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, 50);
+        OutputStream body = exchange.getResponseBody();
+        for (int i = 0; i < 50; i++) {
+          Thread.sleep(Duration.ofMillis(100));
+          body.write(' ');
+          body.flush();
+        }
+      } catch (InterruptedException over) {
+        Thread.currentThread().interrupt();
+      } catch (IOException gone) {
+        // the pod gave up and closed the connection
+      }
+    }
+
+    @Override
+    public void close() {
+      server.stop(0);
+      threads.shutdownNow();
     }
   }
 
