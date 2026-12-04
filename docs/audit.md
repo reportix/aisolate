@@ -23,7 +23,8 @@ with, and its lines say `"text": "clear"`. A development install keeps its text 
 
 ### The three events
 
-A line's `event` says what it records, and each is written by the airlock pod and stored, chained and sealed alike.
+A line's `event` says what it records, and each is written by the airlock pod and stored, chained and sealed alike,
+or kept in clear alike on a development install ([A development install](#a-development-install)).
 
 - **`exchange`**: a question put to an airlock, answered or not.
 - **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door,
@@ -35,9 +36,10 @@ A line's `event` says what it records, and each is written by the airlock pod an
   ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). Its `outcome` is `answered` when the
   server returned a result, an empty one included, and `error` when the call failed, its kind in the tool's `error`
   (`login_refused`, `unreachable` or `failed`). It has no conversation, question, answer, reason, evidence,
-  verifiers, figures, grounding or model: its `tools` holds the one call, with the data source, the rows, the rule
-  version, the rules that matched, the statement's and the rows' hash, and its arguments sealed as an exchange's tool
-  arguments are. The fields: [Security, Audit trail](security.md#audit-trail).
+  verifiers, figures, grounding or model: its `tools` holds the one call, an exchange's tool entry, with the data
+  source, the rows, the rule version, the rules that matched, the fingerprint of the restrictions the MCP server
+  applied, the statement's and the rows' hash, and its arguments sealed as an exchange's tool arguments are. The
+  fields: [Security, Audit trail](security.md#audit-trail).
 
 A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
 looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
@@ -263,7 +265,7 @@ and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT
 `clear`:
 
 - **The lines carry their text in clear**, with `"text": "clear"`: the question, the answer, the grounding and each
-  tool call's `args`, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
+  tool call's `args`, a call's at the door and a refused one's there included, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
   reader of the audit sees them as they saw those lines: the admin, the auditors and each space's developers, for the
   spaces they develop, in the **Audit** page, the API and every export. The stdout copy holds the text too.
 - **The AIsolate UI shows a warning above every page that cannot be dismissed**: *This install does not seal audit

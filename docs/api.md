@@ -504,7 +504,10 @@ door writes itself are the same in both runtimes, down to their words, and pinne
 [`conformance/cases/door/door.json`](../conformance/README.md).
 
 **Audit.** A call the door relays leaves one `tool_call` line, whether the tool answered or failed; a request it
-refuses after admission begins (a 403, a call to an unlisted tool, a call past the limit) leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)). The calls count
+refuses after admission begins (a 403, a call to an unlisted tool, a call past the limit) leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)).
+Both are sealed or clear as the install's exchanges are, the call's entry carries its `rules` and `obligations_hash` as
+an exchange's does, and an auditor, or a developer of the space, requests an opening of either as of any line
+([The openings endpoints](#the-openings-endpoints)). The calls count
 in `aisolate_door_calls_total` and the door request's span is named `door <space>/<airlock>`
 ([Observability](observability.md)).
 

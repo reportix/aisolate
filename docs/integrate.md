@@ -208,7 +208,8 @@ The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#th
 door, `-32602` for a tool the version does not list. Admission refusals and calls past the limit or to an unlisted tool
 leave one `refusal` line on the audit trail.
 
-Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is: the tool,
-its arguments, the data source, how many rows, the rules that matched, the statement's hash and the hash of the rows
+Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is (in clear, as an
+exchange's, on a development install): the tool, its arguments, the data source, how many rows, the rules that
+matched, the fingerprint of the restrictions they applied, the statement's hash and the hash of the rows
 ([Audit](audit.md#the-three-events), [Security](security.md#a-call-at-the-door)). The arguments are sealed, as an exchange's are; the rows are not kept, only their
 hash.

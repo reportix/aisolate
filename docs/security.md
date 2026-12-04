@@ -616,17 +616,19 @@ airlock writes it after the fact and reads it back nowhere.
 A `tool_call` line is the call's own record. It has no conversation, question, answer, reason, evidence, verifiers,
 figures, grounding or model; the airlock pod writes `ts`, `event`, `trace_id`, `space`, `airlock`, `version`,
 `revision`, `user`, `client`, `text`, `outcome`, `tools` and `duration_ms`, in that order, and `sealed` last on a sealed
-line. Its one entry in `tools` is an exchange's entry with `rules` after `rule_version`: the ids of the rules the MCP
-server matched (`[]` when none did, `null` when the call failed). `client` is the agent's `azp`, `user` the person's
+line. Its one entry in `tools` is an exchange's entry, `rules` and `obligations_hash` included: the rules the MCP
+server matched and the fingerprint of the restrictions it applied, as for a call the model made (both `null` when the
+call failed; on a refusal at the door, whose call no MCP server saw, too). `client` is the agent's `azp`, `user` the person's
 e-mail (their `sub` for a machine client). The arguments are the ones the MCP server ran, sealed as an exchange's tool
 arguments are; a call that failed has none (`args: null`, `sealed.parts.tools: [null]`), as an exchange's failed tool
 call has none. A lone surrogate in the arguments is relayed, recorded and sealed as `?` in both runtimes.
 
 ```json
-{"ts":"2026-12-04T10:14:02.090Z","event":"tool_call","trace_id":"c2589454fa38716562deb301437e9ac7","space":"acme","airlock":"hr","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"agents","text":"clear","outcome":"answered","tools":[{"name":"read_my_records","args":{"entity":"hr.compensation"},"data_source":"hr","rows":1,"rule_version":"v1.7b2280eab4b5","rules":["own-record"],"sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"duration_ms":212}
+{"ts":"2026-12-04T10:14:02.090Z","event":"tool_call","trace_id":"c2589454fa38716562deb301437e9ac7","space":"acme","airlock":"hr","version":"v1","revision":"7b2280eab4b5","user":"eric@example.com","client":"agents","text":"clear","outcome":"answered","tools":[{"name":"read_my_records","args":{"entity":"hr.compensation"},"data_source":"hr","rows":1,"rule_version":"v1.7b2280eab4b5","rules":["own-record"],"obligations_hash":"e5a7c1d94b2f08a63d1c7e9b4f20a8d5c3b61e7f9a04d2c8b5e1f36a7d90c4b2","sql_hash":"3f9a1c0d2b7e","rows_hash":"5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a","error":null}],"duration_ms":212}
 ```
 
-The line above is a clear one, as a headless pod writes it; with the backend the same line is sealed, with `sealed` last and no `args`.
+The line above is a clear one, as a headless pod or a development install's writes it; on a sealing install with the
+backend the same line is sealed, with `sealed` last and no `args`.
 
 A refusal at the door is the existing `refusal` line with `conversation`, `question` and `answer` `null` and `tools`
 either `[]` (a request that is no call, such as the handshake of a client the airlock does not admit) or the one call

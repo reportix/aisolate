@@ -95,9 +95,10 @@ it; its header names its options, the people it signs in as and what it leaves b
 `scripts/e2e-door.py` (`uv run scripts/e2e-door.py`, the official MCP client `mcp` 2.3.0) drives the door to an
 airlock's tools ([An agent's own tools](docs/integrate.md#an-agents-own-tools)) on an install, for a Java and a Python
 version of airlocks that name the client `agents` in `access.toolCallers`: discovery gives each a `tools_endpoint`, the
-client lists and calls a tool that reads the person's rows, the call leaves one sealed `tool_call` line, the same person
-through a client that is no tool caller is refused with a `refusal` line, and `helm test` finds both MCP servers
-unreachable but from their own airlock pods. It needs an install with the chart, but no model, and CI does not run it;
+client lists and calls a tool that reads the person's rows, the call leaves one sealed `tool_call` line with the rules
+and the fingerprint its MCP server applied, the same person through a client that is no tool caller is refused with a
+`refusal` line, and `helm test` finds both MCP servers unreachable but from their own airlock pods. It needs an
+install with the chart that seals (`platform.audit.text: sealed`, the default), but no model, and CI does not run it;
 its header names its options, the person, the clients and the auditor it signs in as, and the audit lines it leaves
 behind. The chart's demo users realm has `aisolate-chat` but no `agents`: create `agents` there as
 `docker/keycloak/realm-acme.json` defines it (a public client, direct access grants on, the `aisolate` client scope
