@@ -108,14 +108,16 @@ class ChatStreamingIntegrationTest {
     // Arrange: the stub's tool server answers with the rule it applied and the fingerprint of it
     model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
 
-    // Act
+    // Act: read to the stream's end, not to the done frame: the audit line is written after done,
+    // and the stream closes only once it is
     Iterator<String> lines = chatLines("eric");
     nextDataLine(lines);
     String evidence = nextDataLine(lines);
-    assertThat(remainingDataLines(lines)).anyMatch(line -> line.contains("\"type\":\"done\""));
+    List<String> rest = remainingDataLines(lines).toList();
 
     // Assert: the browser learns which rules matched; what they bound is the audit line's alone,
     // as the rows' hash is
+    assertThat(rest).anyMatch(line -> line.contains("\"type\":\"done\""));
     JsonNode event = JSON.readTree(evidence.substring("data:".length()));
     assertThat(event.path("type").asString()).isEqualTo("evidence");
     assertThat(event.path("rules").valueStream().map(JsonNode::asString))
