@@ -131,8 +131,9 @@ its space and its airlock; [Openings](#openings)), the tools by name with their 
 its trace (Monitoring's trace page when the install has a trace store, else a configured trace viewer), and whether
 its airlock's chain is intact. A line stored before sealing is shown as it was: the question, the answer with each
 figure's provenance and the tools with their arguments. A `tool_call` line opens as a **Tool call** (the tool, the data
-source, the rows, the rule version, the rules, the two hashes, the error, and a note that its arguments are sealed)
-in place of the question, the answer and the model; a refusal at the door says it was refused at the tools' door.
+source, the rows, the rule version, the rules, the two hashes, the error, and a note that its arguments are sealed,
+or the arguments themselves within an opening that opened them) in place of the question, the answer and the model; a
+refusal at the door says it was refused at the tools' door.
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings

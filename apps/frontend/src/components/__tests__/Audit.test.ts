@@ -553,6 +553,66 @@ describe("AuditEventView", () => {
       expect(html).not.toContain(">Tools</h2>");
     });
 
+    it("givenAToolCallReadWithinItsOpening_whenRendered_thenItsArgumentsInPlaceOfTheSealedNote", () => {
+      // Arrange: an opening opened the call's one part, its arguments
+      const opened: AuditDetail = {
+        ...call,
+        opened: { status: "opened", tools: [{ entity: "hr.compensation", year: 2026 }] },
+      };
+
+      // Act
+      const html = read(view(intact, opened));
+
+      // Assert
+      expect(html).toContain(">Arguments</dt>");
+      // the arguments' JSON, as the markup escapes its quotes
+      expect(html).toContain(
+        "{&quot;entity&quot;:&quot;hr.compensation&quot;,&quot;year&quot;:2026}",
+      );
+      expect(html).not.toContain("Arguments: sealed");
+      expect(html).not.toContain(">Question</h2>");
+    });
+
+    it("givenAFailedToolCallReadWithinItsOpening_whenRendered_thenNoArgumentsRecorded", () => {
+      // Arrange: a call that failed records no arguments, so its opening has none to give
+      const failed: AuditDetail = { ...call, opened: { status: "opened", tools: [null] } };
+
+      // Act
+      const html = read(view(intact, failed));
+
+      // Assert
+      expect(html).toMatch(/>Arguments<\/dt><dd[^>]*><span[^>]*>none recorded</);
+      expect(html).not.toContain("Arguments: sealed");
+    });
+
+    it("givenAToolCallItsOpeningCouldNotOpen_whenRendered_thenItSaysSoAndNoArguments", () => {
+      // Arrange
+      const unreadable: AuditDetail = { ...call, opened: { status: "unreadable" } };
+
+      // Act
+      const html = read(view(intact, unreadable));
+
+      // Assert
+      expect(html).toContain(UNREADABLE);
+      expect(html).not.toContain(">Arguments</dt>");
+      expect(html).not.toContain("Arguments: sealed");
+    });
+
+    it("givenASealedToolCall_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyAndItsUtcDay", () => {
+      // Arrange / Act
+      const html = renderToStaticMarkup(
+        createElement(RequestOpening, {
+          detail: call,
+          requester: mayRequestOpenings(["aisolate-auditor"]),
+        }),
+      );
+
+      // Assert
+      expect(html).toContain(
+        'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+      );
+    });
+
     it("givenADoorRefusal_whenRendered_thenItSaysItWasRefusedAtTheToolsDoor", () => {
       // Arrange
       const refusal = {
@@ -574,6 +634,51 @@ describe("AuditEventView", () => {
       expect(html).toContain("Refused at the tools' door");
       expect(html).not.toContain(">Question</h2>");
       expect(html).toContain("Refused · Tool not listed");
+    });
+
+    it("givenADoorRefusalReadWithinItsOpening_whenRendered_thenTheRefusedCallWithItsArguments", () => {
+      // Arrange: a call refused for its tool, whose arguments an opening opened
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_all_records", data_source: null, rows: null }],
+        },
+        opened: { status: "opened", tools: [{ entity: "hr.compensation" }] },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).toContain("read_all_records(entity: hr.compensation)");
+    });
+
+    it("givenADoorRefusalItsOpeningCouldNotOpen_whenRendered_thenItSaysSo", () => {
+      // Arrange
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+        },
+        opened: { status: "unreadable" },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).toContain(UNREADABLE);
     });
 
     it("givenAToolCallThatErrored_whenRendered_thenThePageRendersAndEachMissingValueShowsNone", () => {

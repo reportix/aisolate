@@ -47,8 +47,9 @@ const WAITING = "Waiting for the key service: nothing is shown until it opens th
  * provenance, the tools it called, what it cost, and whether it is unchanged. A sealed line's
  * question, answer and tool arguments are for the person who asked: one section says so in their
  * place, unless a read within an opening opened them, when they show as a clear line's do; one that
- * cannot be opened says so instead. The ids and hashes that prove it sit in a closed Technical
- * details panel: an auditor opens it, a reader needs none.
+ * cannot be opened says so instead. A call at the door shows its call in place of the question and
+ * the answer, and its arguments as an exchange's text. The ids and hashes that prove it sit in a
+ * closed Technical details panel: an auditor opens it, a reader needs none.
  */
 export function AuditEventView({
   detail: { id, received_at, prev_hash, hash, event: stored, opened },
@@ -92,14 +93,27 @@ export function AuditEventView({
             <DefinitionRow label="Error">
               <Mono value={call?.error ?? ""} />
             </DefinitionRow>
+            {/* A call's text is its arguments: shown as an opened exchange shows its question */}
+            {!sealed && (
+              <DefinitionRow label="Arguments">
+                <Mono value={call?.args ? JSON.stringify(call.args) : ""} none="none recorded" />
+              </DefinitionRow>
+            )}
           </dl>
-          <p className="px-4 py-3 text-sm text-ink-secondary">Arguments: sealed</p>
+          {sealed && (
+            <p className="px-4 py-3 text-sm text-ink-secondary">
+              {opened?.status === "unreadable" ? UNREADABLE : "Arguments: sealed"}
+            </p>
+          )}
         </Section>
       ) : doorRefusal ? (
         <Section title="Request">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
             Refused at the tools&apos; door
           </p>
+          {opened?.status === "unreadable" && (
+            <p className="px-4 pb-3 text-sm leading-7 text-ink-secondary">{UNREADABLE}</p>
+          )}
         </Section>
       ) : sealed ? (
         <Section title="Question and answer">
