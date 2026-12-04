@@ -31,7 +31,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param llms the chart's {@code platform.llms}, by provider: the Bedrock models a version may see,
  *     whether defined on the Global, a space, an airlock or the version
  * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
- *     version's door to its tools; the default when absent
+ *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -54,6 +54,15 @@ public record ControllerProperties(
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
     llms = llms == null ? new Llms(null) : llms;
+    // Each airlock pod of a version admits its share of the limit and at least one call: with
+    // fewer calls than pods, the pods together would admit more than the figure the refusal names
+    if (tools != null && airlockPods != null && tools.callsPerMinute() < airlockPods.replicas()) {
+      throw new IllegalArgumentException(
+          "platform.tools.callsPerMinute is at least platform.airlock.replicas, "
+              + airlockPods.replicas()
+              + ", not "
+              + tools.callsPerMinute());
+    }
   }
 
   /**

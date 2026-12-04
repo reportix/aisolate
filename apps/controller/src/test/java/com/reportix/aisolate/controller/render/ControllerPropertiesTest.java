@@ -290,6 +290,47 @@ class ControllerPropertiesTest {
         .hasMessage("platform.tools.callsPerMinute is at least 1, not " + written);
   }
 
+  @Test
+  void givenAToolCallLimitBelowTheReplicas_whenBound_thenTheBindingFailsNamingBoth() {
+    // Arrange: 3 pods would each admit one call, 3 a minute together where the install says 2
+    String yaml =
+        """
+        aisolate:
+          controller:
+            airlockPods: {replicas: 3}
+            tools: {callsPerMinute: 2}
+        """;
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage(
+            "platform.tools.callsPerMinute is at least platform.airlock.replicas, 3, not 2");
+  }
+
+  @Test
+  void givenAToolCallLimitEqualToTheReplicas_whenBound_thenBothAreTaken() throws IOException {
+    // Arrange: one call a minute for each pod
+    String yaml =
+        """
+        aisolate:
+          controller:
+            airlockPods: {replicas: 3}
+            tools: {callsPerMinute: 3}
+        """;
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.tools().callsPerMinute()).isEqualTo(3);
+    assertThat(settings.airlockPods().replicas()).isEqualTo(3);
+  }
+
   @ParameterizedTest
   @CsvSource({"false, true", "true, false"})
   void givenATagOnlyImage_whenImagesBuilt_thenRefusedNamingItUnlessTagsAreAllowed(

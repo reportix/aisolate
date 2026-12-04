@@ -681,20 +681,22 @@ class RendererTest {
   }
 
   @Test
-  void givenAToolCallLimitAndReplicas_whenEveryVersionRendered_thenEachAirlockPodAloneIsToldBoth() {
-    // Arrange: neither the default limit nor one pod, so a value taken from anywhere but the
-    // settings shows
+  void givenAToolCallLimitAndReplicas_whenRendered_thenOnlyAnAirlockPodWithToolCallersIsToldBoth()
+      throws IOException {
+    // Arrange: hr-assistant names tool callers, founders-finance none; neither the default limit
+    // nor one pod, so a value taken from anywhere but the settings shows
+    Configuration release = parseWithToolCallers();
     Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
 
     // Act
-    List<HasMetadata> hr = limited.render(RELEASE, HR_V1, OWNERS);
-    List<HasMetadata> ff = limited.render(RELEASE, FF_V1, OWNERS);
+    List<HasMetadata> hr = limited.render(release, HR_V1, OWNERS);
+    List<HasMetadata> ff = limited.render(release, FF_V1, OWNERS);
     List<HasMetadata> discovery =
-        limited.renderDiscovery(List.of(RELEASE), List.of(spaceOwner("hr-acme")));
+        limited.renderDiscovery(List.of(release), List.of(spaceOwner("hr-acme")));
+    List<HasMetadata> closed = limited.render(RELEASE, HR_V1, OWNERS);
 
     // Assert: the install's figure and how many pods share it, as each pod keeps no count with its
-    // siblings; on every version's airlock pod, founders-finance's too though it runs no MCP
-    // server, and on no other pod
+    // siblings; on the airlock pod of a version with a door alone
     assertThat(findToolsEnv(hr, ff, discovery))
         .isEqualTo(
             Map.of(
@@ -703,11 +705,30 @@ class RendererTest {
                 HR_MCP + "/tools",
                 List.of(),
                 FF_POD + "/airlock",
-                List.of("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3"),
+                List.of(),
                 Renderer.DISCOVERY + "/discovery",
                 List.of()));
-    assertThat(Stream.of(findDeployment(hr, HR_POD), findDeployment(ff, FF_POD)))
-        .allSatisfy(d -> assertThat(d.getSpec().getReplicas()).isEqualTo(3));
+    assertThat(findDeployment(hr, HR_POD).getSpec().getReplicas()).isEqualTo(3);
+    assertThat(findToolsEnv(closed))
+        .isEqualTo(Map.of(HR_POD + "/airlock", List.of(), HR_MCP + "/tools", List.of()));
+  }
+
+  @Test
+  void givenAirlockWithoutToolCallers_whenTheLimitAndTheReplicasChange_thenItsPodTemplatesStay() {
+    // Arrange: the airlock Deployments are Recreate, so a template change stops every pod of the
+    // version before its replacements start
+    Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
+
+    // Act
+    List<HasMetadata> before = renderer.render(RELEASE, HR_V1, OWNERS);
+    List<HasMetadata> after = limited.render(RELEASE, HR_V1, OWNERS);
+
+    // Assert: a version without a door is scaled, never restarted
+    assertThat(of(after, Deployment.class))
+        .extracting(d -> d.getSpec().getTemplate())
+        .isEqualTo(
+            of(before, Deployment.class).stream().map(d -> d.getSpec().getTemplate()).toList());
+    assertThat(findDeployment(after, HR_POD).getSpec().getReplicas()).isEqualTo(3);
   }
 
   @Test
