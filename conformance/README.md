@@ -468,8 +468,9 @@ Which types a hand-written document may use for `keep` and `retentionDays` stay 
 `llm/catalog.json` stay Java's. Jackson (3.3.0) coerces scalars: for `keep` it also takes a text (`"true"`, `"false"`)
 or a whole number (`0` is false; `1` and `-1` are true), for `retentionDays` a text (`"30"`) or a fraction, cut to its
 whole part (`1.5` is 1); the Python loader refuses each as no boolean or no integer. PyYAML (6.0.4) reads YAML 1.1:
-for `keep` it also takes `yes` and `on` (true), `no`, `off` and `~` (false), for `retentionDays` `0x1E`, `1_000`,
-`1:30` and a number beyond an `int`; Jackson refuses each. Measured on 2026-12-03, over those values and the ones both
+for `keep` it also takes `yes` and `on` (true), `no` and `off` (false) and `~` (null, which keeps nothing), for
+`retentionDays` `0x1E`, `1_000`, `1:30` and a number beyond an `int`; Jackson refuses each (`~` it reads as the text
+`"~"`). Measured on 2026-12-03, over those values and the ones both
 take (`true` and `false`, capitalised or in capitals too, and `null`): nothing is kept by default in either loader;
 what one loader takes and the other does not, the other refuses, failing the load; no value of `keep` is taken by both
 and read differently. One measured value of `retentionDays` is: `030`, a number with a leading zero, is 30 to Jackson
@@ -486,7 +487,11 @@ body, or `{"conversation": …}`. A 400 is refused before admission, as a blank 
 and the model is never asked. Its `detail` is the error document's: it names the field at fault and never its value,
 `message is blank or too long` or `conversation is not 8 to 64 letters, digits, - or _`, and the message's when both
 are wrong (`both-bad`), so the answer does not depend on the order a validator reports them in. A body the JSON
-parser refuses (`a-list`, `an-object`) is the framework's 400 and its case gives no `detail`. Otherwise the exchange
+parser refuses (`a-list`, `an-object`) is the framework's 400 and its case gives no `detail`. A difference no case
+pins, then: Java's framework 400 carries no `detail`, where Python's 400 carries its own all the same,
+`conversation is not 8 to 64 letters, digits, - or _` for a list or an object as `conversation`, and `message is
+blank or too long` for a body its reader refuses, past one of the reader's limits below, holding bytes it does not
+decode (below) or no JSON object. Otherwise the exchange
 answers (200) and its one audit line carries `conversation`, the id the request named or `null` when it named none
 (the key absent or `null`); the line holds the key either way. The Java runner posts each body twice, as a stream and
 as JSON, since each is its own handler, and both answer the same. Pinned: the id is 8 to 64 characters, each
@@ -514,6 +519,18 @@ Starlette reads the whole body), and Jackson limits neither a document's length 
 case pins, here and in the open's answer: Python's parser keeps a name given twice with its last value alone, so a value
 under the first that is nested past the limit or holds a name past it is read by Python and refused by Jackson, which
 reads every value.
+
+A request body's encoding is read as Jackson detects it: UTF-8, UTF-16 or UTF-32, either byte order, with a
+byte-order mark or without. In UTF-8, bytes that are no UTF-8 (a continuation byte alone, an overlong form, an
+encoded surrogate, a byte that never starts a character, a sequence cut short) are refused wherever they stand, in an
+ignored value too: the framework's 400, no line. Both were measured on the Java airlock on 2026-12-03; no case pins
+them, and no Java test: Python's `test_chat.py` pins both against that measurement
+(`test_given_a_body_in_a_unicode_encoding_java_detects_when_asked_then_answered`,
+`test_given_bytes_that_are_no_utf8_anywhere_in_the_body_when_asked_then_400_and_no_line`). One more difference no
+case pins: a UTF-16 body holding an unpaired surrogate is Python's 400, no line, where Jackson replaces the surrogate
+with U+FFFD and the exchange is answered, with its line; a high surrogate is replaced together with the unit after
+it, so one right before its string's closing quote leaves the string open, and Jackson refuses that body too
+(measured on Jackson 3.3.0's reader on 2026-12-04).
 
 A lone surrogate written as an escape (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an
 ordinary exchange with its line: that, and only that, the two cases pin. What each runtime then writes was measured
@@ -660,8 +677,8 @@ each person's conversations are kept by their subject and the id, `default` for 
 one; a view is the conversation as it stood at its open, and a later record, in that conversation or through that
 very open, does not change it (the `view` steps); the last 20 questions are kept; nothing is called, counted or
 logged. A full memory (1,000 conversations) drops the one whose last record is oldest; the Java runtime's
-`InProcessConversationsTest` pins that, that eight records of one conversation at once are all kept, and that a
-view stays as it was opened.
+`InProcessConversationsTest` and the Python runtime's `test_in_process_conversations.py` each pin that, that eight
+records of one conversation at once are all kept, and that a view stays as it was opened.
 
 ## Grounding
 
