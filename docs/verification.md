@@ -170,9 +170,9 @@ A tool call of an audit line can be run again, as it ran, to see whether the row
 the rows it was given. What it takes:
 
 - **Its arguments.** On a sealed line they are sealed with the asker's key, so re-running its call needs them read within an
-  opening ([Audit, Openings](audit.md#openings)): an auditor's approved opening that covers the line serves each call's
-  arguments in `opened.tools`, and the read goes on the record; a line stored before sealing, or a headless pod's,
-  holds them in clear.
+  opening ([Audit, Openings](audit.md#openings)): an approved opening that covers the line, an auditor's or a
+  developer's, serves each call's arguments in `opened.tools`, and the read goes on the record; a line stored before
+  sealing, a headless pod's or a development install's holds them in clear.
 - **The same revision.** The MCP server answers only for the revision it loaded. Re-run the call while the airlock
   still serves the line's `revision`, or deploy it again as it was: the revision is the hash of the global, the
   space's and the airlock's documents, so it comes back when all three are as they were.

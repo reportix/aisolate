@@ -89,7 +89,7 @@ A line's `conversation` is the id the chat request named, `null` when it named n
 the backend keeps no column for it and no filter on it. Removing a conversation removes
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
 (`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
-question, sealed or, on a line stored before sealing, in clear. A person's reading and deleting of their own history
+question, sealed or, on a line stored before sealing or a development install's, in clear. A person's reading and deleting of their own history
 ([API](api.md#the-persons-conversations)) writes no line either: a history request is admitted as a question is, by the
 airlock's roles, callers, clients and a draft's testers, but it is no exchange, so it asks for no audit key and does not wait
 on the audit buffer, and nothing in the trail records that a person read or deleted a conversation. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
@@ -127,10 +127,11 @@ auditor's role requests as an auditor, with an auditor's scope, whichever spaces
 names the `key_id` of must be one in that space (and in the airlock when it names one): a developer learns nothing of
 the person's lines elsewhere. A request names the `key_id` of a
 line, a period of whole UTC days (`from` and `to`, both included, at most
-`platform.audit.openings.maxDays` days, default 31), optionally a space, or an airlock of that space, and a written
+`platform.audit.openings.maxDays` days, default 31), a space, or an airlock of that space (optional to an auditor,
+required of a developer), and a written
 reason of at most 2,000 characters. The requester makes it with `Request opening` on a sealed audit event, which fills
 the form from the line (a developer's form offers their own spaces, never every space), or through the API. The request keeps the `user` and the `client` of the newest line under
-the key, who the opening concerns; the opening's page also shows the person's `subject` from the key directory,
+the key (for a developer, the newest within the request's space, and airlock when it names one), who the opening concerns; the opening's page also shows the person's `subject` from the key directory,
 which a grant of their key names, to a developer for their own opening as to an auditor.
 
 **Who approves.** A person who holds the realm role `aisolate-audit-approver`, never for their own request (403): the
@@ -211,7 +212,8 @@ The ten events:
 `actor` is who acted, named as the record of building names a person (the e-mail as sent, else the username); the job
 that ends an opening names none. An event never holds a question, an answer, a tool argument, a grounding or a key.
 Each event is also printed to stdout as one JSON line, its body, after its commit, on the logger
-`aisolate.audit.openings`, for a SIEM. The auditors, the approvers and the admin read the record. `DELETE /v1/spaces`
+`aisolate.audit.openings`, for a SIEM. The auditors, the approvers and the admin read the record, and a developer the
+events of their own openings. `DELETE /v1/spaces`
 leaves the openings and their record as they are.
 
 **The Openings page.** **My requests** for an auditor and for a developer of a space, **Waiting for my approval** for
@@ -224,8 +226,9 @@ requester reads the opening's **Lines** there, which they can export.
 
 `platform.audit.text` is `sealed`, the default, or `clear`. It is the install's, whole: no space, airlock or version
 changes it, and a value that is neither exactly `sealed` nor `clear` (`Clear`, `CLEAR`, ` clear`, `plain`) stops the
-chart's render, and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT must be sealed or
-clear, not "<value>"`; an unset or blank value is `sealed`, so an absent setting never makes an install clear. With
+chart's render, with `platform.audit.text must be sealed or clear` (a blank value too, and an unset one is `sealed`),
+and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT must be sealed or clear, not
+"<value>"`, to which an unset or blank variable is `sealed`; so an absent setting never makes an install clear. With
 `clear`:
 
 - **The lines carry their text in clear**, with `"text": "clear"`: the question, the answer, the grounding and each

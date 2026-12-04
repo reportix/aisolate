@@ -381,7 +381,7 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 - **A question and an answer are unsealed between the pod and the backend.** The append carries them in clear and
   the backend seals them as they arrive; a history request's answer carries them back in clear, the backend having
   opened them to send. The network policies protect them there, not the sealing. The audit line crosses already
-  sealed.
+  sealed, on a sealing install; a development install's crosses in clear.
 - **A memory key that no longer opens is replaced, for good.** When the key service says a person's memory key does
   not open, because the master key changed, the key provider did or the stored key is damaged, the backend deletes
   the row and makes a new key at the person's next question (the open, or the append after it), and the

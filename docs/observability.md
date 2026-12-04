@@ -98,8 +98,8 @@ log what it sees too ([Residual risks](security.md#residual-risks)).
 ### In the AIsolate UI
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
-time, each with its outcome, duration, tokens, model calls and tool calls; the list has no search of the text,
-which is sealed. One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
+time, each with its outcome, duration, tokens, model calls and tool calls; the list does not search the text
+(sealed on a sealing install). One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
 they develop; the auditor reads the **Audit** pages instead.

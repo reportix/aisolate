@@ -136,7 +136,7 @@ an empty result has `entity` `""`, `row_count` 0 and `labels` null. `obligations
 (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the row filter with its
 bound values, the hidden and masked columns and the minimum group size the governed query applied, which the airlock
 writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries
-none (`""`), as the 7- and 8-argument constructors of `Result` give, unless the tool copies one from a governed
+none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool copies one from a governed
 query's result, as it can its `rules`. The platform ships no retriever, no document
 parser and no injection filter: the handler's predicates are the
 developer's invariant ([Context preparators](security.md#context-preparators)).

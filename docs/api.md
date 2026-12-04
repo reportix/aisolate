@@ -71,7 +71,7 @@ from your workflow](integrate.md).
 | `GET /traces`, `GET /traces/{trace_id}` | backend, with a trace store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's traces: the exchanges, newest first; one exchange's audit line and its steps from the trace store ([The trace endpoints](#the-trace-endpoints)) |
 | `POST /audit/openings`, `GET /audit/openings`, `GET /audit/openings/{id}`, `POST /audit/openings/{id}/approve`, `/deny`, `/withdraw`, `/close`, `GET /audit/openings/events`, `GET /audit/openings/verify` | backend | the auditor, and a developer for their own space, request, withdraw and close; the approver approves and denies; the admin, the auditor and the approver read every opening, a developer their own | The openings of a person's audit text, their decisions and their record ([The openings endpoints](#the-openings-endpoints)) |
 | `GET /audit/text` | backend | anyone signed in to the operators' realm | Whether this install seals its audit text: `{"text": "sealed"}` or `{"text": "clear"}` ([`GET /v1/audit/text`](#get-v1audittext)) |
-| `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One audit line in, sealed (clear in a development install), appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
+| `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One audit line in, sealed; a development install takes clear lines, and sealed ones too; appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
 | `POST /audit/keys` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | A person's public key, for the pod to seal the text of their audit lines with ([`POST /v1/audit/keys`](#post-v1auditkeys)) |
 | `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/conversations`, `GET …/conversations/{id}`, `DELETE …/conversations/{id}`, `DELETE …/conversations` | the version's airlock pod, beside its chat endpoint | any valid token of a person the airlock admits | The person's own conversations in that airlock: the list, one conversation's exchanges, the delete of one and of all ([The person's conversations](#the-persons-conversations)) |
 | `GET /code/{space}/{airlock}/{version}/{digest}` | backend, its ingest port 8085 only | the version's two pods, with its code token | The version's artifact at start ([The code fetch](#the-code-fetch)) |
@@ -451,7 +451,7 @@ The audit lines, newest first (in the order the backend received them), a page a
 | `user` | only that user's (the token's e-mail, case ignored) |
 | `outcome` | `answered`, `dont_know`, `refused` or `error` |
 | `trace_id` | only the line of that exchange's trace (the chat answer's `trace_id`) |
-| `q` | only lines whose space, airlock, version, user, client or trace id holds it, case ignored (the Audit page's search). The text is sealed, so it is not searched |
+| `q` | only lines whose space, airlock, version, user, client or trace id holds it, case ignored (the Audit page's search). The text is not searched: on a sealing install it is sealed |
 | `from`, `to` | when the exchange began (`ts`), both included: a date in UTC (`2026-10-01`) or an instant (`2026-10-01T08:00:00Z`) |
 | `key_id` | only the lines sealed with that key (`pk_` and 16 hex digits), which are one person's |
 | `cursor` | the `next_cursor` of the page before |
@@ -518,12 +518,12 @@ One line with all it recorded, and its link in the chain:
 trail](security.md#audit-trail) (the line above is a sealed one, `wrapped_key` and the grounding's ciphertext shortened
 with `…`). A sealed line has no `question`, `answer` or `grounding` and no `args` in its tools: they are
 in `sealed.parts`, ciphertext that opens only within an opening (`?opening=<id>`, [below](#reading-within-an-opening)). A line stored before sealing existed has no `text` and holds
-its parts in clear, as does a development install's, whose `text` is `clear`. A tool's entry carries `rules`, the names of the
-rules that matched the call, and `obligations_hash`, the fingerprint of the restrictions it applied, readable on a sealed
-line too ([Security, Audit trail](security.md#audit-trail)). The `grounding` of such a line holds the answer's `segments`, `figures`, `tables` and
+its parts in clear, as does a development install's, whose `text` is `clear`. The `grounding` of such a line holds the answer's `segments`, `figures`, `tables` and
 `quotes` in the shapes of [the chat endpoint](#the-chat-endpoint), less what the cells held: no `value`,
 `subject`, `period` or `unit` anywhere in it (the rows stay with the data; `display` is what the user was
-told), so the answer can be shown with where each figure came from; it is `null` for a refusal, an error, or a line that predates it. `hash` is
+told), so the answer can be shown with where each figure came from; it is `null` for a refusal, an error, or a line that predates it. A tool's entry carries `rules`, the names of the
+rules that matched the call, and `obligations_hash`, the fingerprint of the restrictions it applied, readable on a sealed
+line too ([Security, Audit trail](security.md#audit-trail)). `hash` is
 `sha256(prev_hash || canonical event)` in hex, `prev_hash` the hash of the airlock's line before it (64 zeros
 for the airlock's first). 404 `unknown audit event`. `?opening=<id>` names an opening of the caller's, and a line it
 covers gains `opened` beside `event`, which stays as stored.
@@ -570,7 +570,7 @@ gets their spaces' lines, another space's 403), every page of it, as one file to
 
 | `format` | |
 |---|---|
-| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line stored before sealing prints its question and answer; within an opening its heading has an `Opening <id>` line, a line it covers prints its Question, its Answer and its Tools with their arguments, and a covered line that cannot be opened prints `Text cannot be opened` |
+| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line in clear (stored before sealing, or a development install's) prints its question and answer; within an opening its heading has an `Opening <id>` line, a line it covers prints its Question, its Answer and its Tools with their arguments, and a covered line that cannot be opened prints `Text cannot be opened` |
 | `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all, and `opened` beside it for a line the opening covers |
 | `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact, but a line the opening opened has both (the Answer when answered) |
 
@@ -630,9 +630,9 @@ Content-Type: application/json
 stored line's `id`. No token is 401. A token that is not the ingest token of the version the line names (its
 `space`, `airlock` and `version`) is 403: one version's pod cannot write another's lines. A body that is no
 audit line (no `ts`, `event`, `space`, `airlock`, `version` or `outcome`, or an unknown `event` or `outcome`)
-is 400, and so is a line that is not sealed, in an install that seals: its `text` is not `sealed`, it still carries a `question`, `answer` or
-`grounding` or an `args` in a tool, or its `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex
-digits, no `wrapped_key`, `parts` that are no object, or `parts.tools` not as long as `tools`). A development install (`platform.audit.text: clear`) takes a clear line instead, and a sealed one still: a line that says `"text": "clear"` and holds no `sealed` is stored as it is, one without `text` is 400 `text: sealed or clear is required`, and in a sealing install a clear line is 400 `text: sealed is required`. The 400 names the
+is 400, and so, in either install, is a line that says `"text": "sealed"` and still carries a `question`, `answer` or
+`grounding` or an `args` in a tool, or whose `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex
+digits, no `wrapped_key`, `parts` that are no object, or `parts.tools` not as long as `tools`). An install that seals takes no other line: one whose `text` is not `sealed` is 400 `text: sealed is required`. A development install (`platform.audit.text: clear`) takes a clear line too: a line that says `"text": "clear"` and holds no `sealed` is stored as it is, one that holds a `sealed` is 400 `sealed: not on a clear line`, and one without `text` is 400 `text: sealed or clear is required`. The 400 names the
 field, never a value. A name that holds a slash is no version's, so it is 403 whatever the token. The token is no
 user's: this, the key endpoint, the code fetch and the conversations' append take no person's token; the
 conversations' open and history requests take one ([Security, Audit trail](security.md#audit-trail)).
@@ -685,7 +685,7 @@ of `aisolate-audit-approver` approves and denies; the admin, the auditor and the
 record, and a developer who is none of them their own requests and the events of their own. The admin requests nothing, even for a
 space whose list names them. A person who holds the auditor's role requests as an auditor (`requester_role` `auditor`), else as a developer
 (`developer`). The developer's list is read as of each call: a developer taken off every space's list is 403 on every openings endpoint
-but is no reader of any line. A caller the role refuses is 403, whatever they sent: each parameter and body is read after the role. Every answer gives an
+and reads no line either. A caller the role refuses is 403, whatever they sent: each parameter and body is read after the role. Every answer gives an
 opening's state as of now. A step that needs an opening's own requester (`withdraw`, `close`) is 403 `not your
 opening` for another person, and `approve` and `deny` are 403 `an approver never decides their own request`.
 An opening is its requester's by the operators' token's `sub`, and an approver is told from the requester by it: a
@@ -719,7 +719,7 @@ when it ended, and `mine` whether the caller requested it.
 `space` and `airlock` are optional; an airlock only with its space. 201 with the opening, `requested`, or `approved` at once
 when `platform.audit.openings.approvals` is 1. `key_id` is `pk_` and 16 hex digits and some audit line carries it. `from` and
 `to` are dates (`yyyy-MM-dd`), UTC, both included; the period holds at most `platform.audit.openings.maxDays` days. `reason` is
-required, at most 2,000 characters and without U+0000. The refusals, each in its order: 403 to a caller who is neither an auditor nor a developer of a space;
+required, at most 2,000 characters and without U+0000. The refusals, each in its order: 403 to a caller who is neither an auditor nor a developer of a space, and to an admin who is no auditor, even when a space lists them;
 400 `invalid form` with an `errors` array naming each field (`body: a JSON object of key_id, from, to, space, airlock and reason`
 for a body that is no object, `<field>: text, or null` for a field that is neither); 403 `forbidden` to a token without a `sub`;
 400 `invalid form`, `key_id: pk_ and 16 hex digits, as a sealed line names the person's key`; for a developer, then 400 `invalid form`,
@@ -759,7 +759,7 @@ decides their own request`, 409 `the opening is <state>` for any opening but a r
 ### `POST /v1/audit/openings/{id}/withdraw`, `/close`
 
 No body. `withdraw` takes back a request before a decision, `close` ends an approved opening early; 200 with the opening, `withdrawn` or
-`closed`. The statuses: 403 to a caller who is neither an auditor nor a developer of a space, then 400 `id: an opening's id`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `not your opening` for another person's,
+`closed`. The statuses: 403 to a caller who is neither an auditor nor a developer of a space, and to an admin who is no auditor, even when a space lists them, then 400 `id: an opening's id`, 403 `forbidden` to a token without a `sub`, 404 `unknown opening`, 403 `not your opening` for another person's,
 409 `the opening is <state>` for a `withdraw` of anything but a request and a `close` of anything but an approved opening, as of now.
 
 ### `GET /v1/audit/openings/events?opening=&before=`
@@ -964,7 +964,7 @@ get 403: the audit pages are theirs.
 
 The exchanges and refusals, newest first, read from the audit trail as `GET /v1/audit/events` reads it, a page
 at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q`
-(the text is sealed, so there is nothing to search), and a request that sends one gets the unfiltered page. A developer naming
+(the text is not searched: on a sealing install it is sealed), and a request that sends one gets the unfiltered page. A developer naming
 another space's `space` gets the 403 that names it.
 
 ```json
@@ -1002,7 +1002,7 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 ```
 
 `event` is the audit line as `GET /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line
-stored before sealing the question, the answer and the arguments, come from it, never from a span ([What never goes into a
+in clear (stored before sealing, or a development install's) the question, the answer and the arguments, come from it, never from a span ([What never goes into a
 span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
 holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or
 `unavailable` when the store did not answer. `steps` is `null` unless `held`.
