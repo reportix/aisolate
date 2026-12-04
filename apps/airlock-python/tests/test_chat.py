@@ -626,6 +626,7 @@ KEEPER = replace(AIRLOCK, space="memory-lab", id="keeper", tools=(), data_source
                  system_prompt="You are the memory lab's assistant.", memories=("ConversationRecall",),
                  keeps_conversations=True)
 FORGETTER = replace(KEEPER, id="forgetter", keeps_conversations=False)
+KEEPERS_DRAFT = replace(KEEPER, testers=("eric@acme.example",))
 ERIC = person("u-eric", "eric@acme.example", ["employee"])
 LEO = person("u-leo", "leo@acme.example", ["employee"])
 IVY = person("u-ivy", "ivy@acme.example", ["intern"])
@@ -761,6 +762,47 @@ async def test_given_a_person_the_airlock_does_not_admit_when_they_ask_then_the_
     assert conversation_backend.requests == []
     assert model.calls == []
     assert [(line["event"], line["conversation"]) for line in lines(out)] == [("refusal", "conversation-0009")] * 2
+
+
+async def test_given_a_draft_that_keeps_conversations_when_a_person_who_is_no_tester_asks_then_the_backend_hears_nothing(
+        conversation_backend, ingest_token_file):
+    # Arrange: leo holds the airlock's role, and the draft's testers list eric alone
+    model = Model()
+    client, out = lab(model, conversation_backend, ingest_token_file, airlock=KEEPERS_DRAFT)
+
+    # Act
+    streamed_ = await ask(client, KEEPERS_DRAFT, LEO, "What is my notice period?", "conversation-0041")
+    collected = await ask(client, KEEPERS_DRAFT, LEO, "What is my notice period?", "conversation-0041",
+                          "application/json")
+
+    # Assert: refused at admission, before any open, so nothing is appended and the person's token went nowhere;
+    # the refusal's line names the conversation all the same
+    assert (streamed_.status_code, collected.status_code) == (403, 403)
+    assert conversation_backend.requests == []
+    assert model.calls == []
+    assert [(line["event"], line["reason"], line["conversation"]) for line in lines(out)] == [
+        ("refusal", "tester", "conversation-0041")] * 2
+
+
+@pytest.mark.parametrize("accept", ["text/event-stream", "application/json"])
+async def test_given_a_draft_that_keeps_conversations_when_its_tester_asks_then_opened_and_appended_like_anyone(
+        accept, conversation_backend, ingest_token_file):
+    # Arrange: eric is the draft's tester, and asked it once before
+    model = Model("Three months.", "Six months.")
+    client, _ = lab(model, conversation_backend, ingest_token_file, airlock=KEEPERS_DRAFT)
+    streamed(await ask(client, KEEPERS_DRAFT, ERIC, "What is my notice period?", "conversation-0042"))
+
+    # Act
+    response = await ask(client, KEEPERS_DRAFT, ERIC, "And for a manager?", "conversation-0042", accept)
+
+    # Assert: each exchange opened with the version it asked and appended after its line, and the second recalls
+    # the first
+    assert response.status_code == 200, response.text
+    assert [path for path, _, _ in conversation_backend.requests] == [OPENED, APPENDED, OPENED, APPENDED]
+    opened = json.loads(conversation_backend.requests[2][2])
+    assert (opened["airlock"], opened["version"], opened["conversation"]) == ("keeper", "v1", "conversation-0042")
+    assert json.loads(conversation_backend.requests[3][2])["question"] == "And for a manager?"
+    assert "Conversation conversation-0042, asked before: [What is my notice period?]" in prompt(model, 1)
 
 
 @pytest.mark.parametrize("accept", ["text/event-stream", "application/json"])

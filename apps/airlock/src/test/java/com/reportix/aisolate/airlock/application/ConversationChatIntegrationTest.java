@@ -1,6 +1,7 @@
 package com.reportix.aisolate.airlock.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
@@ -90,6 +91,10 @@ class ConversationChatIntegrationTest {
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String KEEPER = "keeper";
   private static final String FORGETTER = "forgetter";
+
+  /** keeper's draft, whose one tester is eric. */
+  private static final String DRAFT = "trial";
+
   private static final String INGEST_TOKEN = "ingest-token-of-memory-lab";
 
   /** Tells the model the conversation's id and every earlier question, as a context message. */
@@ -259,6 +264,90 @@ class ConversationChatIntegrationTest {
     assertThat(collected.statusCode()).isEqualTo(403);
     assertThat(BACKEND.requests()).isEmpty();
     assertThat(model.prompts()).isEmpty();
+  }
+
+  @Test
+  void givenADraftThatKeepsConversations_whenAPersonWhoIsNoTesterAsks_thenTheBackendHearsNothing() {
+    // Arrange: leo holds the airlock's role, and the draft's testers list eric alone
+    String leo = Tokens.forUser("leo", "password");
+
+    // Act
+    HttpResponse<String> streamed =
+        chat(
+            port,
+            KEEPER,
+            DRAFT,
+            leo,
+            "text/event-stream",
+            "What is my notice period?",
+            "conversation-0041");
+    HttpResponse<String> collected =
+        chat(
+            port,
+            KEEPER,
+            DRAFT,
+            leo,
+            "application/json",
+            "What is my notice period?",
+            "conversation-0041");
+
+    // Assert: refused at admission, before any open, so nothing is appended and the person's token
+    // went nowhere; the refusal's line names the conversation all the same
+    assertThat(streamed.statusCode()).isEqualTo(403);
+    assertThat(collected.statusCode()).isEqualTo(403);
+    assertThat(BACKEND.requests()).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+    assertThat(audit.events())
+        .extracting(
+            line -> line.path("event").asString(),
+            line -> line.path("reason").asString(),
+            line -> line.path("conversation").asString())
+        .containsExactly(
+            tuple("refusal", "tester", "conversation-0041"),
+            tuple("refusal", "tester", "conversation-0041"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"text/event-stream", "application/json"})
+  void givenADraftThatKeepsConversations_whenItsTesterAsks_thenOpenedAndAppendedLikeAnyone(
+      String accept) {
+    // Arrange: eric is the draft's tester, and asked it once before
+    model.answer("Three months.").answer("Six months.");
+    frames(
+        chat(
+            port,
+            KEEPER,
+            DRAFT,
+            eric,
+            "text/event-stream",
+            "What is my notice period?",
+            "conversation-0042"));
+
+    // Act
+    HttpResponse<String> response =
+        chat(port, KEEPER, DRAFT, eric, accept, "And for a manager?", "conversation-0042");
+
+    // Assert: each exchange opened with the version it asked and appended after its line, and the
+    // second recalls the first
+    assertThat(response.statusCode()).as("body: %s", response.body()).isEqualTo(200);
+    assertThat(BACKEND.requests())
+        .extracting(ConversationBackendStub.Request::path)
+        .containsExactly(
+            "/v1/conversations/open",
+            "/v1/conversations/exchanges",
+            "/v1/conversations/open",
+            "/v1/conversations/exchanges");
+    JsonNode opened = JSON.readTree(BACKEND.requests().get(2).body());
+    assertThat(
+            List.of(
+                opened.path("airlock").asString(),
+                opened.path("version").asString(),
+                opened.path("conversation").asString()))
+        .containsExactly(KEEPER, DRAFT, "conversation-0042");
+    assertThat(JSON.readTree(BACKEND.requests().get(3).body()).path("question").asString())
+        .isEqualTo("And for a manager?");
+    assertThat(model.prompts().get(1).getContents())
+        .contains("Conversation conversation-0042, asked before: [What is my notice period?]");
   }
 
   /**
@@ -725,7 +814,8 @@ class ConversationChatIntegrationTest {
           String.join(
               "---\n",
               airlock(KEEPER, "Keeper", "conversations: {keep: true}"),
-              airlock(FORGETTER, "Forgetter", "")));
+              airlock(FORGETTER, "Forgetter", ""),
+              draft(KEEPER, DRAFT, "eric@example.com")));
       return root;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -761,6 +851,27 @@ class ConversationChatIntegrationTest {
         .formatted(name, displayName, conversations, name, name, sha256(JAR));
   }
 
+  /** A draft of the airlock that recalls as its v1 does and answers its testers alone. */
+  private static String draft(String name, String version, String tester) {
+    return """
+    apiVersion: aisolate.dev/v1
+    kind: AirlockVersion
+    metadata: {name: %s-%s}
+    spec:
+      airlock: %s
+      version: %s
+      preLLM:
+        conversationMemory:
+          handlers: [ConversationRecall]
+      llm: scripted
+      prompt: You are the memory lab's assistant.
+      tools: []
+      jar: {digest: "%s", tools: []}
+      draft: {testers: [%s]}
+    """
+        .formatted(name, version, name, version, sha256(JAR), tester);
+  }
+
   private static HttpResponse<String> chat(
       int port, String airlock, String bearer, String message, String conversation) {
     return chat(port, airlock, bearer, "text/event-stream", message, conversation);
@@ -768,6 +879,17 @@ class ConversationChatIntegrationTest {
 
   private static HttpResponse<String> chat(
       int port, String airlock, String bearer, String accept, String message, String conversation) {
+    return chat(port, airlock, "v1", bearer, accept, message, conversation);
+  }
+
+  private static HttpResponse<String> chat(
+      int port,
+      String airlock,
+      String version,
+      String bearer,
+      String accept,
+      String message,
+      String conversation) {
     String body =
         JSON.writeValueAsString(
             conversation == null
@@ -780,7 +902,9 @@ class ConversationChatIntegrationTest {
                         + port
                         + "/v1/spaces/memory-lab/airlocks/"
                         + airlock
-                        + "/versions/v1/chat"))
+                        + "/versions/"
+                        + version
+                        + "/chat"))
             .header("Content-Type", "application/json")
             .header("Accept", accept)
             .POST(HttpRequest.BodyPublishers.ofString(body));
