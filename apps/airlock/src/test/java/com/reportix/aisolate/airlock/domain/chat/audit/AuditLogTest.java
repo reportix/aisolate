@@ -305,20 +305,7 @@ class AuditLogTest {
   @Test
   void givenADoorRefusal_whenRecorded_thenCountedAsARefusalByItsReason() {
     // Arrange: a call past the person's limit, refused at the door
-    AuditEvent refusal =
-        AuditEvent.doorRefusal(
-            Instant.parse("2026-12-04T10:15:31.507Z"),
-            "2a39a441390f5387542bcdc7971dc1e0",
-            "acme",
-            "hr",
-            "v1",
-            "7b2280eab4b5",
-            "eric@example.com",
-            "acme-agent",
-            "read_records",
-            Map.of("entity", ARGUMENT),
-            "limit",
-            2);
+    AuditEvent refusal = doorRefusal();
 
     // Act
     new AuditLog(JSON, meters).record(refusal, null);
@@ -651,6 +638,37 @@ class AuditLogTest {
     assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
   }
 
+  @Test
+  void
+      givenAnIngestAndClearText_whenTheDoorsLinesAreRecorded_thenBothClearEverywhereAndNoKeyIsAsked()
+          throws Exception {
+    // Arrange: a development install's pod, whose door relayed one call and refused another. Its
+    // keys are none: asking them would throw, so a key asked is a failure here, not a quiet null
+    AuditLog log =
+        new AuditLog(JSON, meters, sink(true), true, AuditKeys.OFF, true, AuditText.CLEAR);
+
+    // Act
+    SealingKey key = log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+    log.record(toolCall(), key);
+    log.record(doorRefusal(), key);
+
+    // Assert: the door's lines take the one writer's decision, so each is clear where an
+    // exchange's is, the same on stdout and in the buffer the backend is sent from, none dropped
+    assertThat(key).isNull();
+    assertThat(audit.lines()).hasSize(2);
+    assertThat(buffered()).containsExactlyElementsOf(audit.lines());
+    assertThat(audit.events())
+        .extracting(line -> line.path("event").asString())
+        .containsExactly("tool_call", "refusal");
+    for (JsonNode line : audit.events()) {
+      assertThat(line.path("text").asString()).isEqualTo("clear");
+      assertThat(line.has("sealed")).isFalse();
+      assertThat(line.path("tools").get(0).path("args").path("entity").asString())
+          .isEqualTo(ARGUMENT);
+    }
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
+  }
+
   static Stream<Arguments> keysThatDoNotMatchTheMode() {
     return Stream.of(
         arguments(named("an ingest, sealed, no keys", true), AuditText.SEALED, false),
@@ -753,6 +771,23 @@ class AuditLogTest {
                 "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
                 null)),
         412);
+  }
+
+  /** A call past the person's limit, refused at the door, its arguments sent. */
+  private static AuditEvent doorRefusal() {
+    return AuditEvent.doorRefusal(
+        Instant.parse("2026-12-04T10:15:31.507Z"),
+        "2a39a441390f5387542bcdc7971dc1e0",
+        "acme",
+        "hr",
+        "v1",
+        "7b2280eab4b5",
+        "eric@example.com",
+        "acme-agent",
+        "read_records",
+        Map.of("entity", ARGUMENT),
+        "limit",
+        2);
   }
 
   /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */

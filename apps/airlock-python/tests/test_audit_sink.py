@@ -197,6 +197,17 @@ def _sealing(tmp_path, fail_closed: bool, keys_url: str = "http://127.0.0.1:9/v1
                               fail_closed=fail_closed), out, buffer)
 
 
+def _development(tmp_path) -> Pod:
+    """A development install's pod: an ingest and clear text. Its keys are none: asking them would raise, so a key
+    asked is a failure, not a quiet None. Its sink never sends (nothing started), so the buffer keeps the lines."""
+    token, buffer = tmp_path / "token", tmp_path / "buffer"
+    token.write_text("the-ingest-token\n")
+    buffer.mkdir()
+    out = io.StringIO()
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(buffer), 1 << 20, True)
+    return Pod(audit.AuditLog(sink, stdout=True, out=out, keys=None, fail_closed=True, text="clear"), out, buffer)
+
+
 def _headless() -> Pod:
     out = io.StringIO()
     return Pod(audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=out), out, None)
@@ -452,25 +463,19 @@ def test_given_no_ingest_when_the_key_is_asked_then_none_and_the_backend_is_not_
 
 def test_given_an_ingest_and_clear_text_when_recorded_then_the_clear_line_goes_everywhere_and_no_key_is_asked(
         tmp_path):
-    # Arrange: a development install's pod. Its keys are none: asking them would raise, so a key asked is a failure
-    # here, not a quiet None
-    token, buffer = tmp_path / "token", tmp_path / "buffer"
-    token.write_text("the-ingest-token\n")
-    buffer.mkdir()
-    out = io.StringIO()
-    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(buffer), 1 << 20, True)
-    log = audit.AuditLog(sink, stdout=True, out=out, keys=None, fail_closed=True, text="clear")
+    # Arrange: a development install's pod
+    pod = _development(tmp_path)
     dropped = audit.DROPPED._value.get()
 
     # Act
-    key = log.sealing_key("acme", "hr", "v1", SUBJECT)
-    log.record(_exchange(), key)
+    key = pod.log.sealing_key("acme", "hr", "v1", SUBJECT)
+    pod.log.record(_exchange(), key)
 
     # Assert: the one clear line, the same on stdout and in the buffer the backend is sent from
-    assert log.seals is False
+    assert pod.log.seals is False
     assert key is None
-    [stdout] = out.getvalue().splitlines()
-    assert Pod(log, out, buffer).buffered() == [stdout]
+    [stdout] = pod.out.getvalue().splitlines()
+    assert pod.buffered() == [stdout]
     line = json.loads(stdout)
     assert line["text"] == "clear"
     assert "sealed" not in line
@@ -660,6 +665,31 @@ def test_given_a_sealing_log_when_a_tool_call_line_is_recorded_with_a_key_then_i
     opened = open_sealed(line, AuditBackend.private_key())
     assert list(opened) == ["tools[0].args"]
     assert json.loads(opened["tools[0].args"]) == {"entity": ARGUMENT}
+
+
+def test_given_an_ingest_and_clear_text_when_the_doors_lines_are_recorded_then_both_clear_everywhere_and_no_key_is_asked(
+        tmp_path):
+    # Arrange: a development install's pod, whose door relayed one call and refused another
+    pod = _development(tmp_path)
+    dropped = audit.DROPPED._value.get()
+
+    # Act
+    key = pod.log.sealing_key("acme", "hr", "v1", SUBJECT)
+    pod.log.record(_tool_call(), key)
+    pod.log.record(_door_refusal("read_records", {"entity": ARGUMENT}, "limit"), key)
+
+    # Assert: the door's lines take the one writer's decision, so each is clear where an exchange's is, the same on
+    # stdout and in the buffer the backend is sent from, none dropped
+    assert key is None
+    written = pod.out.getvalue().splitlines()
+    assert pod.buffered() == written
+    lines = [json.loads(line) for line in written]
+    assert [line["event"] for line in lines] == ["tool_call", "refusal"]
+    for line in lines:
+        assert line["text"] == "clear"
+        assert "sealed" not in line
+        assert line["tools"][0]["args"] == {"entity": ARGUMENT}
+    assert audit.DROPPED._value.get() == dropped
 
 
 def test_given_a_failed_call_when_its_entry_is_built_then_its_name_data_source_and_error_alone():
