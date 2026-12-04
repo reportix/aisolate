@@ -1,6 +1,13 @@
 import { EmptyRow, Table, Td, Th, Tr, chipClass, cx, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
-import { type AuditSummary, type Figures, outcomeLabel, outcomeOf, tokens, utc } from "@/lib/audit";
+import {
+  type AuditSummary,
+  type Figures,
+  listedOutcome,
+  outcomeLabel,
+  tokens,
+  utc,
+} from "@/lib/audit";
 import { shortId } from "@/lib/text";
 
 // Nine columns in the 72rem canvas, ten with the question: 12px between cells, the frame's 16px
@@ -33,7 +40,8 @@ type Props = {
 
 /**
  * The audit lines, newest first; the time is the link to the event. Space, airlock and version by
- * id, as the filters take them and as an auditor, who reads no space, sees them too.
+ * id, as the filters take them and as an auditor, who reads no space, sees them too. A gateway's
+ * line reads as its request or its answer, with its model.
  */
 export function AuditTable({ events, opening }: Props) {
   const within = opening !== undefined;
@@ -79,7 +87,7 @@ export function AuditTable({ events, opening }: Props) {
             </Td>
             {/* The reason on hover: the event's page says it in full. */}
             <Td className={cx(pad, "font-normal")} title={e.reason ? outcomeLabel(e) : undefined}>
-              {outcomeOf(e.outcome)}
+              {listedOutcome(e)}
             </Td>
             <Td className={pad}>
               <FigureBadges figures={e.figures} />
@@ -94,7 +102,8 @@ export function AuditTable({ events, opening }: Props) {
 
 /**
  * What the opening opened of the line's question, cut to the cell with the whole of it on hover;
- * or that the line cannot be opened.
+ * or that the line cannot be opened. A gateway's line has no question: the list serves none of its
+ * request or answer, which its page shows within the opening.
  */
 function QuestionCell({ opened }: { opened: AuditSummary["opened"] }) {
   if (opened?.status === "unreadable") {

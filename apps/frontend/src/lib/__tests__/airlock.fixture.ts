@@ -53,6 +53,7 @@ export const versionOf = (over: Partial<AirlockVersion> = {}): AirlockVersion =>
   updated_at: "2026-09-01T00:00:00Z",
   form: { ...emptyVersionForm(), version: "v1", llm: "granite" },
   main_llm: null,
+  gateway_models: null,
   jar: null,
   opened: false,
   built_from: null,

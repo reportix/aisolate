@@ -4,8 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   broken,
   detail,
+  gatewayAnswer,
+  gatewayAnswerDetail,
+  gatewayAnswerSummary,
+  gatewayRequest,
+  gatewayRequestDetail,
+  gatewayRequestSummary,
   intact,
   openedDetail,
+  openedGatewayAnswer,
+  openedGatewayRequest,
   sealedDetail,
   summary,
 } from "@/lib/__tests__/audit.fixture";
@@ -14,6 +22,7 @@ import { mayRequestOpenings } from "@/lib/roles";
 import {
   AuditEventView,
   type HeldRead,
+  type Pair,
   RequestOpening,
   readEvent,
   sealedAfter,
@@ -23,8 +32,8 @@ import { AuditTable } from "../AuditTable";
 
 const table = (events = [summary], opening?: number) =>
   renderToStaticMarkup(createElement(AuditTable, { events, opening }));
-const view = (chain = intact, d = detail) =>
-  renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain }));
+const view = (chain = intact, d: AuditDetail = detail, pair?: Pair) =>
+  renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain, pair }));
 // The markup escapes an apostrophe; a sentence is compared as the reader reads it.
 const read = (html: string) => html.replaceAll("&#x27;", "'");
 
@@ -477,5 +486,162 @@ describe("AuditEventView", () => {
     // Assert
     expect(html).toContain("Nothing was answered: refused · no listed role.");
     expect(html).toContain("No tool was called.");
+  });
+});
+
+describe("a gateway's lines in the list", () => {
+  it("givenAGatewaysTwoLines_whenListed_thenEachReadsRequestOrAnswerWithItsModel", () => {
+    // Arrange / Act
+    const html = table([gatewayAnswerSummary, gatewayRequestSummary]);
+
+    // Assert
+    expect(html).toContain(">Answer · qwen · Answered</td>");
+    expect(html).toContain(">Request · qwen</td>");
+    expect(html).toContain('href="/audit/2002"');
+    expect(html).toContain('href="/audit/2001"');
+    expect(html).toContain("214 / 38");
+  });
+
+  it("givenAGatewaysLinesReadWithinAnOpening_whenListed_thenTheirQuestionCellsHoldNone", () => {
+    // Arrange: the list's summary serves a covered gateway line's status alone, as it has no question
+    const opened = { status: "opened" as const };
+    const rows = [
+      { ...gatewayAnswerSummary, opened },
+      { ...gatewayRequestSummary, opened },
+    ];
+
+    // Act
+    const html = table(rows, 12);
+
+    // Assert
+    expect(html).toContain(">Question<");
+    expect(html.match(/text-ink-tertiary[^>]*>—<\/td>/g)).toHaveLength(2);
+    expect(html).toContain('href="/audit/2001?opening=12"');
+  });
+});
+
+describe("a gateway line's page", () => {
+  const GATEWAY_REQUEST_SEALED =
+    "Sealed with the asker's key. The request is read only within an approved opening.";
+  const GATEWAY_ANSWER_SEALED =
+    "Sealed with the asker's key. The answer is read only within an approved opening.";
+  const answerFound: Pair = gatewayAnswerSummary;
+
+  it("givenASealedRequestLine_whenRendered_thenItsReadablePartTheSealedSentenceAndItsAnswer", () => {
+    // Arrange / Act
+    const html = read(view(intact, gatewayRequestDetail, answerFound));
+
+    // Assert
+    expect(html).toContain(">Request</h2>");
+    expect(html).toContain(GATEWAY_REQUEST_SEALED);
+    expect(html).toMatch(/>Asserted by<\/dt><dd[^>]*>(<span[^>]*>)+reporting</);
+    expect(html).toContain("qwen · ollama/qwen3.6:27b-q4_K_M");
+    expect(html).toMatch(/>Messages<\/dt><dd[^>]*>2</);
+    expect(html).toContain("485 bytes");
+    expect(html).toContain('href="/audit/2002"');
+    expect(html).toContain("Event 2002 · Answered");
+    expect(html).not.toContain(">Tools</h2>");
+    expect(html).not.toContain("Question and answer");
+  });
+
+  it("givenARequestLineWhoseTraceHoldsNoAnswer_whenRendered_thenNoAnswerRecorded", () => {
+    // Arrange / Act
+    const html = view(intact, gatewayRequestDetail, null);
+
+    // Assert
+    expect(html).toMatch(/>Answer<\/dt><dd[^>]*>(<span[^>]*>)*No answer recorded</);
+  });
+
+  it.each<[string, Pair | undefined, string]>([
+    ["StillBeingLookedFor", undefined, "Looking for it…"],
+    ["NotLookedUp", "failed", "Could not be looked up."],
+  ])("givenAPair_%s_whenRendered_thenSaysSoAndNotNoAnswer", (_, pair, said) => {
+    // Arrange / Act
+    const html = view(intact, gatewayRequestDetail, pair);
+
+    // Assert
+    expect(html).toContain(said);
+    expect(html).not.toContain("No answer recorded");
+  });
+
+  it("givenASealedAnswerLine_whenRendered_thenItsOutcomeStatusTokensAndItsRequest", () => {
+    // Arrange / Act
+    const html = read(view(intact, gatewayAnswerDetail, gatewayRequestSummary));
+
+    // Assert
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(GATEWAY_ANSWER_SEALED);
+    expect(html).toMatch(/>Outcome<\/dt><dd[^>]*>Answered</);
+    expect(html).toMatch(/>Status<\/dt><dd[^>]*>200</);
+    expect(html).toContain("214 / 38");
+    expect(html).toContain("1.7 s");
+    expect(html).toContain('href="/audit/2001"');
+  });
+
+  it("givenARequestLineWithinItsOpening_whenRendered_thenTheRequestAsTheClientSentIt", () => {
+    // Arrange / Act
+    const html = read(view(intact, openedGatewayRequest, answerFound));
+
+    // Assert
+    expect(html).toContain(">Request</h2>");
+    expect(html).toContain("Which meeting room is free on Friday afternoon?");
+    expect(html).toContain("&quot;tool_choice&quot;: &quot;auto&quot;");
+    expect(html).not.toContain(GATEWAY_REQUEST_SEALED);
+  });
+
+  it("givenAnAnswerLineWithinItsOpening_whenRendered_thenTheAssistantsMessageAsDelivered", () => {
+    // Arrange / Act: the opened answer is an object, which React cannot print as text
+    const html = read(view(intact, openedGatewayAnswer, gatewayRequestSummary));
+
+    // Assert
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(gatewayAnswer.content);
+    expect(html).toContain("find_free_rooms");
+    expect(html).not.toContain(GATEWAY_ANSWER_SEALED);
+  });
+
+  it("givenAGatewayLineItsOpeningCannotOpen_whenRendered_thenTheUnreadableSentence", () => {
+    // Arrange
+    const unreadable: AuditDetail = { ...gatewayRequestDetail, opened: { status: "unreadable" } };
+
+    // Act
+    const html = read(view(intact, unreadable, answerFound));
+
+    // Assert
+    expect(html).toContain(UNREADABLE);
+    expect(html).not.toContain(gatewayRequest.messages[1].content);
+  });
+
+  it("givenALineStoredInClear_whenRendered_thenItsRequestInPlace", () => {
+    // Arrange: a development install keeps its lines in clear
+    const clear: AuditDetail = {
+      ...gatewayRequestDetail,
+      event: {
+        ...gatewayRequestDetail.event,
+        text: "clear",
+        sealed: undefined,
+        request: gatewayRequest,
+      },
+    };
+
+    // Act
+    const html = read(view(intact, clear, answerFound));
+
+    // Assert
+    expect(html).toContain("Which meeting room is free on Friday afternoon?");
+    expect(html).not.toContain("Sealing key");
+  });
+
+  it("givenAGatewayLine_whenRendered_thenItsTechnicalDetailsHoldItsHashTraceAndKey", () => {
+    // Arrange / Act
+    const [, technical] = view(intact, gatewayAnswerDetail, gatewayRequestSummary).split(
+      "<details",
+    );
+
+    // Assert
+    expect(technical).toContain(gatewayAnswerDetail.hash);
+    expect(technical).toContain("9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c");
+    expect(technical).toContain("pk_00000000000000a1");
+    expect(technical).not.toContain("Rows hashes");
   });
 });

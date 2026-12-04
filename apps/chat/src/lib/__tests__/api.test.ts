@@ -190,4 +190,87 @@ describe("listAirlocks", () => {
     // Assert
     expect(airlocks).toEqual(AIRLOCKS);
   });
+
+  /** An airlock's versions as discovery lists them: a gateway's endpoint is its OpenAI base URL. */
+  const chat = (version: string) => ({
+    version,
+    description: "",
+    kind: "chat",
+    endpoint: ENDPOINT.replace("/v1/chat", `/${version}/chat`),
+    tools: [],
+  });
+  const gateway = (version: string) => ({
+    version,
+    description: "",
+    kind: "gateway",
+    endpoint: ENDPOINT.replace("/v1/chat", `/${version}/openai/v1`),
+    models: ["qwen"],
+  });
+  const MIXED = {
+    id: "mixed",
+    name: "Mixed",
+    description: "",
+    versions: [chat("v1"), gateway("models")],
+  };
+  /** Discovery answers `body`; the mock, to count what was fetched. */
+  const listed = (body: unknown) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(body));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it("givenAnAirlockWithAChatVersionAndAGateway_whenListAirlocks_thenTheChatVersionAlone", async () => {
+    // Arrange
+    listed([MIXED]);
+    // Act
+    const airlocks = await listAirlocks("t1", "http://localhost:8080");
+    // Assert
+    expect(airlocks.map((a) => [a.id, a.versions.map((v) => v.version)])).toEqual([
+      ["mixed", ["v1"]],
+    ]);
+  });
+
+  it("givenAnAirlockWhoseVersionsAreAllGateways_whenListAirlocks_thenLeftOut", async () => {
+    // Arrange
+    listed([
+      { id: "models", name: "Models", description: "", versions: [gateway("v1"), gateway("v2")] },
+      AIRLOCKS[0],
+    ]);
+    // Act
+    const airlocks = await listAirlocks("t1", "http://localhost:8080");
+    // Assert
+    expect(airlocks.map((a) => a.id)).toEqual(["acme-hr"]);
+  });
+
+  it("givenAVersionWithoutKind_whenListAirlocks_thenAChatVersion", async () => {
+    // Arrange: an older AIsolate names no kind; every version it lists is a chat version
+    listed(AIRLOCKS);
+    // Act
+    const airlocks = await listAirlocks("t1", "http://localhost:8080");
+    // Assert
+    expect(airlocks.map((a) => a.versions.length)).toEqual([1, 1]);
+  });
+
+  it("givenAnAirlockThatRunsNoVersion_whenListAirlocks_thenStillListed", async () => {
+    // Arrange: it had no gateway to take away
+    listed([{ id: "empty", name: "Empty", description: "", versions: [] }]);
+    // Act
+    const airlocks = await listAirlocks("t1", "http://localhost:8080");
+    // Assert
+    expect(airlocks.map((a) => a.id)).toEqual(["empty"]);
+  });
+
+  it("givenAGatewayInTheSettings_whenStreamChat_thenNotAvailableAndNothingPosted", async () => {
+    // Arrange: a chat once pointed at a version that became a gateway
+    const fetchMock = listed([MIXED]);
+    // Act
+    const act = streamChat("hi", "t1", new AbortController().signal, () => {}, {
+      aisolateUrl: "http://localhost:8080",
+      airlockId: "mixed",
+      version: "models",
+    });
+    // Assert
+    await expect(act).rejects.toMatchObject({ status: 404 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

@@ -3,16 +3,28 @@
 import { Banner, CopyIcon, Section, Skeleton, TableSkeleton } from "@aisolate/ui";
 import { useParams } from "next/navigation";
 import { type ReactNode, useState } from "react";
-import { ExchangeIo, TraceSteps } from "@/components/TraceSteps";
+import { ExchangeIo, GatewayCall, TraceSteps } from "@/components/TraceSteps";
 import { api } from "@/lib/api";
-import { outcomeLabel, outcomeOf } from "@/lib/audit";
+import { eventLabel, isGatewayLine, outcomeOf } from "@/lib/audit";
 import { number, shortId } from "@/lib/text";
 import { useTabTitle } from "@/lib/title";
-import { type TraceDetail, duration, ioOf, rowsOf, spansMessage, when } from "@/lib/trace";
+import {
+  type TraceDetail,
+  type TraceSummary,
+  duration,
+  ioOf,
+  rowsOf,
+  spansMessage,
+  when,
+} from "@/lib/trace";
 import { useLoad } from "@/lib/useLoad";
 import { useOverview } from "@/lib/useOverview";
 
-/** One exchange by its trace id: what it cost over the steps its trace holds; its question and answer, or that they are sealed, sit on the exchange step. */
+/**
+ * One exchange by its trace id: what it cost over the steps its trace holds; its question and
+ * answer, or that they are sealed, sit on the exchange step. A gateway's call shows its request with
+ * its answer beside it, or that no answer is recorded.
+ */
 export default function TracePage() {
   const { traceId } = useParams<{ traceId: string }>();
   // No PageHeader here: the page names its tab itself, as its heading does.
@@ -38,10 +50,25 @@ function Trace({ detail }: { detail: TraceDetail }) {
   const { data: overview } = useOverview();
   const space = overview?.spaces.find((s) => s.id === e.space)?.name ?? e.space;
   const rows = detail.steps ? rowsOf(detail.steps) : [];
-  // The LLM's id is the first model call's; the audit names the model it ran.
-  const llmId = rows.find((r) => r.step.kind === "model")?.step.attributes["aisolate.llm"];
-  const model = e.model ? (llmId ? `${String(llmId)} · ${e.model.name}` : e.model.name) : "—";
   const message = spansMessage(detail.spans_status);
+  // A gateway's call: its request line, its answer line beside it; how it ended and what it cost
+  // are the answer line's.
+  const gateway = isGatewayLine(e);
+  const answer = detail.answer_event;
+  const ended = gateway ? answer : e;
+  const outcome: TraceSummary["outcome"] = gateway ? (answer?.outcome ?? "no_answer") : e.outcome;
+  const spent = ended?.model;
+  const ms = ended?.duration_ms ?? null;
+  // The LLM's id is the first model call's; the audit names the model it ran. A gateway's line
+  // names both.
+  const llmId = rows.find((r) => r.step.kind === "model")?.step.attributes["aisolate.llm"];
+  const model = gateway
+    ? `${e.model.id} · ${e.model.name}`
+    : e.model
+      ? llmId
+        ? `${String(llmId)} · ${e.model.name}`
+        : e.model.name
+      : "—";
 
   return (
     <div className="grid gap-6">
@@ -58,24 +85,26 @@ function Trace({ detail }: { detail: TraceDetail }) {
         </p>
         <dl className="flex flex-wrap gap-2">
           <Fact label="Outcome">
-            <span className={OUTCOME_INK[e.outcome]} title={outcomeLabel(e)}>
-              {outcomeOf(e.outcome)}
+            <span className={OUTCOME_INK[outcome]} title={gateway ? undefined : eventLabel(e)}>
+              {outcomeOf(outcome)}
             </span>
           </Fact>
-          <Fact label="Duration">{duration(e.duration_ms * 1000)}</Fact>
+          <Fact label="Duration">{ms === null ? "—" : duration(ms * 1000)}</Fact>
           <Fact label="Tokens in · out">
-            {e.model?.input_tokens == null && e.model?.output_tokens == null
+            {spent?.input_tokens == null && spent?.output_tokens == null
               ? "—"
-              : `${number(e.model?.input_tokens ?? 0)} · ${number(e.model?.output_tokens ?? 0)}`}
+              : `${number(spent?.input_tokens ?? 0)} · ${number(spent?.output_tokens ?? 0)}`}
           </Fact>
           <Fact label="Model">{model}</Fact>
         </dl>
       </header>
+      {gateway && <GatewayCall detail={detail} />}
       {message ? (
         <Section title="Steps">
           <div className="grid gap-4 px-4 py-3">
             <p className="text-sm text-ink-tertiary">{message}</p>
-            <ExchangeIo io={ioOf(e)} />
+            {/* A gateway's request and answer are shown above. */}
+            {!gateway && <ExchangeIo io={ioOf(e)} />}
           </div>
         </Section>
       ) : (
@@ -85,11 +114,17 @@ function Trace({ detail }: { detail: TraceDetail }) {
   );
 }
 
-const OUTCOME_INK = {
+/** The outcome's ink, as Monitoring's list tones its chip. */
+const OUTCOME_INK: Record<TraceSummary["outcome"], string> = {
   answered: "text-ok",
   dont_know: "text-warn",
   refused: "text-error",
   error: "text-error",
+  upstream_error: "text-error",
+  cut: "text-warn",
+  aborted: "text-warn",
+  timeout: "text-error",
+  no_answer: "text-warn",
 };
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

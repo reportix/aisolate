@@ -1,21 +1,35 @@
-import { type AuditLine, type Outcome, isSealed, outcomeLabel } from "./audit";
+import {
+  type AuditLine,
+  type GatewayLine,
+  type GatewayOutcome,
+  type Outcome,
+  eventLabel,
+  isGatewayLine,
+  isSealed,
+} from "./audit";
 import { PERIODS, type Period, periodOf } from "./period";
 import { number } from "./text";
 
 // The shapes of the backend's trace endpoints (docs/api.md, The trace endpoints).
 
-/** One exchange of Monitoring's list: its audit line's summary, with its calls counted. */
+/**
+ * One exchange of Monitoring's list: its audit line's summary, with its calls counted. A gateway's
+ * call is listed once: as its answer line, or as its request line with `no_answer` when no answer
+ * line is stored.
+ */
 export type TraceSummary = {
   id: number;
   ts: string;
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | "gateway_request" | "gateway_answer";
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
   version: string | null;
   trace_id: string | null;
   user: string | null;
-  outcome: Outcome;
+  outcome: Outcome | GatewayOutcome | "no_answer";
+  /** The HTTP status a gateway's caller got, on its answer line; null on any other row. */
+  status: number | null;
   reason: string | null;
   model: string | null;
   model_calls: number | null;
@@ -43,10 +57,16 @@ export type Step = {
 
 export type SpansStatus = "held" | "gone" | "unavailable";
 
+/**
+ * One trace: its audit line, on a gateway's call its request line with its answer line beside it
+ * (null when none is stored, and on an airlock's trace).
+ */
 export type TraceDetail = {
   trace_id: string;
   event_id: number;
-  event: AuditLine;
+  event: AuditLine | GatewayLine;
+  answer_event_id: number | null;
+  answer_event: GatewayLine | null;
   spans_status: SpansStatus;
   steps: Step[] | null;
 };
@@ -91,9 +111,14 @@ export function tracesQuery(filters: TraceFilters, now: number, cursor?: string 
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** "4 model calls · 3 tools"; a refusal never reached the model. */
+/**
+ * "4 model calls · 3 tools"; a refusal never reached the model. A gateway calls its model once and
+ * never retries; the tools in its requests are its callers', which it runs none of.
+ */
 export function stepsLabel(t: Pick<TraceSummary, "event" | "model_calls" | "tool_calls">): string {
   if (t.event === "refusal") return "admission only";
+  if (t.event === "gateway_answer") return "gateway · 1 model call";
+  if (t.event === "gateway_request") return "gateway · no answer";
   return `${plural(t.model_calls ?? 0, "model call")} · ${plural(t.tool_calls ?? 0, "tool")}`;
 }
 
@@ -238,9 +263,11 @@ export type Io = { inputs: string; outputs: string; note: string };
 /**
  * The exchange's inputs and outputs, from its audit record: the trace holds neither. A sealed
  * line's question and answer cannot be read here, so its inputs say it is sealed and its outputs
- * keep what stays readable.
+ * keep what stays readable. A gateway's call reads its request from its request line and its
+ * answer from `answer`, its answer line, each as its own line keeps it.
  */
-export function ioOf(event: AuditLine): Io {
+export function ioOf(event: AuditLine | GatewayLine, answer: GatewayLine | null = null): Io {
+  if (isGatewayLine(event)) return gatewayIoOf(event, answer);
   const sealed = isSealed(event);
   return {
     inputs: JSON.stringify(sealed ? { text: "sealed" } : { question: event.question }, null, 2),
@@ -262,6 +289,31 @@ export function ioOf(event: AuditLine): Io {
   };
 }
 
+function gatewayIoOf(request: GatewayLine, answer: GatewayLine | null): Io {
+  const sealed = isSealed(request) || (answer !== null && isSealed(answer));
+  return {
+    inputs: JSON.stringify(
+      isSealed(request) ? { text: "sealed" } : { request: request.request },
+      null,
+      2,
+    ),
+    outputs: JSON.stringify(
+      answer
+        ? {
+            ...(!isSealed(answer) && { answer: answer.answer }),
+            outcome: answer.outcome,
+            status: answer.status,
+          }
+        : { outcome: "no_answer" },
+      null,
+      2,
+    ),
+    note: sealed
+      ? "From the audit record. Its request and answer are sealed."
+      : "From the audit record; the trace itself holds no request or answer.",
+  };
+}
+
 /** One fact of a step's details: a label and a value. */
 export type Fact = [string, string];
 
@@ -277,7 +329,7 @@ export type Details = {
  * What the details pane says of a row: its attributes in plain words, and for a tool call the
  * arguments and the data source the audit record keeps (a span holds neither).
  */
-export function detailsOf(rows: Row[], index: number, event: AuditLine): Details {
+export function detailsOf(rows: Row[], index: number, event: AuditLine | GatewayLine): Details {
   const { step } = rows[index];
   const a = step.attributes;
   const facts: Fact[] = [];
@@ -296,7 +348,7 @@ export function detailsOf(rows: Row[], index: number, event: AuditLine): Details
         `${event.space}/${event.airlock}${event.version ? `/${event.version}` : ""}${event.revision ? ` · revision ${event.revision}` : ""}`,
       );
       add("Client", a["aisolate.client"]);
-      add("Outcome", outcomeLabel(event));
+      add("Outcome", eventLabel(event));
       io = ioOf(event);
       break;
     }
@@ -385,8 +437,12 @@ function resultOf(rows: Row[], index: number): string {
   return asked.length ? `asks for ${asked.join(", ")}` : "the answer";
 }
 
-/** The audit's record of this call: the n-th call of a tool is its n-th entry of that name. */
-function auditToolOf(rows: Row[], index: number, name: string, event: AuditLine) {
+/**
+ * The audit's record of this call: the n-th call of a tool is its n-th entry of that name. A
+ * gateway's line records no call of its own.
+ */
+function auditToolOf(rows: Row[], index: number, name: string, event: AuditLine | GatewayLine) {
+  if (isGatewayLine(event)) return null;
   const nth = rows
     .slice(0, index)
     .filter((r) => r.step.kind === "tool" && r.label === `Tool ${name}`).length;

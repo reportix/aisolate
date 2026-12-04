@@ -1,18 +1,29 @@
 import { EmptyRow, Table, Td, Th, Tr, cx, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
-import { type Outcome, outcomeOf } from "@/lib/audit";
+import { outcomeOf } from "@/lib/audit";
 import { number } from "@/lib/text";
 import { type TraceSummary, duration, rowTime, stepsLabel, totalTokens } from "@/lib/trace";
 
 const HEADS = ["Time", "Airlock", "Version", "User", "Outcome", "Duration", "Tokens", "Steps"];
 const RIGHT = new Set(["Duration", "Tokens"]);
 
-/** An outcome as a chip: its state's ink on a wash of it, the word always beside the hue. */
+type Outcome = TraceSummary["outcome"];
+
+/**
+ * An outcome as a chip: its state's ink on a wash of it, the word always beside the hue, in the
+ * Audit list's words. A gateway's call cut short, left by its caller or with no answer recorded
+ * warns; one its model's server failed or that ran out of time is an error.
+ */
 const TONE: Record<Outcome, string> = {
   answered: "bg-ok/10 text-ok",
   dont_know: "bg-warn/10 text-warn",
   refused: "bg-error-wash text-error",
   error: "bg-error-wash text-error",
+  upstream_error: "bg-error-wash text-error",
+  cut: "bg-warn/10 text-warn",
+  aborted: "bg-warn/10 text-warn",
+  timeout: "bg-error-wash text-error",
+  no_answer: "bg-warn/10 text-warn",
 };
 
 function OutcomeChip({ outcome }: { outcome: Outcome }) {
@@ -34,7 +45,7 @@ function Time({ ts, now }: { ts: string; now: Date }) {
   );
 }
 
-/** Monitoring's exchanges, newest first; the time is the link to its trace. */
+/** Monitoring's exchanges and gateway calls, newest first; the time is the link to its trace. */
 export function TraceTable({ traces, now }: { traces: TraceSummary[]; now: Date }) {
   return (
     <Table>

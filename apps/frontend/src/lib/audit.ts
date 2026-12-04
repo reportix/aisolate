@@ -6,6 +6,12 @@ import { number } from "./text";
 
 export type Outcome = "answered" | "dont_know" | "refused" | "error";
 
+/** How a gateway's call ended, on its answer line: a gateway judges no answer. */
+export type GatewayOutcome = "answered" | "upstream_error" | "cut" | "aborted" | "timeout";
+
+/** A gateway's two lines: the request, recorded before the model is called, and the answer. */
+export type GatewayEvent = "gateway_request" | "gateway_answer";
+
 export type Figures = { sourced: number; computed: number; unsourced: number; mismatch: number };
 
 /** sealed: the line's question, answer, grounding and tool arguments are in `sealed` alone. */
@@ -23,6 +29,8 @@ export type Sealed = {
     question?: SealedPart;
     answer?: SealedPart;
     grounding?: SealedPart;
+    /** A gateway request line's request. */
+    request?: SealedPart;
     tools: (SealedPart | null)[];
   };
 };
@@ -33,14 +41,17 @@ export const isSealed = (e: { text?: TextMode }) => e.text === "sealed";
 /**
  * What a read within an opening serves of a line it covers: its text, opened whole, each part the
  * line has (a part it lacks is left out), each tool call's arguments in the line's order, null for
- * a call that recorded none; or that it cannot be opened, and nothing of it.
+ * a call that recorded none; or that it cannot be opened, and nothing of it. A gateway request
+ * line's part is its request; a gateway answer line's answer is the assistant's message, an object,
+ * as the line holds it in clear.
  */
 export type Opened =
   | {
       status: "opened";
       question?: string | null;
-      answer?: string | null;
+      answer?: string | Record<string, unknown> | null;
       grounding?: Grounding | null;
+      request?: Record<string, unknown> | null;
       tools?: (Record<string, unknown> | null)[];
     }
   | { status: "unreadable" };
@@ -50,7 +61,7 @@ export type AuditSummary = {
   id: number;
   received_at: string;
   ts: string;
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | GatewayEvent;
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -59,7 +70,8 @@ export type AuditSummary = {
   trace_id: string | null;
   user: string | null;
   client: string | null;
-  outcome: Outcome;
+  /** null on a gateway's request line, recorded before the model is called. */
+  outcome: Outcome | GatewayOutcome | null;
   reason: string | null;
   /** clear on a line stored before sealing. */
   text: TextMode;
@@ -68,8 +80,14 @@ export type AuditSummary = {
   figures: Figures | null;
   input_tokens: number | null;
   output_tokens: number | null;
-  duration_ms: number;
-  /** Within an opening, on a line it covers: its question alone; the rest is read line by line. */
+  /** null on a gateway's request line. */
+  duration_ms: number | null;
+  /** The gateway's model id on a gateway's line; null on an exchange or a refusal. */
+  model_id: string | null;
+  /**
+   * Within an opening, on a line it covers: its question alone, none on a gateway's line; the rest
+   * is read line by line.
+   */
   opened?: { status: "opened"; question?: string | null } | { status: "unreadable" };
 };
 
@@ -116,8 +134,21 @@ export function dataErrorMessage({ data_source, error }: DataError, at: string):
  */
 export type AuditLine = Omit<
   AuditSummary,
-  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id" | "opened"
+  | "id"
+  | "received_at"
+  | "event"
+  | "outcome"
+  | "duration_ms"
+  | "input_tokens"
+  | "output_tokens"
+  | "text"
+  | "key_id"
+  | "model_id"
+  | "opened"
 > & {
+  event: "exchange" | "refusal";
+  outcome: Outcome;
+  duration_ms: number;
   text?: TextMode;
   question?: string | null;
   answer?: string | null;
@@ -136,6 +167,53 @@ export type AuditLine = Omit<
 };
 
 /**
+ * A gateway's line as its pod sent it: the readable part, and its text, the request on a request
+ * line or the answer on an answer line, in `sealed` (in place on a line kept in clear). Every field
+ * of its kind is present, null when it has nothing; the request line has no outcome.
+ */
+export type GatewayLine = {
+  ts: string;
+  event: GatewayEvent;
+  trace_id: string | null;
+  space: string;
+  airlock: string;
+  version: string | null;
+  revision: string | null;
+  /** The person, by the subject the identity provider issues, asserted or their own token's. */
+  user: string | null;
+  client: string | null;
+  text?: TextMode;
+  /** The machine client that named the person in AIsolate-On-Behalf-Of; null when none did. */
+  asserted_by: string | null;
+  model: {
+    id: string;
+    name: string;
+    provider: string;
+    input_tokens?: number | null;
+    output_tokens?: number | null;
+  };
+  stream: boolean;
+  message_count?: number;
+  tool_count?: number;
+  request_bytes?: number;
+  outcome?: GatewayOutcome;
+  /** The HTTP status the caller got. */
+  status?: number | null;
+  tool_call_count?: number | null;
+  answer_bytes?: number | null;
+  duration_ms?: number | null;
+  /** In place on a line kept in clear alone: the request as received. */
+  request?: Record<string, unknown> | null;
+  /** In place on a line kept in clear alone: the assistant's message as delivered. */
+  answer?: Record<string, unknown> | null;
+  sealed?: Sealed;
+};
+
+/** Whether a stored line is one of a gateway's two. */
+export const isGatewayLine = (e: AuditLine | GatewayLine): e is GatewayLine =>
+  e.event === "gateway_request" || e.event === "gateway_answer";
+
+/**
  * `event` is the line as stored, sealed or not, so its hash verifies from what was received; a read
  * within an opening that covers it adds `opened`.
  */
@@ -144,7 +222,7 @@ export type AuditDetail = {
   received_at: string;
   prev_hash: string;
   hash: string;
-  event: AuditLine;
+  event: AuditLine | GatewayLine;
   opened?: Opened;
 };
 
@@ -184,11 +262,20 @@ export function auditSearch({ q, period }: AuditFilters): string {
   return s.size ? `?${s}` : "";
 }
 
-const OUTCOMES: Record<Outcome, string> = {
+/**
+ * Every outcome a line or Monitoring's list can carry, in words; `no_answer` is Monitoring's for a
+ * gateway call whose answer line is not stored.
+ */
+const OUTCOMES: Record<Outcome | GatewayOutcome | "no_answer", string> = {
   answered: "Answered",
   dont_know: "Don't know",
   refused: "Refused",
   error: "Error",
+  upstream_error: "Model server error",
+  cut: "Cut at the answer limit",
+  aborted: "Caller left",
+  timeout: "Timed out",
+  no_answer: "No answer recorded",
 };
 
 /** A refusal's reason in words; `user` is what lines written before roles carry. */
@@ -202,14 +289,69 @@ export const REASONS: Record<string, string> = {
   no_model_endpoint: "no model endpoint",
   deadline: "out of time",
   internal: "internal",
+  // A request the gateway turned away; it reached no model.
+  on_behalf_of_unlisted: "On-behalf-of client not listed",
+  on_behalf_of_person: "On-behalf-of header beside a person's token",
+  on_behalf_of_invalid: "Invalid on-behalf-of subject",
+  invalid: "Malformed request",
+  field: "Field not allowed",
+  unsupported: "Field the model cannot honour",
+  model: "Unknown model",
+  size: "Request too large",
 };
 
-/** "Answered": an outcome by its word, the backend's own for one the UI does not know. */
-export const outcomeOf = (o: Outcome) => OUTCOMES[o] ?? o;
+/**
+ * "Answered": an outcome by its word, the backend's own for one the UI does not know; a dash for a
+ * gateway's request line, which has none.
+ */
+export const outcomeOf = (o: keyof typeof OUTCOMES | null) => (o ? (OUTCOMES[o] ?? o) : "—");
 
 /** "Answered", or "Refused · no listed role" with the reason a refusal or an error names. */
-export const outcomeLabel = ({ outcome, reason }: Pick<AuditSummary, "outcome" | "reason">) =>
-  reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+export const outcomeLabel = ({
+  outcome,
+  reason,
+}: {
+  outcome: keyof typeof OUTCOMES | null;
+  reason: string | null;
+}) => (reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome));
+
+/**
+ * A gateway's line by its kind and model: "Request · qwen", or "Answer · qwen · Answered" with how
+ * the call ended.
+ */
+export function gatewayLabel(
+  event: GatewayEvent,
+  modelId: string | null,
+  outcome?: GatewayOutcome | Outcome | null,
+): string {
+  const kind = event === "gateway_request" ? "Request" : "Answer";
+  return [kind, modelId, event === "gateway_answer" && outcomeOf(outcome ?? null)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What the list's Outcome cell reads: a gateway's line by its kind and model, any other line by its outcome. */
+export const listedOutcome = (e: Pick<AuditSummary, "event" | "outcome" | "model_id">) =>
+  e.event === "gateway_request" || e.event === "gateway_answer"
+    ? gatewayLabel(e.event, e.model_id, e.outcome)
+    : outcomeOf(e.outcome);
+
+/** An event's page names it so: a gateway's line by its kind, model and end; any other by its outcome. */
+export const eventLabel = (e: AuditLine | GatewayLine) =>
+  isGatewayLine(e) ? gatewayLabel(e.event, e.model.id, e.outcome) : outcomeLabel(e);
+
+/** A line's export alone: the PDF and the XBRL report are an airlock's, and leave a gateway's lines out. */
+export const exportFormatsOf = (e: AuditLine | GatewayLine): ExportFormat[] =>
+  isGatewayLine(e) ? ["json"] : ["pdf", "json", "xbrl"];
+
+/**
+ * A gateway line's other line, among its trace's (`GET /audit/events?trace_id=`, of its airlock
+ * and version): the answer of a request, the request of an answer; null when its trace holds none.
+ */
+export function pairOf(e: GatewayLine, lines: AuditSummary[]): AuditSummary | null {
+  const other = e.event === "gateway_request" ? "gateway_answer" : "gateway_request";
+  return lines.find((l) => l.event === other && l.trace_id === e.trace_id) ?? null;
+}
 
 /** The list's query: the search, the period as its first instant counted back from `now`, the cursor. */
 export function eventsQuery(filters: AuditFilters, now: number, cursor?: string | null): string {

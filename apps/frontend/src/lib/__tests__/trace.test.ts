@@ -12,7 +12,13 @@ import {
   traceFiltersOf,
   tracesQuery,
 } from "../trace";
-import { sealedDetail } from "./audit.fixture";
+import {
+  gatewayAnswer,
+  gatewayAnswerDetail,
+  gatewayRequest,
+  gatewayRequestDetail,
+  sealedDetail,
+} from "./audit.fixture";
 
 const step = (
   id: string,
@@ -218,6 +224,9 @@ describe("stepsLabel", () => {
     [{ event: "exchange", model_calls: 4, tool_calls: 3 }, "4 model calls · 3 tools"],
     [{ event: "exchange", model_calls: 1, tool_calls: 1 }, "1 model call · 1 tool"],
     [{ event: "refusal", model_calls: null, tool_calls: null }, "admission only"],
+    // A gateway call is one model call, retried never; its tools are the caller's own.
+    [{ event: "gateway_answer", model_calls: null, tool_calls: null }, "gateway · 1 model call"],
+    [{ event: "gateway_request", model_calls: null, tool_calls: null }, "gateway · no answer"],
   ] as const)("givenTheCounts_%o_whenLabelled_then_%s", (t, label) => {
     // Arrange / Act
     const said = stepsLabel(t);
@@ -290,5 +299,59 @@ describe("the tracing filters keep no question", () => {
     expect(read).toEqual({ space: "acme", period: "7d" });
     expect(search).toBe("?space=acme&period=7d");
     expect(query).toBe("?space=acme&from=2026-10-12T10%3A00%3A00.000Z");
+  });
+});
+
+describe("a gateway call's inputs and outputs", () => {
+  it("givenASealedRequestAndItsSealedAnswer_whenShown_thenSealedAndTheAnswersOutcomeAndStatus", () => {
+    // Arrange / Act
+    const io = ioOf(gatewayRequestDetail.event, gatewayAnswerDetail.event);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ text: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", status: 200 });
+    expect(io.note).toBe("From the audit record. Its request and answer are sealed.");
+  });
+
+  it("givenARequestWithoutAnAnswerLine_whenShown_thenNoAnswer", () => {
+    // Arrange / Act
+    const io = ioOf(gatewayRequestDetail.event, null);
+
+    // Assert
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "no_answer" });
+  });
+
+  it("givenLinesStoredInClear_whenShown_thenTheRequestAndTheAnswerAsRecorded", () => {
+    // Arrange: a development install keeps its lines in clear
+    const request = {
+      ...gatewayRequestDetail.event,
+      text: "clear" as const,
+      request: gatewayRequest,
+    };
+    const answer = { ...gatewayAnswerDetail.event, text: "clear" as const, answer: gatewayAnswer };
+
+    // Act
+    const io = ioOf(request, answer);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ request: gatewayRequest });
+    expect(JSON.parse(io.outputs)).toEqual({
+      answer: gatewayAnswer,
+      outcome: "answered",
+      status: 200,
+    });
+    expect(io.note).toBe("From the audit record; the trace itself holds no request or answer.");
+  });
+
+  it("givenAToolStepUnderAGatewayLine_whenDetailed_thenNoRecordedCallAndNoFailure", () => {
+    // Arrange: a gateway line records no tool calls of its own
+    const rows = rowsOf([step("t", "tool find_free_rooms", "tool", 0)]);
+
+    // Act
+    const details = detailsOf(rows, 0, gatewayRequestDetail.event);
+
+    // Assert
+    expect(details.args).toBeNull();
+    expect(details.facts).toContainEqual(["Tool", "find_free_rooms"]);
   });
 });

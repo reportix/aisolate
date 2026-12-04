@@ -6,12 +6,19 @@ import type { StreamEvent } from "./types";
 /** The part of the settings an AIsolate call needs. */
 type Target = Pick<Settings, "aisolateUrl" | "airlockId" | "version">;
 
-/** A version of an airlock by the name its developer gave it, `v1` or `pilot`, with the URL to post to. */
+/**
+ * A version of an airlock by the name its developer gave it, `v1` or `pilot`, with the URL to post
+ * to. A gateway takes OpenAI's chat completions at its endpoint, which this chat does not speak:
+ * discovery names its kind, and a version without one is a chat version.
+ */
 export type AirlockVersion = {
   version: string;
   description: string;
+  kind?: "chat" | "gateway";
   endpoint: string;
-  tools: string[];
+  /** A chat version's; a gateway lists `models` instead. */
+  tools?: string[];
+  models?: string[];
 };
 
 /** What AIsolate lists for a chat client: an airlock its token admits, with every version that runs. */
@@ -87,11 +94,19 @@ function stalledAfter(watchdog: AbortSignal, userStop: AbortSignal): Promise<nev
   );
 }
 
-/** Deployed airlocks this user may use: every one AIsolate admits for the token, in its order, with its versions. */
+/**
+ * Deployed airlocks this user may use: every one AIsolate admits for the token, in its order, with
+ * its chat versions. Gateways are left out, and so is an airlock whose versions are all gateways;
+ * one that runs no version yet stays, as it had nothing to leave out.
+ */
 export async function listAirlocks(token: string, aisolateUrl: string): Promise<AirlockListing[]> {
-  return json<AirlockListing[]>(
+  const listed = await json<AirlockListing[]>(
     await fetch(`${aisolateUrl}/v1/airlocks`, { headers: authHeaders(token) }),
   );
+  return listed.flatMap((a) => {
+    const chats = a.versions.filter((v) => v.kind !== "gateway");
+    return a.versions.length > 0 && chats.length === 0 ? [] : [{ ...a, versions: chats }];
+  });
 }
 
 async function json<T>(res: Response): Promise<T> {

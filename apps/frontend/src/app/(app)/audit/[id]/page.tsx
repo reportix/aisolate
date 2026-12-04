@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   AuditEventView,
+  type Pair,
   RequestOpening,
   readEvent,
   readRefusal,
@@ -16,7 +17,16 @@ import { ExportMenu, saveFile } from "@/components/ExportMenu";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/Session";
 import { api, onApiError } from "@/lib/api";
-import { type ChainStatus, type ExportFormat, outcomeLabel, traceLink, utc } from "@/lib/audit";
+import {
+  type ChainStatus,
+  type ExportFormat,
+  eventLabel,
+  exportFormatsOf,
+  isGatewayLine,
+  pairOf,
+  traceLink,
+  utc,
+} from "@/lib/audit";
 import { getAccessToken } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { useMonitoring } from "@/lib/monitoring";
@@ -24,7 +34,8 @@ import { useLoad } from "@/lib/useLoad";
 
 /**
  * One audit event, and whether its airlock's chain holds; within the opening the address names
- * (`?opening=`), the text it opens of the line.
+ * (`?opening=`), the text it opens of the line. A gateway's line comes with its other line, found
+ * by its trace id.
  */
 export default function AuditEventPage() {
   const { id } = useParams<{ id: string }>();
@@ -47,6 +58,8 @@ export default function AuditEventPage() {
   // Within the opening only where it opened the line: the export names it then, and the header
   // says so.
   const within = detail?.opened?.status === "opened" ? opening : null;
+  const gateway = detail && isGatewayLine(detail.event) ? detail.event : null;
+  const [paired, setPaired] = useState<{ key: string; pair: Pair } | null>(null);
 
   // The chain is the airlock's, not the event's: a failure leaves the event readable.
   useEffect(() => {
@@ -62,6 +75,23 @@ export default function AuditEventPage() {
       cancelled = true;
     };
   }, [space, airlock]);
+
+  // A gateway line's other line, among the lines of its trace, airlock and version.
+  useEffect(() => {
+    if (!gateway?.trace_id) return;
+    let cancelled = false;
+    void getAccessToken()
+      .then((t) => api.audit.trace(t, gateway))
+      .then(
+        (page) => !cancelled && setPaired({ key, pair: pairOf(gateway, page.events) }),
+        () => !cancelled && setPaired({ key, pair: "failed" }),
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [gateway, key]);
+  // A line without a trace id has no other line to find.
+  const pair = !gateway?.trace_id ? null : paired?.key === key ? paired.pair : undefined;
 
   // This event alone, as the file the backend names; with its text, within the opening that
   // opened it.
@@ -104,7 +134,7 @@ export default function AuditEventPage() {
         description={
           e && (
             <>
-              {`${e.space}/${e.airlock} · ${utc(e.ts)} UTC · ${outcomeLabel(e)}`}
+              {`${e.space}/${e.airlock} · ${utc(e.ts)} UTC · ${eventLabel(e)}`}
               {within && (
                 <Link
                   href={`/openings/${encodeURIComponent(within)}`}
@@ -135,7 +165,11 @@ export default function AuditEventPage() {
                   </a>
                 ))}
               <RequestOpening detail={detail} requester={requester} />
-              <ExportMenu onExport={(f) => void exportAs(f)} busy={exporting} />
+              <ExportMenu
+                onExport={(f) => void exportAs(f)}
+                busy={exporting}
+                formats={exportFormatsOf(detail.event)}
+              />
             </div>
           )
         }
@@ -147,7 +181,7 @@ export default function AuditEventPage() {
           <TableSkeleton rows={4} cols={2} />
         </Section>
       )}
-      {detail && <AuditEventView detail={detail} chain={chain} />}
+      {detail && <AuditEventView detail={detail} chain={chain} pair={pair} within={within} />}
     </div>
   );
 }

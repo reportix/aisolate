@@ -1,4 +1,8 @@
-import type { AuditDetail, AuditSummary, ChainStatus } from "../audit";
+import type { AuditDetail, AuditLine, AuditSummary, ChainStatus, GatewayLine } from "../audit";
+
+/** A detail whose line is an airlock's, or a gateway's: the fixtures read their own kind's fields. */
+type AirlockDetail = AuditDetail & { event: AuditLine };
+type GatewayDetail = AuditDetail & { event: GatewayLine };
 
 /**
  * Elena asks the Acme HR airlock for her salary; shaped as docs/api.md's audit endpoints answer. A
@@ -24,9 +28,10 @@ export const summary: AuditSummary = {
   input_tokens: 1840,
   output_tokens: 212,
   duration_ms: 6114,
+  model_id: null,
 };
 
-export const detail: AuditDetail = {
+export const detail: AirlockDetail = {
   id: 1042,
   received_at: summary.received_at,
   prev_hash: "9c1d".padEnd(64, "0"),
@@ -129,7 +134,7 @@ export const detail: AuditDetail = {
  * arguments are in `sealed` alone. The second call could not reach its data source, so it recorded
  * no arguments and its part is null.
  */
-export const sealedDetail: AuditDetail = {
+export const sealedDetail: AirlockDetail = {
   id: 1043,
   received_at: "2026-10-18T09:14:28.410Z",
   prev_hash: detail.hash,
@@ -196,7 +201,7 @@ export const sealedDetail: AuditDetail = {
  * Elena's sealed line read within the auditor's opening: `event` is the line as stored, sealed,
  * and `opened` holds its text. The second call recorded no arguments, so its part is null.
  */
-export const openedDetail: AuditDetail = {
+export const openedDetail: AirlockDetail = {
   ...sealedDetail,
   opened: {
     status: "opened",
@@ -222,4 +227,142 @@ export const broken: ChainStatus = {
   ...intact,
   status: "broken",
   broken: { id: 517, reason: "altered" },
+};
+
+/**
+ * A gateway call through the models airlock: a client asks for a person it names, so the lines
+ * carry the person's subject and record the client in `asserted_by`. The request line and the
+ * answer line share the trace id; their text is sealed.
+ */
+export const gatewayRequestSummary: AuditSummary = {
+  ...summary,
+  id: 2001,
+  received_at: "2026-12-04T09:30:12.512Z",
+  ts: "2026-12-04T09:30:12.345Z",
+  event: "gateway_request",
+  airlock: "models",
+  revision: "4c8e2a6f0b3d",
+  trace_id: "9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c",
+  user: "5f0c6a2e-8d4b-4e1a-9c3f-7b2d1e0a6c48",
+  client: "reporting",
+  outcome: null,
+  text: "sealed",
+  key_id: "pk_00000000000000a1",
+  figures: null,
+  input_tokens: null,
+  output_tokens: null,
+  duration_ms: null,
+  model_id: "qwen",
+};
+
+export const gatewayAnswerSummary: AuditSummary = {
+  ...gatewayRequestSummary,
+  id: 2002,
+  received_at: "2026-12-04T09:30:14.120Z",
+  ts: "2026-12-04T09:30:14.002Z",
+  event: "gateway_answer",
+  outcome: "answered",
+  input_tokens: 214,
+  output_tokens: 38,
+  duration_ms: 1657,
+};
+
+const gatewaySeal = (part: "request" | "answer") => ({
+  v: 1 as const,
+  key_id: "pk_00000000000000a1",
+  wrapped_key: "OG4Zp9yBIE7+e3cSoQ9nCbPsFkpwO51NMA7oX/b2jWqCPCOIV2EtCfDTmf1cOzml",
+  parts: { [part]: { n: "HhwYwLRFuXZUm8bX", c: "xlsO3flpnnL13R4EeIjTcVO2JVi0T4H" }, tools: [] },
+});
+
+export const gatewayRequestDetail: GatewayDetail = {
+  id: 2001,
+  received_at: gatewayRequestSummary.received_at,
+  prev_hash: "0".repeat(64),
+  hash: "a1b2".padEnd(64, "3"),
+  event: {
+    ts: gatewayRequestSummary.ts,
+    event: "gateway_request",
+    trace_id: gatewayRequestSummary.trace_id,
+    space: "acme",
+    airlock: "models",
+    version: "v1",
+    revision: "4c8e2a6f0b3d",
+    user: gatewayRequestSummary.user,
+    client: "reporting",
+    text: "sealed",
+    asserted_by: "reporting",
+    model: { id: "qwen", name: "qwen3.6:27b-q4_K_M", provider: "ollama" },
+    stream: false,
+    message_count: 2,
+    tool_count: 1,
+    request_bytes: 485,
+    sealed: gatewaySeal("request"),
+  },
+};
+
+export const gatewayAnswerDetail: GatewayDetail = {
+  id: 2002,
+  received_at: gatewayAnswerSummary.received_at,
+  prev_hash: gatewayRequestDetail.hash,
+  hash: "c4d5".padEnd(64, "6"),
+  event: {
+    ts: gatewayAnswerSummary.ts,
+    event: "gateway_answer",
+    trace_id: gatewayAnswerSummary.trace_id,
+    space: "acme",
+    airlock: "models",
+    version: "v1",
+    revision: "4c8e2a6f0b3d",
+    user: gatewayAnswerSummary.user,
+    client: "reporting",
+    text: "sealed",
+    asserted_by: "reporting",
+    model: {
+      id: "qwen",
+      name: "qwen3.6:27b-q4_K_M",
+      provider: "ollama",
+      input_tokens: 214,
+      output_tokens: 38,
+    },
+    stream: false,
+    outcome: "answered",
+    status: 200,
+    tool_call_count: 1,
+    answer_bytes: 226,
+    duration_ms: 1657,
+    sealed: gatewaySeal("answer"),
+  },
+};
+
+/** The request as the client sent it, opened within an auditor's opening. */
+export const gatewayRequest = {
+  model: "qwen",
+  messages: [
+    { role: "system", content: "You help plan the team's week." },
+    { role: "user", content: "Which meeting room is free on Friday afternoon?" },
+  ],
+  tool_choice: "auto",
+};
+
+/** The assistant's message as delivered, an object on the answer line. */
+export const gatewayAnswer = {
+  role: "assistant",
+  content: "I'll look for a free room on Friday afternoon.",
+  tool_calls: [
+    {
+      id: "call_5b1e8d",
+      type: "function",
+      function: { name: "find_free_rooms", arguments: '{"day":"Friday"}' },
+    },
+  ],
+};
+
+export const openedGatewayRequest: GatewayDetail = {
+  ...gatewayRequestDetail,
+  opened: { status: "opened", request: gatewayRequest, tools: [] },
+};
+
+export const openedGatewayAnswer: GatewayDetail = {
+  ...gatewayAnswerDetail,
+  opened: { status: "opened", answer: gatewayAnswer, tools: [] },
 };
