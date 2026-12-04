@@ -1,19 +1,29 @@
 package com.reportix.aisolate.backend.domain.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The largest line the ingest takes follows a gateway's limits, a gateway's line holding a whole
- * request or answer sealed, as base64; and it is a size in bytes, as sent.
+ * request or answer sealed, as base64; and it is a size in bytes, as sent. What a read holds in
+ * memory is bounded too, since such lines can pass a megabyte each: the JSON export by its stored
+ * size, the PDF's and the XBRL report's lines without a gateway's, verify's pages in bytes.
  */
 class AuditServiceTest {
 
@@ -78,5 +88,138 @@ class AuditServiceTest {
 
     // Assert
     assertThat(verdict).isEqualTo(expected);
+  }
+
+  @Test
+  void givenStoredLinesPastTheExportsBound_whenExportedAsJson_then400AndNoBodyRead() {
+    // Arrange: the lines' stored sizes, as PostgreSQL keeps them, one byte past the bound
+    Recording repository = new Recording(AuditService.EXPORT_BYTES + 1);
+    AuditService audit = service(repository);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> audit.exported("hr", null, null, null, null, null, null));
+
+    // Assert: refused before a page is listed, so before a body is read
+    assertThat(thrown)
+        .isInstanceOfSatisfying(
+            AuditException.class,
+            e -> {
+              assertThat(e.getStatus().value()).isEqualTo(400);
+              assertThat(e.getMessage()).isEqualTo(AuditService.EXPORT_TOO_LARGE);
+            });
+    assertThat(repository.listed).isEmpty();
+    assertThat(repository.bodiesAsked).isEmpty();
+  }
+
+  @Test
+  void givenStoredLinesWithinTheExportsBound_whenExportedAsJson_thenEveryLineWithItsBody() {
+    // Arrange
+    Recording repository = new Recording(AuditService.EXPORT_BYTES);
+    AuditService audit = service(repository);
+
+    // Act
+    List<AuditRepository.Row> rows = audit.exported("hr", null, null, null, null, null, null);
+
+    // Assert: a gateway's lines among them, as the JSON export holds them
+    assertThat(rows).extracting(AuditRepository.Row::body).containsExactly("{\"id\":1}");
+    assertThat(repository.listed)
+        .singleElement()
+        .satisfies(f -> {
+          assertThat(f.gatewayLines()).isTrue();
+          assertThat(f.space()).isEqualTo("hr");
+        });
+  }
+
+  @Test
+  void givenAnyLines_whenTheReportsLinesAreRead_thenTheListLeavesAGatewaysOutUnmeasured() {
+    // Arrange: the PDF and the XBRL report, which hold an airlock's lines alone
+    Recording repository = new Recording(Long.MAX_VALUE);
+    AuditService audit = service(repository);
+
+    // Act
+    audit.reported("hr", null, null, null, null, null, null);
+
+    // Assert: left out by the list's own query, so no body of one is read
+    assertThat(repository.listed)
+        .singleElement()
+        .satisfies(f -> assertThat(f.gatewayLines()).isFalse());
+    assertThat(repository.measured).isZero();
+  }
+
+  @Test
+  void givenAChain_whenVerified_thenEachPageIsBoundedInBytesAsWellAsInLines() {
+    // Arrange
+    Recording repository = new Recording(0);
+    AuditService audit = service(repository);
+
+    // Act
+    audit.verify("hr", "contracts");
+
+    // Assert
+    assertThat(repository.chainBytes).containsExactly(AuditService.CHAIN_BYTES);
+  }
+
+  private static AuditService service(AuditRepository repository) {
+    return new AuditService(
+        repository,
+        new AuditProperties("key", 8085, 84, null),
+        new AuditProperties.Gateway(1_048_576, 1_048_576),
+        TransactionOperations.withoutTransaction());
+  }
+
+  /**
+   * The table as the service asks it: one line, stored at the size given, and what was asked.
+   * Nothing reaches a database.
+   */
+  private static final class Recording extends AuditRepository {
+
+    private final long size;
+    private final List<Filter> listed = new ArrayList<>();
+    private final List<Long> bodiesAsked = new ArrayList<>();
+    private final List<Long> chainBytes = new ArrayList<>();
+    private int measured;
+
+    Recording(long size) {
+      super(null);
+      this.size = size;
+    }
+
+    @Override
+    public void becomeWriter() {}
+
+    @Override
+    public long size(Filter f) {
+      measured++;
+      return size;
+    }
+
+    @Override
+    public List<Row> list(Filter f, Long before, int limit) {
+      listed.add(f);
+      return List.of(new Row(1, Instant.EPOCH, null, AuditLine.GENESIS, "h", null));
+    }
+
+    @Override
+    public Map<Long, String> bodies(List<Long> ids) {
+      bodiesAsked.addAll(ids);
+      return Map.of(1L, "{\"id\":1}");
+    }
+
+    @Override
+    public Extent extent(String space, String airlock) {
+      return new Extent(0, null, null);
+    }
+
+    @Override
+    public Optional<String> head(String space, String airlock) {
+      return Optional.empty();
+    }
+
+    @Override
+    public List<Row> chain(String space, String airlock, long after, int limit, long maxBytes) {
+      chainBytes.add(maxBytes);
+      return List.of();
+    }
   }
 }

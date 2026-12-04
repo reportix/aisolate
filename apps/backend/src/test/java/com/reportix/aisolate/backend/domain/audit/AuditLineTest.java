@@ -302,6 +302,32 @@ class AuditLineTest {
             "a request part that is text",
             sealed("gateway-request", line -> parts(line).put("request", "{\"model\":\"qwen\"}")),
             "400 sealed: parts.request must be an object"));
+    // Each of a gateway's lines seals its own part and no other: a line whose seal says otherwise
+    // is no line a pod writes
+    lines.add(
+        verdict(
+            "a request line without its request part",
+            sealed("gateway-request", line -> parts(line).remove("request")),
+            "400 sealed: parts.request is required on a gateway_request"));
+    lines.add(
+        verdict(
+            "an answer line without its answer part, as answer_too_large writes it",
+            sealed("gateway-answer", line -> parts(line).remove("answer")),
+            "taken, outcome answered"));
+    for (String part : List.of("question", "answer", "grounding")) {
+      lines.add(
+          verdict(
+              "a request line with a " + part + " part",
+              sealed("gateway-request", line -> parts(line).set(part, parts(line).get("request"))),
+              "400 sealed: parts." + part + ": none on a gateway_request"));
+    }
+    for (String part : List.of("question", "grounding", "request")) {
+      lines.add(
+          verdict(
+              "an answer line with a " + part + " part",
+              sealed("gateway-answer", line -> parts(line).set(part, parts(line).get("answer"))),
+              "400 sealed: parts." + part + ": none on a gateway_answer"));
+    }
     return lines.stream();
   }
 

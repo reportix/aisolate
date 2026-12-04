@@ -7,6 +7,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.AuditLine;
+import com.reportix.aisolate.backend.domain.audit.AuditRepository;
+import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.Containers;
 import com.reportix.aisolate.backend.support.OwnDatabase;
@@ -58,6 +60,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionOperations;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.SerializationFeature;
@@ -97,6 +100,9 @@ class AuditIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
+  @Autowired AuditRepository repository;
+  @Autowired AuditService audit;
+  @Autowired TransactionOperations transactions;
 
   private final String space = "s" + UUID.randomUUID().toString().substring(0, 8);
   private final String airlock = "hr";
@@ -350,6 +356,11 @@ class AuditIntegrationTest {
             named(
                 "the request line of a request of the gateway's largest",
                 (UnaryOperator<String>) AuditIntegrationTest::wholeRequestLine)),
+        arguments(
+            named(
+                "the largest line a pod writes: its canonical request of the largest, every"
+                    + " readable field at its longest",
+                (UnaryOperator<String>) AuditIntegrationTest::largestRequestLine)),
         arguments(
             named(
                 "that line, spaces after it up to the limit",
@@ -1013,6 +1024,147 @@ class AuditIntegrationTest {
             "trace-" + space + "-salary");
   }
 
+  static Stream<Arguments> reportFormats() {
+    return Stream.of(arguments("pdf"), arguments("xbrl"));
+  }
+
+  /** A report of a gateway's line would hold no event: the PDF and the XBRL report leave it out. */
+  @ParameterizedTest
+  @MethodSource("reportFormats")
+  void givenAGatewaysLine_whenExportedAloneAsAReport_then400AndAsJsonTheLine(String format) {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    long id =
+        JSON.readTree(
+                ingest(
+                        token,
+                        SealedLines.sealed(
+                            "gateway-request", Map.of("space", space, "airlock", airlock)))
+                    .body())
+            .path("id")
+            .asLong();
+
+    // Act
+    HttpResponse<byte[]> report = exportEvent(id, format);
+    HttpResponse<byte[]> json = exportEvent(id, "json");
+
+    // Assert
+    assertThat(report.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(report.body()).path("detail").asString())
+        .isEqualTo("export a gateway line as JSON");
+    assertThat(json.statusCode()).isEqualTo(200);
+    assertThat(
+            JSON.readTree(json.body())
+                .path("events")
+                .path(0)
+                .path("event")
+                .path("event")
+                .asString())
+        .isEqualTo("gateway_request");
+  }
+
+  /**
+   * What the reads ask PostgreSQL for, beside gateway lines that may pass a megabyte each: the
+   * report's lines without them, the export's stored size without a body, a summary's readable
+   * part.
+   */
+  @Test
+  void givenAGatewaysLinesBesideAnExchange_whenReadForAReportAnExportOrASummary_thenAsBounded() {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    Map<String, Object> ours = Map.of("space", space, "airlock", airlock);
+    List<String> sent = new ArrayList<>();
+    List<Long> ids = new ArrayList<>();
+    for (String caseId : List.of("exchange", "gateway-request", "gateway-answer")) {
+      String line = SealedLines.sealed(caseId, ours);
+      HttpResponse<String> response = ingest(token, line);
+      assertThat(response.statusCode()).isEqualTo(201);
+      sent.add(line);
+      ids.add(JSON.readTree(response.body()).path("id").asLong());
+    }
+
+    // Act
+    List<AuditRepository.Row> reported =
+        audit.reported(space, null, airlock, null, null, null, null);
+    long size =
+        transactions.execute(status -> {
+          repository.becomeWriter();
+          return repository.size(
+              new AuditRepository.Filter(
+                  space, null, airlock, null, null, null, null, null, null, null, null, false,
+                  true));
+        });
+    Map<Long, String> stored = audit.bodies(ids);
+    Map<Long, String> readable = audit.readable(ids);
+
+    // Assert: the report reads the exchange's body alone; the size is the stored bodies'
+    assertThat(reported).extracting(r -> r.columns().event()).containsExactly("exchange");
+    assertThat(reported.getFirst().body()).isEqualTo(stored.get(ids.getFirst()));
+    assertThat(size)
+        .isEqualTo(
+            stored.values().stream()
+                .mapToLong(b -> b.getBytes(StandardCharsets.UTF_8).length)
+                .sum());
+    for (long id : ids) {
+      JsonNode part = JSON.readTree(readable.get(id));
+      assertThat(part.has("sealed")).isFalse();
+      assertThat(part.path("space").asString()).isEqualTo(space);
+    }
+    assertThat(JSON.readTree(readable.get(ids.get(2))).path("model").path("name").asString())
+        .isEqualTo("qwen3.6:27b-q4_K_M");
+  }
+
+  @Test
+  void givenThreeLines_whenTheChainIsReadByPages_thenEachPageWithinItsBytesAndNeverEmpty() {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    for (String mark : List.of("one", "two", "three")) {
+      ingest(token, line(space, airlock, mark));
+    }
+    List<AuditRepository.Row> whole = chain(0, 500, Long.MAX_VALUE);
+    long first = whole.get(0).body().getBytes(StandardCharsets.UTF_8).length;
+    long second = whole.get(1).body().getBytes(StandardCharsets.UTF_8).length;
+
+    // Act
+    List<AuditRepository.Row> two = chain(0, 500, first + second);
+    List<AuditRepository.Row> justUnderTwo = chain(0, 500, first + second - 1);
+    List<AuditRepository.Row> none = chain(0, 500, 0);
+    List<AuditRepository.Row> after = chain(whole.get(1).id(), 500, Long.MAX_VALUE);
+
+    // Assert: the first line always, however small the bound, so a walk never stalls
+    assertThat(whole).hasSize(3);
+    assertThat(two)
+        .extracting(AuditRepository.Row::id)
+        .containsExactly(whole.get(0).id(), whole.get(1).id());
+    assertThat(justUnderTwo).extracting(AuditRepository.Row::id).containsExactly(whole.get(0).id());
+    assertThat(none).extracting(AuditRepository.Row::id).containsExactly(whole.get(0).id());
+    assertThat(after).extracting(AuditRepository.Row::id).containsExactly(whole.get(2).id());
+  }
+
+  private List<AuditRepository.Row> chain(long after, int limit, long maxBytes) {
+    return transactions.execute(status -> {
+      repository.becomeWriter();
+      return repository.chain(space, airlock, after, limit, maxBytes);
+    });
+  }
+
+  private HttpResponse<byte[]> exportEvent(long id, String format) {
+    return Http.send(
+        Http.bearer(
+                HttpRequest.newBuilder(
+                    URI.create(
+                        "http://localhost:"
+                            + port
+                            + "/v1/audit/events/"
+                            + id
+                            + "/export?format="
+                            + format)),
+                auditor())
+            .GET()
+            .build(),
+        HttpResponse.BodyHandlers.ofByteArray());
+  }
+
   @Test
   void givenAnUnknownFormat_whenExported_then400() {
     // Arrange / Act
@@ -1141,6 +1293,43 @@ class AuditIntegrationTest {
             0,
             "request_bytes",
             LARGEST_REQUEST));
+  }
+
+  /**
+   * The largest request line a pod writes: the airlock refuses a request whose canonical form,
+   * which the line seals, passes {@link #LARGEST_REQUEST}, so this part is the largest; and each
+   * readable field at the longest a pod writes it: a subject a client names (1 to 255 visible
+   * characters), a client id and a model's catalogue name of 255, a model id of 63, a trace id.
+   */
+  private static String largestRequestLine(String space) {
+    String frame = "{\"messages\":[{\"content\":\"\",\"role\":\"user\"}],\"model\":\"qwen\"}";
+    // Two bytes a character, so the part is measured in bytes as the airlock measures it
+    String request =
+        frame.replace(
+            "\"content\":\"\"",
+            "\"content\":\"" + "é".repeat((LARGEST_REQUEST - frame.length()) / 2) + "\"");
+    assertThat(request.getBytes(StandardCharsets.UTF_8)).hasSize(LARGEST_REQUEST);
+    String client = "c".repeat(255);
+    String line =
+        SealedLines.sealedRequest(
+            request,
+            Map.of(
+                "space",
+                space,
+                "airlock",
+                "hr",
+                "user",
+                "~".repeat(255),
+                "client",
+                client,
+                "asserted_by",
+                client,
+                "model",
+                Map.of("id", "m".repeat(63), "name", "n".repeat(255), "provider", "bedrock"),
+                "request_bytes",
+                LARGEST_REQUEST));
+    assertThat(line.getBytes(StandardCharsets.UTF_8).length).isLessThan(LARGEST_LINE);
+    return line;
   }
 
   /** The line, spaces after it up to {@code bytes}: sent and counted, never stored. */

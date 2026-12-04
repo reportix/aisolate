@@ -251,6 +251,29 @@ class TraceIntegrationTest {
     assertThat(chat.path("model_calls").asInt()).isEqualTo(2);
   }
 
+  /**
+   * The vectors' call: its request line at 09:30:12.345, its answer line at 09:30:14.002. Listed to
+   * an end between the two, the answer line is outside the period, so the request line stands for
+   * the call: it is not hidden behind an answer line that is not listed.
+   */
+  @Test
+  void givenAGatewayCallAnsweredAfterThePeriodsEnd_whenListed_thenItsRequestLineStandsForIt() {
+    // Arrange
+    String traceId = ingestGateway("hr-acme", true);
+
+    // Act
+    JsonNode within = get("/v1/traces?airlock=" + airlock + "&to=2026-12-04T09:30:13Z");
+    JsonNode whole = get("/v1/traces?airlock=" + airlock + "&to=2026-12-04T09:30:15Z");
+
+    // Assert
+    assertThat(within.path("traces")).hasSize(1);
+    assertThat(within.path("traces").path(0).path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(within.path("traces").path(0).path("event").asString()).isEqualTo("gateway_request");
+    assertThat(within.path("traces").path(0).path("outcome").asString()).isEqualTo("no_answer");
+    assertThat(whole.path("traces")).hasSize(1);
+    assertThat(whole.path("traces").path(0).path("event").asString()).isEqualTo("gateway_answer");
+  }
+
   @Test
   void givenAnAnsweredGatewayCall_whenItsTraceIsRead_thenItsRequestLineWithItsAnswerLine() {
     // Arrange

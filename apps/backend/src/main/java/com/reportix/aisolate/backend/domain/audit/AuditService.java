@@ -31,6 +31,23 @@ public class AuditService {
   static final int MAX_PAGE = 200;
   private static final int CHAIN_PAGE = 500;
 
+  /**
+   * The most a page of verify holds of stored lines, in bytes, besides its {@value #CHAIN_PAGE}
+   * lines: a gateway's line can pass a megabyte, and 500 of them would be most of a heap.
+   */
+  static final long CHAIN_BYTES = 32L * 1024 * 1024;
+
+  /**
+   * The most the JSON export holds of stored lines, in bytes. It is built in memory, and with an
+   * opening it is one read, every covered line's text opened and its record written before the file
+   * is served, so it cannot be sent page by page; past this it is refused, to be narrowed.
+   */
+  static final long EXPORT_BYTES = 128L * 1024 * 1024;
+
+  /** The refusal of a JSON export past {@link #EXPORT_BYTES}. */
+  static final String EXPORT_TOO_LARGE =
+      "the export holds more than 128 MiB of lines: narrow its period, space or airlock";
+
   private final AuditRepository repository;
   private final AuditProperties properties;
   private final TransactionOperations transactions;
@@ -121,8 +138,11 @@ public class AuditService {
       String cursor,
       int limit) {
     return page(
-        space, spaces, airlock, version, user, outcome, traceId, keyId, search, from, to, cursor,
-        limit, false);
+        filter(
+            space, spaces, airlock, version, user, outcome, traceId, keyId, search, from, to, false,
+            true),
+        cursor,
+        limit);
   }
 
   /**
@@ -140,11 +160,16 @@ public class AuditService {
       String cursor,
       int limit) {
     return page(
-        space, spaces, airlock, version, null, null, null, null, null, from, to, cursor, limit,
-        true);
+        filter(space, spaces, airlock, version, null, null, null, null, null, from, to, true, true),
+        cursor,
+        limit);
   }
 
-  private Page page(
+  /**
+   * @throws AuditException 400 for an outcome no line has, a key id that is none, or a bound that
+   *     is no date or instant
+   */
+  private static AuditRepository.Filter filter(
       String space,
       List<String> spaces,
       String airlock,
@@ -156,19 +181,35 @@ public class AuditService {
       String search,
       String from,
       String to,
-      String cursor,
-      int limit,
-      boolean oneRowPerTrace) {
+      boolean oneRowPerTrace,
+      boolean gatewayLines) {
     if (outcome != null && !AuditLine.OUTCOMES.contains(outcome)) {
       throw AuditException.invalid("outcome: " + AuditLine.oneOf(AuditLine.OUTCOMES));
     }
-    if (limit < 1 || limit > MAX_PAGE) throw AuditException.invalid("limit: 1 to " + MAX_PAGE);
     String key = blankToNull(keyId);
     // the form a sealed line's key has: anything else holds no line, and a U+0000 in it would be
     // the driver's refusal, not an answer
     if (key != null && !AuditLine.KEY_ID.matcher(key).matches()) {
       throw AuditException.invalid("key_id: pk_ and 16 hex digits");
     }
+    return new AuditRepository.Filter(
+        blankToNull(space),
+        spaces,
+        blankToNull(airlock),
+        blankToNull(version),
+        blankToNull(user),
+        outcome,
+        blankToNull(traceId),
+        key,
+        blankToNull(search),
+        bound("from", from, false),
+        bound("to", to, true),
+        oneRowPerTrace,
+        gatewayLines);
+  }
+
+  private Page page(AuditRepository.Filter filter, String cursor, int limit) {
+    if (limit < 1 || limit > MAX_PAGE) throw AuditException.invalid("limit: 1 to " + MAX_PAGE);
     Long before = null;
     if (cursor != null) {
       try {
@@ -177,20 +218,6 @@ public class AuditService {
         throw AuditException.invalid("cursor: not one this API gave");
       }
     }
-    AuditRepository.Filter filter =
-        new AuditRepository.Filter(
-            blankToNull(space),
-            spaces,
-            blankToNull(airlock),
-            blankToNull(version),
-            blankToNull(user),
-            outcome,
-            blankToNull(traceId),
-            key,
-            blankToNull(search),
-            bound("from", from, false),
-            bound("to", to, true),
-            oneRowPerTrace);
     Long page = before;
     List<AuditRepository.Row> rows =
         transactions.execute(status -> {
@@ -203,15 +230,16 @@ public class AuditService {
   }
 
   /**
-   * Every line {@link #list} finds for the filters, the search and the period, newest first, with
-   * its body: the export's. All in memory, as the PDF and the zip are built; stream if exports
-   * outgrow the heap.
+   * The JSON export's lines: every line {@link #list} finds for the filters, the search and the
+   * period, newest first, with its body, a gateway's among them. All in memory, so bounded by
+   * {@link #EXPORT_BYTES}, which their stored sizes are measured against before any body is read.
    *
    * @param airlock only the lines of this airlock; null for every airlock
    * @param keyId only the lines sealed with this person's key, so a reader exports exactly an
    *     opening's lines; null for every line
+   * @throws AuditException 400 {@value #EXPORT_TOO_LARGE}
    */
-  public List<AuditRepository.Row> all(
+  public List<AuditRepository.Row> exported(
       String space,
       List<String> spaces,
       String airlock,
@@ -219,13 +247,41 @@ public class AuditService {
       String search,
       String from,
       String to) {
+    AuditRepository.Filter filter =
+        filter(
+            space, spaces, airlock, null, null, null, null, keyId, search, from, to, false, true);
+    long bytes =
+        transactions.execute(status -> {
+          repository.becomeWriter();
+          return repository.size(filter);
+        });
+    if (bytes > EXPORT_BYTES) throw AuditException.invalid(EXPORT_TOO_LARGE);
+    return all(filter);
+  }
+
+  /**
+   * The PDF's and the XBRL report's lines: as {@link #exported}, but an airlock's alone, a
+   * gateway's left out before any body is read. All in memory, as the PDF and the zip are built;
+   * stream if exports outgrow the heap.
+   */
+  public List<AuditRepository.Row> reported(
+      String space,
+      List<String> spaces,
+      String airlock,
+      String keyId,
+      String search,
+      String from,
+      String to) {
+    return all(
+        filter(
+            space, spaces, airlock, null, null, null, null, keyId, search, from, to, false, false));
+  }
+
+  private List<AuditRepository.Row> all(AuditRepository.Filter filter) {
     List<AuditRepository.Row> rows = new ArrayList<>();
     String cursor = null;
     do {
-      Page page =
-          list(
-              space, spaces, airlock, null, null, null, null, keyId, search, from, to, cursor,
-              MAX_PAGE);
+      Page page = page(filter, cursor, MAX_PAGE);
       Map<Long, String> bodies =
           bodies(page.events().stream().map(AuditRepository.Row::id).toList());
       for (AuditRepository.Row r : page.events()) {
@@ -295,6 +351,17 @@ public class AuditService {
     });
   }
 
+  /**
+   * The readable part of these lines, by id: each without its {@code sealed}, for a reader that
+   * needs no sealed part ({@link AuditRepository#readable}).
+   */
+  public Map<Long, String> readable(List<Long> ids) {
+    return transactions.execute(status -> {
+      repository.becomeWriter();
+      return repository.readable(ids);
+    });
+  }
+
   public record Broken(long id, String reason) {}
 
   // snake_case like the rest of the audit JSON (docs/api.md): the UI reads first_id and last_id.
@@ -324,7 +391,9 @@ public class AuditService {
       String head = repository.head(space, airlock).orElse(null);
       AuditRepository.Row last = null;
       List<AuditRepository.Row> page;
-      while (!(page = repository.chain(space, airlock, last == null ? 0 : last.id(), CHAIN_PAGE))
+      while (!(page =
+              repository.chain(
+                  space, airlock, last == null ? 0 : last.id(), CHAIN_PAGE, CHAIN_BYTES))
           .isEmpty()) {
         for (AuditRepository.Row row : page) {
           String reason = check(last, row);

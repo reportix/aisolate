@@ -82,8 +82,9 @@ public class TraceService {
       int limit) {
     store();
     AuditService.Page page = audit.traces(space, spaces, airlock, version, from, to, cursor, limit);
+    // Each summary reads readable fields alone: a gateway's sealed part can pass a megabyte
     Map<Long, String> bodies =
-        audit.bodies(page.events().stream().map(AuditRepository.Row::id).toList());
+        audit.readable(page.events().stream().map(AuditRepository.Row::id).toList());
     return new Page(
         page.events().stream().map(row -> summary(row, bodies.get(row.id()))).toList(),
         page.nextCursor());
@@ -165,6 +166,9 @@ public class TraceService {
     return new AuditException(HttpStatus.NOT_FOUND, "unknown trace");
   }
 
+  /**
+   * @param body the line's readable part, as {@link AuditService#readable} gives it
+   */
   private Summary summary(AuditRepository.Row row, String body) {
     // The body was parsed when it was stored.
     JsonNode line = body == null ? MissingNode.getInstance() : json.readTree(body);

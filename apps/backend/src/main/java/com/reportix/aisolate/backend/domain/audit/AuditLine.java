@@ -184,9 +184,9 @@ public record AuditLine(String body, String digest, Columns columns) {
 
   /**
    * The table takes no question, answer, grounding, request or tool arguments in clear: the line
-   * says it is sealed, carries none of the parts a pod seals and carries the seal they went into.
-   * No more is checked: the readable fields are stored as the pod wrote them. A refusal names a
-   * field, never its value.
+   * says it is sealed, carries none of the parts a pod seals and carries the seal they went into,
+   * and a gateway's line the parts of its kind. No more is checked: the readable fields are stored
+   * as the pod wrote them. A refusal names a field, never its value.
    */
   private static void requireSealed(Map<String, Object> line) {
     if (!SEALED.equals(line.get("text"))) throw AuditException.invalid("text: sealed is required");
@@ -221,6 +221,7 @@ public record AuditLine(String body, String digest, Columns columns) {
         throw AuditException.invalid("sealed: parts." + part + " must be an object");
       }
     }
+    requireGatewayParts(text(line.get("event")), parts);
     // One part per tool call, [] without one; a tools that is no array has no count to match
     int count = tools == null ? 0 : tools instanceof List<?> list ? list.size() : -1;
     if (!(parts.get("tools") instanceof List<?> toolParts) || toolParts.size() != count) {
@@ -229,6 +230,30 @@ public record AuditLine(String body, String digest, Columns columns) {
     for (int i = 0; i < toolParts.size(); i++) {
       if (toolParts.get(i) != null && !(toolParts.get(i) instanceof Map)) {
         throw AuditException.invalid("sealed: parts.tools[" + i + "] must be null or an object");
+      }
+    }
+  }
+
+  /**
+   * A gateway's line seals its own part and no other: a request line its {@code request}, always;
+   * an answer line its {@code answer}, or none when the answer passed its limit and was not
+   * delivered. Neither seals an exchange's question or grounding, nor the other line's part.
+   */
+  private static void requireGatewayParts(String event, Map<?, ?> parts) {
+    List<String> others;
+    if (GATEWAY_REQUEST.equals(event)) {
+      if (!parts.containsKey("request")) {
+        throw AuditException.invalid("sealed: parts.request is required on a " + GATEWAY_REQUEST);
+      }
+      others = List.of("question", "answer", "grounding");
+    } else if (GATEWAY_ANSWER.equals(event)) {
+      others = List.of("question", "grounding", "request");
+    } else {
+      return;
+    }
+    for (String other : others) {
+      if (parts.containsKey(other)) {
+        throw AuditException.invalid("sealed: parts." + other + ": none on a " + event);
       }
     }
   }

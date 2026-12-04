@@ -216,9 +216,10 @@ public class AuditController {
   }
 
   /**
-   * Every line the list finds for the filters, the search and the period, as one file to download.
-   * With {@code opening}, the lines it covers hold their text, and the export is one read on its
-   * record.
+   * Every line the list finds for the filters, the search and the period, as one file to download:
+   * the JSON every line, up to {@link AuditService#exported}'s bound, the PDF and the XBRL report
+   * an airlock's lines alone. With {@code opening}, the lines it covers hold their text, and the
+   * export is one read on its record.
    */
   @GetMapping("/export")
   @PreAuthorize(Access.AUDIT_READER)
@@ -236,7 +237,9 @@ public class AuditController {
     Long openingId = openingId(opening);
     requireAudited(space);
     List<AuditRepository.Row> rows =
-        audit.all(space, access.auditedSpaces(), airlock, keyId, q, from, to);
+        format.equals("json")
+            ? audit.exported(space, access.auditedSpaces(), airlock, keyId, q, from, to)
+            : audit.reported(space, access.auditedSpaces(), airlock, keyId, q, from, to);
     Instant now = Instant.now();
     return file(
         jwt,
@@ -253,8 +256,12 @@ public class AuditController {
   }
 
   /**
-   * One event alone, as one file to download: the report of that exchange or refusal. With {@code
-   * opening}, its text when the opening covers it.
+   * One event alone, as one file to download: the report of that exchange or refusal, or a
+   * gateway's line as JSON, which the PDF and the XBRL report do not hold. With {@code opening},
+   * its text when the opening covers it.
+   *
+   * @throws AuditException 400 for a gateway's line asked as PDF or XBRL, which would be a report
+   *     of no event
    */
   @GetMapping("/events/{id}/export")
   @PreAuthorize(Access.AUDIT_READER)
@@ -268,6 +275,9 @@ public class AuditController {
     AuditRepository.Row row = audit.find(id);
     String space = row.columns().space();
     requireAudited(space);
+    if (!format.equals("json") && AuditExport.reported(List.of(row)).isEmpty()) {
+      throw new AuditException(HttpStatus.BAD_REQUEST, "export a gateway line as JSON");
+    }
     List<AuditRepository.Row> rows = List.of(row);
     return file(
         jwt,
