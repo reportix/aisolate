@@ -5,6 +5,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeyUnavailableException;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
@@ -25,8 +26,9 @@ import org.springframework.stereotype.Service;
  * gets a status code and a problem document. The admission itself is {@link
  * Principal#admissionFailure}: its space's roles and its own, its callers and its machine clients,
  * no role among them, and for a draft its testers after those; the tool server repeats it on its
- * own reading of the token. Discovery shows each token the airlocks that would admit it, with the
- * versions it may ask.
+ * own reading of the token. The door to a version's tools is admitted in the same order by {@link
+ * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers. Discovery
+ * shows each token the airlocks that would admit it, with the versions it may ask.
  */
 @Service
 @RequiredArgsConstructor
@@ -64,8 +66,116 @@ public class AirlockAdmissionService {
       Jwt userToken,
       String question,
       String conversation) {
-    return tracing.admission(
-        span -> admit(spaceId, airlockId, version, userToken, question, conversation, span));
+    return tracing.admission(span ->
+        admit(
+            spaceId,
+            airlockId,
+            version,
+            userToken,
+            Entrance.CHAT,
+            (began, airlock, user, reason, durationMs) ->
+                AuditEvent.refusal(
+                    began,
+                    tracing.traceId(),
+                    airlock.spaceId(),
+                    airlock.id(),
+                    airlock.version(),
+                    airlock.revision(),
+                    asker(user),
+                    user.azp(),
+                    conversation,
+                    question,
+                    reason,
+                    durationMs),
+            span));
+  }
+
+  /**
+   * The door to a version's tools, in the chat's order: the buffer (503), the airlock version,
+   * which must also name tool callers (404: an airlock that names none has no door), the asker's
+   * audit key (503), then the token by the door's rule (403, {@link
+   * Principal#toolCallerAdmissionFailure}): its client among the tool callers, not the callers, a
+   * role listed as at the chat, and a draft's testers. Whatever the request's method, a refusal
+   * writes one {@code refusal} line, with no question; a refused call names its tool and its
+   * arguments, sealed as a chat refusal's question.
+   *
+   * @param request the request as the door read it, for the line of a refusal; never read otherwise
+   * @throws AuditUnavailableException as {@link #admit}
+   * @throws AirlockNotFoundException no such airlock version in this space, or its airlock names no
+   *     tool caller (404)
+   * @throws ForbiddenException the door does not admit the token (403), after its line
+   */
+  public Admitted admitToTools(
+      String spaceId, String airlockId, String version, Jwt userToken, DoorRequest request) {
+    return tracing.admission(span ->
+        admit(
+            spaceId,
+            airlockId,
+            version,
+            userToken,
+            Entrance.DOOR,
+            (began, airlock, user, reason, durationMs) ->
+                AuditEvent.doorRefusal(
+                    began,
+                    tracing.traceId(),
+                    airlock.spaceId(),
+                    airlock.id(),
+                    airlock.version(),
+                    airlock.revision(),
+                    asker(user),
+                    user.azp(),
+                    request.tool(),
+                    request.arguments(),
+                    reason,
+                    durationMs),
+            span));
+  }
+
+  /** The chat and the door, the one sequence: which versions open, whom they let in. */
+  private enum Entrance {
+    CHAT {
+      @Override
+      boolean opens(AirlockDefinition airlock) {
+        return true;
+      }
+
+      @Override
+      Optional<Principal.AdmissionFailure> failure(Principal user, AirlockDefinition airlock) {
+        return user.admissionFailure(
+            airlock.access().roles(),
+            airlock.access().callers(),
+            airlock.access().clients(),
+            airlock.testers());
+      }
+    },
+    DOOR {
+      @Override
+      boolean opens(AirlockDefinition airlock) {
+        return !airlock.access().toolCallers().isEmpty();
+      }
+
+      @Override
+      Optional<Principal.AdmissionFailure> failure(Principal user, AirlockDefinition airlock) {
+        return user.toolCallerAdmissionFailure(
+            airlock.access().roles(),
+            airlock.access().toolCallers(),
+            airlock.access().clients(),
+            airlock.testers());
+      }
+    };
+
+    /** Whether the version has this entrance at all: one without is unknown here. */
+    abstract boolean opens(AirlockDefinition airlock);
+
+    abstract Optional<Principal.AdmissionFailure> failure(
+        Principal user, AirlockDefinition airlock);
+  }
+
+  /** The line of a refusal at one entrance, from what admission knows when it refuses. */
+  @FunctionalInterface
+  private interface RefusalLine {
+    AuditEvent of(
+        Instant began, AirlockDefinition airlock, Principal user, String reason, long durationMs);
   }
 
   private Admitted admit(
@@ -73,8 +183,8 @@ public class AirlockAdmissionService {
       String airlockId,
       String version,
       Jwt userToken,
-      String question,
-      String conversation,
+      Entrance entrance,
+      RefusalLine refusalLine,
       ExchangeTracing.Admission span) {
     if (!auditLog.accepting()) {
       throw new AuditUnavailableException();
@@ -84,6 +194,7 @@ public class AirlockAdmissionService {
         airlocks
             .findAirlock(airlockId, version)
             .filter(found -> found.spaceId().equals(spaceId))
+            .filter(entrance::opens)
             .orElseThrow(
                 () -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
@@ -95,29 +206,13 @@ public class AirlockAdmissionService {
     } catch (AuditKeyUnavailableException unavailable) {
       throw new AuditUnavailableException();
     }
-    Optional<Principal.AdmissionFailure> failure =
-        user.admissionFailure(
-            airlock.access().roles(),
-            airlock.access().callers(),
-            airlock.access().clients(),
-            airlock.testers());
+    Optional<Principal.AdmissionFailure> failure = entrance.failure(user, airlock);
     if (failure.isPresent()) {
       String reason = failure.get().name().toLowerCase(Locale.ROOT);
       span.refused(reason);
       auditLog.record(
-          AuditEvent.refusal(
-              began,
-              tracing.traceId(),
-              airlock.spaceId(),
-              airlock.id(),
-              airlock.version(),
-              airlock.revision(),
-              user.email() != null ? user.email() : user.sub(),
-              user.azp(),
-              conversation,
-              question,
-              reason,
-              Duration.between(began, Instant.now()).toMillis()),
+          refusalLine.of(
+              began, airlock, user, reason, Duration.between(began, Instant.now()).toMillis()),
           key);
       throw new ForbiddenException(
           airlock.spaceId()
@@ -132,6 +227,11 @@ public class AirlockAdmissionService {
               });
     }
     return new Admitted(airlock, key);
+  }
+
+  /** The line's user: the e-mail as the token sends it, its sub when it sends none. */
+  private static String asker(Principal user) {
+    return user.email() != null ? user.email() : user.sub();
   }
 
   /**

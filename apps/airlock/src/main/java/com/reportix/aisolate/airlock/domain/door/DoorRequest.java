@@ -1,0 +1,116 @@
+package com.reportix.aisolate.airlock.domain.door;
+
+import io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError;
+import java.util.Map;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * One JSON-RPC message to the door, read before anything else is asked of it: what admission and
+ * the door's own checks need, and nothing the SDK reads again. A body that is no such message is
+ * refused here, before the buffer, the version or the token's person are looked at, so it leaves no
+ * line.
+ *
+ * @param id the request's id, a string or an integer; null for a notification
+ * @param method the JSON-RPC method, as sent
+ * @param tool for {@code tools/call}, the tool it names; null for any other method
+ * @param arguments for {@code tools/call}, the arguments it sends, {@code {}} when it sends none;
+ *     null for any other method. Numbers keep their exact value: a decimal is a {@code BigDecimal}
+ * @param notification true when the message has no id: nothing answers it
+ */
+public record DoorRequest(
+    Object id, String method, String tool, Map<String, Object> arguments, boolean notification) {
+
+  public static final String TOOLS_CALL = "tools/call";
+
+  /**
+   * Decimals as {@code BigDecimal}, so an argument is relayed and sealed as the value sent; a
+   * second value after the first is no single message.
+   */
+  private static final JsonMapper JSON =
+      JsonMapper.builder()
+          .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .build();
+
+  private static final TypeReference<Map<String, Object>> OBJECT = new TypeReference<>() {};
+
+  /**
+   * A body the door refuses before admission, with the status and the JSON-RPC error it answers.
+   * Its message is the error's, never the body's text.
+   */
+  public static final class Malformed extends RuntimeException {
+
+    private final int status;
+    private final JSONRPCError error;
+
+    public Malformed(int status, JSONRPCError error) {
+      super(error.message(), null, false, false);
+      this.status = status;
+      this.error = error;
+    }
+
+    public int status() {
+      return status;
+    }
+
+    public JSONRPCError error() {
+      return error;
+    }
+  }
+
+  /**
+   * @throws Malformed 400 with {@link DoorErrors#PARSE_ERROR} for a body that is not JSON, {@link
+   *     DoorErrors#INVALID_REQUEST} for one that is not one request object, {@link
+   *     DoorErrors#INVALID_PARAMS} for a {@code tools/call} without its name or with arguments that
+   *     are no object
+   */
+  public static DoorRequest parse(String body) {
+    JsonNode message;
+    try {
+      message = JSON.readTree(body);
+    } catch (JacksonException notJson) {
+      throw new Malformed(400, DoorErrors.PARSE_ERROR);
+    }
+    if (message == null || message.isMissingNode()) {
+      throw new Malformed(400, DoorErrors.PARSE_ERROR);
+    }
+    if (!message.isObject()
+        || !(message.get("jsonrpc") instanceof JsonNode version
+            && version.isString()
+            && "2.0".equals(version.asString()))
+        || !(message.get("method") instanceof JsonNode named && named.isString())) {
+      throw new Malformed(400, DoorErrors.INVALID_REQUEST);
+    }
+    boolean notification = !message.has("id");
+    Object id = notification ? null : idOf(message.get("id"));
+    String method = message.get("method").asString();
+    if (!TOOLS_CALL.equals(method)) {
+      return new DoorRequest(id, method, null, null, notification);
+    }
+    JsonNode params = message.get("params");
+    if (params == null
+        || !params.isObject()
+        || !(params.get("name") instanceof JsonNode tool && tool.isString())
+        || (params.has("arguments") && !params.get("arguments").isObject())) {
+      throw new Malformed(400, DoorErrors.INVALID_PARAMS);
+    }
+    Map<String, Object> arguments =
+        params.has("arguments") ? JSON.convertValue(params.get("arguments"), OBJECT) : Map.of();
+    return new DoorRequest(id, method, params.get("name").asString(), arguments, notification);
+  }
+
+  /** MCP's ids: a string or an integer, never null; anything else is no request. */
+  private static Object idOf(JsonNode id) {
+    if (id.isString()) {
+      return id.asString();
+    }
+    if (id.isIntegralNumber()) {
+      return id.numberValue();
+    }
+    throw new Malformed(400, DoorErrors.INVALID_REQUEST);
+  }
+}

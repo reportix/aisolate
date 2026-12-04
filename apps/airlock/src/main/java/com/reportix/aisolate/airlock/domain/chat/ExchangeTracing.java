@@ -21,7 +21,8 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * tool-call spans, {@code tool <name>} and one span per verifier. Each carries the version as
  * {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
  * aisolate.revision}. No span holds a prompt, an answer, a row or the user: the audit line, which
- * names the trace, says who asked.
+ * names the trace, says who asked. A request through the door to a version's tools has the same
+ * root, named {@code door <space>/<airlock>}, with {@code admission} under it.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high
@@ -87,8 +88,29 @@ public final class ExchangeTracing {
   public <T, E extends Throwable> T exchange(
       String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
       throws E {
+    return root("exchange ", spaceId, airlockId, version, body);
+  }
+
+  /**
+   * The root span of one request through the door to a version's tools: the same observation as an
+   * exchange's, named {@code door <space>/<airlock>}, so admission and a call's {@code tool <name>}
+   * nest under it as they do under a question, and the trace store tells the two apart by name.
+   */
+  public <T, E extends Throwable> T door(
+      String spaceId, String airlockId, String version, Observation.CheckedCallable<T, E> body)
+      throws E {
+    return root("door ", spaceId, airlockId, version, body);
+  }
+
+  private <T, E extends Throwable> T root(
+      String kind,
+      String spaceId,
+      String airlockId,
+      String version,
+      Observation.CheckedCallable<T, E> body)
+      throws E {
     return Observation.createNotStarted(EXCHANGE, registry)
-        .contextualName("exchange " + spaceId + "/" + airlockId)
+        .contextualName(kind + spaceId + "/" + airlockId)
         .highCardinalityKeyValue(SPACE, spaceId)
         .highCardinalityKeyValue(AIRLOCK, airlockId)
         .highCardinalityKeyValue(VERSION, version)
