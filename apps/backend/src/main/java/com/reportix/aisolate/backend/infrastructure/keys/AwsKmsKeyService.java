@@ -103,8 +103,8 @@ public final class AwsKmsKeyService implements KeyService, AutoCloseable {
    *
    * @param endpoint null for the Region's
    */
-  // Apache 4, which the SDK deprecates for Apache 5: the client this module declares itself, as the
-  // airlock does for its Bedrock client; the SDK's own default, Apache 5, is excluded here
+  // Apache 4, which the SDK deprecates for Apache 5: the client this module declares itself, the
+  // one the airlock uses for its Bedrock client; the SDK's own default, Apache 5, is excluded here
   @SuppressWarnings("deprecation")
   public static KmsClient client(Region region, URI endpoint, AwsCredentialsProvider credentials) {
     KmsClientBuilder builder =

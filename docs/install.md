@@ -131,7 +131,8 @@ every person's keys ([Person keys](security.md#person-keys)); no `audit-key` Sec
 for AIsolate alone, is a symmetric encryption key (`SYMMETRIC_DEFAULT`, usage `ENCRYPT_DECRYPT`) in KMS's own key
 store, not a CloudHSM or an external one, named by its key ARN in `platform.audit.keys.awsKms.keyId`:
 `arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab`. An alias or a bare key id stops the
-backend at start. Set `.region` only to state the ARN's Region, and `.endpoint` only for an emulator
+backend at start. Use a single-Region key: a multi-Region key's replicas each carry a key policy of their own, and
+each opens the same wrapped keys. Set `.region` only to state the ARN's Region, and `.endpoint` only for an emulator
 ([Configuration](configuration.md#backend)).
 
 Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
@@ -160,8 +161,9 @@ made in between.
   endpoint for IAM roles for service accounts. That rule excepts private addresses, so it reaches no VPC endpoint:
   with KMS's, name its subnets as the peer (`cidr`, `port: 443`); with STS's, name its subnets in `credentialsEgress`
   (`cidr`, `port: 443`), whether KMS has a peer or not. With a KMS peer the chart renders no public rule for KMS, so
-  STS then needs its own VPC endpoint. `.endpoint` stays empty, since with private DNS the Region's name resolves to
-  the VPC endpoint.
+  STS then needs a way of its own: its VPC endpoint in `credentialsEgress`, unless the backend's rule for HTTPS to a
+  public address, rendered whenever an identity provider has no egress peer, already reaches STS's public endpoint.
+  `.endpoint` stays empty, since with private DNS the Region's name resolves to the VPC endpoint.
 - **Quotas**: a new person costs one `GenerateDataKeyPairWithoutPlaintext` (RSA_3072), limited by default to 4 a
   second per account and Region (0.5 in the China Regions) and shared with the account's other callers. Beyond that,
   a new person's first exchange is refused with 503 `audit unavailable` until KMS admits the call (with
@@ -185,11 +187,11 @@ made in between.
   which covers `kms:CreateGrant`; and "Allow attachment of persistent resources", with `kms:CreateGrant` too. A grant
   already on the key does the same. Re-encrypting is as good as decrypting: `kms:ReEncryptFrom`, given a wrapped key
   from the database and its person's subject, wraps an audit key again under a KMS key the caller holds, which then
-  opens it. So check that no statement but the AIsolate statements allows `kms:Decrypt`, `kms:ReEncrypt*`,
-  `kms:CreateGrant` or a wildcard that covers one of them (`*`, `kms:*`, `kms:Create*`, `kms:Re*`), that the
-  administrators' statement holds no cryptographic operation and no `kms:CreateGrant`, and that `aws kms list-grants`
-  on the key shows no grant but those the approvers issue. An administrator can still change the policy, and KMS logs
-  that too.
+  opens it. So check that no statement but the AIsolate statements and, when KMS is to enforce two-person approval,
+  the approvers' allows `kms:Decrypt`, `kms:ReEncrypt*`, `kms:CreateGrant` or a wildcard that covers one of them
+  (such as `*`, `kms:*`, `kms:Create*` or `kms:Re*`), that the administrators' statement holds no cryptographic
+  operation and no `kms:CreateGrant`, and that `aws kms list-grants` on the key shows no grant but those the approvers
+  issue. An administrator can still change the policy, and KMS logs that too.
 
 KMS checks a new key policy against whoever applies it, and refuses one that would leave them unable to change it
 again: apply this one as the administrators' role it names. Without the account's statement, that role alone changes
