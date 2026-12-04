@@ -8,24 +8,27 @@ import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/Session";
 import { api } from "@/lib/api";
 import type { OpeningsView } from "@/lib/openings";
+import { openingsSectionsOf } from "@/lib/rail";
 import { useLoad, usePaged } from "@/lib/useLoad";
+import { useOverview } from "@/lib/useOverview";
 
 /**
  * The openings of a person's audit text: the viewer's own requests, those waiting for their
  * decision, every request, and the record of every step with its chain's state; each section for
- * who has it.
+ * who has it (openingsSectionsOf).
  */
 export default function OpeningsPage() {
-  const { requester, approver, auditor } = useSession();
-  // As mayReadOpenings: `auditor` is the admin's too, who reads the requests and requests none.
-  const reader = auditor || approver;
+  const { admin, auditor, approver, requester } = useSession();
+  // As the shell counts a developer: who sees a space. A developer's requests show once it says so.
+  const developer = Boolean(useOverview().data?.spaces.length);
+  const show = openingsSectionsOf({ admin, auditor, approver, developer }, requester);
   return (
     <div className="grid gap-6">
       <PageHeader
         title="Openings"
         description="Requests to read one person's audit text for a period. A request opens once it is approved (by default by an approver other than its requester), and stays open for a limited time. Every step is on the record."
       />
-      {requester && (
+      {show.mine && (
         <OpeningsSection
           view="mine"
           title="My requests"
@@ -34,7 +37,7 @@ export default function OpeningsPage() {
           fail="Could not load your requests"
         />
       )}
-      {approver && (
+      {show.waiting && (
         <OpeningsSection
           view="waiting"
           title="Waiting for my approval"
@@ -43,7 +46,7 @@ export default function OpeningsPage() {
           fail="Could not load the requests waiting for your approval"
         />
       )}
-      {reader && (
+      {show.history && (
         <OpeningsSection
           view="all"
           title="History"
@@ -52,7 +55,7 @@ export default function OpeningsPage() {
           fail="Could not load the history of the openings"
         />
       )}
-      {reader && <RecordSection />}
+      {show.history && <RecordSection />}
     </div>
   );
 }

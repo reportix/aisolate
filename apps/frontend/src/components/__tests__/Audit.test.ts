@@ -9,8 +9,10 @@ import {
   sealedDetail,
   summary,
 } from "@/lib/__tests__/audit.fixture";
+import { spaceOf } from "@/lib/__tests__/airlock.fixture";
 import type { AuditDetail } from "@/lib/audit";
-import { mayRequestOpenings } from "@/lib/roles";
+import { mayRequestFor } from "@/lib/roles";
+import type { Space } from "@/lib/types";
 import {
   AuditEventView,
   type HeldRead,
@@ -92,12 +94,13 @@ describe("AuditTable", () => {
   });
 });
 
-describe("a sealed event offers an auditor to request its opening", () => {
-  const offer = (d: AuditDetail, roles: string[]) =>
-    renderToStaticMarkup(
-      createElement(RequestOpening, { detail: d, requester: mayRequestOpenings(roles) }),
-    );
+/** The event page's Request opening, for who holds `roles` and finds the line's space as `space`. */
+const offer = (d: AuditDetail, roles: string[], space: Space | null = null) =>
+  renderToStaticMarkup(
+    createElement(RequestOpening, { detail: d, requester: mayRequestFor(roles, space) }),
+  );
 
+describe("a sealed event offers an auditor to request its opening", () => {
   it("givenASealedEvent_whenAnAuditorReadsIt_thenRequestOpeningNamesItsKeyItsAirlockAndItsUtcDay", () => {
     // Arrange / Act
     const html = offer(sealedDetail, ["aisolate-auditor"]);
@@ -119,6 +122,35 @@ describe("a sealed event offers an auditor to request its opening", () => {
   ])("given%s_whenShown_thenNoRequestOpening", (_, d, roles) => {
     // Arrange / Act
     const html = offer(d, roles);
+
+    // Assert
+    expect(html).toBe("");
+  });
+});
+
+describe("a developer sees Request opening on a sealed line of their space, and not the admin", () => {
+  it("givenASealedLineOfTheirSpace_whenADeveloperReadsIt_thenRequestOpeningNamesItsKeyItsAirlockAndItsUtcDay", () => {
+    // Arrange: the line's space, as a developer's overview holds it
+    const acme = spaceOf({ id: "acme", caller_role: "developer" });
+
+    // Act
+    const html = offer(sealedDetail, ["default-roles-acme"], acme);
+
+    // Assert
+    expect(html).toContain(
+      'href="/openings/new?key_id=pk_00000000000000a1&amp;space=acme&amp;airlock=hr&amp;from=2026-10-18&amp;to=2026-10-18"',
+    );
+    expect(html).toContain(">Request opening</a>");
+  });
+
+  it.each<[string, string[], Space | null]>([
+    // The AIsolate UI shows the admin as `admin` in every space, even one whose list names them.
+    ["TheAdminInTheLinesSpace", ["aisolate-admin"], spaceOf({ id: "acme", caller_role: "admin" })],
+    // A developer's overview holds their own spaces alone: another space's line finds none.
+    ["ADeveloperOfAnotherSpace", ["default-roles-acme"], null],
+  ])("given%s_whenShown_thenNoRequestOpening", (_, roles, space) => {
+    // Arrange / Act
+    const html = offer(sealedDetail, roles, space);
 
     // Assert
     expect(html).toBe("");

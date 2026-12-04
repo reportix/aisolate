@@ -36,11 +36,51 @@ export function requestFromAddress(search: string): OpeningForm {
   };
 }
 
-type Scope = "every" | "space" | "airlock";
+/** A scope the form offers, as the request sends it: "" for none. */
+type Scope = { space: string; airlock: string };
+
+const EVERY: Scope = { space: "", airlock: "" };
+
+/**
+ * The scopes a request may name, widest first, and the one first chosen. An auditor's: every space,
+ * then the line's space and its airlock, the narrowest chosen. A developer's: the line's space and
+ * its airlock when the space is theirs, the narrowest chosen, else each of their spaces, the first
+ * chosen; never every space, since they request for their own alone.
+ */
+function scopesOf(initial: OpeningForm, spaces: readonly string[] | null) {
+  // An airlock goes only with its space: an address naming it alone names no scope of the line.
+  const space = initial.space;
+  const line: Scope[] = space
+    ? [{ space, airlock: "" }, ...(initial.airlock ? [{ space, airlock: initial.airlock }] : [])]
+    : [];
+  if (spaces === null) {
+    const offered = [EVERY, ...line];
+    return { offered, chosen: offered[offered.length - 1] };
+  }
+  if (spaces.includes(space)) return { offered: line, chosen: line[line.length - 1] };
+  const offered = spaces.map((s) => ({ space: s, airlock: "" }));
+  return { offered, chosen: offered[0] ?? EVERY };
+}
+
+/**
+ * A choice's control id: a refused space or airlock focuses its own choice, the first space's when
+ * a developer is offered several; each other space has an id of its own.
+ */
+function choiceId(scope: Scope, offered: Scope[]): string {
+  if (scope.airlock) return "field-airlock";
+  if (!scope.space) return "field-scope";
+  const first = offered.find((s) => s.space && !s.airlock);
+  return scope === first ? "field-space" : `field-space-${scope.space}`;
+}
 
 type Props = {
-  /** As requestFromAddress reads it: the scopes it names are those offered. */
+  /** As requestFromAddress reads it: the scopes it names are those offered, as scopesOf says. */
   initial: OpeningForm;
+  /**
+   * The spaces the requester may name (requestableSpaces): null for an auditor, who requests for
+   * any space or every space at once; else a developer's own.
+   */
+  spaces: readonly string[] | null;
   /** The backend's problems with its fields, as splitErrors sorts them; the rest are the page's banner's. */
   errors: string[];
   busy: boolean;
@@ -50,33 +90,28 @@ type Props = {
 
 /**
  * A request to read one person's audit text: the key a sealed line names, the period in whole UTC
- * days, the scope among every space and those of the line it came from, first the narrowest, and
- * the reason the approver reads, counted as a note is.
+ * days, the scope among those the requester may name (scopesOf), and the reason the approver reads,
+ * counted as a note is.
  */
-export function OpeningRequestForm({ initial, errors, busy, onSubmit, onCancel }: Props) {
-  // An airlock goes only with its space: an address naming it alone offers every space alone.
-  const space = initial.space;
-  const airlock = space ? initial.airlock : "";
-  const offered: [Scope, string][] = [
-    ["every", scopeLabel({ space: null, airlock: null })],
-    ...(space ? [["space", scopeLabel({ space, airlock: null })] as [Scope, string]] : []),
-    ...(airlock ? [["airlock", scopeLabel({ space, airlock })] as [Scope, string]] : []),
-  ];
+export function OpeningRequestForm({ initial, spaces, errors, busy, onSubmit, onCancel }: Props) {
+  const { offered, chosen } = scopesOf(initial, spaces);
   const [draft, setDraft] = useState({
     key_id: initial.key_id,
     from: initial.from,
     to: initial.to,
-    scope: offered[offered.length - 1][0],
+    scope: chosen,
     reason: initial.reason,
   });
   const form: OpeningForm = {
     key_id: draft.key_id.trim(),
     from: draft.from,
     to: draft.to,
-    space: draft.scope === "every" ? "" : space,
-    airlock: draft.scope === "airlock" ? airlock : "",
+    space: draft.scope.space,
+    airlock: draft.scope.airlock,
     reason: draft.reason,
   };
+  const isChosen = (scope: Scope) =>
+    scope.space === draft.scope.space && scope.airlock === draft.scope.airlock;
   const problems = useProblems(REQUEST_FIELDS, requestProblems(form), errors);
   const scopeErrors = [...problems.field("space").errors, ...problems.field("airlock").errors];
   const length = chars(draft.reason);
@@ -134,18 +169,17 @@ export function OpeningRequestForm({ initial, errors, busy, onSubmit, onCancel }
       <fieldset className="grid gap-1" aria-describedby="field-scope-error">
         <legend className="mb-1 text-sm font-medium text-ink">Scope</legend>
         <div className="grid gap-2">
-          {offered.map(([scope, label]) => (
-            <label key={scope} className="flex items-center gap-2 text-sm">
+          {offered.map((scope) => (
+            <label key={choiceId(scope, offered)} className="flex items-center gap-2 text-sm">
               <input
-                // A refused space or airlock focuses its own choice.
-                id={scope === "every" ? "field-scope" : `field-${scope}`}
+                id={choiceId(scope, offered)}
                 type="radio"
                 name="scope"
                 aria-invalid={scopeErrors.length > 0 || undefined}
-                checked={draft.scope === scope}
+                checked={isChosen(scope)}
                 onChange={() => choose(scope)}
               />
-              {label}
+              {scopeLabel(scope)}
             </label>
           ))}
         </div>
