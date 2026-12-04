@@ -811,3 +811,55 @@ async def test_given_an_answer_whose_question_is_no_utf8_when_asked_then_handed_
 
     # Assert
     assert "Conversation conversation-0017, asked before: [What is my � notice?]" in prompt(model, 0)
+
+
+_HI = '{"message":"hi"}'
+# Each read by the Java airlock as its Jackson detects it: 200 and an answered line (measured on 2026-12-03).
+ENCODED = {
+    "utf8-bom": b"\xef\xbb\xbf" + _HI.encode("utf-8"),
+    "utf16be-bom": b"\xfe\xff" + _HI.encode("utf-16-be"), "utf16le-bom": b"\xff\xfe" + _HI.encode("utf-16-le"),
+    "utf16be": _HI.encode("utf-16-be"), "utf16le": _HI.encode("utf-16-le"),
+    "utf32be-bom": b"\x00\x00\xfe\xff" + _HI.encode("utf-32-be"),
+    "utf32le-bom": b"\xff\xfe\x00\x00" + _HI.encode("utf-32-le"),
+    "utf32be": _HI.encode("utf-32-be"), "utf32le": _HI.encode("utf-32-le"),
+}
+
+
+@pytest.mark.parametrize("accept", ["text/event-stream", "application/json"], ids=["stream", "json"])
+@pytest.mark.parametrize("body", ENCODED.values(), ids=ENCODED.keys())
+async def test_given_a_body_in_a_unicode_encoding_java_detects_when_asked_then_answered(body, accept):
+    # Arrange
+    client, out = harness(Model("Hello."), airlock=replace(AIRLOCK, tools=()))
+
+    # Act
+    response = await client.post(PATH, content=body,
+                                 headers={**GOOD, "Content-Type": "application/json", "Accept": accept})
+
+    # Assert
+    assert response.status_code == 200
+    [line] = lines(out)
+    assert (line["outcome"], line["question"]) == ("answered", "hi")
+
+
+# Bytes that are no UTF-8, each refused by the Java airlock wherever it stands, an ignored value's too: 400, no line.
+NOT_UTF8 = {"continuation": b"\x80", "overlong-two": b"\xc0\xaf", "overlong-three": b"\xe0\x80\xaf",
+            "encoded-surrogate": b"\xed\xa0\x80", "never-a-start": b"\xff", "cut-short": b"\xe2\x82"}
+PLACES = {"message": (b'{"message":"a', b'b"}'), "conversation": (b'{"message":"hi","conversation":"abcd', b'efgh"}'),
+          "name": (b'{"message":"hi","a', b'b":1}'), "ignored-value": (b'{"message":"hi","x":"a', b'b"}')}
+
+
+@pytest.mark.parametrize("accept", ["text/event-stream", "application/json"], ids=["stream", "json"])
+@pytest.mark.parametrize("place", PLACES.values(), ids=PLACES.keys())
+@pytest.mark.parametrize("bad", NOT_UTF8.values(), ids=NOT_UTF8.keys())
+async def test_given_bytes_that_are_no_utf8_anywhere_in_the_body_when_asked_then_400_and_no_line(bad, place, accept):
+    # Arrange
+    model = Model()
+    client, out = harness(model, airlock=replace(AIRLOCK, tools=()))
+
+    # Act
+    response = await client.post(PATH, content=place[0] + bad + place[1],
+                                 headers={**GOOD, "Content-Type": "application/json", "Accept": accept})
+
+    # Assert
+    assert response.status_code == 400
+    assert (out.getvalue(), model.calls) == ("", [])

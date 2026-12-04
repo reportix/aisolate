@@ -99,8 +99,10 @@ _NOT_DIGITS = str.maketrans("", "", "+-.eE")
 def read_request(body: bytes):
     """The chat request as the Java airlock's Jackson reads it: ValueError for a body it refuses (no JSON, NaN or
     Infinity, or past one of the reader's limits), every number as its source text, as Jackson coerces a scalar into a
-    String field. The encoding is detected as json.loads detects it."""
-    value = _parse(body.decode(json.detect_encoding(body), "surrogatepass"), _digits)
+    String field. UTF-8, -16 or -32, with a byte-order mark or without, as json.loads detects it and as Jackson reads
+    each; decoded strictly, since Jackson refuses bytes that are no UTF-8 wherever they stand, an encoded surrogate
+    and an ignored value's too."""
+    value = _parse(body.decode(json.detect_encoding(body)), _digits)
     _walk(value, _utf8_length, strings=False)
     return value
 
