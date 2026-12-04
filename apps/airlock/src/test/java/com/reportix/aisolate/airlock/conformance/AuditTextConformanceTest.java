@@ -69,7 +69,7 @@ class AuditTextConformanceTest {
 
   /**
    * A token of the question that no other text of the run holds: looked for in place of the whole
-   * question, so a part of it in clear is found too.
+   * question, so any part of it in clear that holds the marker is found too.
    */
   private static final String MARKER = TEXT_MODE.path("marker").asString();
 

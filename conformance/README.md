@@ -453,8 +453,8 @@ Shared inputs: `question`, a known question, and `marker`, a token of it that no
 variable, and the runner removes any the machine exports), and `expect`: either `start`, the exact sentence the pod's
 start is refused with, or `text` (`sealed` or `clear`: what every copy of every line says), `key_asked` (whether the pod
 asked the backend's key endpoint) and `question_in`, where the question is found in clear: a subset of `stdout`,
-`buffer` and `ingest`, compared as a set. The runner looks for `marker` there, not the whole question, so a part of the
-question in clear, cut or split across lines, is found too.
+`buffer` and `ingest`, compared as a set. The runner looks for `marker` there, not the whole question, so any part of
+the question in clear that holds the marker is found too.
 
 The runner starts a pod of its own for each case, as the controller renders one, against a stub of the backend's ingest
 port: with an ingest, the stub's ingest URL, a token file and a buffer directory; without one, no URL. A person the

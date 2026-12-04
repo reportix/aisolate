@@ -20,8 +20,8 @@ pytestmark = pytest.mark.anyio
 
 TEXT_MODE = read_case("audit", "text-mode.json")
 QUESTION = TEXT_MODE["question"]
-# A token of the question that no other text of the run holds: looked for in place of the whole question, so a part of
-# it in clear is found too.
+# A token of the question that no other text of the run holds: looked for in place of the whole question, so any part
+# of it in clear that holds the marker is found too.
 MARKER = TEXT_MODE["marker"]
 CASES = TEXT_MODE["cases"]
 AS_JSON = {**GOOD, "Accept": "application/json"}
@@ -80,8 +80,9 @@ async def _asked(client) -> str:
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
 async def test_given_an_installs_mode_when_a_person_asks_then_the_line_and_where_the_question_is(
-        case, backend, tmp_path, caplog):
-    # Arrange: everything the pod logs is kept, down to its HTTP clients' own lines, since stdout holds it all
+        case, backend, tmp_path, caplog, capfd):
+    # Arrange: everything the pod logs is kept, down to its HTTP clients' own lines, and whatever reaches the process's
+    # stdout and stderr by any other way, a print included, as Java's CapturedOutput keeps both
     caplog.set_level(logging.DEBUG)
     expect = case["expect"]
     ingest = case["ingest"]
@@ -118,7 +119,8 @@ async def test_given_an_installs_mode_when_a_person_asks_then_the_line_and_where
         assert len(copies) == (4 if ingest else 1)
         assert [json.loads(line)["text"] for line in copies] == [expect["text"]] * len(copies)
         assert bool(backend.key_requests) is expect["key_asked"]
-        stdout = out.getvalue() + caplog.text
+        captured = capfd.readouterr()
+        stdout = out.getvalue() + caplog.text + captured.out + captured.err
         found = {where for where, texts in (("stdout", [stdout]), ("buffer", buffered), ("ingest", received))
                  if any(MARKER in text for text in texts)}
         assert found == set(expect["question_in"])
