@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { AuditDetail, AuditLine } from "@/lib/audit";
 import { broken, detail, intact, sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
 import { AuditEventView } from "../AuditEvent";
 import { AuditTable } from "../AuditTable";
@@ -191,32 +192,48 @@ describe("AuditEventView", () => {
   });
 
   describe("a tool call through the door", () => {
-    const call = {
-      ...detail,
-      event: {
-        ...detail.event,
-        event: "tool_call" as const,
-        question: undefined,
-        answer: undefined,
-        grounding: undefined,
-        model: null,
-        verifiers: [],
-        evidence: [],
-        text: "sealed" as const,
-        tools: [
-          {
-            name: "read_my_records",
-            data_source: "hr",
-            rows: 3,
-            rule_version: "1.7b2280eab4b5",
-            rules: ["own-record"],
-            sql_hash: "3f9a1c0d2b7e",
-            rows_hash: "5c1e9b0a",
-            error: null,
-          },
-        ],
-      },
+    // A tool_call line's own keys: no question, answer, evidence, verifiers, model or figures.
+    const toolEntry = {
+      name: "read_my_records",
+      args: null,
+      data_source: "hr" as string | null,
+      rows: 3 as number | null,
+      rule_version: "1.7b2280eab4b5" as string | null,
+      rules: ["own-record"] as string[] | null,
+      sql_hash: "3f9a1c0d2b7e" as string | null,
+      rows_hash: "5c1e9b0a" as string | null,
+      error: null as "failed" | null,
     };
+    const lineOf = (over: Partial<AuditLine> = {}, tool = toolEntry): AuditDetail => ({
+      id: 1044,
+      received_at: "2026-10-18T09:16:03.120Z",
+      prev_hash: detail.hash,
+      hash: "8e5f".padEnd(64, "3"),
+      event: {
+        ts: "2026-10-18T09:16:00.000Z",
+        event: "tool_call",
+        trace_id: "1bf92f3577b34da6a3ce929d0e0e4737",
+        space: "acme",
+        airlock: "hr",
+        version: "v1",
+        revision: "7b2280eab4b5",
+        user: null,
+        client: "agents",
+        text: "sealed",
+        outcome: "answered",
+        reason: null,
+        tools: [tool],
+        duration_ms: 42,
+        sealed: {
+          v: 1,
+          key_id: "pk_00000000000000a1",
+          wrapped_key: "d3JhcHBlZA==",
+          parts: { tools: [{ n: "bm9uY2U=", c: "Y2lwaGVy" }] },
+        },
+        ...over,
+      },
+    });
+    const call = lineOf();
 
     it("givenAToolCall_whenRendered_thenAToolCallSectionAndNoQuestionOrAnswer", () => {
       // Arrange / Act
@@ -269,6 +286,59 @@ describe("AuditEventView", () => {
       expect(html).toContain("Refused at the tools' door");
       expect(html).not.toContain(">Question</h2>");
       expect(html).toContain("Refused · Tool not listed");
+    });
+
+    it("givenAToolCallThatErrored_whenRendered_thenThePageRendersAndEachMissingValueShowsNone", () => {
+      // Arrange
+      const failed = lineOf(
+        { outcome: "error" },
+        {
+          ...toolEntry,
+          data_source: null,
+          rows: null,
+          rule_version: null,
+          rules: null,
+          sql_hash: null,
+          rows_hash: null,
+          error: "failed",
+        },
+      );
+
+      // Act
+      const html = read(view(intact, failed));
+
+      // Assert
+      expect(html).toContain("Tool call: error");
+      expect(html).toContain(">failed<");
+      expect(html).toContain(">Rows</dt><dd");
+      expect(html).toContain("—");
+      expect(html).toMatch(/>Statement hash<\/dt><dd[^>]*><span[^>]*>none</);
+      expect(html).toMatch(/>Rule version<\/dt><dd[^>]*><span[^>]*>none</);
+    });
+
+    it("givenASealedChatRefusal_whenRendered_thenItShowsItsSealedQuestionNotTheDoorSentence", () => {
+      // Arrange: a chat refusal keeps its question sealed, so it has none in the clear
+      const refusal: AuditDetail = {
+        ...sealedDetail,
+        event: {
+          ...sealedDetail.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "role",
+          tools: [],
+          sealed: {
+            ...sealedDetail.event.sealed!,
+            parts: { question: { n: "bm9uY2U=", c: "Y2lwaGVy" }, tools: [] },
+          },
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain(SEALED);
+      expect(html).not.toContain("Refused at the tools' door");
     });
 
     it.each([

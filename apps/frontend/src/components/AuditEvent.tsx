@@ -177,7 +177,7 @@ export function AuditEventView({
             </DefinitionRow>
           ) : (
             <DefinitionRow label="Verdicts">
-              <MonoChips names={e.verifiers.map((v) => `${v.name}: ${v.verdict}`)} />
+              <MonoChips names={(e.verifiers ?? []).map((v) => `${v.name}: ${v.verdict}`)} />
             </DefinitionRow>
           )}
           <DefinitionRow label="Tamper check">
@@ -222,9 +222,11 @@ export function AuditEventView({
           <DefinitionRow label="Trace">
             <Mono value={e.trace_id ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Evidence">
-            <MonoChips names={e.evidence} />
-          </DefinitionRow>
+          {!toolCall && (
+            <DefinitionRow label="Evidence">
+              <MonoChips names={e.evidence ?? []} />
+            </DefinitionRow>
+          )}
           <DefinitionRow label="Rows hashes">
             {e.tools.some((t) => t.rows_hash) ? (
               <span className="grid gap-1 break-all">

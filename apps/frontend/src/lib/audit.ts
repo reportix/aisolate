@@ -101,16 +101,19 @@ export function dataErrorMessage({ data_source, error }: DataError, at: string):
  */
 export type AuditLine = Omit<
   AuditSummary,
-  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id"
+  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id" | "figures"
 > & {
+  /** Absent on a `tool_call` line. */
+  figures?: Figures | null;
   text?: TextMode;
   question?: string | null;
   answer?: string | null;
   tools: AuditTool[];
-  evidence: string[];
-  verifiers: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
+  /** Absent on a `tool_call` line, which has no model, evidence or verdicts. */
+  evidence?: string[];
+  verifiers?: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
   grounding?: Grounding | null;
-  model: {
+  model?: {
     provider: string;
     name: string;
     calls: number;
