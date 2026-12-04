@@ -45,7 +45,10 @@ import org.springframework.web.client.RestTemplate;
 @Component
 public class UserTokens {
 
-  /** The header a pod carries a person's token in, on the conversation's open alone. */
+  /**
+   * The header a pod carries a person's token in, on the conversation's open and the person's
+   * history alone.
+   */
   public static final String HEADER = "AIsolate-User-Token";
 
   /** The audience a person's token must hold, as the pods require it. */

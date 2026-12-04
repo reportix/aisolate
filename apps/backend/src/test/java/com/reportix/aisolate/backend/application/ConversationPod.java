@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * What an airlock pod does with conversations on the ingest port (C2, C4, H3), and the space it
+ * What an airlock pod does with conversations on the ingest port (C2, C4, H3, H5), and the space it
  * asks in, made through the API by an admin. Tickets are also signed here, as the contract says,
  * apart from the backend's code: for the tests that need one the backend would not issue.
  */
@@ -124,6 +124,23 @@ final class ConversationPod {
   /** {@code POST …/exchanges} with a person's token all the same, which the append never reads. */
   HttpResponse<String> append(String ingestToken, String userToken, String body) {
     HttpRequest.Builder request = ingest("/v1/conversations/exchanges", ingestToken, body);
+    if (userToken != null) {
+      request.header(UserTokens.HEADER, userToken);
+    }
+    return Http.send(request.build());
+  }
+
+  /**
+   * A history request of H5, no body: the bearer when given, the person's token in its header when
+   * given; pathAndQuery from {@code /v1/conversations} on, its query as given.
+   */
+  HttpResponse<String> history(
+      String method, String ingestToken, String userToken, String pathAndQuery) {
+    HttpRequest.Builder request =
+        Http.bearer(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + ingestPort + pathAndQuery))
+                .method(method, HttpRequest.BodyPublishers.noBody()),
+            ingestToken);
     if (userToken != null) {
       request.header(UserTokens.HEADER, userToken);
     }
