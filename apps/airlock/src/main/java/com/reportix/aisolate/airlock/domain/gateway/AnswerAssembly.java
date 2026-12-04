@@ -80,6 +80,37 @@ public final class AnswerAssembly {
     if (completion != null) outputTokens = completion;
   }
 
+  /**
+   * Whether every field of the chunk that the message is assembled from has the type it is read as:
+   * its {@code choices} a list, the first an object, its {@code delta} an object, the role, the
+   * text and the refusal strings, the tool calls a list of objects, each with an integer index,
+   * string id and type, and a function object of a string name and arguments. Absent or null is
+   * nothing delivered. A chunk that is not readable would reach the caller and not the line.
+   */
+  public static boolean readable(ObjectNode chunk) {
+    JsonNode choices = chunk.get("choices");
+    if (absent(choices)) return true;
+    if (!choices.isArray()) return false;
+    if (choices.isEmpty()) return true;
+    if (!choices.get(0).isObject()) return false;
+    JsonNode delta = choices.get(0).get("delta");
+    if (absent(delta)) return true;
+    if (!delta.isObject() || !strings(delta, "role", "content", "refusal")) return false;
+    JsonNode calls = delta.get("tool_calls");
+    if (absent(calls)) return true;
+    if (!calls.isArray()) return false;
+    for (JsonNode call : calls) {
+      if (!call.isObject() || !strings(call, "id", "type")) return false;
+      JsonNode index = call.get("index");
+      if (!absent(index) && !(index.isIntegralNumber() && index.canConvertToInt())) return false;
+      JsonNode function = call.get("function");
+      if (!absent(function) && !(function.isObject() && strings(function, "name", "arguments"))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** What {@link #size()} will be once {@code chunk} is added. */
   public long sizeWith(ObjectNode chunk) {
     return whole != null ? wholeSize : sizeAfter(Delta.of(chunk));
@@ -122,6 +153,19 @@ public final class AnswerAssembly {
   /** Null when the model's server reported none. */
   public Integer outputTokens() {
     return outputTokens;
+  }
+
+  private static boolean absent(JsonNode value) {
+    return value == null || value.isNull();
+  }
+
+  /** Whether each of these fields of {@code node} is a string, or absent, or null. */
+  private static boolean strings(JsonNode node, String... fields) {
+    for (String field : fields) {
+      JsonNode value = node.get(field);
+      if (!absent(value) && !value.isString()) return false;
+    }
+    return true;
   }
 
   private static Integer count(JsonNode value) {
@@ -289,10 +333,13 @@ public final class AnswerAssembly {
   private record Delta(
       String role, String content, String refusal, Map<Integer, ToolPiece> toolCalls) {
 
+    /** What a chunk delivers that it can be read for; a field of another type is none. */
     static Delta of(ObjectNode chunk) {
       JsonNode delta = chunk.path("choices").path(0).path("delta");
       Map<Integer, ToolPiece> calls = new TreeMap<>();
-      JsonNode pieces = delta.path("tool_calls");
+      // An object's fields are no tool calls: only a list's items are read
+      JsonNode pieces =
+          delta.path("tool_calls").isArray() ? delta.path("tool_calls") : NODES.arrayNode();
       for (int i = 0; i < pieces.size(); i++) {
         JsonNode piece = pieces.get(i);
         JsonNode function = piece.path("function");

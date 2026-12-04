@@ -7,18 +7,26 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The relay of one call: it answers the caller once, keeps what was delivered for the answer line,
- * and holds a plain answer to {@code maxAnswerBytes}. It knows what the route cannot: whether the
- * answer was cut, and whether the caller left.
+ * and holds the answer to {@code maxAnswerBytes}. It knows what the route cannot: whether the
+ * answer was cut, whether the caller left, and the status the caller got.
  */
 final class RelayedAnswer implements AnswerRelay {
 
+  private static final String DONE = "[DONE]";
+
   private final CallerChannel caller;
   private final long maxAnswerBytes;
+  private final boolean usageAsked;
   private final JsonMapper jsonMapper;
   private final AnswerAssembly delivered = new AnswerAssembly();
 
   /** The status the caller was sent; null until then. */
   private Integer sent;
+
+  private boolean streaming;
+
+  /** The stream ended for the caller: {@code [DONE]}, or an error chunk. */
+  private boolean ended;
 
   private boolean cut;
   private boolean gone;
@@ -26,10 +34,14 @@ final class RelayedAnswer implements AnswerRelay {
   /**
    * @param maxAnswerBytes {@code platform.gateway.maxAnswerBytes}: the largest message relayed,
    *     measured as the answer line's {@code answer_bytes}
+   * @param usageAsked whether the caller asked for a stream's token counts, which the model's
+   *     server is always asked for
    */
-  RelayedAnswer(CallerChannel caller, long maxAnswerBytes, JsonMapper jsonMapper) {
+  RelayedAnswer(
+      CallerChannel caller, long maxAnswerBytes, boolean usageAsked, JsonMapper jsonMapper) {
     this.caller = caller;
     this.maxAnswerBytes = maxAnswerBytes;
+    this.usageAsked = usageAsked;
     this.jsonMapper = jsonMapper;
   }
 
@@ -46,14 +58,7 @@ final class RelayedAnswer implements AnswerRelay {
     if (delivered.size() > maxAnswerBytes) {
       delivered.set(null);
       cut = true;
-      send(
-          502,
-          bytes(
-              AnswerRelay.error(
-                  "the answer is larger than this gateway relays",
-                  "server_error",
-                  null,
-                  "answer_too_large")));
+      send(502, bytes(AnswerRelay.answerTooLarge()));
       return;
     }
     send(200, body);
@@ -61,21 +66,58 @@ final class RelayedAnswer implements AnswerRelay {
 
   @Override
   public boolean open() {
-    throw new UnsupportedOperationException("a streamed answer is not relayed yet");
+    answered(200);
+    streaming = true;
+    gone = !caller.openStream();
+    return !gone;
   }
 
+  /**
+   * A chunk is recorded once it was written to the caller: one whose write failed most likely never
+   * reached it. The chunk that would pass the limit is not sent: the stream ends with the error,
+   * and the line holds what came before it, within the limit.
+   */
   @Override
   public boolean chunk(ObjectNode chunk, String data) {
-    throw new UnsupportedOperationException("a streamed answer is not relayed yet");
+    if (!streaming || ended || gone) {
+      throw new IllegalStateException("no stream is open to the caller");
+    }
+    if (!usageAsked && usageAlone(chunk)) {
+      // Asked for the line, not by the caller: kept, not relayed
+      delivered.add(chunk);
+      return true;
+    }
+    if (delivered.sizeWith(chunk) > maxAnswerBytes) {
+      cut = true;
+      end(AnswerRelay.answerTooLarge());
+      return false;
+    }
+    if (!caller.event(data)) {
+      gone = true;
+      return false;
+    }
+    delivered.add(chunk);
+    return true;
   }
 
   @Override
   public void done() {
-    throw new UnsupportedOperationException("a streamed answer is not relayed yet");
+    if (!streaming || ended) {
+      throw new IllegalStateException("no stream is open to the caller");
+    }
+    ended = true;
+    gone = gone || !caller.event(DONE);
   }
 
   @Override
   public void reject(int status, ObjectNode error) {
+    if (streaming) {
+      if (ended) {
+        throw new IllegalStateException("the stream to the caller has ended");
+      }
+      end(error);
+      return;
+    }
     send(status, bytes(error));
   }
 
@@ -85,25 +127,42 @@ final class RelayedAnswer implements AnswerRelay {
   }
 
   /**
-   * How the call ended: as the route reported it, unless the answer was cut, or the caller left
+   * How the call ended, its status the one the caller got: 200 once a stream was opened, whatever
+   * error chunk followed. The outcome is the route's, unless the answer was cut, or the caller left
    * before an answer reached it, which the route cannot tell apart. A route that answered nobody,
-   * or threw, failed in the pod: the caller gets 502 {@code upstream_error} if nothing was sent.
+   * or threw, failed in the pod: the caller gets 502 {@code upstream_error} if nothing was sent, or
+   * that error as the stream's last chunk.
    *
    * @param reported the route's ending; null when it threw
    */
   Ending ending(Ending reported) {
     if (sent == null) {
-      reject(
-          502,
-          AnswerRelay.error(
-              "the model's answer could not be relayed", "server_error", null, "upstream_error"));
+      reject(502, unrelayed());
       return new Ending(Outcome.UPSTREAM_ERROR, 502);
     }
     if (cut) return new Ending(Outcome.CUT, sent);
-    if (reported == null) return new Ending(Outcome.UPSTREAM_ERROR, sent);
+    if (reported == null) {
+      if (streaming && !ended && !gone) end(unrelayed());
+      return new Ending(Outcome.UPSTREAM_ERROR, sent);
+    }
     // A failure stays the failure it was, whoever was still listening to hear of it
     if (gone && reported.outcome() == Outcome.ANSWERED) return new Ending(Outcome.ABORTED, sent);
-    return reported;
+    return new Ending(reported.outcome(), sent);
+  }
+
+  /** The chunk of the token counts alone, which the servers send last when asked: no choice. */
+  private static boolean usageAlone(ObjectNode chunk) {
+    return chunk.path("usage").isObject() && chunk.path("choices").isEmpty();
+  }
+
+  private static ObjectNode unrelayed() {
+    return AnswerRelay.upstreamError("the model's answer could not be relayed");
+  }
+
+  /** The stream's last chunk: an error object, as one event. */
+  private void end(ObjectNode error) {
+    ended = true;
+    gone = gone || !caller.event(jsonMapper.writeValueAsString(error));
   }
 
   /**
@@ -111,11 +170,15 @@ final class RelayedAnswer implements AnswerRelay {
    * gone while the body was written may have had any of it, so what was written stays recorded.
    */
   private void send(int status, byte[] body) {
+    answered(status);
+    gone = !caller.json(status, body);
+  }
+
+  private void answered(int status) {
     if (sent != null) {
       throw new IllegalStateException("the caller was answered already");
     }
     sent = status;
-    gone = !caller.json(status, body);
   }
 
   private byte[] bytes(ObjectNode error) {

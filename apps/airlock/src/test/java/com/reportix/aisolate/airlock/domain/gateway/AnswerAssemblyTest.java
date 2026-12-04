@@ -206,6 +206,79 @@ class AnswerAssemblyTest {
     assertThat(assembly.outputTokens()).isNull();
   }
 
+  static Stream<Arguments> unreadableChunks() {
+    return Stream.of(
+        arguments(named("choices that are no list", chunkOf("{\"choices\":{\"index\":0}}"))),
+        arguments(named("a choice that is no object", chunkOf("{\"choices\":[\"stop\"]}"))),
+        arguments(named("a delta that is no object", withDelta("\"Kestrel\""))),
+        arguments(named("a role that is no text", withDelta("{\"role\":1}"))),
+        arguments(named("content that is no text", withDelta("{\"content\":42}"))),
+        arguments(named("a refusal that is no text", withDelta("{\"refusal\":[\"no\"]}"))),
+        arguments(
+            named("tool calls that are no list", withDelta("{\"tool_calls\":{\"index\":0}}"))),
+        arguments(
+            named("a tool call that is no object", withDelta("{\"tool_calls\":[\"call_1\"]}"))),
+        arguments(
+            named(
+                "an index that is no integer", withDelta("{\"tool_calls\":[{\"index\":\"0\"}]}"))),
+        arguments(named("an id that is no text", withDelta("{\"tool_calls\":[{\"id\":7}]}"))),
+        arguments(
+            named(
+                "a function that is no object",
+                withDelta("{\"tool_calls\":[{\"function\":\"f\"}]}"))),
+        arguments(
+            named(
+                "arguments that are no text",
+                withDelta("{\"tool_calls\":[{\"function\":{\"arguments\":{}}}]}"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("unreadableChunks")
+  void givenAChunkWithAFieldOfAnotherType_whenChecked_thenNotReadable(ObjectNode chunk) {
+    // Act
+    boolean readable = AnswerAssembly.readable(chunk);
+
+    // Assert: relayed, it would reach the caller but not the line
+    assertThat(readable).isFalse();
+  }
+
+  static Stream<Arguments> readableChunks() {
+    return Stream.of(
+        arguments(named("text", chunk(delta().put("role", "assistant").put("content", "Hi")))),
+        arguments(
+            named(
+                "nulls, as OpenAI writes them", withDelta("{\"content\":null,\"refusal\":null}"))),
+        arguments(named("a tool call's piece", chunk(toolCalls(toolCall(0, "call_1", "f", "{}"))))),
+        arguments(named("the usage alone", chunkOf("{\"choices\":[],\"usage\":{}}"))),
+        arguments(named("an error", chunkOf("{\"error\":{\"message\":\"overloaded\"}}"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("readableChunks")
+  void givenAChunkAsTheServersWriteOne_whenChecked_thenReadable(ObjectNode chunk) {
+    // Act
+    boolean readable = AnswerAssembly.readable(chunk);
+
+    // Assert
+    assertThat(readable).isTrue();
+  }
+
+  @Test
+  void givenAChunkWhoseToolCallsAreNoList_whenAdded_thenNothingOfThemIsAssembled() {
+    // Arrange
+    AnswerAssembly assembly = new AnswerAssembly();
+    ObjectNode chunk = withDelta("{\"role\":\"assistant\",\"tool_calls\":{\"index\":0}}");
+
+    // Act
+    long predicted = assembly.sizeWith(chunk);
+    assembly.add(chunk);
+
+    // Assert: the assembly reads what it can and never fails on the rest
+    assertThat(assembly.message()).isEqualTo(JSON.readTree("{\"role\":\"assistant\"}"));
+    assertThat(assembly.size()).isEqualTo(predicted).isEqualTo(canonicalLength(assembly.message()));
+    assertThat(assembly.toolCalls()).isZero();
+  }
+
   /** What AuditSeal seals as the answer part, in bytes; nothing is none. */
   private static long canonicalLength(JsonNode message) {
     return message == null ? 0 : AuditSeal.canonical(message).length;
@@ -226,6 +299,15 @@ class AnswerAssemblyTest {
     choice.set("delta", delta);
     choice.putNull("finish_reason");
     return chunk;
+  }
+
+  private static ObjectNode chunkOf(String json) {
+    return (ObjectNode) JSON.readTree(json);
+  }
+
+  /** A chunk of one choice whose delta is this JSON, of whatever type. */
+  private static ObjectNode withDelta(String delta) {
+    return chunkOf("{\"choices\":[{\"index\":0,\"delta\":" + delta + ",\"finish_reason\":null}]}");
   }
 
   private static ObjectNode toolCalls(ObjectNode... calls) {

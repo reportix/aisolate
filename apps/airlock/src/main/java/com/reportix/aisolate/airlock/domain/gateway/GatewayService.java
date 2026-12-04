@@ -98,11 +98,7 @@ public class GatewayService {
     if (route == null) {
       // Only a pod serving more than its one gateway may lack a model's catalogue entry
       log.warn("gateway model {} has no entry in this pod's catalogue", modelId);
-      caller.json(
-          502,
-          jsonMapper.writeValueAsBytes(
-              AnswerRelay.error(
-                  "the model's server cannot be reached", "server_error", null, "upstream_error")));
+      caller.json(502, jsonMapper.writeValueAsBytes(AnswerRelay.unreachable()));
       return;
     }
     Asker person = admission.person();
@@ -127,7 +123,8 @@ public class GatewayService {
     if (!auditLog.record(requestLine, personKey) && failClosed) {
       throw new AuditUnavailableException();
     }
-    RelayedAnswer relay = new RelayedAnswer(caller, maxAnswerBytes, jsonMapper);
+    RelayedAnswer relay =
+        new RelayedAnswer(caller, maxAnswerBytes, request.usageAsked(), jsonMapper);
     GatewayCall call =
         new GatewayCall(
             request, route.model().name(), admission.began().plus(maxDuration), readTimeout);
