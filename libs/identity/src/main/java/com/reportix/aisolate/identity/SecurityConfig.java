@@ -52,7 +52,8 @@ public class SecurityConfig {
   private static final Map<String, String> AUTHORITIES =
       Map.of(
           "aisolate-admin", "ROLE_AISOLATE_ADMIN",
-          "aisolate-auditor", "ROLE_AISOLATE_AUDITOR");
+          "aisolate-auditor", "ROLE_AISOLATE_AUDITOR",
+          "aisolate-audit-approver", "ROLE_AISOLATE_AUDIT_APPROVER");
 
   @Bean
   SecurityFilterChain apiSecurity(
@@ -132,8 +133,9 @@ public class SecurityConfig {
 
   /**
    * The AIsolate UI roles become Spring authorities, {@code aisolate-admin} -> {@code
-   * ROLE_AISOLATE_ADMIN} and {@code aisolate-auditor} -> {@code ROLE_AISOLATE_AUDITOR}; no other
-   * role becomes one. The claim path is configuration, not IdP-specific code.
+   * ROLE_AISOLATE_ADMIN}, {@code aisolate-auditor} -> {@code ROLE_AISOLATE_AUDITOR} and {@code
+   * aisolate-audit-approver} -> {@code ROLE_AISOLATE_AUDIT_APPROVER}; no other role becomes one.
+   * The claim path is configuration, not IdP-specific code.
    */
   static Converter<Jwt, AbstractAuthenticationToken> rolesFromClaimPath(String rolesClaim) {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();

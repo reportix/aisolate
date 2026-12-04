@@ -19,6 +19,10 @@
         "description": "AIsolate UI: reads the audit trail and nothing else"
       },
       {
+        "name": "aisolate-audit-approver",
+        "description": "AIsolate UI: decides requests to read a person's audit text; reads no audit line"
+      },
+      {
         "name": "offline_access",
         "description": "Offline tokens: the CLI's login outlives the browser session"
       }
@@ -78,6 +82,43 @@
       ],
       "realmRoles": [
         "aisolate-auditor"
+      ]
+    },
+    {
+      "username": "approver",
+      "email": "approver@example.com",
+      "firstName": "Audit",
+      "lastName": "Approver",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "aisolate-audit-approver"
+      ]
+    },
+    {
+      "username": "auditor-approver",
+      "email": "auditor-approver@example.com",
+      "firstName": "Audit",
+      "lastName": "Reader-Approver",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "aisolate-auditor",
+        "aisolate-audit-approver"
       ]
     },
     {

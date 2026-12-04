@@ -31,6 +31,11 @@ import org.springframework.web.context.request.RequestContextHolder;
  * other check here asks who builds, so a builder who is no developer passes none of them, and
  * {@link #visible} shows them no space.
  *
+ * <p>The openings of a person's audit text ask for roles of their own, which the admin's does not
+ * answer for: the auditor requests ({@link #OPENING_REQUESTER}), the approver decides ({@link
+ * #APPROVER}) and reads no audit line, and those two and the admin read the openings and their
+ * record ({@link #OPENINGS_READER}).
+ *
  * <p>The checks that read every space ({@link #developerAnywhere}, {@link #developedSpaces}, so the
  * audit, trace and metrics reads) list them once per request: a handler runs one such check in its
  * {@code @PreAuthorize} and again in its body.
@@ -63,11 +68,21 @@ public class Access {
   /** The record of the versions of the space {@code spaceId}: those, and the auditor. */
   public static final String RECORD_READER = "@access.recordReader(#spaceId)";
 
+  /** Requests an opening: the auditor (plan G adds a space's developers). */
+  public static final String OPENING_REQUESTER = "@access.openingRequester()";
+
+  /** Decides a request: realm role aisolate-audit-approver. */
+  public static final String APPROVER = "hasRole('AISOLATE_AUDIT_APPROVER')";
+
+  /** Reads openings and their record: the admin, the auditor, the approver. */
+  public static final String OPENINGS_READER = "@access.openingsReader()";
+
   /** Anyone signed in; the answer holds only what they may see. */
   public static final String SIGNED_IN = "isAuthenticated()";
 
   private static final String ADMIN_AUTHORITY = "ROLE_AISOLATE_ADMIN";
   private static final String AUDITOR_AUTHORITY = "ROLE_AISOLATE_AUDITOR";
+  private static final String APPROVER_AUTHORITY = "ROLE_AISOLATE_AUDIT_APPROVER";
 
   /** The request attribute holding the spaces a request has listed. */
   private static final String LISTED = Access.class.getName() + ".spaces";
@@ -84,6 +99,27 @@ public class Access {
    */
   public boolean auditor() {
     return has(AUDITOR_AUTHORITY);
+  }
+
+  /**
+   * The approver (realm role {@code aisolate-audit-approver}): decides requests to read a person's
+   * audit text, and reads no audit line. The admin's role does not answer for it.
+   */
+  public boolean approver() {
+    return has(APPROVER_AUTHORITY);
+  }
+
+  /**
+   * Who may request an opening: the auditor's role itself. The admin's does not answer for it, so
+   * the admin, who reads what the auditor reads, still requests nothing.
+   */
+  public boolean openingRequester() {
+    return auditor();
+  }
+
+  /** Who reads the openings and their record: the admin, the auditor and the approver. */
+  public boolean openingsReader() {
+    return admin() || auditor() || approver();
   }
 
   /**
@@ -262,6 +298,15 @@ public class Access {
   public Creator creator() {
     Jwt jwt = token();
     return jwt == null ? null : Creator.of(jwt.getClaims());
+  }
+
+  /**
+   * The token's {@code sub}: whose an opening is, and whether an approver decides their own
+   * request, are told by it, which a change of e-mail does not move. Null when nobody is signed in.
+   */
+  public String callerSubject() {
+    Jwt jwt = token();
+    return jwt == null ? null : jwt.getSubject();
   }
 
   private static Jwt token() {

@@ -44,6 +44,7 @@ class AccessTest {
 
   private static final String ADMIN_AUTHORITY = "ROLE_AISOLATE_ADMIN";
   private static final String AUDITOR_AUTHORITY = "ROLE_AISOLATE_AUDITOR";
+  private static final String APPROVER_AUTHORITY = "ROLE_AISOLATE_AUDIT_APPROVER";
 
   // By code point, not as characters: an editor that normalises the file would write the Kelvin
   // sign as the K it must not be taken for.
@@ -470,6 +471,73 @@ class AccessTest {
     verifyNoInteractions(spaces);
   }
 
+  /** Whether each may request an opening, decide one, and read openings and their record. */
+  static Stream<Arguments> openingRoles() {
+    return Stream.of(
+        arguments(named("no role", Caller.of("nora@example.com")), false, false, false),
+        arguments(
+            named("the admin", Caller.of("admin@example.com", ADMIN_AUTHORITY)),
+            false,
+            false,
+            true),
+        arguments(
+            named("the auditor", Caller.of("auditor@example.com", AUDITOR_AUTHORITY)),
+            true,
+            false,
+            true),
+        arguments(
+            named("the approver", Caller.of("approver@example.com", APPROVER_AUTHORITY)),
+            false,
+            true,
+            true),
+        arguments(
+            named(
+                "the auditor and approver",
+                Caller.of("auditor-approver@example.com", AUDITOR_AUTHORITY, APPROVER_AUTHORITY)),
+            true,
+            true,
+            true));
+  }
+
+  // The admin requests nothing: the auditor's role itself answers for a request, as for auditor(),
+  // and the approver's role adds no request either. None of the three checks reads a space.
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("openingRoles")
+  void givenRoles_whenOpeningsAreAsked_thenWhoMay(
+      Caller caller, boolean requester, boolean approver, boolean reader) {
+    // Arrange
+    caller.signIn();
+
+    // Act
+    boolean mayRequest = access.openingRequester();
+    boolean mayDecide = access.approver();
+    boolean mayRead = access.openingsReader();
+
+    // Assert
+    assertThat(mayRequest).isEqualTo(requester);
+    assertThat(mayDecide).isEqualTo(approver);
+    assertThat(mayRead).isEqualTo(reader);
+    verifyNoInteractions(spaces);
+  }
+
+  // The approver decides who reads a person's text and reads none of it: their role opens no audit
+  // read, so an approver who develops no space is no audit reader.
+  @Test
+  void givenTheApproverAlone_whenTheAuditChecksRun_thenNoLineIsTheirs() {
+    // Arrange
+    signIn("approver@example.com", APPROVER_AUTHORITY);
+    startRequest();
+    when(spaces.list()).thenReturn(List.of(hr, legal));
+
+    // Act
+    boolean auditReader = access.auditReader();
+    List<String> audited = access.auditedSpaces();
+
+    // Assert
+    assertThat(auditReader).isFalse();
+    assertThat(audited).isEmpty();
+  }
+
   static Stream<Arguments> buildSpaces() {
     return Stream.of(
         arguments(
@@ -599,5 +667,20 @@ class AccessTest {
     // Assert
     assertThat(email).isNull();
     assertThat(actor).isNull();
+  }
+
+  @Test
+  void givenAToken_whenTheSubjectIsAsked_thenItsSub() {
+    // Arrange: an opening is its requester's by the subject, which no change of e-mail moves
+    signIn("auditor@example.com", AUDITOR_AUTHORITY);
+
+    // Act
+    String subject = access.callerSubject();
+    SecurityContextHolder.clearContext();
+    String nobody = access.callerSubject();
+
+    // Assert
+    assertThat(subject).isEqualTo("4f1c-sub");
+    assertThat(nobody).isNull();
   }
 }
