@@ -1001,3 +1001,65 @@ ask Federico Cavalieri whether that session is done with it. If it is busy, ask 
   ticks each task. End with `cm handoff done --outcome "…"`, naming both merge requests' full URLs and what plan G
   finds: `requester_role` admits `developer`, `Access.openingRequester` is the auditor's alone, the record's events and
   the reading code are in `domain/opening`.
+
+## As built
+
+What execution settled or changed against the tasks above. The merge request's description holds every ruling with
+its cost, and every item left for later.
+
+**Beyond the tasks, found by a review of this work or by the merge with main**
+
+- **The migration is `V8__audit_openings.sql`** (decision 20): main's conversation memory took `V7`. V8 needs nothing
+  of V7: it uses V1's writer role and V5's `key_id`.
+- **An unwrap whose read an end refused is recorded.** A read refused 409 after a fresh unwrap (the opening closed or
+  expired while it was read) writes `key_unwrapped` alone, in a transaction of its own, before the refusal: every
+  unwrap is on the record, as a KMS log of the same `Decrypt` expects. A read refused 503 because the record cannot be
+  written records nothing, and serves nothing.
+- **An operators' token without `sub` is refused** 403 `forbidden` on every openings call that needs the caller,
+  before anything is read or written; `docs/install.md` lists `sub` among the operators' claims.
+- **`lapseDays` is at most 36,500** (100 years), in the backend and the chart: a request's lapse is reckoned as
+  `now - lapseDays`, and 2^31 days back is outside PostgreSQL's range, which stopped the expiry job and the waiting list.
+  `hours` and `maxDays` keep 1 to 2147483647.
+- **A key's removal stays on Spring's scheduler.** The final review feared a fixed-delay job could hold the one-shot
+  removal past five minutes; measured on spring-context 7.1.0, it cannot (each job ran beside a removal due in 200 ms,
+  which ran on time). `get` refuses a key past its bound whatever the removal does.
+- **The UI's words hold on a one-approval install**: an opening opens "once it is approved (by default by an approver
+  other than its requester)".
+- **Main's install guide said openings did not exist** (its KMS section, written before this plan): it now says how a
+  read unwraps within an opening, and that with `approvals: 1` a KMS grant is the only second person.
+
+**Decisions as they ended**
+
+- Decision 9: `key_id` filters the two listings, `GET /v1/audit/events` and `GET /v1/audit/export`; the single
+  line's export takes `opening` alone. An opened line carries only the parts the line has (none is `null`), an
+  unreadable one `{"status": "unreadable"}` alone.
+- Decision 10: a caller whose token has no `sub` is refused 403 `forbidden` before the 404; the rest keeps its
+  order.
+- Decision 12: the key is kept until the earlier of five minutes after its unwrap and the opening's expiry, and only
+  after the read's record commits; the scheduled removal holds a token, never the key.
+- Decision 13: the record stamps each event's `at` itself, after the chain's lock, from the backend's clock; callers
+  hand it the kind, the actor and the fields.
+- Decision 16: only auditors request; `requester_role` admits `developer` for plan G, and
+  `Access.openingRequester` is the auditor's alone.
+- The auditor's role description is "AIsolate UI: reads the audit trail and requests to read a person's audit text",
+  in the compose realm and the chart's.
+
+**Per task**
+
+- Task 4: `limit` and `id` reach the service as text, so a caller the role refuses is 403 whatever they sent; an id
+  that is no number is 400 `id: an opening's id`, not 404.
+- Task 5: every step reads the time after it holds the opening's row; the job takes the due rows with
+  `FOR UPDATE SKIP LOCKED`.
+- Task 7: the PDF heading names the opening, not the `key_id` and `airlock` filters.
+- Task 9 and 10: the lists and the record page with **Load more**; a refused read shows the sealed line, never text
+  kept from before (`shownFor`, `sealedAfter`, `LinesView`); the request form reads its address with
+  `useSearchParams`, as a link's navigation needs.
+- Task 11: the chart's upgrade note: an install with `platform.keycloak.existingSecret` and `demoUsers` adds
+  `approver-password` to that Secret first, and an operators' realm already imported gains the role (and the demo
+  user) by hand. A generated `keycloak` Secret gains the key on upgrade.
+
+**Left for later**
+
+- Plan G: developers' own requests (`requester_role` `developer`), `platform.audit.text: clear`, the end-to-end run
+  that reads a line's text on an install.
+- The conversation memory's `MemoryKeys` comment describes the scheduler as the final review feared; it is plan D's.
