@@ -260,7 +260,9 @@ class ConversationRetentionIntegrationTest {
     return db.sql("SELECT count(*) FROM audit_events").query(Long.class).single();
   }
 
-  /** An exchange line of the airlock, as its pod writes it: sealed, the only line the ingest takes. */
+  /**
+   * An exchange line of the airlock, as its pod writes it: sealed, the only line the ingest takes.
+   */
   private String line(String airlock) {
     return SealedLines.sealed("exchange", Map.of("space", space, "airlock", airlock));
   }

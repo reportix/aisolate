@@ -13,6 +13,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.personkey.PersonKey;
+import com.reportix.aisolate.backend.domain.personkey.PersonKeyDirectory;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyServiceUnavailableException;
@@ -88,6 +90,7 @@ class AuditKeyIntegrationTest {
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
   @Autowired ConfigurableApplicationContext context;
+  @Autowired PersonKeyDirectory directory;
 
   /** The backend's own key service, which a test can keep from making a key. */
   @MockitoSpyBean KeyService keys;
@@ -129,6 +132,32 @@ class AuditKeyIntegrationTest {
         .containsEntry("key_id", keyId)
         .containsEntry("purpose", "audit-text");
     assertThat((byte[]) rows.getFirst().get("public_key")).isEqualTo(der);
+  }
+
+  @Test
+  void
+      givenAPersonWithAMemoryKeyAlone_whenTheirAuditKeyIsAsked_thenAnAuditKeyIsMadeAndNotTheMemoryKey()
+          throws Exception {
+    // Arrange: a person who opened a conversation before any line of theirs was sealed
+    PersonKey memory = directory.getOrCreate(subject, KeyPurpose.MEMORY);
+
+    // Act
+    HttpResponse<String> response = ask(space, airlock, "v1", subject);
+
+    // Assert: a key of its own purpose; the memory key stays the backend's, whatever a pod asks
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode answer = JSON.readTree(response.body());
+    assertThat(answer.path("key_id").asString()).isNotEqualTo(memory.keyId());
+    byte[] der = Base64.getDecoder().decode(answer.path("public_key").asString());
+    RSAPublicKey key =
+        (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
+    assertThat(key.getModulus().bitLength()).isEqualTo(3072);
+    assertThat(
+            db.sql("SELECT purpose FROM person_keys WHERE subject = ? ORDER BY purpose")
+                .param(subject)
+                .query(String.class)
+                .list())
+        .containsExactly("audit-text", "memory");
   }
 
   @ParameterizedTest

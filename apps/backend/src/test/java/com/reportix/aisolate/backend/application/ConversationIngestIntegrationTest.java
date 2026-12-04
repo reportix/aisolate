@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.audit.NewKeyLimiter;
 import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
@@ -113,6 +114,7 @@ class ConversationIngestIntegrationTest {
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
   @Autowired MeterRegistry meters;
+  @Autowired NewKeyLimiter newKeys;
 
   private final String admin = Tokens.forOperator("andrew", "password");
   private final String eric = Tokens.forUser("eric", "password");
@@ -559,6 +561,27 @@ class ConversationIngestIntegrationTest {
                 .query(Long.class)
                 .single())
         .isZero();
+  }
+
+  @Test
+  void
+      givenTheAirlocksNewKeysOfTheMinuteSpent_whenANewPersonOpens_thenTheirMemoryKeyIsMadeAllTheSame() {
+    // Arrange: the limit bounds the audit keys a pod's code could have made for subjects it names;
+    // an open's person is the one the users' identity provider signed for, so it is not counted
+    String jasmine = Tokens.forUser("jasmine", "password");
+    String subject = subject(jasmine);
+    assertThat(purposes(subject)).as("jasmine's keys before her first open").isEmpty();
+    String spent = space + "/" + airlock(KEEPS);
+    while (newKeys.tryAcquire(spent)) {
+      // the minute's new keys of this airlock, all of them
+    }
+
+    // Act
+    HttpResponse<String> response = pod.open(token(KEEPS, "v1"), jasmine, body(KEEPS, "v1"));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(purposes(subject)).containsExactly("memory");
   }
 
   // The append's checks, in their order
