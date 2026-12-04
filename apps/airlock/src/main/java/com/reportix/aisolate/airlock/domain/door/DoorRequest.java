@@ -129,13 +129,21 @@ public record DoorRequest(
         || !params.isObject()
         || !(params.get("name") instanceof JsonNode tool
             && tool.isString()
-            && TOOL_NAME.matcher(tool.asString()).matches())
+            && isToolName(tool.asString()))
         || (params.has("arguments") && !params.get("arguments").isObject())) {
       throw new Malformed(400, DoorErrors.INVALID_PARAMS);
     }
     Map<String, Object> arguments =
         params.has("arguments") ? JSON.convertValue(params.get("arguments"), OBJECT) : Map.of();
     return new DoorRequest(id, method, params.get("name").asString(), arguments, notification);
+  }
+
+  /**
+   * Whether this is a tool name in MCP's grammar: what a call may name, and so what the door may
+   * list.
+   */
+  public static boolean isToolName(String name) {
+    return TOOL_NAME.matcher(name).matches();
   }
 
   /**

@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.domain.door.DoorCaller;
 import com.reportix.aisolate.airlock.domain.door.DoorCalls;
 import com.reportix.aisolate.airlock.domain.door.DoorLimit;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -116,8 +117,9 @@ public class DoorConfig {
     /**
      * Adds the version's tools to its server once: those its MCP server lists, in the version's
      * order, each with the name, description and input schema the server gives it. A version's tool
-     * the server does not list is left out and logged. Asked at every admitted request until a
-     * listing succeeds, so a server that was down at the first is listed at the next.
+     * the server does not list is left out and logged, and so is one whose name is outside MCP's
+     * grammar, which no call could name. Asked at every admitted request until a listing succeeds,
+     * so a server that was down at the first is listed at the next.
      *
      * @throws ToolCallFailedException the MCP server could not be reached or rejected the listing:
      *     no tool is added, and the next request tries again
@@ -139,6 +141,11 @@ public class DoorConfig {
         Set<String> added = new LinkedHashSet<>();
         for (String name : airlock.tools()) {
           McpToolClient.ToolSpec spec = listed.get(name);
+          if (!DoorRequest.isToolName(name)) {
+            // A call naming it is refused as no request: the door never lists what it would refuse
+            log.warn("{}: tool '{}' is no MCP tool name, so its door leaves it out", key(), name);
+            continue;
+          }
           if (spec == null) {
             log.warn(
                 "{}: its MCP server does not list tool {}, so its door leaves it out", key(), name);

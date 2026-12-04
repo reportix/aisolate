@@ -184,7 +184,7 @@ class DoorConformanceTest {
     return casesWhere(false);
   }
 
-  static Stream<Arguments> casesWhoseListingFails() {
+  static Stream<Arguments> casesOnAPodOfTheirOwn() {
     return casesWhere(true);
   }
 
@@ -195,13 +195,14 @@ class DoorConformanceTest {
   }
 
   /**
-   * A version's first listing happens once per pod, so a case whose listing fails needs a pod that
-   * has not listed yet: a fresh one.
+   * A version's first listing happens once per pod, and its door's tools are added from it, so a
+   * case whose listing fails, or whose version lists tools of its own, needs a pod that has not
+   * listed yet: a fresh one.
    */
   @ParameterizedTest(name = "{0}")
-  @MethodSource("casesWhoseListingFails")
+  @MethodSource("casesOnAPodOfTheirOwn")
   @DirtiesContext(methodMode = DirtiesContext.MethodMode.BEFORE_METHOD)
-  void givenACaseWhoseFirstListingFails_whenItsRequestsArePosted_thenAnsweredAsPinned(JsonNode c) {
+  void givenACaseThatListsFirst_whenItsRequestsArePosted_thenAnsweredAsPinned(JsonNode c) {
     run(c);
   }
 
@@ -253,6 +254,16 @@ class DoorConformanceTest {
           .as(step + ": detail")
           .isEqualTo(expect.path("detail").asString());
     }
+    if (expect.has("problem")) {
+      assertSame(step + ": problem", answer, expect.path("problem"), false);
+    }
+    expect
+        .path("headers")
+        .properties()
+        .forEach(header ->
+            assertThat(response.headers().firstValue(header.getKey()))
+                .as(step + ": header " + header.getKey())
+                .hasValue(header.getValue().asString()));
     if (expect.has("result") || expect.has("tools") || expect.has("call")) {
       // An answer of the MCP server's goes back with the request's id
       assertSame(step + ": id", answer.path("id"), JSON.readTree(body(request)).path("id"), true);
@@ -361,16 +372,23 @@ class DoorConformanceTest {
   }
 
   private HttpResponse<String> post(JsonNode request, String bearer) {
+    // A POST by default; a GET or a DELETE goes without a body
+    String method = request.path("method").asString("POST");
     HttpRequest.Builder builder =
         HttpRequest.newBuilder(URI.create("http://localhost:" + port + path()))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("Authorization", "Bearer " + bearer)
-            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes(request)));
+            .method(
+                method,
+                List.of("GET", "DELETE").contains(method)
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofByteArray(bytes(request)));
+    // A case's header replaces the default of that name
     request
         .path("headers")
         .properties()
-        .forEach(header -> builder.header(header.getKey(), header.getValue().asString()));
+        .forEach(header -> builder.setHeader(header.getKey(), header.getValue().asString()));
     try (HttpClient http = HttpClient.newHttpClient()) {
       return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     } catch (IOException e) {
@@ -403,7 +421,7 @@ class DoorConformanceTest {
         + "/mcp";
   }
 
-  /** The file's version, with the case's tool callers or testers in the place of its own. */
+  /** The file's version, with the case's tool callers, testers or tools in the place of its own. */
   private static AirlockDefinition definition(JsonNode c) {
     JsonNode version = FILE.path("version");
     return new AirlockDefinition(
@@ -419,7 +437,7 @@ class DoorConformanceTest {
             strings(version.path("clients")),
             strings(c.has("toolCallers") ? c.path("toolCallers") : version.path("toolCallers"))),
         "granite",
-        strings(version.path("tools")),
+        strings(c.has("tools") ? c.path("tools") : version.path("tools")),
         List.of(),
         "",
         TestAirlocks.NO_HANDLERS,
@@ -467,11 +485,11 @@ class DoorConformanceTest {
     return strings;
   }
 
-  private static Stream<Arguments> casesWhere(boolean listingFails) {
+  private static Stream<Arguments> casesWhere(boolean listsFirst) {
     List<Arguments> cases = new ArrayList<>();
     FILE.path("cases")
         .forEach(c -> {
-          if (c.has("listing") == listingFails) {
+          if ((c.has("listing") || c.has("tools")) == listsFirst) {
             cases.add(arguments(named(c.path("id").asString(), c)));
           }
         });

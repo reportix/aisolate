@@ -800,25 +800,30 @@ airlock without it renders, and hashes to a revision, as before: the controller'
 Shared inputs: `token` (`issuer`, `audience`); `version`, the version the pod serves (`space`, `airlock`, `version`,
 `revision`, `roles`, the space's and the airlock's together, `callers`, `clients`, `toolCallers`, `tools`);
 `tool_server`, the version's MCP server: `tools`, what it lists and in that order, each with `name`, `description` and
-`inputSchema` (one of them, `read_all_records`, the version does not list, and the version lists one, `count_records`,
-that the server does not), and `answers`, per tool its answer to a `tools/call`: `text`, `isError` and `_meta` (`null`:
-none) make the MCP result, or `status` alone makes the server answer the HTTP request with that status and no result;
-`limit` (`callsPerMinute`, `pods`), the pod's two settings.
+`inputSchema` (one of them, `read_all_records`, the version does not list, the version lists one, `count_records`,
+that the server does not, and one, `read records`, has a name outside MCP's tool-name grammar), and `answers`, per tool
+its answer to a `tools/call`: `text`, `isError` and `_meta` (`null`: none) make the MCP result, or `status` alone makes
+the server answer the HTTP request with that status and no result; `limit` (`callsPerMinute`, `pods`), the pod's two
+settings.
 
 A case: `claims`, signed into the bearer (RS256 with a key the issuer's JWKS holds, `iss` the issuer, `aud` the audience,
-`iat` now, `exp` five minutes on; roles at `realm_access.roles`); optionally `toolCallers` or `testers`, replacing the
-version's (`testers` makes it a draft), `answers`, laid over the server's tool by tool, and `listing.status`, the HTTP
-status the server answers every `tools/list` with; and `requests`. The requests are posted in order, within one second,
-so no window of the limit moves between them, to `POST /v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp` with
-`Content-Type: application/json`, `Accept: application/json, text/event-stream` and the bearer. A request is its `body`,
+`iat` now, `exp` five minutes on; roles at `realm_access.roles`); optionally `toolCallers`, `testers` or `tools`,
+replacing the version's (`testers` makes it a draft), `answers`, laid over the server's tool by tool, and
+`listing.status`, the HTTP status the server answers every `tools/list` with; and `requests`. The requests are posted
+in order, within one second, so no window of the limit moves between them, to
+`POST /v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp` with `Content-Type: application/json`,
+`Accept: application/json, text/event-stream` and the bearer. A request is its `body`,
 a text sent as its UTF-8 bytes, or `body_base64`, the bytes themselves, which only `not-utf8` uses, since its bytes are
-no text; `headers`, when given, sent besides; and `expect`:
+no text; `headers`, when given, sent besides, each replacing the default of its name; `method`, when given, sent
+instead of `POST`, a `GET` or a `DELETE` without a body; and `expect`:
 
 - `status`, always. A 202 has an empty body.
 - `body`: the exact JSON-RPC response the door writes itself, compared in its key order: `jsonrpc`, `id`, `error`
   (`code`, `message`). Every 400 has `"id": null`, the protocol header's included.
 - `detail`: a problem document's `detail`, `forbidden` (403) or `unknown airlock` (404). The rest of the document is
   each runtime's: Java writes `title` and `status`, Python `type` and `instance` besides, a difference no case pins.
+- `problem`: the whole problem document, compared as a value, for what the door refuses before the body is read, the
+  same document in both runtimes; `headers`: response headers, each with its value.
 - `result`: an `initialize` result, compared as a value; `tools`: the names a `tools/list` answers, in order; `call`: a
   call's result, its one content's `text` byte for byte, `isError`, and `structured`, true when `structuredContent` is
   the text's parse, compared as a value, false when it is absent. A result has no `_meta`. An answer of the MCP
@@ -830,11 +835,15 @@ no text; `headers`, when given, sent besides; and `expect`:
 
 Numbers compare as decimals throughout. Each runner also checks that no model was asked, and the Java one that each
 relayed call carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod
-whose clock it moves a day between cases, so no window of the limit carries over, except a case with `listing`: a
-version's first listing happens once per pod, so each such case gets a pod of its own.
+whose clock it moves a day between cases, so no window of the limit carries over, except a case with `listing` or
+`tools`: a version's first listing happens once per pod, and its door's tools are added from it, so each such case gets
+a pod of its own.
 
 What is pinned:
 
+- **Before the body**, after the token: a `GET` or a `DELETE` is `405` with `Allow: POST`, the door being stateless,
+  and a body that is not `application/json` `415` with `Accept: application/json`, each with the Java pod's problem
+  document, whole, and no line (`not-a-post-of-json`).
 - **The body first.** Before the version, the person or the buffer are looked at, so a person admission would refuse
   gets the body's error and no line (`not-a-request`, `invalid-ids`, `id-beyond-a-long`, `invalid-params`, `not-utf8`,
   `a-byte-order-mark`). Not JSON, an empty body, two messages, bytes that are no UTF-8 anywhere (read strictly, never
@@ -853,7 +862,8 @@ What is pinned:
 - **The methods**: `initialize`, `tools/list` and `tools/call`; any other is `200 -32601 Method not found: <method>`
   with no line, `notifications/initialized` sent with an id among them. A notification is 202 with no body; any but
   `notifications/initialized` is ignored. `tools/list` gives the version's tools in its order, each as its server
-  lists it, a version's tool the server does not list left out.
+  lists it, a version's tool the server does not list left out, and so is one whose name is outside the grammar, which
+  a call could not name (`version-tool-outside-the-grammar`): the door never lists a tool it would refuse to call.
 - **The tool**, after the method: the door serves the version's tools that its server listed. Any other name, one the
   version does not list or one its server does not, is `200 -32602 Unknown tool: <name>` with one `refusal` line,
   reason `tool`, naming the call and its arguments, and nothing relayed (`unlisted-tool`,
@@ -875,9 +885,10 @@ What is pinned:
   sent beyond the result reaches the caller.
 - **The line**: one `tool_call` per relayed call, its entry from the evidence (`data_source`, `rows` its `row_count`,
   `rule_version`, `rules`, `[]` when it names none, `sql_hash`, `rows_hash` of its rows as `audit/rows-hash.json`
-  has it), `args` the arguments relayed; `outcome` `answered`, the server's silent deny included (`silent-deny`), or
-  `error`, its `args` and all but `name`, `data_source` and `error` null: the error result's kind and data source
-  from its `_meta`, `failed` for any other failure, with no data source.
+  has it, never from the result's `_meta`, whose `data_source` the server's answer to `read_records` gives another
+  value for that reason), `args` the arguments relayed; `outcome` `answered`, the server's silent deny included
+  (`silent-deny`), or `error`, its `args` and all but `name`, `data_source` and `error` null: the error result's kind
+  and data source from its `_meta`, `failed` for any other failure, with no data source.
 - **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
   call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
 
