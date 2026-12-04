@@ -111,10 +111,13 @@ def _path() -> str:
 
 
 def _bytes(request: dict) -> bytes:
-    """The request's bytes: its body as UTF-8, or the bytes its body_base64 holds."""
+    """The request's bytes: its body as UTF-8, or the bytes its body_base64 holds, padded with spaces to pad_to bytes
+    when given."""
     if "body_base64" in request:
-        return base64.b64decode(request["body_base64"])
-    return request.get("body", "").encode("utf-8")
+        body = base64.b64decode(request["body_base64"])
+    else:
+        body = request.get("body", "").encode("utf-8")
+    return body.ljust(request["pad_to"], b" ") if "pad_to" in request else body
 
 
 def _read(text: str):
@@ -213,7 +216,7 @@ async def test_given_a_case_when_its_requests_are_posted_then_the_door_answers_a
                              http=httpx2.AsyncClient(transport=httpx2.MockTransport(_jwks)))
     limit = FILE["limit"]
     app = create_app(_airlock(case), agent, verifier, audit_log,
-                     Settings("http://aisolate.localhost", FILE["token"]["issuer"]),
+                     Settings(FILE["public_url"], FILE["token"]["issuer"]),
                      limit=DoorLimit(limit["callsPerMinute"], limit["pods"]))
     bearer = _bearer(case["claims"])
 
@@ -225,13 +228,15 @@ async def test_given_a_case_when_its_requests_are_posted_then_the_door_answers_a
             method = request.get("method", "POST")
             headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                        "Authorization": f"Bearer {bearer}"}
-            # A case's header replaces the default of that name
+            # A case's header replaces the default of that name; a null leaves it out
             for name, value in request.get("headers", {}).items():
-                headers = {k: v for k, v in headers.items() if k.lower() != name.lower()} | {name: value}
+                headers = {k: v for k, v in headers.items() if k.lower() != name.lower()}
+                if value is not None:
+                    headers[name] = value
 
             # Act
             response = await client.request(method, _path(), headers=headers,
-                                             content=None if method in ("GET", "DELETE") else _bytes(request))
+                                             content=None if method in ("GET", "DELETE", "OPTIONS") else _bytes(request))
 
             # Assert
             expect = request["expect"]

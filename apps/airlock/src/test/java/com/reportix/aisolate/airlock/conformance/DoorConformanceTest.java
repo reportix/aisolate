@@ -36,12 +36,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -122,6 +124,8 @@ class DoorConformanceTest {
               "aisolate.config.dir="
                   + Path.of("src/test/resources/documents-security").toAbsolutePath(),
               "aisolate.tool-server.url=" + TOOL_SERVER.url(),
+              // A 401's challenge names it
+              "aisolate.public-url=" + FILE.path("public_url").asString(),
               "aisolate.tools.calls-per-minute=" + limit.path("callsPerMinute").asInt(),
               "aisolate.tools.pods=" + limit.path("pods").asInt())
           .and(AirlockTestConfig.LLMS)
@@ -375,23 +379,31 @@ class DoorConformanceTest {
   }
 
   private HttpResponse<String> post(JsonNode request, String bearer) {
-    // A POST by default; a GET or a DELETE goes without a body
+    // A POST by default; a GET, a DELETE or an OPTIONS goes without a body
     String method = request.path("method").asString("POST");
     HttpRequest.Builder builder =
         HttpRequest.newBuilder(URI.create("http://localhost:" + port + path()))
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream")
-            .header("Authorization", "Bearer " + bearer)
             .method(
                 method,
-                List.of("GET", "DELETE").contains(method)
+                List.of("GET", "DELETE", "OPTIONS").contains(method)
                     ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofByteArray(bytes(request)));
-    // A case's header replaces the default of that name
+    Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    headers.put("Content-Type", "application/json");
+    headers.put("Accept", "application/json, text/event-stream");
+    headers.put("Authorization", "Bearer " + bearer);
+    // A case's header replaces the default of that name; a null leaves it out
     request
         .path("headers")
         .properties()
-        .forEach(header -> builder.setHeader(header.getKey(), header.getValue().asString()));
+        .forEach(header -> {
+          if (header.getValue().isNull()) {
+            headers.remove(header.getKey());
+          } else {
+            headers.put(header.getKey(), header.getValue().asString());
+          }
+        });
+    headers.forEach(builder::header);
     try (HttpClient http = HttpClient.newHttpClient()) {
       return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     } catch (IOException e) {
@@ -402,11 +414,21 @@ class DoorConformanceTest {
     }
   }
 
-  /** The request's bytes: its body as UTF-8, or the bytes its body_base64 holds. */
+  /**
+   * The request's bytes: its body as UTF-8, or the bytes its body_base64 holds, padded with spaces
+   * to pad_to bytes when given.
+   */
   private static byte[] bytes(JsonNode request) {
-    return request.has("body_base64")
-        ? Base64.getDecoder().decode(request.path("body_base64").asString())
-        : request.path("body").asString().getBytes(StandardCharsets.UTF_8);
+    byte[] body =
+        request.has("body_base64")
+            ? Base64.getDecoder().decode(request.path("body_base64").asString())
+            : request.path("body").asString().getBytes(StandardCharsets.UTF_8);
+    if (!request.has("pad_to")) {
+      return body;
+    }
+    byte[] padded = Arrays.copyOf(body, request.path("pad_to").asInt());
+    Arrays.fill(padded, body.length, padded.length, (byte) ' ');
+    return padded;
   }
 
   private static String body(JsonNode request) {

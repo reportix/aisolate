@@ -507,8 +507,9 @@ in `aisolate_door_calls_total` and the door request's span is named `door <space
 
 **Where the runtimes differ**, at the edges that concern neither admission nor the audit trail:
 
-- a plain `OPTIONS` on the door's path (not a CORS preflight, which the Python pod's CORS middleware answers) is
-  answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404;
+- a plain `OPTIONS` on the door's path with a valid token (not a CORS preflight, which the Python pod's CORS
+  middleware answers) is answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404; without
+  a token both pods answer 401;
 - an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python; in Java, Spring cannot
   bind an empty value to the integer, so the pod does not start;
 - a tool without a description is listed with `""` by Python; the Java SDK's `Tool` leaves a missing description out;

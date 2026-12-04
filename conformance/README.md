@@ -881,7 +881,8 @@ airlock without it renders, and hashes to a revision, as before: the controller'
 
 ## door/door.json
 
-Shared inputs: `token` (`issuer`, `audience`); `version`, the version the pod serves (`space`, `airlock`, `version`,
+Shared inputs: `token` (`issuer`, `audience`); `public_url`, the pod's public URL, which a 401's challenge names;
+`version`, the version the pod serves (`space`, `airlock`, `version`,
 `revision`, `roles`, the space's and the airlock's together, `callers`, `clients`, `toolCallers`, `tools`);
 `tool_server`, the version's MCP server: `tools`, what it lists and in that order, each with `name`, `description` and
 `inputSchema` (one of them, `read_all_records`, the version does not list, the version lists one, `count_records`,
@@ -898,8 +899,9 @@ in order, within one second, so no window of the limit moves between them, to
 `POST /v1/spaces/<space>/airlocks/<airlock>/versions/<version>/mcp` with `Content-Type: application/json`,
 `Accept: application/json, text/event-stream` and the bearer. A request is its `body`,
 a text sent as its UTF-8 bytes, or `body_base64`, the bytes themselves, which only `not-utf8` uses, since its bytes are
-no text; `headers`, when given, sent besides, each replacing the default of its name; `method`, when given, sent
-instead of `POST`, a `GET` or a `DELETE` without a body; and `expect`:
+no text; `pad_to`, when given, the bytes padded with spaces to that many; `headers`, when given, sent besides, each
+replacing the default of its name, a `null` leaving it out (the bearer's `Authorization` included); `method`, when
+given, sent instead of `POST`, a `GET`, a `DELETE` or an `OPTIONS` without a body; and `expect`:
 
 - `status`, always. A 202 has an empty body.
 - `body`: the exact JSON-RPC response the door writes itself, compared in its key order: `jsonrpc`, `id`, `error`
@@ -928,9 +930,14 @@ server and records each call it receives.
 
 What is pinned:
 
+- **The token first** (`no-token-or-a-bad-one`): no `Authorization`, or a bearer that is no token, is `401` with the
+  body `{"status":401,"title":"Unauthorized"}` and the chat's `WWW-Authenticate` challenge naming `public_url`, before
+  the method (a `GET`, and a plain `OPTIONS`, which is no CORS preflight, included), the body's type or the body itself
+  is looked at, and no line.
 - **Before the body**, after the token: a `GET` or a `DELETE` is `405` with `Allow: POST`, the door being stateless,
   and a body that is not `application/json` `415` with `Accept: application/json`, each with the Java pod's problem
-  document, whole, and no line (`not-a-post-of-json`).
+  document, whole, and no line (`not-a-post-of-json`). A body of 65,536 bytes is read, one of 65,537 is `413`, `the
+  body is over 65536 bytes`, before it is parsed (`the-body-s-bound`).
 - **The body first.** Before the version, the person or the buffer are looked at, so a person admission would refuse
   gets the body's error and no line (`not-a-request`, `invalid-ids`, `id-beyond-a-long`, `invalid-params`, `not-utf8`,
   `a-byte-order-mark`). Not JSON, an empty body, two messages, bytes that are no UTF-8 anywhere (read strictly, never
