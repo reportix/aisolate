@@ -277,21 +277,25 @@ public final class BedrockRoute implements ModelRoute {
   }
 
   /**
-   * The call's own timeout, or the socket's: the Apache client's read, or the Netty client's, which
-   * it reports as an {@code IOException} caused by Netty's own.
+   * The call's own bound, or no answer within the model read timeout: the Apache client's socket
+   * read, or the Netty client's, which it reports as an {@code IOException} caused by Netty's own.
+   * A connection not made in time is the endpoint unreachable, as for a forwarded call: the Apache
+   * client's {@code ConnectTimeoutException} holds the socket's {@code SocketTimeoutException} as
+   * its cause, so it is told apart first.
    */
   private static boolean timeout(Throwable failure) {
     if (failure instanceof ApiCallTimeoutException) {
       return true;
     }
     for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof org.apache.http.conn.ConnectTimeoutException
+          || cause instanceof io.netty.channel.ConnectTimeoutException) {
+        return false;
+      }
       if (cause instanceof SocketTimeoutException
           || cause instanceof TimeoutException
           || cause instanceof ReadTimeoutException) {
         return true;
-      }
-      if (cause.getCause() == cause) {
-        break;
       }
     }
     return false;
