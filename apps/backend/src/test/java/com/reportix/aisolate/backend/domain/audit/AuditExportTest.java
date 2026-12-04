@@ -157,6 +157,22 @@ class AuditExportTest {
         .contains("Event tool_call", "Tools read_my_records (1 row)", "Text sealed");
   }
 
+  @Test
+  void givenAnOpenedToolCallLine_whenPrinted_thenItsCallWithItsArgumentsAndNoQuestion()
+      throws Exception {
+    // Arrange: one call a client made at the door, which the export's opening opened
+    AuditRepository.Row row = row(1, "tool-call");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(1L, opened("tool-call")), heading("acme", 7L));
+
+    // Assert: its text is its call's arguments; a call at the door asked no question
+    assertThat(text(pdf))
+        .contains(
+            "Event tool_call", "Tools read_my_records {\"entity\":\"hr.compensation\"} (1 row)")
+        .doesNotContain("Question", "Answer", "Text sealed");
+  }
+
   @ParameterizedTest
   @CsvSource({"exchange, ''", "refusal, refusal", "refusal-door, refusal"})
   void givenALineOfTheVectors_whenPdfExported_thenItsEventNamedUnlessAnExchange(

@@ -182,7 +182,9 @@ period and scope. Every other line comes back sealed, as without an opening. Nob
 another auditor, not the admin, not the approver.
 
 **What it serves, and what comes back sealed.** A line the opening covers has `opened` beside the line: its
-question, its answer, its grounding and each tool call's arguments, as the person's key opens them. The stored
+question, its answer, its grounding and each tool call's arguments, as the person's key opens them. A call at the
+door asked no question: a `tool_call` line opens to its call's arguments alone, and a refusal at the door to those of
+the call it refused, if it refused one. The stored
 `event` stays the line as stored, so its hash still verifies from what the reader received. A line opens whole or
 not at all: one that does not open is `{"status": "unreadable"}` and carries no part of its text. A line the opening
 does not cover has no `opened` and stays sealed. The list carries the question alone; the rest is read line by line.
@@ -290,7 +292,7 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 | Format | A covered line | A covered line that cannot be opened |
 |---|---|---|
 | JSON | `opened` beside the stored `event`, which stays as stored | `opened` is `{"status": "unreadable"}` |
-| PDF | The Question and the Answer, and the Tools with their arguments | `Text cannot be opened`, and the Tools without arguments |
+| PDF | The Question and the Answer, and the Tools with their arguments; a `tool_call` line, its call with its arguments alone | `Text cannot be opened`, and the Tools without arguments |
 | XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
 A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report

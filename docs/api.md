@@ -623,7 +623,8 @@ line has no `opened` and stays sealed:
             "tools": [{"id": 3}]}}
 ```
 
-`opened` holds only the parts the line has: a part the line lacks is absent, never `null`. `tools` has one entry per
+`opened` holds only the parts the line has: a part the line lacks is absent, never `null` (a `tool_call` line's, and a
+refusal's at the door, is `status` and `tools` alone). `tools` has one entry per
 tool call, in the line's order, each the call's arguments (`null` for a call without any). A covered line that does
 not open carries `{"status": "unreadable"}` alone, never a part of its text. In the list, `opened` is `status` and
 `question` alone. `event` is the line as stored in every case, so its `hash` still verifies from what the reader

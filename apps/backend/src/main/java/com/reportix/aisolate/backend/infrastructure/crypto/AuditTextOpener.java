@@ -46,6 +46,9 @@ public final class AuditTextOpener {
   /** The parts that are fields of the line; each tool call's arguments are the others. */
   private static final List<String> TEXT_FIELDS = List.of("question", "answer", "grounding");
 
+  /** The event of a call at the door, whose line has no field of TEXT_FIELDS at all. */
+  private static final String TOOL_CALL = "tool_call";
+
   // both digests named: the transformation's name alone leaves MGF1 on SHA-1
   private static final OAEPParameterSpec OAEP_SHA_256 =
       new OAEPParameterSpec(
@@ -127,8 +130,9 @@ public final class AuditTextOpener {
    * The line before sealing: the readable fields as stored, {@code "text": "clear"} where {@code
    * text} was, followed by {@code question}, {@code answer} and {@code grounding}, each a call's
    * {@code args} after its {@code name}, and no {@code sealed}. A part {@code parts} lacks is there
-   * as null, as a pod writes a field it has no value for. The key order is otherwise the given
-   * line's, so a stored line's stays sorted but for the parts.
+   * as null, as a pod writes a field it has no value for; a {@code tool_call} line has none of the
+   * three, as a pod writes it with none. The key order is otherwise the given line's, so a stored
+   * line's stays sorted but for the parts.
    *
    * @throws IllegalArgumentException a line whose {@code text} is not {@code sealed} or that has no
    *     {@code sealed} object: its text is in the line, and the parts would write null over it
@@ -143,7 +147,8 @@ public final class AuditTextOpener {
     for (Map.Entry<String, JsonNode> field : sealedLine.properties()) {
       switch (field.getKey()) {
         case "sealed", "question", "answer", "grounding" -> {}
-        case "text" -> putText(clear, parts);
+        case "text" ->
+            putText(clear, parts, !TOOL_CALL.equals(sealedLine.path("event").asString("")));
         case "tools" -> clear.set("tools", clearCalls(field.getValue(), parts));
         default -> clear.set(field.getKey(), field.getValue().deepCopy());
       }
@@ -231,9 +236,9 @@ public final class AuditTextOpener {
     throw new GeneralSecurityException("sealed: " + field + " is no base64");
   }
 
-  private static void putText(ObjectNode clear, Map<String, JsonNode> parts) {
+  private static void putText(ObjectNode clear, Map<String, JsonNode> parts, boolean textFields) {
     clear.put("text", "clear");
-    TEXT_FIELDS.forEach(name -> clear.set(name, valueOf(parts, name)));
+    if (textFields) TEXT_FIELDS.forEach(name -> clear.set(name, valueOf(parts, name)));
   }
 
   /** Each call with its arguments after its name; a tools that is no array is kept as it is. */

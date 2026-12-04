@@ -151,9 +151,12 @@ public class AuditExport {
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
-          // the line does
-          pdf.field("Question", text(line.path("question")));
-          pdf.field("Answer", text(line.path("answer")));
+          // the line does. A call at the door asked no question: its call's arguments, under
+          // Tools, are its text
+          if (!"tool_call".equals(c.event())) {
+            pdf.field("Question", text(line.path("question")));
+            pdf.field("Answer", text(line.path("answer")));
+          }
         } else if (covered != null) {
           // Covered, and it did not open: that alone, never a part of its text
           pdf.field("Text", "cannot be opened");

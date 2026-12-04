@@ -279,6 +279,29 @@ class OpeningReadIntegrationTest {
     assertThat(without.body()).doesNotContain("\"opened\"");
   }
 
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"tool-call", "refusal-door"})
+  void givenAnOpeningOfTheDoorsDay_whenTheRequesterReadsADoorLine_thenItsCallsArgumentsAlone(
+      String caseId) {
+    // Arrange: a call at the door and a call the door refused, each on the vectors' day of the door
+    long opening = approved("2026-12-04", "2026-12-04", "acme", null);
+    long id = lines.get(caseId);
+
+    // Act
+    HttpResponse<String> response = readLine("auditor", id, opening);
+
+    // Assert: no question or answer, which a door request has none of; the call's arguments as
+    // the pod had them before sealing
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opened = JSON.readTree(response.body()).path("opened");
+    assertThat(opened.propertyNames()).containsExactly("status", "tools");
+    assertThat(opened.path("status").asString()).isEqualTo("opened");
+    assertThat(opened.path("tools")).hasSize(1);
+    assertThat(opened.path("tools").get(0))
+        .isEqualTo(clear(caseId).path("tools").get(0).path("args"));
+    assertThat(only(events(opening), "read").path("lines").asInt()).isEqualTo(1);
+  }
+
   @Test
   void givenAnotherPersonsLine_whenReadUnderTheOpening_thenItComesBackSealed() {
     // Arrange: the exchange as another person's pod would have sealed it, under their key
