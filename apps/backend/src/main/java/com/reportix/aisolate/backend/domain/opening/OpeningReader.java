@@ -92,7 +92,8 @@ public class OpeningReader {
    *   <li>the rows it covers; none, and the answer is empty, with no key unwrapped and no event;
    *   <li>the person's key: kept from an earlier read, else unwrapped, outside any transaction;
    *   <li>each covered line opened whole, or unreadable;
-   *   <li>one transaction: the opening under its shared lock, then the events;
+   *   <li>one transaction: the opening under its shared lock, then the events; refused there by an
+   *       end (409), a fresh unwrap is recorded alone in a transaction of its own;
    *   <li>after the commit, a freshly unwrapped key kept.
    * </ol>
    *
@@ -215,7 +216,7 @@ public class OpeningReader {
    *
    * @throws AuditException the lock's refusals, as they are; 409 {@code the opening is expired}
    *     when its time ran out before the record was stamped; 503 {@code the record cannot be
-   *     written} for any other failure
+   *     written} for any other failure. A 409 after a fresh unwrap first records that unwrap alone
    */
   private void record(long openingId, Held held, Map<Long, Opened> opened) {
     try {
@@ -259,11 +260,32 @@ public class OpeningReader {
         }
       });
     } catch (AuditException refused) {
+      if (held.fresh() && refused.getStatus() == HttpStatus.CONFLICT) {
+        unwrappedAlone(openingId, held);
+      }
       throw refused;
     } catch (RuntimeException failed) {
       // the events carry counts and ids alone, so nothing of a line can be in what failed
       log.warn("opening {}: the record cannot be written, nothing is served", openingId, failed);
       throw new AuditException(HttpStatus.SERVICE_UNAVAILABLE, NO_RECORD);
+    }
+  }
+
+  /**
+   * The key_unwrapped event of a read refused at its record by an end (409), in a transaction of
+   * its own: nothing is served and the key is not kept, but the unwrap happened, and a key
+   * service's own log shows it, so the record shows it too. Neither read nor unreadable goes with
+   * it: no line was served or answered. One that cannot be written leaves the read's refusal as it
+   * is.
+   */
+  private void unwrappedAlone(long openingId, Held held) {
+    try {
+      transactions.executeWithoutResult(status ->
+          record.append(
+              openingId, OpeningEvent.Kind.KEY_UNWRAPPED, access.actor(), unwrapped(held)));
+    } catch (RuntimeException failed) {
+      log.warn(
+          "opening {}: the key's unwrap cannot be recorded, nothing is served", openingId, failed);
     }
   }
 

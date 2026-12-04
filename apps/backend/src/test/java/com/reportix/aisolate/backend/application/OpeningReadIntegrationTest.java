@@ -387,9 +387,11 @@ class OpeningReadIntegrationTest {
 
   // A close that commits while the read opens the lines, after the read's first look at the
   // opening: the read's record, written under the row's lock, sees it, so no text leaves after the
-  // opening's end
+  // opening's end. The unwrap happened all the same, and a key service's log shows it: the record
+  // shows it too, alone, with no read
   @Test
-  void givenACloseDuringTheRead_whenTheRecordIsWritten_then409AndNoText() throws Exception {
+  void givenACloseDuringTheRead_whenTheRecordIsWritten_then409AndNoTextAndTheUnwrapAloneRecorded()
+      throws Exception {
     // Arrange: the requester's token, fetched for the request, lets the close leave at once
     long opening = approved("2026-10-16", "2026-10-16", "acme", null);
     try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
@@ -412,7 +414,9 @@ class OpeningReadIntegrationTest {
       assertThat(detail(response)).isEqualTo("the opening is closed");
       assertThat(response.body()).doesNotContain(TEXT);
     }
-    assertThat(kinds(events(opening))).containsExactly("closed", "approved", "requested");
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("key_unwrapped", "closed", "approved", "requested");
+    assertUnwrapRecorded(only(recorded, "key_unwrapped"));
     assertThat(keys.get(opening)).isEmpty();
   }
 
@@ -925,9 +929,10 @@ class OpeningReadIntegrationTest {
   }
 
   // The record never shows a read at or after the opening's expiry: the read is judged again as
-  // of the instant its record is stamped, which the job's ended_at cannot precede
+  // of the instant its record is stamped, which the job's ended_at cannot precede. Its unwrap is
+  // recorded alone, as it happened
   @Test
-  void givenTheOpeningExpiringWhileTheRecordIsWritten_whenRead_then409AndNothingRecorded() {
+  void givenTheOpeningExpiringWhileTheRecordIsWritten_whenRead_then409AndTheUnwrapAloneRecorded() {
     // Arrange: due in a minute, and the minute passes as the record takes the read's first event
     long opening = approved("2026-10-16", "2026-10-16", "acme", null);
     Duration minute = Duration.ofMinutes(1);
@@ -950,7 +955,9 @@ class OpeningReadIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(409);
     assertThat(detail(response)).isEqualTo("the opening is expired");
     assertThat(response.body()).doesNotContain(TEXT);
-    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("key_unwrapped", "approved", "requested");
+    assertUnwrapRecorded(only(recorded, "key_unwrapped"));
     assertThat(keys.get(opening)).isEmpty();
   }
 
@@ -1075,6 +1082,16 @@ class OpeningReadIntegrationTest {
    * The spied record behind its transactional proxy: a call on the proxy to stub it would meet the
    * proxy's MANDATORY transaction first, outside any.
    */
+  /** A key_unwrapped event with its usual fields: the auditor's, of the tests' master key. */
+  private static void assertUnwrapRecorded(JsonNode unwrapped) {
+    assertThat(unwrapped.propertyNames())
+        .containsExactlyInAnyOrder("at", "event", "opening", "actor", "provider", "master_key_ref");
+    assertThat(unwrapped.path("actor").asString()).isEqualTo("auditor@example.com");
+    assertThat(unwrapped.path("provider").asString()).isEqualTo("secret");
+    assertThat(unwrapped.path("master_key_ref").asString())
+        .isEqualTo(BackendTestConfig.AUDIT_KEY_REF);
+  }
+
   private OpeningRecord recordItself() {
     return AopTestUtils.getUltimateTargetObject(record);
   }
