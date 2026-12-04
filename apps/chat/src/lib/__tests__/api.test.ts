@@ -122,38 +122,35 @@ describe("streamChat", () => {
 
   it.each([
     {
-      state: "AChatOfAnAirlockThatKeepsConversations",
+      name: "givenAChatOfAnAirlockThatKeepsConversations_whenStreamChat_thenTheBodyNamesTheChat",
       conversation: CONVERSATION,
       body: { message: "And last year?", conversation: CONVERSATION },
     },
     {
-      state: "AChatOfAnAirlockThatKeepsNone",
+      name: "givenAChatOfAnAirlockThatKeepsNone_whenStreamChat_thenTheBodyNamesNoChat",
       conversation: undefined,
       body: { message: "And last year?" },
     },
-  ])(
-    "given$state_whenStreamChat_thenTheBodyNamesTheChatOnlyWhenGivenOne",
-    async ({ conversation, body }) => {
-      // Arrange
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(listing())
-        .mockResolvedValueOnce(sse('data:{"type":"done","evidence_ids":[],"grounded":false}\n\n'));
-      vi.stubGlobal("fetch", fetchMock);
-      // Act
-      await streamChat(
-        "And last year?",
-        "t1",
-        new AbortController().signal,
-        () => {},
-        SETTINGS,
-        conversation,
-      );
-      // Assert
-      const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-      expect(init.body).toBe(JSON.stringify(body));
-    },
-  );
+  ])("$name", async ({ conversation, body }) => {
+    // Arrange
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(listing())
+      .mockResolvedValueOnce(sse('data:{"type":"done","evidence_ids":[],"grounded":false}\n\n'));
+    vi.stubGlobal("fetch", fetchMock);
+    // Act
+    await streamChat(
+      "And last year?",
+      "t1",
+      new AbortController().signal,
+      () => {},
+      SETTINGS,
+      conversation,
+    );
+    // Assert
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(init.body).toBe(JSON.stringify(body));
+  });
 
   it("givenAStreamSilentForTwoMinutes_whenTheWatchdogFires_thenTheTurnFailsAndTheRequestIsAborted", async () => {
     // Arrange
@@ -197,9 +194,17 @@ describe("streamChat", () => {
   });
 
   it.each([
-    { state: "AirlockNotListedForTheUser", airlockId: "founders-finance", version: "v1" },
-    { state: "VersionNotListedForTheUser", airlockId: "acme-hr", version: "v2" },
-  ])("given$state_whenStreamChat_thenRejectsWith404", async ({ airlockId, version }) => {
+    {
+      name: "givenAirlockNotListedForTheUser_whenStreamChat_thenRejectsWith404",
+      airlockId: "founders-finance",
+      version: "v1",
+    },
+    {
+      name: "givenVersionNotListedForTheUser_whenStreamChat_thenRejectsWith404",
+      airlockId: "acme-hr",
+      version: "v2",
+    },
+  ])("$name", async ({ airlockId, version }) => {
     // Arrange
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(listing()));
     // Act
@@ -279,14 +284,14 @@ describe("historyBase", () => {
 
   it.each([
     {
-      state: "AnEndpointOnAnotherHost",
+      name: "givenAnEndpointOnAnotherHost_whenHistoryBase_thenItIsRefusedAsStreamChatRefusesIt",
       endpoint: "https://evil.test/v1/spaces/hr-acme/airlocks/acme-hr/versions/v1/chat",
     },
     {
-      state: "AnEndpointThatIsNoChat",
+      name: "givenAnEndpointThatIsNoChat_whenHistoryBase_thenItIsRefusedAsStreamChatRefusesIt",
       endpoint: "http://localhost:8080/v1/spaces/hr-acme/airlocks/acme-hr/versions/v1/ask",
     },
-  ])("given$state_whenHistoryBase_thenItIsRefusedAsStreamChatRefusesIt", ({ endpoint }) => {
+  ])("$name", ({ endpoint }) => {
     // Act
     const act = () => historyBase({ ...version, endpoint }, "http://localhost:8080");
     // Assert
@@ -299,50 +304,47 @@ describe("the history requests", () => {
 
   it.each([
     {
-      state: "AList",
+      name: "givenAList_whenSent_thenItGoesToItsUrlWithItsMethodTheBearerAndNoBody",
       act: () => listConversations("t1", BASE),
       url: BASE,
       method: "GET",
       answer: () => ok(PAGE),
     },
     {
-      state: "AListsNextPage",
+      name: "givenAListsNextPage_whenSent_thenItGoesToItsUrlWithItsMethodTheBearerAndNoBody",
       act: () => listConversations("t1", BASE, "MTc2NDc1Ng"),
       url: `${BASE}?cursor=MTc2NDc1Ng`,
       method: "GET",
       answer: () => ok(PAGE),
     },
     {
-      state: "ARead",
+      name: "givenARead_whenSent_thenItGoesToItsUrlWithItsMethodTheBearerAndNoBody",
       act: () => readConversation("t1", BASE, CONVERSATION),
       url: `${BASE}/${CONVERSATION}`,
       method: "GET",
       answer: () => ok({ id: CONVERSATION, exchanges: [exchange(1)], next_cursor: null }),
     },
     {
-      state: "ADelete",
+      name: "givenADelete_whenSent_thenItGoesToItsUrlWithItsMethodTheBearerAndNoBody",
       act: () => deleteConversation("t1", BASE, CONVERSATION),
       url: `${BASE}/${CONVERSATION}`,
       method: "DELETE",
       answer: () => new Response(null, { status: 204 }),
     },
-  ])(
-    "given$state_whenSent_thenItGoesToItsUrlWithItsMethodTheBearerAndNoBody",
-    async ({ act, url, method, answer }) => {
-      // Arrange
-      const fetchMock = vi.fn().mockResolvedValueOnce(answer());
-      vi.stubGlobal("fetch", fetchMock);
-      // Act
-      await act();
-      // Assert
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const [sent, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-      expect(sent).toBe(url);
-      expect(init.method).toBe(method);
-      expect(init.headers).toMatchObject({ Authorization: "Bearer t1" });
-      expect(init.body).toBeUndefined();
-    },
-  );
+  ])("$name", async ({ act, url, method, answer }) => {
+    // Arrange
+    const fetchMock = vi.fn().mockResolvedValueOnce(answer());
+    vi.stubGlobal("fetch", fetchMock);
+    // Act
+    await act();
+    // Assert
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [sent, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(sent).toBe(url);
+    expect(init.method).toBe(method);
+    expect(init.headers).toMatchObject({ Authorization: "Bearer t1" });
+    expect(init.body).toBeUndefined();
+  });
 
   it("givenAList_whenListConversations_thenThePageAsTheAirlockAnswersIt", async () => {
     // Arrange
@@ -373,9 +375,9 @@ describe("the history requests", () => {
   });
 
   it.each([
-    { state: "ConversationDeleted", status: 204 },
-    { state: "NoSuchConversation", status: 404 },
-  ])("given$state_whenDeleteConversation_thenItIsDone", async ({ status }) => {
+    { name: "givenConversationDeleted_whenDeleteConversation_thenItIsDone", status: 204 },
+    { name: "givenNoSuchConversation_whenDeleteConversation_thenItIsDone", status: 404 },
+  ])("$name", async ({ status }) => {
     // Arrange
     vi.stubGlobal(
       "fetch",
@@ -395,10 +397,19 @@ describe("the history requests", () => {
   });
 
   it.each([
-    { state: "AList", act: () => listConversations("expired", BASE) },
-    { state: "ARead", act: () => readConversation("expired", BASE, CONVERSATION) },
-    { state: "ADelete", act: () => deleteConversation("expired", BASE, CONVERSATION) },
-  ])("given$state_whenAnswered401_thenRejectsWithUnauthorized", async ({ act }) => {
+    {
+      name: "givenAList_whenAnswered401_thenRejectsWithUnauthorized",
+      act: () => listConversations("expired", BASE),
+    },
+    {
+      name: "givenARead_whenAnswered401_thenRejectsWithUnauthorized",
+      act: () => readConversation("expired", BASE, CONVERSATION),
+    },
+    {
+      name: "givenADelete_whenAnswered401_thenRejectsWithUnauthorized",
+      act: () => deleteConversation("expired", BASE, CONVERSATION),
+    },
+  ])("$name", async ({ act }) => {
     // Arrange
     vi.stubGlobal(
       "fetch",

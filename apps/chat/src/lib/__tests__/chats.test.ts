@@ -162,30 +162,37 @@ describe("keptBy", () => {
   const hr = (conversations: boolean) => ({ id: "hr", conversations });
   const list: AirlockChats = { base: "b", conversations: [], next: null };
 
-  it.each<{ state: string; conversations: boolean; lists: AirlockLists; where: Kept }>([
+  it.each<{ name: string; conversations: boolean; lists: AirlockLists; where: Kept }>([
     {
-      state: "AnAirlockThatKeepsConversations",
+      name: "givenAnAirlockThatKeepsConversations_whenKeptBy_thenItsChatsAreKeptByTheAirlock",
       conversations: true,
       lists: { hr: list },
       where: "airlock",
     },
-    { state: "ItsListNotReadYet", conversations: true, lists: {}, where: "airlock" },
     {
-      state: "AnInstallThatKeepsNone",
+      name: "givenItsListNotReadYet_whenKeptBy_thenItsChatsAreKeptByTheAirlock",
+      conversations: true,
+      lists: {},
+      where: "airlock",
+    },
+    {
+      name: "givenAnInstallThatKeepsNone_whenKeptBy_thenItsChatsAreKeptByTheBrowser",
       conversations: true,
       lists: { hr: "headless" },
       where: "browser",
     },
-    { state: "AnAirlockThatKeepsNone", conversations: false, lists: {}, where: "browser" },
-  ])(
-    "given$state_whenKeptBy_thenItsChatsAreKeptBy$where",
-    async ({ conversations, lists, where }) => {
-      // Arrange
-      const { keptBy } = await freshModule();
-      // Act / Assert
-      expect(keptBy(hr(conversations), lists)).toBe(where);
+    {
+      name: "givenAnAirlockThatKeepsNone_whenKeptBy_thenItsChatsAreKeptByTheBrowser",
+      conversations: false,
+      lists: {},
+      where: "browser",
     },
-  );
+  ])("$name", async ({ conversations, lists, where }) => {
+    // Arrange
+    const { keptBy } = await freshModule();
+    // Act / Assert
+    expect(keptBy(hr(conversations), lists)).toBe(where);
+  });
 });
 
 describe("keptFor", () => {
@@ -198,80 +205,92 @@ describe("keptFor", () => {
   const HELD = { salary: { id: "salary", airlockId: "hr", version: "v1" } };
 
   it.each<{
-    state: string;
+    name: string;
     airlock: { id: string; conversations: boolean } | undefined;
     lists: AirlockLists;
     held: Record<string, { id: string; airlockId: string; version: string }>;
     where: Kept;
   }>([
     {
-      state: "ItsAirlockGoneFromTheListing",
+      name: "givenItsAirlockGoneFromTheListing_whenKeptFor_thenTheOpenChatIsKeptByTheAirlock",
       airlock: undefined,
       lists: {},
       held: {},
       where: "airlock",
     },
     {
-      state: "AHeldChatWhoseAirlockNoLongerKeepsConversations",
+      name: "givenAHeldChatWhoseAirlockNoLongerKeepsConversations_whenKeptFor_thenTheOpenChatIsKeptByTheAirlock",
       airlock: hr(false),
       lists: {},
       held: HELD,
       where: "airlock",
     },
     {
-      state: "AChatItsAirlockListsThatNoLongerKeepsConversations",
+      name: "givenAChatItsAirlockListsThatNoLongerKeepsConversations_whenKeptFor_thenTheOpenChatIsKeptByTheAirlock",
       airlock: hr(false),
       lists: { hr: listing("salary") },
       held: {},
       where: "airlock",
     },
-    { state: "ItsAirlocksListPending", airlock: hr(true), lists: {}, held: {}, where: "airlock" },
     {
-      state: "AnInstallThatKeepsNone",
+      name: "givenItsAirlocksListPending_whenKeptFor_thenTheOpenChatIsKeptByTheAirlock",
+      airlock: hr(true),
+      lists: {},
+      held: {},
+      where: "airlock",
+    },
+    {
+      name: "givenAnInstallThatKeepsNone_whenKeptFor_thenTheOpenChatIsKeptByTheBrowser",
       airlock: hr(true),
       lists: { hr: "headless" },
       held: {},
       where: "browser",
     },
-    { state: "AnAirlockThatKeepsNone", airlock: hr(false), lists: {}, held: {}, where: "browser" },
-  ])(
-    "given$state_whenKeptFor_thenTheOpenChatIsKeptBy$where",
-    async ({ airlock, lists, held, where }) => {
-      // Arrange
-      const { keptFor } = await freshModule();
-      // Act / Assert
-      expect(keptFor("salary", airlock, lists, held)).toBe(where);
+    {
+      name: "givenAnAirlockThatKeepsNone_whenKeptFor_thenTheOpenChatIsKeptByTheBrowser",
+      airlock: hr(false),
+      lists: {},
+      held: {},
+      where: "browser",
     },
-  );
+  ])("$name", async ({ airlock, lists, held, where }) => {
+    // Arrange
+    const { keptFor } = await freshModule();
+    // Act / Assert
+    expect(keptFor("salary", airlock, lists, held)).toBe(where);
+  });
 
   it.each([
-    { state: "ItsAirlockGoneFromTheListing", airlock: undefined },
-    { state: "ItsAirlockNoLongerKeepingConversations", airlock: hr(false) },
-  ])(
-    "givenABrowserChatAnsweredByItsAirlockThatKeptIt_when$state_thenNoneOfTheAirlocksAnswersIsWritten",
-    async ({ airlock }) => {
-      // Arrange
-      const storage = memoryStorage();
-      const {
-        activeChatStore,
-        chatFor,
-        chatsOwner,
-        heldChatsStore,
-        keptFor,
-        saveMessages,
-        upsertChat,
-      } = await freshModule(storage);
-      chatsOwner("elena");
-      upsertChat({ ...chat("salary", 1), airlockId: "hr" });
-      activeChatStore.set("salary");
-      const id = chatFor("And my bonus?", { airlockId: "hr", version: "v1" }, "airlock");
-      const shown = answered("And my bonus?", "Your bonus is 4,000 EUR.");
-      // Act
-      saveMessages(id, shown, keptFor(id, airlock, {}, heldChatsStore.getSnapshot()));
-      // Assert
-      expect(JSON.stringify(Object.fromEntries(entries(storage)))).not.toContain("4,000 EUR");
+    {
+      name: "givenABrowserChatAnsweredByItsAirlockThatKeptIt_whenItsAirlockGoneFromTheListing_thenNoneOfTheAirlocksAnswersIsWritten",
+      airlock: undefined,
     },
-  );
+    {
+      name: "givenABrowserChatAnsweredByItsAirlockThatKeptIt_whenItsAirlockNoLongerKeepingConversations_thenNoneOfTheAirlocksAnswersIsWritten",
+      airlock: hr(false),
+    },
+  ])("$name", async ({ airlock }) => {
+    // Arrange
+    const storage = memoryStorage();
+    const {
+      activeChatStore,
+      chatFor,
+      chatsOwner,
+      heldChatsStore,
+      keptFor,
+      saveMessages,
+      upsertChat,
+    } = await freshModule(storage);
+    chatsOwner("elena");
+    upsertChat({ ...chat("salary", 1), airlockId: "hr" });
+    activeChatStore.set("salary");
+    const id = chatFor("And my bonus?", { airlockId: "hr", version: "v1" }, "airlock");
+    const shown = answered("And my bonus?", "Your bonus is 4,000 EUR.");
+    // Act
+    saveMessages(id, shown, keptFor(id, airlock, {}, heldChatsStore.getSnapshot()));
+    // Assert
+    expect(JSON.stringify(Object.fromEntries(entries(storage)))).not.toContain("4,000 EUR");
+  });
 });
 
 describe("openHeld", () => {
@@ -457,12 +476,15 @@ describe("chatsOwner", () => {
   });
 
   it.each([
-    { state: "Cleared", leave: (m: Awaited<ReturnType<typeof freshModule>>) => m.clearChats() },
     {
-      state: "MarkSignsIn",
+      name: "givenElenasChatHeldInMemory_whenCleared_thenItIsGone",
+      leave: (m: Awaited<ReturnType<typeof freshModule>>) => m.clearChats(),
+    },
+    {
+      name: "givenElenasChatHeldInMemory_whenMarkSignsIn_thenItIsGone",
       leave: (m: Awaited<ReturnType<typeof freshModule>>) => m.chatsOwner("mark"),
     },
-  ])("givenElenasChatHeldInMemory_when$state_thenItIsGone", async ({ leave }) => {
+  ])("$name", async ({ leave }) => {
     // Arrange
     const chats = await freshModule();
     chats.chatsOwner("elena");
@@ -503,24 +525,29 @@ describe("chatFor", () => {
   });
 
   it.each([
-    { state: "AnAirlockThatKeepsConversations", kept: "airlock" as const, saved: false },
-    { state: "AnAirlockThatKeepsNone", kept: "browser" as const, saved: true },
-  ])(
-    "given$state_whenAChatIsAskedAndAnswered_thenTheBrowserKeepsItOnlyWhenTheAirlockDoesNot",
-    async ({ kept, saved }) => {
-      // Arrange
-      const storage = memoryStorage();
-      const { chatFor, chatsOwner, saveMessages } = await freshModule(storage);
-      chatsOwner("elena");
-      const id = chatFor("What is my salary?", hr, kept);
-      // Act
-      saveMessages(id, answered("What is my salary?", "Your gross salary is 78,000 EUR."), kept);
-      // Assert
-      const stored = JSON.stringify(Object.fromEntries(entries(storage)));
-      expect(stored.includes("What is my salary?")).toBe(saved);
-      expect(stored.includes("78,000 EUR")).toBe(saved);
+    {
+      name: "givenAnAirlockThatKeepsConversations_whenAChatIsAskedAndAnswered_thenTheBrowserKeepsNothing",
+      kept: "airlock" as const,
+      saved: false,
     },
-  );
+    {
+      name: "givenAnAirlockThatKeepsNone_whenAChatIsAskedAndAnswered_thenTheBrowserKeepsIt",
+      kept: "browser" as const,
+      saved: true,
+    },
+  ])("$name", async ({ kept, saved }) => {
+    // Arrange
+    const storage = memoryStorage();
+    const { chatFor, chatsOwner, saveMessages } = await freshModule(storage);
+    chatsOwner("elena");
+    const id = chatFor("What is my salary?", hr, kept);
+    // Act
+    saveMessages(id, answered("What is my salary?", "Your gross salary is 78,000 EUR."), kept);
+    // Assert
+    const stored = JSON.stringify(Object.fromEntries(entries(storage)));
+    expect(stored.includes("What is my salary?")).toBe(saved);
+    expect(stored.includes("78,000 EUR")).toBe(saved);
+  });
 
   it("givenABrowserChatOfAnAirlockThatNowKeepsConversations_whenAnswered_thenTheNewAnswerIsNotWritten", async () => {
     // Arrange
