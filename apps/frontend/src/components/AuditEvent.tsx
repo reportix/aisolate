@@ -30,6 +30,7 @@ import {
   chainLine,
   isDoorRefusal,
   isGatewayLine,
+  isSurelyDoorRefusal,
   isSealed,
   outcomeLabel,
   outcomeOf,
@@ -145,7 +146,9 @@ function AirlockEventView({
       ) : doorRefusal ? (
         <Section title="Request">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
-            Refused at the tools&apos; door
+            {isSurelyDoorRefusal(e)
+              ? "Refused at the tools' door"
+              : "Refused at the tools' door or at a gateway: a refusal of either names no question and no call"}
           </p>
           {opened?.status === "unreadable" && (
             <p className="px-4 pb-3 text-sm leading-7 text-ink-secondary">{UNREADABLE}</p>

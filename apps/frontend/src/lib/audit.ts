@@ -276,12 +276,40 @@ export const exportFormatsOf = ({
       ? ["pdf", "json"]
       : ["pdf", "json", "xbrl"];
 
+/** The reasons a gateway alone refuses for: such a refusal is never the door's. */
+const GATEWAY_REASONS = new Set([
+  "on_behalf_of_unlisted",
+  "on_behalf_of_person",
+  "on_behalf_of_invalid",
+  "invalid",
+  "field",
+  "unsupported",
+  "model",
+  "size",
+]);
+
+/** The reasons the door alone refuses for, once it admitted: a call's tool and the limit. */
+const DOOR_REASONS = new Set(["tool", "limit"]);
+
 /**
- * A refusal at the tools' door: a door request has no question, where a chat refusal keeps its
- * own, sealed or in clear.
+ * A refusal that may be the tools' door's: a door request has no question, where a chat refusal
+ * keeps its own, sealed or in clear. A gateway's refusal has none either; one for a reason a
+ * gateway alone gives is the gateway's.
  */
-export const isDoorRefusal = (e: Pick<AuditLine, "event" | "question" | "sealed">) =>
-  e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+export const isDoorRefusal = (e: Pick<AuditLine, "event" | "question" | "sealed" | "reason">) =>
+  e.event === "refusal" &&
+  !e.question &&
+  !e.sealed?.parts.question &&
+  !GATEWAY_REASONS.has(e.reason ?? "");
+
+/**
+ * A refusal surely the door's: it names the call it refused, or refuses for the door's own reason.
+ * The door's admission and a gateway's write the same line otherwise, its reason `role`, `client`
+ * or `tester`, with no question and no call.
+ */
+export const isSurelyDoorRefusal = (
+  e: Pick<AuditLine, "event" | "question" | "sealed" | "reason" | "tools">,
+) => isDoorRefusal(e) && (e.tools.length > 0 || DOOR_REASONS.has(e.reason ?? ""));
 
 /** The filters a page address names; a trace viewer's `?trace_id=` link becomes the search. */
 export function auditFiltersOf(search: string): AuditFilters {

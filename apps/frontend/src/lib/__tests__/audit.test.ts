@@ -9,6 +9,7 @@ import {
   auditSearch,
   eventsQuery,
   exportFormatsOf,
+  isDoorRefusal,
   outcomeCell,
   outcomeLabel,
   outcomeOf,
@@ -396,4 +397,35 @@ describe("a gateway line's pair, by its trace id", () => {
     // Assert
     expect(pair?.id ?? null).toBe(id);
   });
+});
+
+describe("a refusal with no question: at the door, or at a gateway", () => {
+  const refusal = (reason: string) => ({
+    event: "refusal" as const,
+    question: null,
+    reason,
+    tools: [],
+  });
+
+  it.each(["invalid", "field", "unsupported", "model", "size", "on_behalf_of_unlisted"])(
+    "givenAGatewaysRefusalFor_%s_whenAsked_thenNoDoorRefusal",
+    (reason) => {
+      // Arrange / Act: a reason only a gateway gives
+      const door = isDoorRefusal(refusal(reason));
+
+      // Assert
+      expect(door).toBe(false);
+    },
+  );
+
+  it.each(["tool", "limit", "role", "client", "tester"])(
+    "givenARefusalFor_%s_whenAsked_thenItMayBeTheDoors",
+    (reason) => {
+      // Arrange / Act: the door's own reasons, and admission's, which a gateway gives too
+      const door = isDoorRefusal(refusal(reason));
+
+      // Assert
+      expect(door).toBe(true);
+    },
+  );
 });

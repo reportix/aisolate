@@ -872,6 +872,50 @@ describe("AuditEventView", () => {
       expect(html).toMatch(/>Rule version<\/dt><dd[^>]*><span[^>]*>none</);
     });
 
+    it("givenAGatewaysRefusalForAReasonOnlyAGatewayGives_whenRendered_thenNotTheDoorsSentence", () => {
+      // Arrange: a gateway's refusal has no question and no call, as an admission refusal at the
+      // door has none, but this reason is a gateway's alone
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "model",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).not.toContain("tools' door");
+      expect(html).toContain("Refused · unknown model");
+    });
+
+    it("givenARefusalByAdmissionWithNoQuestionAndNoCall_whenRendered_thenTheDoorOrAGateway", () => {
+      // Arrange: the door's admission and a gateway's write the same line for a role refused
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "role",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert: the page says what the line tells, never which of the two it was
+      expect(html).toContain("Refused at the tools' door or at a gateway");
+    });
+
     it("givenASealedChatRefusal_whenRendered_thenItShowsItsSealedQuestionNotTheDoorSentence", () => {
       // Arrange: a chat refusal keeps its question sealed, so it has none in the clear
       const refusal: AuditDetail = {
