@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
+import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.ConversationBackendStub;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
@@ -26,9 +27,12 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -232,6 +236,63 @@ class ConversationChatIntegrationTest {
     assertThat(collected.statusCode()).isEqualTo(403);
     assertThat(BACKEND.requests()).isEmpty();
     assertThat(model.prompts()).isEmpty();
+  }
+
+  /**
+   * The same pod with an audit ingest, as the controller renders it beside the backend: it seals
+   * its lines, so admission asks for the asker's audit key before anything else is done for them.
+   */
+  @Nested
+  @ContextConfiguration(initializers = WithAnIngest.Ingest.class)
+  class WithAnIngest {
+
+    static final AuditBackendStub INGEST = AuditBackendStub.start();
+
+    static final class Ingest
+        implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+      @Override
+      public void initialize(ConfigurableApplicationContext context) {
+        TestPropertyValues.of(
+                "aisolate.audit.url=" + INGEST.ingestUrl(),
+                "aisolate.audit.buffer-dir=" + RELEASE.resolve("buffer"))
+            .applyTo(context);
+      }
+    }
+
+    // This context's own, not the enclosing class's
+    @LocalServerPort int sealingPort;
+    @Autowired ScriptedChatModel sealingModel;
+
+    @BeforeEach
+    void resetTheIngest() {
+      sealingModel.reset();
+      INGEST.reset();
+    }
+
+    @AfterAll
+    static void stopTheIngest() {
+      INGEST.close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/event-stream", "application/json"})
+    void givenTheAskersAuditKeyUnavailable_whenTheyAsk_then503AndNoConversationIsOpened(
+        String accept) {
+      // Arrange: failing closed, the default, and the backend makes no audit key now
+      INGEST.answerKeys(503, "");
+
+      // Act
+      HttpResponse<String> response =
+          chat(sealingPort, KEEPER, eric, accept, "What is my notice period?", "conversation-0031");
+
+      // Assert: refused at admission, before the open, so the person's token went nowhere
+      assertThat(response.statusCode()).as("body: %s", response.body()).isEqualTo(503);
+      assertThat(JSON.readTree(response.body()).path("detail").asString())
+          .isEqualTo("audit unavailable");
+      assertThat(INGEST.keyRequests()).hasSize(1);
+      assertThat(BACKEND.requests()).isEmpty();
+      assertThat(sealingModel.prompts()).isEmpty();
+    }
   }
 
   @Test

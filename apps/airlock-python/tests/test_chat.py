@@ -542,7 +542,7 @@ def ingest_token_file(tmp_path):
 
 
 def lab(model, conversation_backend, ingest_token_file, airlock=KEEPER):
-    """A pod of the memory lab's v1, which recalls the conversation before the model, on ``backend``."""
+    """A pod of the memory lab's v1, which recalls the conversation before the model, on ``conversation_backend``."""
     return harness(model, airlock=airlock, verifier=People(), handlers=[RECALL],
                    conversations=Conversations(conversation_backend.url, ingest_token_file))
 
@@ -645,6 +645,26 @@ async def test_given_a_person_the_airlock_does_not_admit_when_they_ask_then_the_
     assert [(line["event"], line["conversation"]) for line in lines(out)] == [("refusal", "conversation-0009")] * 2
 
 
+@pytest.mark.parametrize("accept", ["text/event-stream", "application/json"])
+async def test_given_the_askers_audit_key_unavailable_when_they_ask_then_503_and_no_conversation_is_opened(
+        accept, backend, conversation_backend, ingest_token_file, tmp_path):
+    # Arrange: the same pod with an audit ingest, failing closed, and the backend makes no audit key now
+    backend.answer_keys(503, "")
+    sink, keys = _sealing(backend, tmp_path)
+    model = Model()
+    client, out = harness(model, airlock=KEEPER, verifier=People(), handlers=[RECALL], sink=sink, keys=keys,
+                          conversations=Conversations(conversation_backend.url, ingest_token_file))
+
+    # Act
+    response = await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-0031", accept)
+
+    # Assert: refused at admission, before the open, so the person's token went nowhere
+    assert (response.status_code, response.json()["detail"]) == (503, "audit unavailable")
+    assert len(backend.key_requests) == 1
+    assert conversation_backend.requests == []
+    assert (out.getvalue(), model.calls) == ("", [])
+
+
 @pytest.mark.parametrize("body", ['{"message":" ","conversation":"conversation-0014"}',
                                   '{"message":"What is my notice period?","conversation":"short"}'],
                          ids=["bad-message", "bad-conversation"])
@@ -681,8 +701,8 @@ async def test_given_an_airlock_that_keeps_none_when_asked_then_the_backend_is_n
     assert "asked before: [" not in prompt(model, 1)
 
 
-async def test_given_the_backend_is_down_when_asked_then_the_answer_all_the_same(conversation_backend, ingest_token_file,
-                                                                                  caplog):
+async def test_given_the_backend_is_down_when_asked_then_the_answer_all_the_same(conversation_backend,
+                                                                                  ingest_token_file, caplog):
     # Arrange
     model = Model("Three months.", "Three months.")
     client, _ = lab(model, conversation_backend, ingest_token_file)
