@@ -69,9 +69,11 @@ providers, one for the AIsolate UI and one for the people who ask airlocks, you 
 same e-mail and a role the airlock lists, or your own draft refuses you. The rules give you what any version would give
 you. To see how the draft answers another role, name a tester who holds that role. When the AIsolate UI was built
 without the chat's address, the row offers **Copy endpoint** instead, and you ask the endpoint from any chat that signs
-in. A chat keeps the version it talks to: when your draft stops running, or you are no longer one of its testers, the
-sample chat says so and answers nothing until you choose another version, never another one in silence. Once it took
-a link, it takes the link out of the address, so a reload does not open a new chat.
+in. Once you have asked a question, a chat keeps the version it talks to: when your draft stops running, or you are no
+longer one of its testers, the sample chat says so and answers nothing until you choose another version; before the
+first question it moves to the airlock's newest version instead, and only the version shown beside the airlock's name
+where you type says so, so look at it before you ask. Once it took a link, it takes the link out of the address, so a
+reload does not open a new chat.
 
 **Counts** on a row show what the version's exchanges came to: how many exchanges it had, how many ended in "I don't
 know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an answer, and
