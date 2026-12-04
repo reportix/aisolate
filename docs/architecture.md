@@ -41,6 +41,7 @@ runtime is the reference.
 
 The guard is the conformance suite, `conformance/cases/*.json`: admission, token checks, the tool server's gates,
 rule evaluation and the compiled statement, SQL safety, grounding, the audit line, the LLM catalog, the code fetch,
+the airlock's `conversations` setting, the conversation a chat request names and the calls a pod makes for it,
 written as data once and fed to each runtime by a thin runner of its own. Neither image ships unless both runners
 pass; a case that fails for one runtime is a divergence to fix, never a case to edit for one side.
 
@@ -56,8 +57,10 @@ pass; a case that fails for one runtime is a divergence to fix, never a case to 
   the trace collector; the MCP server reaches its data sources, the identity provider, the ingest port and the
   collector; nothing else, in or out. A host on the proxy list is reached through the egress proxy, CONNECT only.
 - **The backend and the UI** exist only with `headless=false`. The backend keeps what the UI defines in its own
-  PostgreSQL and applies it to the cluster after every write; its ingest port serves three things to pods and nothing
-  else: the audit ingest, a person's public key for an airlock pod to seal audit text with, and the code fetch. The UI runs in the browser against the backend's API.
+  PostgreSQL and applies it to the cluster after every write; its ingest port serves four things to pods and nothing
+  else: the audit ingest, a person's public key for an airlock pod to seal audit text with, a person's conversation
+  (an open after admission, and an append, the pod's second call after the audit line) and the code fetch. The UI
+  runs in the browser against the backend's API.
 - **Headless**, the organisation's pipeline applies the documents and creates the Secrets; the same controller
   renders the same pods.
 
@@ -84,7 +87,7 @@ the moment of an exchange and never kept. What the controller renders from the d
 | Store | Holds | Owned by | Exists |
 |---|---|---|---|
 | The documents | `Global`, `Space`, `Airlock`: what runs, who may ask, which LLMs and data sources, the code's digest | the cluster; written by the backend or the organisation's pipeline | always |
-| The backend's PostgreSQL | what the AIsolate UI defines (spaces, airlocks, the global LLMs and data sources), each airlock's code bytes, the audit trail, and the key directory (each person's wrapped keys) | the backend, which runs its Flyway migrations (the V1 baseline and the migrations after it) | with `headless=false` |
+| The backend's PostgreSQL | what the AIsolate UI defines (spaces, airlocks, the global LLMs and data sources), each airlock's code bytes, the audit trail, the key directory (each person's wrapped keys) and the conversation tables (each person's questions, sealed, and an admin's erasures; [Security](security.md#conversations)) | the backend, which runs its Flyway migrations (the V1 baseline and the migrations after it) | with `headless=false` |
 | Secrets | each data source's user and password, each `openai` LLM's API key and each `bedrock` LLM's two access keys; per airlock the code token and the audit token | the document that defines the data source or LLM; the controller for the two tokens | always |
 
 The documents are the interface between the two halves: the backend writes them, the controller reads them, and

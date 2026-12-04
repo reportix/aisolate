@@ -214,7 +214,8 @@ class VersionFormDTOTest {
             List.of("*"),
             null,
             llms,
-            List.of()));
+            List.of(),
+            null));
   }
 
   private static GlobalDocument global(List<Llm> llms) {
@@ -357,7 +358,15 @@ class VersionFormDTOTest {
             null,
             null,
             new AirlockFormDTO(
-                "acme-hr-assistant-for-empl", "X", "", List.of(), List.of("*"), null, null, null));
+                "acme-hr-assistant-for-empl",
+                "X",
+                "",
+                List.of(),
+                List.of("*"),
+                null,
+                null,
+                null,
+                null));
     Space longSpace =
         new Space(
             "acme-financial-holding",

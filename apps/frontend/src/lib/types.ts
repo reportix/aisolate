@@ -92,6 +92,12 @@ export type SpaceForm = Omit<
 };
 
 /**
+ * Whether an airlock keeps each person's conversations, and for how many idle days; null leaves
+ * the days to the install's default. Off is exactly `{ keep: false, retention_days: null }`.
+ */
+export type Conversations = { keep: boolean; retention_days: number | null };
+
+/**
  * An airlock: its name, which roles may ask it, the LLMs and data sources it defines over the
  * space's for its versions, and how many versions it has. It runs nothing itself: each version
  * does, on its own endpoint. A save from the UI sends the identity, roles and catalogs
@@ -108,6 +114,8 @@ export type Airlock = {
   callers: string[];
   /** The machine clients (azp, exact) it admits on a token without an e-mail; maybe none. */
   clients: string[];
+  /** Whether it keeps conversations; a save that leaves it out switches them off. */
+  conversations: Conversations;
   llms: Llm[];
   data_sources: DataSource[];
   /** Counts its saves, the UI's and the deploys'. */

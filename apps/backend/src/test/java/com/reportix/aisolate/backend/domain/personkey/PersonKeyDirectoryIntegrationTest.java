@@ -19,6 +19,7 @@ import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.backend.support.RsaPairs;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -211,7 +212,25 @@ class PersonKeyDirectoryIntegrationTest {
           String keyId, String subject, KeyPurpose purpose, CreatedKey created, String provider) {
         throw new AssertionError("the table was asked");
       }
+
+      @Override
+      public boolean deleteMemoryKey(String keyId) {
+        throw new AssertionError("the table was asked");
+      }
     };
+  }
+
+  /** A memory key's row as the table would answer it, for a subject the table was never asked. */
+  private static PersonKey memoryKeyOf(String subject) {
+    return new PersonKey(
+        keyId(),
+        subject,
+        KeyPurpose.MEMORY,
+        new byte[0],
+        new byte[] {1},
+        "secret",
+        BackendTestConfig.AUDIT_KEY_REF,
+        Instant.now());
   }
 
   @ParameterizedTest
@@ -542,13 +561,15 @@ class PersonKeyDirectoryIntegrationTest {
     String subject = noKeyIsFor.apply(subject());
     PersonKeyDirectory alone = new PersonKeyDirectory(neverAsked(), DOWN);
 
-    // Act
+    // Act: a replacement as well, which is refused before its delete
     var found = assertThatThrownBy(() -> alone.find(subject, KeyPurpose.MEMORY));
     var asked = assertThatThrownBy(() -> alone.getOrCreate(subject, KeyPurpose.MEMORY));
+    var replaced = assertThatThrownBy(() -> alone.replace(memoryKeyOf(subject)));
 
     // Assert
     found.isInstanceOf(IllegalArgumentException.class);
     asked.isInstanceOf(IllegalArgumentException.class);
+    replaced.isInstanceOf(IllegalArgumentException.class);
   }
 
   @ParameterizedTest
@@ -724,6 +745,81 @@ class PersonKeyDirectoryIntegrationTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("transaction");
     assertThat(rowsOf(subject)).isZero();
+  }
+
+  @Test
+  void givenAnAuditKey_whenReplaceIsAsked_thenRefusedAndKept() {
+    // Arrange: its private key alone opens the person's audit texts, and a new one would open none
+    String subject = subject();
+    PersonKey audit = directory.getOrCreate(subject, KeyPurpose.AUDIT_TEXT);
+
+    // Act
+    var replaced = assertThatThrownBy(() -> directory.replace(audit));
+
+    // Assert
+    replaced.isInstanceOf(IllegalArgumentException.class);
+    assertThat(directory.find(subject, KeyPurpose.AUDIT_TEXT).orElseThrow())
+        .usingRecursiveComparison()
+        .isEqualTo(audit);
+    assertThat(rowsOf(subject)).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(KeyPurpose.class)
+  void givenAKeyOfEachPurpose_whenTheTableIsAskedToDeleteAMemoryKey_thenAMemoryKeyAloneGoes(
+      KeyPurpose purpose) {
+    // Arrange
+    String subject = subject();
+    PersonKey key = directory.getOrCreate(subject, purpose);
+
+    // Act
+    boolean deleted = repository.deleteMemoryKey(key.keyId());
+
+    // Assert: the table's own guard, whatever its caller judged
+    assertThat(deleted).isEqualTo(purpose == KeyPurpose.MEMORY);
+    assertThat(directory.find(subject, purpose).isPresent())
+        .isEqualTo(purpose != KeyPurpose.MEMORY);
+  }
+
+  @Test
+  void givenAMemoryKeyReplaced_whenTheSameStaleKeyIsReplacedAgain_thenTheNewKeyStays() {
+    // Arrange: two callers that met the same stale key, the second after the first replaced it;
+    // conversations may already be sealed under the new key
+    String subject = subject();
+    PersonKey stale = directory.getOrCreate(subject, KeyPurpose.MEMORY);
+    PersonKey first = directory.replace(stale);
+
+    // Act
+    PersonKey second = directory.replace(stale);
+
+    // Assert
+    assertThat(first.keyId()).isNotEqualTo(stale.keyId());
+    assertThat(second.keyId()).isEqualTo(first.keyId());
+    assertThat(directory.find(subject, KeyPurpose.MEMORY))
+        .map(PersonKey::keyId)
+        .contains(first.keyId());
+    assertThat(rowsOf(subject)).isEqualTo(1);
+  }
+
+  @Test
+  void givenACallerInATransaction_whenReplaceIsAsked_thenRefusedAndTheKeyStays() {
+    // Arrange: a caller that goes on and commits, which would keep a delete made before the refusal
+    // with no key in its place
+    String subject = subject();
+    PersonKey stale = directory.getOrCreate(subject, KeyPurpose.MEMORY);
+    AtomicReference<Throwable> asked = new AtomicReference<>();
+
+    // Act
+    transactions.executeWithoutResult(
+        tx -> asked.set(catchThrowable(() -> directory.replace(stale))));
+
+    // Assert
+    assertThat(asked.get())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("transaction");
+    assertThat(directory.find(subject, KeyPurpose.MEMORY))
+        .map(PersonKey::keyId)
+        .contains(stale.keyId());
   }
 
   @Test

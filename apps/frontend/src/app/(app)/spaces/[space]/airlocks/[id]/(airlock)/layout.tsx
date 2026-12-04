@@ -84,6 +84,7 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
             name: airlock.name,
             description: airlock.description,
             roles: airlock.roles,
+            conversations: airlock.conversations,
           }}
           lists={["roles"]}
           id="fixed"

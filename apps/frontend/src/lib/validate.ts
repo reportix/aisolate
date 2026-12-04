@@ -98,3 +98,16 @@ export function validateVersion(name: string): string[] {
   // The page that creates a version sits at versions/new: one by that name could not be opened.
   return trimmed === "new" ? ["name: new is reserved"] : [];
 }
+
+/** The retention days as typed: 1 to 9 digits, no leading zero, so it always fits the backend's integer. */
+const DAYS = /^[1-9]\d{0,8}$/;
+
+/**
+ * The idle days of an airlock that keeps conversations, in the backend's words: empty, or a whole
+ * number of at least 1 and at most 9 digits. Surrounding spaces are ignored. Unchecked, the field is disabled and its text is not looked at.
+ */
+export function validateRetentionDays(keep: boolean, days: string): string[] {
+  const typed = days.trim();
+  if (!keep || typed === "") return [];
+  return DAYS.test(typed) ? [] : ["conversations.retention_days: a whole number, at least 1"];
+}

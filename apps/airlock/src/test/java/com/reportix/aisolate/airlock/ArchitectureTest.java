@@ -72,15 +72,22 @@ class ArchitectureTest {
           .accessClassesThat()
           .belongToAnyOf(SecurityContextHolder.class);
 
-  /** The raw token value is read in exactly one class, the MCP client that forwards it. */
+  /**
+   * The person's raw token is read in exactly two classes: the MCP client, which forwards it to the
+   * tool server, and the conversation client, which hands it to the backend's open.
+   */
   @ArchTest
-  static final ArchRule givenCodebase_whenAnalyzed_thenOnlyTheMcpClientReadsTheTokenValue =
-      noClasses()
-          .that()
-          .doNotHaveFullyQualifiedName(
-              "com.reportix.aisolate.airlock.infrastructure.mcp.McpSyncToolClient")
-          .should()
-          .callMethodWhere(
-              target(name("getTokenValue"))
-                  .and(target(owner(assignableTo(AbstractOAuth2Token.class)))));
+  static final ArchRule
+      givenCodebase_whenAnalyzed_thenOnlyTheMcpClientAndTheConversationClientReadTheTokenValue =
+          noClasses()
+              .that()
+              .doNotHaveFullyQualifiedName(
+                  "com.reportix.aisolate.airlock.infrastructure.mcp.McpSyncToolClient")
+              .and()
+              .doNotHaveFullyQualifiedName(
+                  "com.reportix.aisolate.airlock.infrastructure.conversation.BackendConversations")
+              .should()
+              .callMethodWhere(
+                  target(name("getTokenValue"))
+                      .and(target(owner(assignableTo(AbstractOAuth2Token.class)))));
 }

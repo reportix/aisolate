@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -55,12 +56,12 @@ class AirlockFormDTOTest {
 
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
-    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null);
+    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
     return new AirlockFormDTO(
-        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null);
+        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null, null);
   }
 
   @Test
@@ -103,7 +104,8 @@ class AirlockFormDTOTest {
                     null,
                     null)),
             List.of(
-                new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)));
+                new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)),
+            null);
 
     // Act
     List<String> errors = form.validate();
@@ -201,6 +203,45 @@ class AirlockFormDTOTest {
     // Assert
     assertThat(errors).isEmpty();
     assertThat(form.clients()).isEqualTo(expected);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void givenAFormWithoutConversations_whenRead_thenItKeepsNone(boolean writtenNull) {
+    // Arrange: a definition stored before the setting has no such key; a client may send a null
+    ObjectNode stored = (ObjectNode) JSON.readTree(VALID);
+    if (writtenNull) {
+      stored.putNull("conversations");
+    }
+
+    // Act
+    AirlockFormDTO form = JSON.treeToValue(stored, AirlockFormDTO.class);
+
+    // Assert: off unless said, so no stored airlock starts keeping with the upgrade
+    assertThat(form.conversations()).isEqualTo(ConversationsFormDTO.OFF);
+    assertThat(form.conversations().keep()).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "true, 0, true",
+    "true, -5, true",
+    "false, 0, true",
+    "true, 1, false",
+    "true, , false"
+  })
+  void givenRetentionDaysBelowOne_whenValidated_thenRefused(
+      boolean keep, Integer retentionDays, boolean refused) {
+    // Arrange: kept or not, the days reach the airlock's document, where the loader refuses them
+    AirlockFormDTO form =
+        form(VALID).withConversations(new ConversationsFormDTO(keep, retentionDays));
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: one day is the least, and none is the install's
+    assertThat(errors)
+        .isEqualTo(refused ? List.of("conversations.retention_days: at least 1") : List.of());
   }
 
   @Test

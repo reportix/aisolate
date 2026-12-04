@@ -2,8 +2,14 @@
 
 import { Field, cx, fieldClass } from "@aisolate/ui";
 import { useState, useSyncExternalStore } from "react";
-import type { Llm } from "@/lib/types";
-import { validateMainLlm, validateName, validateVersion } from "@/lib/validate";
+import type { Conversations, Llm } from "@/lib/types";
+import { conversationsOf } from "@/lib/scope";
+import {
+  validateMainLlm,
+  validateName,
+  validateRetentionDays,
+  validateVersion,
+} from "@/lib/validate";
 import { RoleList, roleProblem } from "./RoleList";
 import { FormColumn, useProblems, type Labels } from "./FormProblems";
 
@@ -20,6 +26,8 @@ export type Identity = {
   developers?: string[];
   builders?: string[];
   roles?: string[];
+  /** An airlock's conversations setting; given, the form shows its two fields, and a space's has none. */
+  conversations?: Conversations;
 };
 
 const emailProblem = (e: string) =>
@@ -33,6 +41,8 @@ const FIELDS: Labels = {
   developers: "Developers",
   builders: "Builders",
   roles: "Roles",
+  "conversations.keep": "Keep conversations",
+  "conversations.retention_days": "Remove after idle days",
 };
 
 type Props = {
@@ -80,13 +90,17 @@ export function IdentityForm({
   onCancel,
 }: Props) {
   const [draft, setDraft] = useState({
-    ...initial,
+    name: initial.name,
+    description: initial.description,
     id: initial.id ?? "",
     llm: initial.llm ?? llms?.[0]?.id ?? "",
     developers: initial.developers ?? [],
     builders: initial.builders ?? [],
     roles: initial.roles ?? [],
+    keep: initial.conversations?.keep ?? false,
+    days: initial.conversations?.retention_days?.toString() ?? "",
   });
+  const showsConversations = initial.conversations !== undefined;
   // The host is the browser's; the server renders none, so hydration matches.
   const host = useSyncExternalStore(
     () => () => {},
@@ -95,7 +109,10 @@ export function IdentityForm({
   );
   const found = versionName
     ? [...validateVersion(draft.name), ...(llms ? validateMainLlm(draft.llm) : [])]
-    : validateName(draft.name);
+    : [
+        ...validateName(draft.name),
+        ...(showsConversations ? validateRetentionDays(draft.keep, draft.days) : []),
+      ];
   const problems = useProblems(url ? { ...FIELDS, id: url.label } : FIELDS, found, errors);
 
   return (
@@ -109,6 +126,7 @@ export function IdentityForm({
           ...(lists.includes("developers") && { developers: draft.developers }),
           ...(lists.includes("builders") && { builders: draft.builders }),
           ...(lists.includes("roles") && { roles: draft.roles }),
+          ...(showsConversations && { conversations: conversationsOf(draft.keep, draft.days) }),
         })
       }
       busy={busy}
@@ -229,6 +247,39 @@ export function IdentityForm({
             placeholder="a role, then Enter"
           />
         </Field>
+      )}
+      {showsConversations && (
+        <>
+          <Field
+            {...problems.field("conversations.keep")}
+            label="Keep conversations"
+            help="Each person's questions are kept sealed, per conversation, and handed to this airlock's memory handlers."
+          >
+            <input
+              {...problems.control("conversations.keep")}
+              type="checkbox"
+              className="size-4 justify-self-start"
+              checked={draft.keep}
+              onChange={(e) => setDraft({ ...draft, keep: e.target.checked })}
+            />
+          </Field>
+          <Field
+            {...problems.field("conversations.retention_days")}
+            label="Remove after idle days"
+            optional
+          >
+            <input
+              {...problems.control("conversations.retention_days")}
+              type="text"
+              inputMode="numeric"
+              className={fieldClass}
+              placeholder="the install's default"
+              disabled={!draft.keep}
+              value={draft.days}
+              onChange={(e) => setDraft({ ...draft, days: e.target.value })}
+            />
+          </Field>
+        </>
       )}
     </FormColumn>
   );

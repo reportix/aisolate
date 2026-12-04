@@ -45,6 +45,8 @@ public class AirlockAdmissionService {
    *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
+   * @param conversation the conversation the request named, null when it named none: for the audit
+   *     line of a refusal, which names it as an exchange's does; never read otherwise
    * @return the version, and the key its exchange's line is sealed with (null when the pod does not
    *     seal, or could not have the key and does not fail closed)
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
@@ -56,8 +58,14 @@ public class AirlockAdmissionService {
    *     refusal} line is written to the audit trail first
    */
   public Admitted admit(
-      String spaceId, String airlockId, String version, Jwt userToken, String question) {
-    return tracing.admission(span -> admit(spaceId, airlockId, version, userToken, question, span));
+      String spaceId,
+      String airlockId,
+      String version,
+      Jwt userToken,
+      String question,
+      String conversation) {
+    return tracing.admission(
+        span -> admit(spaceId, airlockId, version, userToken, question, conversation, span));
   }
 
   private Admitted admit(
@@ -66,6 +74,7 @@ public class AirlockAdmissionService {
       String version,
       Jwt userToken,
       String question,
+      String conversation,
       ExchangeTracing.Admission span) {
     if (!auditLog.accepting()) {
       throw new AuditUnavailableException();
@@ -105,6 +114,7 @@ public class AirlockAdmissionService {
               airlock.revision(),
               user.email() != null ? user.email() : user.sub(),
               user.azp(),
+              conversation,
               question,
               reason,
               Duration.between(began, Instant.now()).toMillis()),

@@ -16,10 +16,11 @@ import tools.jackson.databind.json.JsonMapper;
  * when blank) and description are what the AIsolate UI shows; who may ask every version of it
  * besides its space's roles, by its own roles (the token's roles claim, exact), none at all
  * allowed, the OAuth clients they may call from (the token's azp, {@code *} for any), and the
- * machine clients admitted without an e-mail (the token's azp, exact); and its own LLMs and data
- * sources, beside the space's and the global ones, an id of theirs replacing it. What runs is its
- * versions' ({@link VersionFormDTO}). Stored flat as the airlock's definition JSON, the id, name
- * and description in their own columns.
+ * machine clients admitted without an e-mail (the token's azp, exact); its own LLMs and data
+ * sources, beside the space's and the global ones, an id of theirs replacing it; and whether it
+ * keeps conversations, which it does not unless the form says so. What runs is its versions'
+ * ({@link VersionFormDTO}). Stored flat as the airlock's definition JSON, the id, name and
+ * description in their own columns.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -32,7 +33,8 @@ public record AirlockFormDTO(
     List<String> callers,
     List<String> clients,
     List<LlmFormDTO> llms,
-    List<DataSourceFormDTO> dataSources) {
+    List<DataSourceFormDTO> dataSources,
+    ConversationsFormDTO conversations) {
 
   /** The longest id {@link Names#SLUG} allows. */
   public static final int MAX_ID = 41;
@@ -49,6 +51,8 @@ public record AirlockFormDTO(
     clients = stripEach(clients);
     llms = LlmFormDTO.clean(llms);
     dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
+    // Off unless said: a definition stored before the setting has no such key.
+    conversations = conversations == null ? ConversationsFormDTO.OFF : conversations;
   }
 
   /**
@@ -110,6 +114,11 @@ public record AirlockFormDTO(
     Names.clientProblems(clients).forEach(problem -> errors.add("clients: " + problem));
     errors.addAll(LlmFormDTO.validate(llms));
     errors.addAll(DataSourceFormDTO.validate(dataSources));
+    // Refused kept or not: the days reach the airlock's document either way, where the loader its
+    // pods start with refuses them.
+    if (conversations.retentionDays() != null && conversations.retentionDays() < 1) {
+      errors.add("conversations.retention_days: at least 1");
+    }
     return errors;
   }
 

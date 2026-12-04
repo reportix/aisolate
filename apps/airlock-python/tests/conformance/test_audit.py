@@ -107,7 +107,7 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])
 def test_given_exchange_ending_so_when_its_line_is_built_then_outcome_reason_and_answer_as_java(case):
     # Arrange
-    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", "What is my gross salary?")
+    exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, "What is my gross salary?")
     if case["answer"] is not None:
         exchange.accept({"content": case["answer"], "type": "answer_chunk"})
     if case["failure"] is not None:
@@ -140,7 +140,7 @@ def test_given_tool_rows_when_hashed_then_canonical_text_and_hash_as_java(case):
 @pytest.mark.parametrize("case", STRIPS, ids=[c["id"] for c in STRIPS])
 def test_given_chat_grounding_when_recorded_then_line_keeps_it_without_cell_values(case):
     # Arrange
-    line = audit._line(datetime.now().astimezone(), "exchange", None, "acme", "hr", "v1", "r", None, None,
+    line = audit._line(datetime.now().astimezone(), "exchange", None, "acme", "hr", "v1", "r", None, None, None,
                        "q", "a", "answered", None, [], [], [], None, case["grounding"], None, 1)
     log, out = _headless()
 

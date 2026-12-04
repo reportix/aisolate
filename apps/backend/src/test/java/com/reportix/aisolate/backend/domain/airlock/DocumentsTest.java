@@ -20,11 +20,14 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.dataformat.yaml.YAMLMapper;
 
 class DocumentsTest {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final YAMLMapper YAML = new YAMLMapper();
   private static final String DB = "jdbc:postgresql://db:5432/hr";
 
   private static final Llm GRANITE =
@@ -57,6 +60,28 @@ class DocumentsTest {
   /** A stored airlock of hr-space, its form flat as the row holds it. */
   private static Airlock airlock(AirlockFormDTO form, int versions) {
     return new Airlock(form.id(), "hr-space", 5, versions, "jasmine", null, null, null, form);
+  }
+
+  /** A stored airlock of hr-space that names its callers and what it keeps of conversations. */
+  private static Airlock airlock(ConversationsFormDTO conversations) {
+    return airlock(
+        new AirlockFormDTO(
+            "hr-contracts",
+            "HR contracts",
+            "",
+            List.of(),
+            List.of("*"),
+            null,
+            null,
+            null,
+            conversations),
+        1);
+  }
+
+  /** The spec of the airlock's document as the cluster and its pods read it. */
+  private static JsonNode renderedSpec(Airlock airlock) {
+    return YAML.readTree(ConfigurationLoader.toYaml(List.of(Documents.toAirlock(airlock))))
+        .path("spec");
   }
 
   /** A stored version of hr-app, its definition flat as the row holds it. */
@@ -107,9 +132,11 @@ class DocumentsTest {
                 new DataSourceFormDTO(
                     "acme_hr", DB, "hr-space-hr-app-ds-acme-hr-b2c3d4", null, null),
                 new DataSourceFormDTO(
-                    "hr-documents", DB, "hr-space-hr-app-ds-hr-documents-d4e5f6", null, null)));
+                    "hr-documents", DB, "hr-space-hr-app-ds-hr-documents-d4e5f6", null, null)),
+            null);
     AirlockFormDTO idle =
-        new AirlockFormDTO("hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null);
+        new AirlockFormDTO(
+            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null);
     String deployed =
         """
         {"llm":"granite","prompt":"p","tools":["read_records"],"verifiers":["SalaryVerifier"],
@@ -180,11 +207,51 @@ class DocumentsTest {
     assertThat(configuration.versionsOf("hr-idle")).isEmpty();
   }
 
+  @Test
+  void givenAnAirlockThatKeepsNone_whenRendered_thenTheDocumentHasNoConversations() {
+    // Arrange: as every airlock stored before the setting reads
+    Airlock stored = airlock(ConversationsFormDTO.OFF);
+
+    // Act
+    JsonNode spec = renderedSpec(stored);
+
+    // Assert: an upgrade changes no stored airlock's document, so no pod restarts for it
+    assertThat(spec.has("displayName")).isTrue();
+    assertThat(spec.has("conversations")).isFalse();
+  }
+
+  @Test
+  void givenKeepAndThirtyDays_whenRendered_thenSpecConversations() {
+    // Arrange
+    Airlock stored = airlock(new ConversationsFormDTO(true, 30));
+
+    // Act
+    JsonNode spec = renderedSpec(stored);
+
+    // Assert
+    assertThat(spec.path("conversations"))
+        .isEqualTo(JSON.readTree("{\"keep\":true,\"retentionDays\":30}"));
+  }
+
+  @Test
+  void givenDaysWithoutKeep_whenRendered_thenTheDocumentKeepsNone() {
+    // Arrange: for how long is not whether
+    Airlock stored = airlock(new ConversationsFormDTO(false, 30));
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+
+    // Assert: the pods read of their airlock what the backend's row says, never more
+    assertThat(document.keepsConversations()).isFalse();
+    assertThat(document.spec().conversations())
+        .isEqualTo(new AirlockDocument.Conversations(false, 30));
+  }
+
   /** hr-contracts of hr-space: where the versions built in the AIsolate UI stand below. */
   private static final Airlock CONTRACTS =
       airlock(
           new AirlockFormDTO(
-              "hr-contracts", "HR contracts", "", List.of(), List.of("*"), null, null, null),
+              "hr-contracts", "HR contracts", "", List.of(), List.of("*"), null, null, null, null),
           2);
 
   private static final List<String> TESTERS = List.of("guest@example.com", "eric@example.com");

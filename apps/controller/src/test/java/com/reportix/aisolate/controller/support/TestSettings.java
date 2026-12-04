@@ -70,6 +70,8 @@ public final class TestSettings {
           new ControllerProperties.Audit(
               "http://backend.aisolate.svc:8085/v1/audit/events", "test-ingest-key", true, true),
           new ControllerProperties.Code("http://backend.aisolate.svc:8085/v1/code"),
+          new ControllerProperties.Conversations(
+              "http://backend.aisolate.svc:8085/v1/conversations"),
           new ControllerProperties.Scheduling(Map.of(), List.of()),
           new ControllerProperties.Llms(
               new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)));
@@ -93,6 +95,7 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
+        s.conversations(),
         s.scheduling(),
         s.llms());
   }
@@ -111,6 +114,7 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
+        s.conversations(),
         s.scheduling(),
         s.llms());
   }
@@ -129,11 +133,15 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
+        s.conversations(),
         s.scheduling(),
         s.llms());
   }
 
-  /** The same installation without the AIsolate UI's backend: no audit ingest, no code to fetch. */
+  /**
+   * The same installation without the AIsolate UI's backend: no audit ingest, no code to fetch, no
+   * conversations kept there.
+   */
   public static ControllerProperties withoutAuditIngest(ControllerProperties s) {
     return new ControllerProperties(
         s.namespace(),
@@ -147,6 +155,30 @@ public final class TestSettings {
         s.resources(),
         new ControllerProperties.Audit("", "", true, true),
         new ControllerProperties.Code(""),
+        new ControllerProperties.Conversations(""),
+        s.scheduling(),
+        s.llms());
+  }
+
+  /**
+   * The same installation with {@code conversations} as its setting; null, as a settings.yaml
+   * without the key binds it.
+   */
+  public static ControllerProperties withConversations(
+      ControllerProperties s, ControllerProperties.Conversations conversations) {
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        conversations,
         s.scheduling(),
         s.llms());
   }
@@ -168,6 +200,7 @@ public final class TestSettings {
         s.resources(),
         s.audit(),
         s.code(),
+        s.conversations(),
         scheduling,
         s.llms());
   }

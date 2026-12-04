@@ -75,27 +75,28 @@ public final class AuditSeal {
   private AuditSeal() {}
 
   /**
-   * The line with {@code "text":"clear"} after {@code client}, nothing else changed.
+   * The line with {@code "text":"clear"} after {@code conversation} (after {@code client} on a line
+   * without one), nothing else changed.
    *
    * @throws IllegalStateException a line without {@code client}, or one that already has {@code
    *     text}; its message names the field
    */
   public static ObjectNode clear(ObjectNode line) {
-    requirePlaceForText(line);
+    String followed = textFollows(line);
     ObjectNode clear = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : line.properties()) {
       clear.set(field.getKey(), field.getValue());
-      if (field.getKey().equals("client")) clear.put("text", "clear");
+      if (field.getKey().equals(followed)) clear.put("text", "clear");
     }
     return clear;
   }
 
   /**
-   * The sealed line: {@code "text":"sealed"} after {@code client}, no {@code question}, {@code
-   * answer} or {@code grounding}, no {@code args} in a tool entry, and {@code sealed} last, so the
-   * readable fields stay together at the front. {@code sealed.parts} holds a part for each of the
-   * three the line has (null is not having it) and {@code tools}, one entry per tool call, null
-   * where the call recorded no arguments.
+   * The sealed line: {@code "text":"sealed"} where {@link #clear} puts its text, no {@code
+   * question}, {@code answer} or {@code grounding}, no {@code args} in a tool entry, and {@code
+   * sealed} last, so the readable fields stay together at the front. {@code sealed.parts} holds a
+   * part for each of the three the line has (null is not having it) and {@code tools}, one entry
+   * per tool call, null where the call recorded no arguments.
    *
    * @param line the line as AuditLog builds it, the grounding stripped, without {@code text}; it is
    *     left as it is
@@ -112,7 +113,7 @@ public final class AuditSeal {
     // What the key answers now, whichever provider of the JVM wraps with it; the cipher reads the
     // key again later, so a key object whose answers change in between is not caught here
     SealingKey.requireUsable(key.keyId(), key.publicKey(), IllegalStateException::new);
-    requirePlaceForText(line);
+    textFollows(line);
     BOUND.forEach(field -> requireName(line, field));
     try {
       byte[] lineKeyBytes = fresh(random, LINE_KEY_BYTES, "the line key");
@@ -154,14 +155,15 @@ public final class AuditSeal {
     }
   }
 
-  /** The line without its text, saying so after {@code client}. */
+  /** The line without its text, saying so where {@link #clear} would. */
   private static ObjectNode readable(ObjectNode line) {
+    String followed = textFollows(line);
     ObjectNode readable = NODES.objectNode();
     for (Map.Entry<String, JsonNode> field : line.properties()) {
       String name = field.getKey();
       if (TEXT_FIELDS.contains(name)) continue;
       readable.set(name, name.equals("tools") ? withoutArgs(field.getValue()) : field.getValue());
-      if (name.equals("client")) readable.put("text", "sealed");
+      if (name.equals(followed)) readable.put("text", "sealed");
     }
     return readable;
   }
@@ -212,16 +214,19 @@ public final class AuditSeal {
   }
 
   /**
-   * {@code text} goes after {@code client}: without it there is no place for it, and a line that
+   * The field {@code text} goes after: {@code conversation}, which follows {@code client}, so the
+   * readable names of who asked stay together; {@code client} on a line without one, as a line
+   * written before the field. Without {@code client} there is no place for it, and a line that
    * already has one was marked before.
    */
-  private static void requirePlaceForText(ObjectNode line) {
+  private static String textFollows(ObjectNode line) {
     if (!line.has("client")) {
       throw new IllegalStateException("the line has no client, which text follows");
     }
     if (line.has("text")) {
       throw new IllegalStateException("the line already has a text");
     }
+    return line.has("conversation") ? "conversation" : "client";
   }
 
   private static void requireName(ObjectNode line, String field) {

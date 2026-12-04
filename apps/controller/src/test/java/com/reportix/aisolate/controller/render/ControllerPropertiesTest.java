@@ -102,6 +102,51 @@ class ControllerPropertiesTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"settings.yaml, true", "environment, true", "neither, false"})
+  void givenTheConversationsUrl_whenBound_thenItBindsFromSettingsYamlOrItsEnvironmentVariable(
+      String where, boolean bound) throws IOException {
+    // Arrange: the chart writes it into settings.yaml beside audit.url; the environment variable
+    // binds as AISOLATE_CONTROLLER_AUDIT_INGESTKEY does
+    String url = "http://backend.aisolate.svc:8085/v1/conversations";
+    String yaml =
+        where.equals("settings.yaml")
+            ? """
+            aisolate:
+              controller:
+                conversations: {url: "%s"}
+            """
+                .formatted(url)
+            : """
+            aisolate:
+              controller:
+                namespace: aisolate
+            """;
+    StandardEnvironment environment = new StandardEnvironment();
+    new YamlPropertySourceLoader()
+        .load("settings.yaml", new ByteArrayResource(yaml.getBytes()))
+        .forEach(source -> environment.getPropertySources().addFirst(source));
+    environment
+        .getPropertySources()
+        .replace(
+            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+            new SystemEnvironmentPropertySource(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                where.equals("environment")
+                    ? Map.of("AISOLATE_CONTROLLER_CONVERSATIONS_URL", url)
+                    : Map.of()));
+
+    // Act
+    ControllerProperties settings =
+        new Binder(ConfigurationPropertySources.get(environment))
+            .bind("aisolate.controller", ControllerProperties.class)
+            .get();
+
+    // Assert: neither, as a chart from before the setting renders: none
+    assertThat(settings.conversations())
+        .isEqualTo(bound ? new ControllerProperties.Conversations(url) : null);
+  }
+
+  @ParameterizedTest
   @CsvSource({"true", "false"})
   void givenSchedulingInSettingsYaml_whenBound_thenNodeSelectorAndTolerationsBindOrStayEmpty(
       boolean set) throws IOException {

@@ -60,6 +60,7 @@ const airlock: AirlockForm = {
   roles: ["hr-staff", "hr-lead"],
   callers: ["acme-chat"],
   clients: [],
+  conversations: { keep: false, retention_days: null },
   llms: [],
   data_sources: [],
 };

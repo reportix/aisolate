@@ -4,6 +4,7 @@ import {
   validateLlms,
   validateMainLlm,
   validateName,
+  validateRetentionDays,
   validateVersion,
 } from "../validate";
 import type { DataSourceInput, Llm, LlmInput } from "../types";
@@ -159,6 +160,35 @@ describe("validateMainLlm", () => {
 
     // Act
     const errors = validateMainLlm(id);
+
+    // Assert
+    expect(errors).toEqual(expected);
+  });
+});
+
+describe("validateRetentionDays", () => {
+  const PROBLEM = ["conversations.retention_days: a whole number, at least 1"];
+
+  it.each<[boolean, string, string[]]>([
+    [true, "", []],
+    [true, "  ", []],
+    [true, "1", []],
+    [true, "30", []],
+    [true, "0", PROBLEM],
+    [true, "1.5", PROBLEM],
+    [true, "abc", PROBLEM],
+    [true, "-3", PROBLEM],
+    [true, "030", PROBLEM],
+    [true, "1e3", PROBLEM],
+    [true, "123456789", []],
+    [true, "1234567890", PROBLEM],
+    [true, " 30 ", []],
+    [false, "abc", []],
+  ])("givenKeep_%j_andDays_%j_whenValidateRetentionDays_thenErrors_%j", (keep, days, expected) => {
+    // Arrange: the table's checkbox and text
+
+    // Act
+    const errors = validateRetentionDays(keep, days);
 
     // Assert
     expect(errors).toEqual(expected);

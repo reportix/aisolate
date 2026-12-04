@@ -444,6 +444,28 @@ def test_given_clients_on_a_space_when_loaded_then_unknown_field(tmp_path: Path)
         config.load(_write(tmp_path / "c", files), None)
 
 
+@pytest.mark.parametrize(
+    ("conversations", "problem"),
+    [
+        # Python counts a boolean among its ints: true would read as one day
+        ("{keep: true, retentionDays: true}", "Airlock hr-assistant: spec.conversations.retentionDays must be an integer"),
+        ("{keep: true, retentionDays: '30'}", "Airlock hr-assistant: spec.conversations.retentionDays must be an integer"),
+        ("{keep: true, retentionDays: 1.5}", "Airlock hr-assistant: spec.conversations.retentionDays must be an integer"),
+        # Only true keeps: a text or a number that Python would take for true is refused, not kept
+        ("{keep: 'false'}", "Airlock hr-assistant: spec.conversations.keep must be a boolean"),
+        ("{keep: 1}", "Airlock hr-assistant: spec.conversations.keep must be a boolean"),
+        ("[true]", "Airlock hr-assistant: spec.conversations must be an object"),
+    ],
+)
+def test_given_conversations_of_another_type_when_loaded_then_refused(tmp_path: Path, conversations: str, problem: str) -> None:
+    # Arrange
+    files = _with(AIRLOCK_FILE, lambda t: t.replace("  space: hr-acme\n", f"  space: hr-acme\n  conversations: {conversations}\n", 1))
+
+    # Act / Assert
+    with pytest.raises(ConfigurationError, match=re.escape(problem)):
+        config.load(_write(tmp_path / "c", files), None)
+
+
 @pytest.mark.parametrize(("roles", "expected"), [
     (["ceo", "Finance", "finance"], []),
     ([], []),

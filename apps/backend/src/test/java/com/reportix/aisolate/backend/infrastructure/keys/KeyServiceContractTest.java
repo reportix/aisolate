@@ -46,6 +46,15 @@ abstract class KeyServiceContractTest {
   /** The same implementation with no master key: it makes and opens nothing. */
   protected abstract KeyService serviceWithoutAMasterKey();
 
+  /**
+   * The first byte of a wrapped key this implementation authenticates: 0, all of them, unless
+   * overridden. The flipped-byte tests flip from there: a header in front of the sealed bytes,
+   * which only names the key they were sealed under, may be read without being authenticated.
+   */
+  protected int authenticatedFrom(byte[] wrappedKey) {
+    return 0;
+  }
+
   CreatedKey pair;
   CreatedKey dataKey;
 
@@ -168,7 +177,7 @@ abstract class KeyServiceContractTest {
   void givenAWrappedKey_whenAByteIsFlipped_thenItDoesNotOpen(KeyPurpose purpose, Flipped flipped) {
     // Arrange
     CreatedKey created = created(purpose);
-    byte[] damaged = flipped.in(created.wrappedKey());
+    byte[] damaged = flipped.in(created.wrappedKey(), authenticatedFrom(created.wrappedKey()));
 
     // Act
     var unwrapped =
@@ -185,17 +194,17 @@ abstract class KeyServiceContractTest {
             purpose -> Stream.of(Flipped.values()).map(flipped -> arguments(purpose, flipped)));
   }
 
-  /** Which byte of a wrapped key is flipped, alone. */
+  /** Which byte of a wrapped key is flipped, alone, of those from the first authenticated one. */
   enum Flipped {
     FIRST,
     MIDDLE,
     LAST;
 
-    byte[] in(byte[] wrappedKey) {
+    byte[] in(byte[] wrappedKey, int from) {
       int at =
           switch (this) {
-            case FIRST -> 0;
-            case MIDDLE -> wrappedKey.length / 2;
+            case FIRST -> from;
+            case MIDDLE -> from + (wrappedKey.length - from) / 2;
             case LAST -> wrappedKey.length - 1;
           };
       byte[] damaged = wrappedKey.clone();
@@ -403,7 +412,7 @@ abstract class KeyServiceContractTest {
   void givenADataKeyThatDoesNotOpen_whenRefused_thenTheRefusalCarriesNoKey() {
     // Arrange
     byte[] key = unwrappedDataKey(dataKey);
-    byte[] damaged = Flipped.LAST.in(dataKey.wrappedKey());
+    byte[] damaged = Flipped.LAST.in(dataKey.wrappedKey(), authenticatedFrom(dataKey.wrappedKey()));
 
     // Act
     Throwable refusal =
@@ -419,7 +428,7 @@ abstract class KeyServiceContractTest {
         .doesNotContainIgnoringCase(writings(dataKey.wrappedKey()));
   }
 
-  private CreatedKey created(KeyPurpose purpose) {
+  CreatedKey created(KeyPurpose purpose) {
     return switch (purpose) {
       case AUDIT_TEXT -> pair;
       case MEMORY -> dataKey;

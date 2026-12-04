@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import logging
 
 import pytest
 from aisolate import AirlockRef, LlmError, Passage, Principal, Stage, Verdict
@@ -8,6 +9,7 @@ from support import AIRLOCK, GOOD, IN_FORMAT, PATH, SALARY, Model, Reply, Tools,
 
 from aisolate_airlock import prompts
 from aisolate_airlock.exchange import Manager, resolve_handlers
+from conftest import SPANS
 
 pytestmark = pytest.mark.anyio
 ASK = {"message": "What is the notice period?"}
@@ -40,6 +42,13 @@ class Remembers:
 
     def remember(self, exchange, answer, aisolate):
         Remembers.seen.append((answer.text, answer.question, answer.grounding_json))
+
+
+class RecallsOnly:
+    """A memory that keeps nothing of its own: ``recall`` alone, which ``@memory`` asks for."""
+
+    def recall(self, exchange, aisolate):
+        pass
 
 
 class Silent:
@@ -144,6 +153,42 @@ async def test_given_a_memory_when_answered_then_it_remembers_the_question_and_t
     [(text, question, grounding_json)] = Remembers.seen
     assert (text, question) == ("Your gross salary is 78,000 EUR.", ASK["message"])
     assert json.loads(grounding_json)["answer"] == text
+
+
+async def test_given_a_memory_with_recall_only_when_an_exchange_ends_then_nothing_fails(caplog):
+    # Arrange
+    caplog.set_level(logging.INFO)
+    airlock = dataclasses.replace(AIRLOCK, memories=("RecallsOnly",))
+    client, out = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY), airlock=airlock,
+                          handlers=[handler(RecallsOnly, Stage.CONVERSATION_MEMORY, description="Recall the chat")])
+    SPANS.clear()
+
+    # Act
+    await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: run as a no-op where remember would run, with its span and its line, as Java's default remember
+    logged = [r.getMessage() for r in caplog.records if "name=RecallsOnly" in r.getMessage()]
+    assert [m.rsplit(" ms=", 1)[0] for m in logged] == ["handler_ran stage=memory_recall name=RecallsOnly",
+                                                        "handler_ran stage=memory_remember name=RecallsOnly"]
+    stages = [s.attributes["aisolate.stage"] for s in SPANS.get_finished_spans() if s.name == "Recall the chat"]
+    assert stages == ["pre_llm", "post_llm"]
+    assert lines(out)[0]["outcome"] == "answered"
+
+
+async def test_given_a_memory_that_remembers_when_an_exchange_ends_then_it_is_still_called():
+    # Arrange: beside a memory without remember
+    Remembers.seen.clear()
+    airlock = dataclasses.replace(AIRLOCK, memories=("RecallsOnly", "Remembers"))
+    client, _ = harness(Model(Reply("", [tool_call()]), IN_FORMAT), Tools(SALARY), airlock=airlock,
+                        handlers=[handler(RecallsOnly, Stage.CONVERSATION_MEMORY),
+                                  handler(Remembers, Stage.CONVERSATION_MEMORY, order=1)])
+
+    # Act
+    await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert
+    assert [(text, question) for text, question, _ in Remembers.seen] == [
+        ("Your gross salary is 78,000 EUR.", ASK["message"])]
 
 
 async def test_given_a_listed_handler_the_code_lacks_when_asked_then_could_not_complete():

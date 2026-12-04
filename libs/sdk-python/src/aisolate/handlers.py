@@ -36,14 +36,18 @@ class ContextPreparator(Protocol):
 
 
 class ConversationMemory(Protocol):
-    """Session memory as the developer keeps it; AIsolate stores nothing for it. Java: ``ConversationMemory``."""
+    """What the model is told of the conversation so far. AIsolate keeps the conversation, when the airlock says
+    so, and records each exchange in it itself; a memory reads it from ``exchange.conversation`` and decides in
+    ``recall`` what the model is told.
+
+    A memory that keeps something of its own may also define
+    ``remember(self, exchange: Exchange, answer: Answer, aisolate: AIsolateManager) -> None``: called after the
+    answer went out, whatever the verdicts were; AIsolate records the exchange without it, and its failures are
+    logged, nothing else. It is not a member here, so that a memory with ``recall`` alone is one.
+    Java: ``ConversationMemory``, whose ``remember`` does nothing unless overridden."""
 
     def recall(self, exchange: Exchange, aisolate: AIsolateManager) -> None:
-        """Before the model, after the context preparators: add what this user's history says, as context."""
-        ...
-
-    def remember(self, exchange: Exchange, answer: Answer, aisolate: AIsolateManager) -> None:
-        """After the answer went out, whatever the verdicts were. Failures are logged, nothing else."""
+        """Before the model, after the context preparators: add what the conversation says, as context."""
         ...
 
 
@@ -73,7 +77,7 @@ class HandlerMark:
 
 _METHODS = {
     Stage.CONTEXT_PREPARATOR: ("prepare",),
-    Stage.CONVERSATION_MEMORY: ("recall", "remember"),
+    Stage.CONVERSATION_MEMORY: ("recall",),
     Stage.ANSWER_VERIFIER: ("verify",),
 }
 
@@ -113,7 +117,8 @@ def context_preparator(
 def memory(
     order: int = 0, description: str | None = None, data_sources: Sequence[str] = ()
 ) -> Callable[[T], T]:
-    """Mark a class with ``recall(...)`` and ``remember(...)`` as a conversation memory."""
+    """Mark a class with ``recall(exchange, aisolate)``, and ``remember(exchange, answer, aisolate)`` when it keeps
+    something of its own, as a conversation memory."""
     return _marker(Stage.CONVERSATION_MEMORY, order, description, data_sources)
 
 

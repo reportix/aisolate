@@ -5,14 +5,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from aisolate import AirlockRef, Evidence, Filter, Fn, Passage, Principal
+from aisolate import AirlockRef, Conversation, Evidence, Filter, Fn, Passage, Principal
 
 
 class FakeExchange:
     """An exchange that records what a handler adds."""
 
-    def __init__(self, question: str) -> None:
+    def __init__(self, question: str, conversation: Conversation = Conversation()) -> None:
         self.question = question
+        self.conversation = conversation
         self.context: list[str] = []
         self.evidence: list[Evidence] = []
 

@@ -302,7 +302,8 @@ class TemplateBuildTest {
     JsonNode airlockSpec = airlockDocument.path("spec");
     assertThat(airlockSpec.path("displayName").asString()).isNotBlank();
     assertThat(airlockSpec.path("description").asString()).isNotBlank();
-    assertThat(airlockSpec.propertyNames()).isSubsetOf("displayName", "description", "access");
+    assertThat(airlockSpec.propertyNames())
+        .isSubsetOf("displayName", "description", "access", "conversations");
     assertThat(loaded.airlockVersions()).hasSize(1);
     AirlockVersionDocument v1 = loaded.airlockVersions().values().iterator().next();
     assertThat(v1.name()).isEqualTo(spec.airlock() + "-v1");
