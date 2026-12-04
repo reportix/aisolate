@@ -58,8 +58,13 @@ client credentials:
                                             an e-mail and a sub
   E2E_ASKER_ROLE                            a role the asker's token carries: the run's airlock lists it, and so
                                             admits the asker
-  E2E_REPORTING_SECRET                      the secret of the machine client reporting, at the users' provider
-  E2E_REPORTING_CLIENT_ID                   that client's id; default reporting
+  E2E_REPORTING_SECRET                      the secret of the machine client reporting, at the users' provider:
+                                            the chart's demo client reporting (platform.keycloak.demoUsers), whose
+                                            secret is the install's Keycloak Secret's key reporting-secret (the
+                                            Secret keycloak, or platform.keycloak.existingSecret's), or a client
+                                            of the install's own identity provider, with client credentials, a
+                                            token without an e-mail and the aisolate scope
+  E2E_REPORTING_CLIENT_ID                   that client's id; default reporting, the chart's demo client
   E2E_OPERATORS_CLIENT_ID, E2E_USERS_CLIENT_ID  clients that allow direct grants; default aisolate-ui and
                                             aisolate-chat
 Passwords, secrets and keys never reach a command line or a log line: the step logs show each form with its keys
