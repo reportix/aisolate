@@ -1,0 +1,107 @@
+{
+  "description": "Whether an airlock keeps conversations: its Airlock's spec.conversations, with keep (true or false) and retentionDays (for how many days; absent: the install's). Off unless said: only keep: true keeps, so an Airlock without spec.conversations, with an empty one, with keep: false or with retentionDays alone keeps nothing. The loader refuses retentionDays below 1, and any other field. A case's files are base with the case's own merged over it by file name; every document is written as its own file (JSON is YAML) and the directory loaded. expect is one of: keep, what a pod of AirlockVersion hr-v1 knows of its airlock; problems, the loader's exact lines, compared as a set; problem_naming, a field's name: the load is refused and exactly one of its problems holds that name, the words around it being each parser's own.",
+  "base": {
+    "Global-aisolate.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Global", "metadata": {"name": "aisolate"}, "spec": {
+      "llms": [{"id": "granite", "provider": "ollama", "url": "http://ollama.aisolate.svc:11434", "model": "granite4.1:8b"}]}},
+    "Space-acme.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Space", "metadata": {"name": "acme"}, "spec": {
+      "displayName": "Acme", "access": {"roles": ["hr"]}}},
+    "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+      "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]}}},
+    "AirlockVersion-hr-v1.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "AirlockVersion", "metadata": {"name": "hr-v1"}, "spec": {
+      "airlock": "hr", "version": "v1", "llm": "granite", "prompt": "Answer HR questions."}}
+  },
+  "cases": [
+    {
+      "id": "absent",
+      "description": "An Airlock that says nothing of conversations keeps none: every Airlock written before the setting reads so.",
+      "files": {},
+      "expect": {"keep": false}
+    },
+    {
+      "id": "keep-true",
+      "description": "The one way to keep them.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true}}}
+      },
+      "expect": {"keep": true}
+    },
+    {
+      "id": "keep-false",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": false}}}
+      },
+      "expect": {"keep": false}
+    },
+    {
+      "id": "keep-with-days",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "retentionDays": 30}}}
+      },
+      "expect": {"keep": true}
+    },
+    {
+      "id": "days-without-keep",
+      "description": "For how long is not whether: retentionDays alone keeps nothing.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"retentionDays": 30}}}
+      },
+      "expect": {"keep": false}
+    },
+    {
+      "id": "empty",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {}}}
+      },
+      "expect": {"keep": false}
+    },
+    {
+      "id": "days-one",
+      "description": "One day is the least: the refusal starts below it.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "retentionDays": 1}}}
+      },
+      "expect": {"keep": true}
+    },
+    {
+      "id": "days-zero",
+      "description": "Kept for no day is not kept: keep says that, never retentionDays.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "retentionDays": 0}}}
+      },
+      "expect": {"problems": ["Airlock-hr.yaml: Airlock hr: spec.conversations.retentionDays must be at least 1"]}
+    },
+    {
+      "id": "days-negative",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "retentionDays": -7}}}
+      },
+      "expect": {"problems": ["Airlock-hr.yaml: Airlock hr: spec.conversations.retentionDays must be at least 1"]}
+    },
+    {
+      "id": "unknown-field",
+      "description": "spec.conversations holds keep and retentionDays, nothing else: a typo must fail the load, not keep or drop conversations silently.",
+      "files": {
+        "Airlock-hr.yaml": {"apiVersion": "aisolate.dev/v1", "kind": "Airlock", "metadata": {"name": "hr"}, "spec": {
+          "space": "acme", "displayName": "HR", "access": {"callers": ["acme-chat"]},
+          "conversations": {"keep": true, "title": "x"}}}
+      },
+      "expect": {"problem_naming": "title"}
+    }
+  ]
+}

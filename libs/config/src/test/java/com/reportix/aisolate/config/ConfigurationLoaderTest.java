@@ -462,6 +462,100 @@ class ConfigurationLoaderTest {
   }
 
   @Test
+  void givenOneAirlockThatKeepsConversations_whenToYaml_thenTheOtherIsWrittenAsBeforeTheSetting()
+      throws IOException {
+    // Arrange: hr-assistant keeps conversations; founders-finance says nothing of them
+    Map<String, String> files =
+        edited(
+            "displayName: Acme HR assistant",
+            "displayName: Acme HR assistant\n  conversations: {keep: true, retentionDays: 30}");
+
+    // Act
+    Configuration configuration = ConfigurationLoader.parse(files);
+    String keeping =
+        ConfigurationLoader.toYaml(List.of(configuration.airlocks().get("hr-assistant")));
+    String silent =
+        ConfigurationLoader.toYaml(List.of(configuration.airlocks().get("founders-finance")));
+
+    // Assert: byte for byte, since one more key would give every airlock already deployed another
+    // revision
+    assertThat(keeping).endsWith("  conversations:\n    keep: true\n    retentionDays: 30\n");
+    assertThat(silent)
+        .isEqualTo(
+            """
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata:
+              name: founders-finance
+            spec:
+              space: hr-acme
+              displayName: Founders finance
+              access:
+                roles:
+                - founder
+                callers:
+                - '*'
+              llms:
+              - id: granite
+                provider: ollama
+                url: http://ollama-founders.aisolate.svc:11434
+                model: granite4.1:8b
+              dataSources: []
+            """);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        // Jackson takes a text or a whole number for keep
+        "{keep: \"true\"}|true||",
+        "{keep: 1}|true||",
+        "{keep: -1}|true||",
+        "{keep: \"false\"}|false||",
+        "{keep: 0}|false||",
+        // and a text or a fraction for the days
+        "{keep: true, retentionDays: \"30\"}|true|30|",
+        "{keep: true, retentionDays: 1.5}|true|1|",
+        // a leading zero is no octal to it, as it is to PyYAML, which reads 24
+        "{keep: true, retentionDays: 030}|true|30|",
+        // YAML 1.1's words and numbers are text to it
+        "{keep: yes}|||from String \"yes\": only \"true\" or \"false\" recognized",
+        "{keep: on}|||from String \"on\": only \"true\" or \"false\" recognized",
+        "{keep: no}|||from String \"no\": only \"true\" or \"false\" recognized",
+        "{keep: off}|||from String \"off\": only \"true\" or \"false\" recognized",
+        "{keep: ~}|||from String \"~\": only \"true\" or \"false\" recognized",
+        "{keep: true, retentionDays: 0x1E}|||\"0x1E\": not a valid `java.lang.Integer`",
+        "{keep: true, retentionDays: 1_000}|||\"1_000\": not a valid `java.lang.Integer`",
+        "{keep: true, retentionDays: 1:30}|||\"1:30\": not a valid `java.lang.Integer`",
+        "{keep: true, retentionDays: 99999999999}|||(99999999999) out of range of `int`"
+      })
+  void givenConversationsWrittenByHandAsAnotherType_whenLoad_thenReadAsJacksonCoercesOrRefused(
+      String conversations, Boolean keep, Integer days, String refusal) throws IOException {
+    // Arrange: but for the leading zero, the Python loader refuses what is read here and reads
+    // what is refused here (conformance/README.md, conversations/setting.json), so a change of
+    // this mapper's coercion must not pass unnoticed
+    Map<String, String> files =
+        edited(
+            "displayName: Acme HR assistant",
+            "displayName: Acme HR assistant\n  conversations: " + conversations);
+    Configuration[] loaded = new Configuration[1];
+
+    // Act
+    Throwable thrown = catchThrowable(() -> loaded[0] = ConfigurationLoader.parse(files));
+
+    // Assert
+    if (refusal == null) {
+      assertThat(thrown).isNull();
+      assertThat(loaded[0].airlocks().get("hr-assistant").spec().conversations())
+          .isEqualTo(new AirlockDocument.Conversations(keep, days));
+    } else {
+      assertThat(thrown).isInstanceOf(ConfigurationException.class).hasMessageContaining(refusal);
+    }
+  }
+
+  @Test
   void givenRelease_whenDiscovered_thenEachAirlockWithItsVersionsInOrderNoPromptOrModel()
       throws IOException {
     // Arrange: two more versions of hr-assistant, listed out of order

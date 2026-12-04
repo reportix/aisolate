@@ -13,7 +13,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
 | `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers | `Principal.admissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
-| `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
+| `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
@@ -30,6 +30,9 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/errors.json` | The airlock pod's LLM catalog from env and its start check; `llm(id)`, `embed`, `chat`: the requests, and the plain errors for an unknown id, a model that cannot embed or chat, or refused credentials or access | `apps/airlock` env catalog reader, `Llm`, `LlmException` | `apps/airlock` `LlmErrorsConformanceTest` | `apps/airlock-python/tests/conformance/test_llm_errors.py` |
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency); the AIsolate UI: `apps/frontend/src/lib/__tests__/bedrock.test.ts` (regions and residency) |
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
+| `cases/conversations/setting.json` | Whether an airlock keeps conversations: its Airlock's `spec.conversations.keep`, off unless said, and the loader's refusals of `retentionDays` below 1 and of any other field | `AirlockDocument.keepsConversations`, `ConfigurationLoader` | `libs/config` `ConversationsSettingConformanceTest` | `libs/runtime-python/tests/conformance/test_conversations_setting.py` |
+| `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call) and the field the refusal names, and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `GlobalExceptionHandler`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
+| `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer, when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 | `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` |
 
@@ -102,7 +105,10 @@ the claim; `iat`, `exp`, `nbf` are seconds relative to now), or `raw` (the beare
 discovery and points the app's decoder at it. What is pinned: RS256 from the issuer's JWKS only, `iss` exactly the
 configured issuer, `aud` (string or list) containing `aisolate`, `exp` and `nbf` with 60 seconds of clock skew. A
 401 carries `WWW-Authenticate: Bearer resource_metadata="<public url>/.well-known/oauth-protected-resource"` and the
-body `{"status":401,"title":"Unauthorized"}`.
+body `{"status":401,"title":"Unauthorized"}`. The backend checks a person's token on the conversation's open with the
+same rules (`UserTokens`); its runner points that check at the JWKS and calls it with the bearer value (`null` for
+no token): `"valid"` is the claims' `sub`, `401` the refusal `user token refused`. The 401's header and body are the
+pods' answer, which that check does not give.
 
 ## admission/tool-server.json
 
@@ -223,19 +229,21 @@ arguments' refusal: answered to the model, not logged.
   null or empty. `text` says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's
   `args`): `clear`, the text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest
   writes sealed lines only; a pod without one (headless) has no backend to have a key from and writes clear ones.
-  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`, `text`
-  after `client`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
-  `question`, `answer` and `grounding`, with `sealed` last; a tool entry's keys are its properties, without `args` on
-  a sealed line. A runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts`
-  has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+  Every field of the line's kind is always present and the keys go in the order of the schema's `properties`,
+  `conversation` after `client` and `text` after `conversation`: a clear line's keys are the properties without
+  `sealed`, a sealed line's the properties without `question`, `answer` and `grounding`, with `sealed` last; a tool
+  entry's keys are its properties, without `args` on a sealed line. A runner checks the order of the lines its runtime
+  writes, both kinds, not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as
+  `java.time.Instant` prints it.
 - `gateway-line.schema.json`: the two lines of one request to a gateway, each line's fields in `$defs` under its
   event: `gateway_request`, in the pod's buffer before the model is called, and `gateway_answer`, when the call ends.
   Their text is `request`, the body as received, and `answer`, the assistant's message as delivered: `clear` or
   `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. Every field of the line's
   kind is always present, null when it has nothing, and the keys go in the order of the event's `properties`, `text`
-  after `client`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
-  `request` or `answer`. The answer line's `ts` is at least one millisecond after its request line's, which shares its
-  trace id and key. A request the gateway turns away writes `audit-event.schema.json`'s `refusal` line instead.
+  after `client`, since a gateway's lines have no `conversation`: a clear line's keys are the properties without
+  `sealed`, a sealed line's the properties without `request` or `answer`. The answer line's `ts` is at least one
+  millisecond after its request line's, which shares its trace id and key. A request the gateway turns away writes
+  `audit-event.schema.json`'s `refusal` line instead.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
   schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
@@ -292,11 +300,14 @@ The scheme:
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `client`, no `question`, `answer`, `grounding` or `request`, no
-  `args` in its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`,
-  `answer`, `grounding` and `request`, each only when the line has it (a null field has no part), then `tools`, always
-  there: one entry per tool call in call order, `null` where the call's `args` is null, and `[]` on a line without
-  `tools`, as a gateway's lines are. No readable field changes.
+- **The sealed line** has `"text": "sealed"` after `conversation` (after `client` on a line without one, as a
+  gateway's lines are), no `question`, `answer`, `grounding` or `request`, no `args` in its tool entries, and `sealed`
+  last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`, `grounding` and `request`, each
+  only when the line has it (a null field has no part), then `tools`, always there: one entry per tool call in call
+  order, `null` where the call's `args` is null, and `[]` on a line without `tools`, as a gateway's lines are. No
+  readable field changes. `conversation` is a readable field like `client`, and no part's additional authenticated
+  data names it, so the chat lines of this file carry it, `null`, and their parts are those they had before the field
+  existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `request`, `tools[0].args`, `tools[1].args`, …; a part the line
   does not have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
@@ -473,6 +484,233 @@ reasoning as text beside the call); an answer without content read as the text `
 and the runner reads it as `ChatExchange` reads a missing draft (`draft == null ? "" : draft`); a `toolUse` read as a
 call whatever the stop reason, `end_turn` too; a `reasoningContent` block dropped; the input tokens `inputTokens` with
 `cacheReadInputTokens` and `cacheWriteInputTokens` added; the output tokens `outputTokens`.
+
+## conversations/setting.json
+
+Shared inputs: `base`, documents by file name. A case's `files` are merged over `base` by file name; the runner writes
+each document as its own file (JSON is YAML) and loads the directory. `expect` is one of three: `keep`, whether the
+Airlock of AirlockVersion `hr-v1` keeps conversations, as a pod knows it (`AirlockDocument.keepsConversations`,
+Python's `Version.keeps_conversations`); `problems`, the loader's exact lines, compared as a set; or `problem_naming`,
+a field's name: the load is refused and exactly one of its problems holds that name, whatever else is refused with it,
+since each parser words an unknown field its own way. Pinned: off unless said, so only `keep: true` keeps, and an
+Airlock without `spec.conversations`, with an empty one, with `keep: false` or with `retentionDays` alone keeps
+nothing; `retentionDays` is at least 1, which loads, and anything below it is refused with the same line by both;
+`spec.conversations` holds `keep` and `retentionDays` and no other field.
+Which types a hand-written document may use for `keep` and `retentionDays` stay each parser's own, as the URL rules of
+`llm/catalog.json` stay Java's. Jackson (3.3.0) coerces scalars: for `keep` it also takes a text (`"true"`, `"false"`)
+or a whole number (`0` is false; `1` and `-1` are true), for `retentionDays` a text (`"30"`) or a fraction, cut to its
+whole part (`1.5` is 1); the Python loader refuses each as no boolean or no integer. PyYAML (6.0.4) reads YAML 1.1:
+for `keep` it also takes `yes` and `on` (true), `no` and `off` (false) and `~` (null, which keeps nothing), for
+`retentionDays` `0x1E`, `1_000`, `1:30` and a number beyond an `int`; Jackson refuses each (`~` it reads as the text
+`"~"`). Measured on 2026-12-03, over those values and the ones both
+take (`true` and `false`, capitalised or in capitals too, and `null`): nothing is kept by default in either loader;
+what one loader takes and the other does not, the other refuses, failing the load; no value of `keep` is taken by both
+and read differently. One measured value of `retentionDays` is: `030`, a number with a leading zero, is 30 to Jackson
+and, as an octal, 24 to PyYAML; the Python runtime holds no days, it checks them and keeps `keep` alone.
+`ConfigurationLoaderTest` pins Jackson's side, `test_config.py` the Python loader's refusals. In a cluster the
+resource definition types both fields (`boolean`, `integer`), and a pod reads the documents the controller writes from
+the resource.
+
+## conversations/request.json
+
+A case: `body`, the chat request's body as text, posted as sent with a token the airlock admits, to an airlock
+whose model answers; and `expect`, either `{"status": 400}`, with `detail` when the airlock's own check refused the
+body, or `{"conversation": …}`. A 400 is refused before admission, as a blank message is: no audit line is written
+and the model is never asked. Its `detail` is the error document's: it names the field at fault and never its value,
+`message is blank or too long` or `conversation is not 8 to 64 letters, digits, - or _`, and the message's when both
+are wrong (`both-bad`), so the answer does not depend on the order a validator reports them in. A body the JSON
+parser refuses (`a-list`, `an-object`) is the framework's 400 and its case gives no `detail`. A difference no case
+pins, then: Java's framework 400 carries no `detail`, where Python's 400 carries its own all the same,
+`conversation is not 8 to 64 letters, digits, - or _` for a list or an object as `conversation`, and `message is
+blank or too long` for a body its reader refuses, past one of the reader's limits below, holding bytes it does not
+decode (below) or no JSON object. Otherwise the exchange
+answers (200) and its one audit line carries `conversation`, the id the request named or `null` when it named none
+(the key absent or `null`); the line holds the key either way. The Java runner posts each body twice, as a stream and
+as JSON, since each is its own handler, and both answer the same. Pinned: the id is 8 to 64 characters, each
+`A`-`Z`, `a`-`z`, `0`-`9`, `-` or `_`, matched against the whole value, so a newline at its end is refused (Python:
+`re.fullmatch`, since `$` matches before a final newline); `default`, the id of a request that names none, is seven
+characters and no client can send it; a list or an object is refused. The scalar cases are Jackson's (3.3.0)
+reading, measured on 2026-12-03: it reads a JSON scalar into the String field as its source text, as it does for
+`message`, and the text is then checked like any other. So `12345678`, `1234567E8` and `-12345678` name the
+conversations `"12345678"`, `"1234567E8"` and `"-12345678"`, exactly as written, not the number they parse to (a
+reader that turns `1234567E8` into a float sees `123456700000000.0`, a different text); `12345678.5` (a dot) and
+`true` (four letters) reach the check and fail it, with the conversation's `detail`.
+
+The reader's limits are Jackson 3.3.0's, its `StreamReadConstraints` defaults, which the Java airlock leaves as they
+are, measured through it on 2026-12-03. A body past one is the framework's 400, no line (Java's carries no `detail`, so
+the cases give none): a number of more than 1,000 digits wherever it is, an ignored key's too, its integer's, its
+fraction's and its exponent's digits counted and never its sign, dot or `e` (`a-number-of-…`, `a-message-of-…`); nesting
+past 500 levels of objects or lists, the request's own object counted (`nested-…`); a name of more than 50,000 bytes of
+UTF-8, escapes decoded first, since Jackson reads a request as bytes (`a-name-of-…`); a name holding a lone surrogate,
+which Jackson takes in a value and refuses in a name (`a-name-with-a-lone-surrogate`). Jackson checks a string's length
+(100,000,000 UTF-16 units) only where it reads the string: an ignored key's value it skips unread, and neither runtime
+checks it; `message` and `conversation` it reads, and past that length the Java airlock answers the framework's 400
+without a `detail` where Python answers its own 400 with the field's detail. Neither writes a line, and no case pins it
+(it would be a 100 MB body). Neither runtime bounds a request body's size (Tomcat's `maxPostSize` is for form posts;
+Starlette reads the whole body), and Jackson limits neither a document's length nor its tokens. One more difference no
+case pins, here and in the open's answer: Python's parser keeps a name given twice with its last value alone, so a value
+under the first that is nested past the limit or holds a name past it is read by Python and refused by Jackson, which
+reads every value.
+
+A request body's encoding is read as Jackson detects it: UTF-8, UTF-16 or UTF-32, either byte order, with a
+byte-order mark or without. In UTF-8, bytes that are no UTF-8 (a continuation byte alone, an overlong form, an
+encoded surrogate, a byte that never starts a character, a sequence cut short) are refused wherever they stand, in an
+ignored value too: the framework's 400, no line. Both were measured on the Java airlock on 2026-12-03; no case pins
+them, and no Java test: Python's `test_chat.py` pins both against that measurement
+(`test_given_a_body_in_a_unicode_encoding_java_detects_when_asked_then_answered`,
+`test_given_bytes_that_are_no_utf8_anywhere_in_the_body_when_asked_then_400_and_no_line`). One more difference no
+case pins: a UTF-16 body holding an unpaired surrogate is Python's 400, no line, where Jackson replaces the surrogate
+with U+FFFD and the exchange is answered, with its line; a high surrogate is replaced together with the unit after
+it, so one right before its string's closing quote leaves the string open, and Jackson refuses that body too
+(measured on Jackson 3.3.0's reader on 2026-12-04).
+
+A lone surrogate written as an escape (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an
+ordinary exchange with its line: that, and only that, the two cases pin. What each runtime then writes was measured
+on the Java airlock on 2026-12-03 and is pinned by no Java test: the model is sent its escape (`\uD800`), as Jackson's
+UTF-8 generator writes it; the audit line's question, and the conversation's append, carry a `?` in its place, as
+Java encodes its text in UTF-8: sealed on a pod with an ingest, on stdout and in the buffer alike (a part's plain
+text, `sealing.json`), and in clear on a headless pod's stdout; a pod's own memory keeps it as asked. In Python,
+`test_chat.py` pins the clear line's and the append's `?`, `test_audit_sink.py` the `?` in the sealed question on
+stdout and in the buffer and in a headless pod's clear line, and `test_clients.py` and `test_bedrock.py` the escape
+sent to the model.
+
+## conversations/pod.json
+
+Shared inputs: `airlock` (`space`, `id`, `version`: the served version); `ingest_token`, the version's ingest token,
+and `ingest_token_file`, the exact text the runner writes into the token file the pod is given
+(`AISOLATE_AUDIT_TOKEN_FILE`): the token with a tab and a space before it, a space and `\r\n` after it. The pod reads
+the file for every call and sends its content with every space, tab, CR and LF at its start and at its end removed,
+those four characters exactly and nothing else, so `Bearer <ingest_token>`. `user_token` is the raw value of the
+admitted person's token, `subject` its `sub`. `waits` are the runner's waits in milliseconds: `connect_ms`,
+`open_ms`, `append_ms` and `pauses_ms`, one fewer than the append's attempts. A pod's own waits are 2 s to connect,
+3 s for the open's one attempt, 3 s for each of the append's three, with pauses of 200 ms and 1 s; an attempt's wait
+bounds it whole, connected, sent and answered, body and all.
+
+A case is `keep` (whether the airlock keeps conversations), `backend` (whether the pod is given the URL,
+`AISOLATE_CONVERSATIONS_URL`: the stub's `http://127.0.0.1:<port>/v1/conversations`), `requested` (the id the
+request named, `null` for none), `open`, `record` and `append`, which the runner plays in this order: it opens the
+conversation for an admitted exchange with `user_token` and `subject`, reads the view a handler would be handed,
+then, unless `record` is `null`, records `{at, trace_id, question}` in it as an answered exchange does (`at` an
+instant, `trace_id` a string or `null`), and reads the view of the same open again.
+
+The stub serves `POST /v1/conversations/open` and `POST /v1/conversations/exchanges` and keeps every request it
+receives, in order: method, path, body, and every header with every value it was sent (names lower-case). It
+answers each one and closes the connection.
+
+- `open`: `{"status", "body"}`, the open's answer, with `headers` beside `Content-Type: application/json` when the
+  case has them: a JSON string `body` is sent as its text (`"<html>"` sends `<html>`), any other value as its JSON;
+  `"hangs"`: the stub keeps the request and never answers; `"unreachable"`: the runner stops the stub before the
+  open, so nothing listens at the URL. Absent: the stub answers 500.
+- `append`: one entry for each attempt the stub receives, in order: a status, which it answers with a body of its own
+  that the pod does not read, or `"hangs"`; `"unreachable"`: the runner stops the stub after the open, so that the
+  attempts reach nothing. Absent, or past its end: the stub answers 500.
+
+`expect`:
+
+- `open_request`: what the stub received for the open, `null` when it received none: `path`, `headers` and `body`.
+  Each listed header, by lower-case name, was sent once, with exactly that value; whether listed or not, the open
+  carries exactly one `Authorization` and exactly one `AIsolate-User-Token`, so a runner checks every value of a
+  header, not its first. `body` is compared as JSON (a key absent is not a key with `null`).
+- `view`: what a handler is handed, read right after the open and again after the record, the same both times: `id`
+  (the requested id or `default`) and `questions`, in order, each `text` and `at`, the times compared as instants.
+  The view is what the open answered: the exchange's own record is not in it.
+- `append_requests`: each attempt the stub received for the append, in order: `path` and `body`, compared as JSON;
+  each carries exactly one `Authorization`, `Bearer <ingest_token>`, exactly one `Content-Type`,
+  `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. The stub received nothing but
+  `open_request` and these.
+- `metrics`: a list, each element `{"name", "labels"}`: `name` is `aisolate.conversation.opens` or
+  `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`), `labels`
+  every label of the series, `airlock`, `version` and `result`. The runner asserts that the counter of that name
+  with exactly those labels rose by exactly one, and that no other series of either name rose; an empty list: none
+  rose.
+- `log`: the lines the pod's conversation code logs, in order, each `level` (`WARN` is Python's `WARNING`) and
+  `message`; a message ending in `<class>` ends in an exception's class name there, each runtime its own
+  (`ConnectException`, `ConnectError`).
+- `within_ms` (`open-hangs`, `open-ticket-of-inner-spaces`): the open returned within that many milliseconds.
+- `append_attempts` (`append-unreachable`): the attempts made, which reach nothing: the record lasted at least the
+  sum of the first `append_attempts - 1` pauses.
+
+Whatever the case, the runner's captured output holds neither token, the ticket of the open's answer, the
+requested id, the recorded question nor any question of the open's answer; and every case runs with a proxy the
+process is configured with, which the pod never uses: the person's token goes to the configured URL and nowhere
+else. The Java runner installs a default `ProxySelector` that records what it is asked and checks it was asked
+nothing; a Python runner points the environment's proxy variables (`HTTP_PROXY`, `ALL_PROXY` and their lower case,
+`NO_PROXY` unset) at an address that records what reaches it.
+
+A question's `at` is usable when the whole string matches this grammar, ASCII digits only:
+
+```
+(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?(Z|[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00))
+```
+
+and two conditions hold: its date exists (month 01 to 12, the day within its month, 29 February in a leap year
+alone), and the instant it names, its time less its offset, lies within `0001-01-01T00:00:00Z` to
+`9999-12-31T23:59:59.999999999Z`, both included. In words: a year of four digits from 0001 to 9999, an upper-case
+`T`, the time with its seconds, 00 to 59, a fraction of one to nine digits or none, and an upper-case `Z` or an
+offset `±HH:MM` of 18 hours at most. An `at` that fails any of the three makes the open's answer unusable, as any
+other malformed entry does: an empty conversation, nothing appended, nothing thrown. The pattern and the two
+conditions decide, and no parser's leniency does: a runtime checks them itself, whatever its parser would take. The
+`open-question-time-…` cases pin readings a lax parser gets wrong, and the instants just outside each end; the
+usable ones pin an offset, six fraction digits, and the instants just inside each end. A runtime
+may keep a time to the microsecond: the backend writes milliseconds.
+
+Pinned: an airlock that keeps none calls nothing and records nothing, the URL set or not; the open is one attempt,
+`POST <url>/open` with `Authorization: Bearer <ingest token>`, `AIsolate-User-Token: <the person's token>` and
+`Content-Type: application/json`, its body `{"space", "airlock", "version", "conversation"}`, `conversation` left out
+when the request named none; the conversation is opened only by a 200 whose body is a JSON object holding a
+`ticket` that is a non-blank string and `questions` that is a list, each element an object whose `text` is a string
+and whose `at` is a string usable by the three rules above: the pattern, a date that exists, an instant within the
+years 0001 to 9999. A ticket is blank when it is empty once every space, tab, CR and LF at its start and at its end
+is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
+`str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Telling takes time
+in proportion to the ticket's length, whatever it holds: `open-ticket-of-inner-spaces` holds a run of 200,000 spaces
+between two letters, which a pattern for the trailing ones (`[ \t\r\n]+\z`) takes about a minute over. Keys the answer
+holds that the pod does not know are ignored, and the answer's `conversation` is not read: the view's id is the one
+asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to
+which nothing is appended, counted `refused` for a 401 and `unavailable` otherwise, and logged by the status (a 200
+that is not C2's: `200`) or the exception's class; a redirect is not followed, since it would carry the person's
+token to wherever it points. An append is
+`POST <url>/exchanges` with the ingest token and no person's token, its body `{"ticket", "at", "trace_id",
+"question"}`: the open's ticket, `at` written as the audit line's `ts` (`2026-12-03T10:18:00Z` when its millisecond
+is 0), `trace_id` as recorded, `null` included, and the question; a 200 or a 201 stores it; a 5xx, a network
+failure or a wait run out is tried again, up to three attempts with the one body; anything else is not; given up,
+it is counted `failed` once and logged by the last status or exception's class. `conversation_opened …
+questions=<n>` counts the questions of the view.
+
+The open's answer is read as `BackendConversations` reads it, decoded to text and then read by Jackson 3.3.0 within the
+same limits as the request, measured through it on 2026-12-03, and an answer past one is unusable, counted and logged as
+any other (`200`): a number of more than 1,000 digits under any key (`open-number-of-…`); nesting past 500 levels, the
+answer's own object counted (`open-nested-…`); a name of more than 50,000 UTF-16 units, escapes decoded
+(`open-name-of-…`: units here, where a request's names count UTF-8 bytes, since Jackson reads the answer as text) or
+holding a lone surrogate (`open-name-with-a-lone-surrogate`); a string of more than 100,000,000 units; and a byte-order
+mark at its start (`open-byte-order-mark`: Java keeps it in the decoded text and its reader refuses it). Within the
+digits, a number is taken whatever its value: `open-number-with-a-huge-exponent` holds `1e9999999999999999999` under a
+key the pod does not know, which Jackson takes and Python's `Decimal` refuses (`InvalidOperation`), so the Python
+runtime keeps every number of the answer as its source text, as its reader of the request does. These cases
+send the answer as a string, so that each runner's own reader can still read this file. What no case can say, since a
+case's body is always sent as valid UTF-8: the answer is decoded as Java decodes it, a malformed sequence replaced by
+U+FFFD and never refused, an encoded surrogate (`ED` then `A0` to `BF`) one sequence where Python's `replace` would take
+each byte; the Python runtime follows Java there (measured alike on 200,529 byte strings). A string past 100,000,000
+units is no case either, being 100 MB. One difference no case pins: Java decodes in the charset a `charset` parameter of
+the answer's `Content-Type` names, Python always in UTF-8; the backend sends none.
+
+`in_process`, for an airlock that keeps conversations in a pod without the URL: `steps`, run in order on one pod,
+each one of three:
+
+- `{"open": {"subject", "requested"}, "as"?, "expect_view"}`: the conversation opened for a person's token with that
+  `sub` and `user_token` as its value, its view checked as `view` above; `as`, when present, names the open for a
+  later `view` step.
+- `{"view": "<name>", "expect_view"}`: the view of the open named so, read again now, after the steps since.
+- `{"record": {"at", "trace_id", "question"}}`: recorded in the conversation the last open step opened.
+
+`expect_requests`: a count, the number of requests the stub, never given to the pod, received over the whole
+script (`0`); `expect_metrics`: as `metrics` above, over the whole script (`[]`). Pinned:
+each person's conversations are kept by their subject and the id, `default` for none named, apart from every named
+one; a view is the conversation as it stood at its open, and a later record, in that conversation or through that
+very open, does not change it (the `view` steps); the last 20 questions are kept; nothing is called, counted or
+logged. A full memory (1,000 conversations) drops the one whose last record is oldest; the Java runtime's
+`InProcessConversationsTest` and the Python runtime's `test_in_process_conversations.py` each pin that, that eight
+records of one conversation at once are all kept, and that a view stays as it was opened.
 
 ## documents/draft.json
 

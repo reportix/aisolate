@@ -22,7 +22,7 @@ databases and the model server must provide comes first.
 
 AIsolate ships no identity provider. Two groups of people sign in, and they may come from two providers: the
 **operators** (AIsolate's own users: admins, auditors, developers) sign in to the AIsolate UI and the CLI, and the
-**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust;
+**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open;
 `platform.identity.operators` is the operators' one, which the backend trusts and the UI and the CLI sign in at. Leave it empty and one provider serves both.
 A space and an airlock list the roles they admit, and the provider must put the organisation's roles in the token's roles claim: a space's roles may ask every airlock of the space, an airlock's own roles that airlock only
 ([Roles](concepts.md#vocabulary)). Any OpenID Connect provider authenticates the people (Keycloak, Microsoft Entra ID, Okta).
@@ -41,7 +41,7 @@ A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`
 
 The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
 
-Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
+Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
 ## Database roles
 
@@ -96,7 +96,7 @@ the UI, its backend and the backend's database), the identity provider under `pl
 an airlock names. The steps and every parameter are in the
 [chart README](https://github.com/reportix/aisolate-chart/blob/main/chart/README.md).
 
-The backend's database keeps the spaces, the airlocks, the audit trail and the key directory on the
+The backend's database keeps the spaces, the airlocks, the audit trail, the key directory and the conversations on the
 PersistentVolumeClaim `db`
 (`persistence.postgres.storage.size`, default `8Gi`; `.storageClass`, empty for the cluster's default), so it
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
@@ -106,7 +106,17 @@ keep its backup apart from the database's, since whoever holds both opens every 
 (Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
 in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
 line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
-the backend logs an ERROR at start when it holds such keys.
+the backend logs an ERROR at start when it holds such keys. Lose the master key, or render a new one as above, and
+every conversation is gone for good: each person's memory key is replaced at their next conversation
+([Security, Conversations](security.md#conversations)).
+
+An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
+memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647
+or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
+airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps and the
+conversations a person keeps in one airlock ([Configuration](configuration.md#backend)). A removed conversation can
+survive, sealed, in a database backup, beside its wrapped key; how long backups live is the operator's decision.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
@@ -135,7 +145,9 @@ builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's
 `helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
 (`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and
 `running_since`) and the table `version_events`, the record of building
-([Security](security.md#the-record-of-building)); every version that exists keeps what it was.
+([Security](security.md#the-record-of-building)); every version that exists keeps what it was. For conversations they
+add the tables `conversations`, `conversation_exchanges` and `conversation_events`
+([Security](security.md#conversations)), after builders' own.
 
 **On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
 installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still
@@ -150,6 +162,13 @@ says that the space's drafts are kept out until the admin applies this release's
 backend's database, and they run once the CRDs are applied and the space is applied again, by the next save or the
 backend's five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
 without its testers ([Residual risks](security.md#residual-risks)).
+
+Apply the CRDs in the same way before the upgrade that brings conversations: until the `Airlock` definition lists
+`spec.conversations`, no airlock keeps anything. That upgrade, with the AIsolate UI, also gives the controller the
+backend's conversation URL (`conversations.url`), which changes the pod template of every version's airlock
+Deployment, so every version's airlock pod restarts once. The Deployment's strategy is `Recreate`: the old pod stops
+before the new one starts, and the airlock answers nothing meanwhile ([The pods of an
+airlock](configuration.md#the-pods-of-an-airlock)).
 
 **Going back to a release without builders.** Flyway lets an older backend start on a database a newer one migrated,
 and a backend older than the release that brought builders does not know built versions: it applies every one of them,
@@ -171,7 +190,8 @@ backend starts:
    ```
 
 3. Either restore the database's backup from before the upgrade, which holds no record of building (what was recorded
-   since is lost with it), or delete the built versions' rows, which no other row refers to; the record stays:
+   since is lost with it, and so is every conversation kept since), or delete the built versions' rows, which no other
+   row refers to; the record stays:
 
    ```bash
    kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate \

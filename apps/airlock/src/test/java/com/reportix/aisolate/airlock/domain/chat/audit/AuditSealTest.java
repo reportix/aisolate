@@ -82,6 +82,10 @@ class AuditSealTest {
   private static final String KEY_ID = "pk_3f9c1e7a52b04d18";
   private static final String ANOTHER_KEY_ID = "pk_00000000000000b2";
   private static final String QUESTION = "What is my gross salary?";
+
+  /** The id a chat request named, C1's. */
+  private static final String CONVERSATION = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10";
+
   private static final String ANSWER = "Your gross salary is 78,000 EUR.";
   private static final String ARGUMENT = "hr.compensation";
   private static final String PROMPT = "Which meeting room is free on Friday afternoon?";
@@ -160,6 +164,7 @@ class AuditSealTest {
             "revision",
             "user",
             "client",
+            "conversation",
             "text",
             "outcome",
             "reason",
@@ -177,6 +182,25 @@ class AuditSealTest {
     assertThat(names(sealed.get("sealed").get("parts")))
         .containsExactly("question", "answer", "grounding", "tools");
     assertThat(names(sealed.get("sealed").get("parts").get("question"))).containsExactly("n", "c");
+  }
+
+  @Test
+  void givenALineNamingAConversation_whenSealed_thenTheIdStaysReadableBeforeTextAndIsNoPart()
+      throws Exception {
+    // Arrange
+    ObjectNode line = exchange();
+    line.put("conversation", CONVERSATION);
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line, key, FRESH);
+
+    // Assert: read as the client is, in clear on the line; the seal holds the four texts alone
+    List<String> names = names(sealed);
+    assertThat(names.subList(names.indexOf("client"), names.indexOf("client") + 3))
+        .containsExactly("client", "conversation", "text");
+    assertThat(sealed.get("conversation").asString()).isEqualTo(CONVERSATION);
+    assertThat(SealOpener.open(sealed, person.getPrivate().getEncoded()).keySet())
+        .containsExactly("question", "answer", "grounding", "tools[0].args");
   }
 
   @Test
@@ -347,10 +371,20 @@ class AuditSealTest {
     assertThat(thrown).isInstanceOf(BadPaddingException.class);
   }
 
-  @Test
-  void givenALine_whenMarkedClear_thenTextFollowsClientAndTheRestIsUntouched() {
+  static Stream<Arguments> linesToMark() {
+    ObjectNode withoutConversation = exchange();
+    withoutConversation.remove("conversation");
+    return Stream.of(
+        arguments(named("a line as AuditLog builds it", exchange()), "conversation"),
+        // as a line written before the field existed
+        arguments(named("a line without a conversation", withoutConversation), "client"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("linesToMark")
+  void givenALine_whenMarkedClear_thenTextFollowsItsConversationOrClientAndTheRestIsUntouched(
+      ObjectNode line, String followed) {
     // Arrange
-    ObjectNode line = exchange();
     ObjectNode asBuilt = line.deepCopy();
 
     // Act
@@ -358,7 +392,7 @@ class AuditSealTest {
 
     // Assert: the text stays in its place, tool arguments included
     List<String> expected = names(asBuilt);
-    expected.add(expected.indexOf("client") + 1, "text");
+    expected.add(expected.indexOf(followed) + 1, "text");
     assertThat(names(clear)).isEqualTo(expected);
     assertThat(clear.get("text").asString()).isEqualTo("clear");
     assertThat(names(asBuilt))
@@ -702,6 +736,7 @@ class AuditSealTest {
             "7b2280eab4b5",
             "eric@example.com",
             "acme-chat",
+            null,
             QUESTION,
             answer,
             answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,

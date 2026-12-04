@@ -12,7 +12,8 @@ key of the person who asked, and AIsolate cannot show it yet ([Security, Sealed 
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
-and through the API. Nothing depends on a log pipeline: tracing and monitoring are optional views
+and through the API. The conversations an airlock keeps are another table, and removing one removes no line
+([Conversations](#conversations)). Nothing depends on a log pipeline: tracing and monitoring are optional views
 ([Observability](observability.md)); the audit trail is not. An install without the AIsolate UI (`headless`) has
 no backend, so there the stdout line is the only copy, and its text is in clear: such a pod has no key to seal
 with, and its lines say `"text": "clear"`.
@@ -44,7 +45,9 @@ with, and its lines say `"text": "clear"`.
    runs that the trail could not keep. An exchange already admitted is always kept. A pod with an ingest never
    writes a clear line instead. Chart value `platform.audit.failClosed` (default `true`); `false` keeps answering
    and drops the lines that do not fit or have no key, counted in `aisolate.audit.dropped`, which also counts a line
-   that could not be built or sealed and one the backend refused (step 3). `aisolate.audit.buffered.bytes` is the
+   that could not be built or sealed and one the backend refused (step 3). An exchange answered without its line is
+   still remembered by an airlock that keeps conversations, so the conversation store can hold an exchange whose
+   `trace_id` matches no audit line ([Security, Conversations](security.md#conversations)). `aisolate.audit.buffered.bytes` is the
    buffer's fill.
 
 ### Storage
@@ -74,6 +77,16 @@ start and every six hours. Dropping a
 month is the only way a line leaves, and it runs as the table's owner, not as the writer; `DELETE /v1/spaces`, the
 install's clean slate, drops every month. After a drop, the
 oldest month kept anchors the chain: verify starts at its first line.
+
+### Conversations
+
+A line's `conversation` is the id the chat request named, `null` when it named none, whatever the airlock keeps
+([Security, Audit trail](security.md#audit-trail)). It is readable on a sealed line as on a clear one, right after
+`client`, and no part of the seal. It is in the stored line, so in the `event` of `GET /v1/audit/events/{id}`, and
+the backend keeps no column for it and no filter on it. Removing a conversation removes
+no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
+(`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
+question, sealed or, on a line stored before sealing, in clear. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
 
 ### Reading it
 
@@ -112,8 +125,9 @@ Each exchange is a context of its own: the typed dimension `aisolate:ExchangeAxi
 `aisolate:ExchangeId` the trace id. A tool call and a verifier run add their number within the exchange
 (`aisolate:ToolCallAxis`, `aisolate:VerifierAxis`, from 1). The facts in those contexts are the concepts:
 `aisolate:User`, `aisolate:Question`, `aisolate:Answer`, `aisolate:Outcome` and the rest. Everything
-else the audit trail holds (the client, the refusal reason, the evidence, the figure counts, a tool call's
-hashes, and the sealed text) stays in the trail, read in the **Audit** page and through the API; the report has no fact
+else the audit trail holds (the client, the conversation's id, the refusal reason, the evidence, the figure counts, a
+tool call's hashes, and the sealed text) stays in the trail, read in the **Audit** page and through the API; the
+report has no fact
 for it.
 
 **The one check.** A refused question calls no tool: an exchange whose outcome is `refused` has no tool call. A

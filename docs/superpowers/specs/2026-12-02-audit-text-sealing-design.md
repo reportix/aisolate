@@ -145,7 +145,7 @@ differs between two people whose row filter binds their own identity, which is t
 
 ### 5.6 The conversation
 
-The line gains `conversation`, readable: the id the chat request named, absent when it named none (the
+The line gains `conversation`, readable: the id the chat request named, always present, `null` when it named none (the
 [conversations design](2026-12-02-conversations-design.md), section 5.1). An investigator can group a person's lines
 by conversation. The id is the client's own and holds no text.
 

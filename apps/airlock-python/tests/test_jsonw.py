@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from aisolate_airlock import jsonw
@@ -20,6 +22,133 @@ def test_given_a_double_when_dumped_then_as_java_double_to_string(value: float, 
 
     # Assert
     assert text == '{"limit":' + java + "}"
+
+
+# What Java's BodyHandlers.ofString made of each byte string (JDK 25, measured over a local HTTP exchange).
+@pytest.mark.parametrize(("data", "java"), [
+    ("ff", "�"), ("feff", "��"), ("e282", "�"), ("e28241", "�A"), ("eda080", "�"),
+    ("f09f", "�"), ("c080", "��"), ("f4908080", "�" * 4), ("efbbbf41", "﻿A"),
+    ("e08080", "�" * 3), ("f888808080", "�" * 5), ("eda041", "�A"), ("eda0", "�")])
+def test_given_bytes_that_are_no_utf8_when_decoded_as_java_then_its_replacements(data: str, java: str) -> None:
+    # Act
+    text = jsonw.java_text(bytes.fromhex(data))
+
+    # Assert
+    assert text == java
+
+
+# A megabyte each, built to make a reader slow: the first held round 1's token scanner past a minute.
+SLOW = {
+    "escaped-quotes-never-closed": b'{"message":"x","k":"' + b'\\"' * 500_000,
+    "lists": b"[" * 1_000_000,
+    "objects": b'{"a":' * 200_000,
+    "a-number": b'{"message":"x","k":' + b"1" * 1_000_000 + b"}",
+    "a-name": b'{"message":"x","' + b"a" * 1_000_000 + b'":1}',
+    "backslashes-never-closed": b'{"message":"x","k":"' + b"\\" * 1_000_000,
+}
+
+
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize("body", SLOW.values(), ids=SLOW.keys())
+def test_given_a_megabyte_built_to_be_slow_when_read_then_refused_well_within_a_second(read, body) -> None:
+    # Act
+    started = time.monotonic()
+    with pytest.raises(ValueError):
+        read(body)
+
+    # Assert: measured at 3 ms at most; the bound is generous so that a loaded machine passes
+    assert time.monotonic() - started < 1.0
+
+
+# A megabyte each that a reader takes: the C parser's work and one walk over what it gave.
+ORDINARY = {
+    "one-long-message": b'{"message":"' + b"a" * 1_000_000 + b'"}',
+    "many-short-ignored-keys": b'{"message":"hi",' + b",".join(b'"k%d":%d' % (n, n) for n in range(80_000)) + b"}",
+}
+
+
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize("body", ORDINARY.values(), ids=ORDINARY.keys())
+def test_given_an_ordinary_megabyte_when_read_then_within_a_small_multiple_of_the_parser_alone(read, body) -> None:
+    # Act
+    started = time.monotonic()
+    read(body)
+
+    # Assert: measured at 1 to 6 times a bare json.loads (0.1 s at most); the bound is generous
+    assert time.monotonic() - started < 2.0
+
+
+def test_given_501_levels_within_the_parsers_own_depth_when_read_then_refused_by_the_walk() -> None:
+    # Arrange: the parser reads 501 levels; the reader's limit is 500
+    request, answer = b'{"x":' + b"[" * 500 + b"]" * 500 + b"}", b'{"x":' + b"[" * 499 + b"]" * 499 + b"}"
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="nested deeper"):
+        jsonw.read_request(request)
+    assert jsonw.read_answer(answer)["x"] is not None
+
+
+# The units the limits count, at a lowered limit of 10, as measured on Jackson 3.3.0 with the same lowered limit.
+@pytest.mark.parametrize(("text", "taken"), [
+    ("a" * 10, True), ("a" * 11, False), ("\U0001F600" * 5, True), ("\U0001F600" * 6, False),
+    ("é" * 10, True), ("é" * 11, False), ("\\u0061" * 10, True), ("\\u0061" * 11, False)])
+def test_given_an_answers_string_or_name_when_read_then_counted_in_utf16_units(monkeypatch, text, taken) -> None:
+    # Arrange
+    monkeypatch.setattr(jsonw, "MAX_STRING", 10)
+    monkeypatch.setattr(jsonw, "MAX_NAME", 10)
+    as_value, as_name = f'{{"x":"{text}"}}'.encode(), f'{{"{text}":1}}'.encode()
+
+    # Act
+    read = [_taken(jsonw.read_answer, as_value), _taken(jsonw.read_answer, as_name)]
+
+    # Assert
+    assert read == [taken, taken]
+
+
+@pytest.mark.parametrize(("name", "taken"), [
+    ("a" * 10, True), ("a" * 11, False), ("é" * 5, True), ("é" * 6, False),
+    ("\\u00e9" * 5, True), ("\\u00e9" * 6, False), ("\U0001F600" * 2 + "aa", True), ("\U0001F600" * 3, False)])
+def test_given_a_requests_name_when_read_then_counted_in_utf8_bytes_decoded(monkeypatch, name, taken) -> None:
+    # Arrange
+    monkeypatch.setattr(jsonw, "MAX_NAME", 10)
+
+    # Act
+    read = _taken(jsonw.read_request, f'{{"message":"hi","{name}":1}}'.encode())
+
+    # Assert
+    assert read == taken
+
+
+def test_given_a_long_string_under_a_key_the_request_ignores_when_read_then_taken_as_java_skips_it(monkeypatch) -> None:
+    # Arrange: Jackson checks a string's length when it reads it, and it skips an ignored key's unread
+    monkeypatch.setattr(jsonw, "MAX_STRING", 10)
+
+    # Act
+    request = jsonw.read_request(b'{"message":"hi","x":"' + b"a" * 11 + b'"}')
+
+    # Assert
+    assert request["x"] == "a" * 11
+
+
+# What Jackson 3.3.0 did with each, on the Java airlock's request and in BackendConversations' answer (2026-12-04).
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize(("name", "taken"), [("\\ud800", False), ("\\udc00", False), ("\\ud800a", False),
+                                             ("\\ud83d\\ude00", True)], ids=["high", "low", "high-then-a", "a-pair"])
+def test_given_a_name_with_a_surrogate_escape_when_read_then_refused_unless_it_is_a_pair(read, name, taken) -> None:
+    # Act
+    read_as_name = _taken(read, f'{{"message":"hi","{name}":1}}'.encode())
+    read_as_value = _taken(read, f'{{"message":"hi","x":"{name}"}}'.encode())
+
+    # Assert: a value keeps a lone surrogate, as Jackson's does
+    assert (read_as_name, read_as_value) == (taken, True)
+
+
+def _taken(read, document: bytes) -> bool:
+    try:
+        read(document)
+        return True
+    except ValueError:
+        return False
 
 
 def test_given_keys_outside_the_basic_plane_when_dumped_sorted_then_in_java_string_order() -> None:

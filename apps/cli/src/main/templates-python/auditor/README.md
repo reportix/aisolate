@@ -57,8 +57,12 @@ hands it.
 
 `AuditDocumentsContextPreparator` searches `audit.documents` in the same data source with pgvector
 and adds the closest sections to the exchange, for a user with the role `auditor` only: the rules
-bind the tools, the handler binds itself. `SessionMemory` keeps each user's last three questions;
-each company's airlock runs its own pods, so a question about one company is never recalled in
+bind the tools, the handler binds itself. `SessionMemory` recalls the last three questions of the
+conversation the request names (`"conversation"` in the chat request; without one, the person's
+default conversation), 200 characters each. AIsolate keeps them, sealed per person, for the
+airlock's retention; switch `conversations.keep` off in `aisolate.yaml` and nothing is kept or
+recalled. Run without a backend they live in the pod's memory and are gone at a restart. Each
+company's airlock keeps its own conversations, so a question about one company is never recalled in
 another's.
 
 Grounding is AIsolate's: it writes every figure in from the row it cites, with the counterparty or

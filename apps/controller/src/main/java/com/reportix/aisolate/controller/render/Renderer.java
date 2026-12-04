@@ -87,8 +87,9 @@ public final class Renderer {
   static final String AUDIT_BUFFER_DIR = "/var/lib/aisolate/audit";
 
   /**
-   * The backend's ingest port: an airlock pod hands its audit lines over there, both pods of a
-   * version with code fetch it there. No pod reaches the backend's API.
+   * The backend's ingest port: an airlock pod hands its audit lines over and keeps its
+   * conversations there, both pods of a version with code fetch it there. No pod reaches the
+   * backend's API.
    */
   public static final int AUDIT_INGEST_PORT = 8085;
 
@@ -453,6 +454,7 @@ public final class Renderer {
     env.addAll(buildProxyEnv(t.python()));
     env.addAll(buildTracingEnv());
     env.addAll(buildAuditEnv());
+    env.addAll(buildConversationsEnv());
     List<VolumeMount> mounts =
         surround(
             buildMount("config", CONFIG_DIR, true),
@@ -572,7 +574,10 @@ public final class Renderer {
         .build();
   }
 
-  /** The backend's ingest port, where a version's code is fetched and audit lines handed over. */
+  /**
+   * The backend's ingest port, where a version's code is fetched, audit lines handed over and
+   * conversations kept.
+   */
   private static NetworkPolicyEgressRule buildBackendIngestEgress() {
     return new NetworkPolicyEgressRuleBuilder()
         .withTo(
@@ -859,6 +864,16 @@ public final class Renderer {
         buildEnv("AISOLATE_AUDIT_BUFFER_DIR", AUDIT_BUFFER_DIR),
         buildEnv("AISOLATE_AUDIT_FAIL_CLOSED", String.valueOf(audit.failClosed())),
         buildEnv("AISOLATE_AUDIT_STDOUT", String.valueOf(audit.stdout())));
+  }
+
+  /**
+   * The URL as the chart wrote it: the pod adds the endpoints' paths. None without the audit's
+   * ingest token, which the pod calls them with; an airlock that keeps conversations then keeps
+   * them in its pod's memory.
+   */
+  private List<EnvVar> buildConversationsEnv() {
+    if (!settings.conversationsEnabled()) return List.of();
+    return List.of(buildEnv("AISOLATE_CONVERSATIONS_URL", settings.conversations().url()));
   }
 
   private List<EnvVar> buildIdentityEnv() {

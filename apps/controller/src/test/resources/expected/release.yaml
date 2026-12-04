@@ -523,6 +523,8 @@ spec:
           value: "true"
         - name: "AISOLATE_AUDIT_STDOUT"
           value: "true"
+        - name: "AISOLATE_CONVERSATIONS_URL"
+          value: "http://backend.aisolate.svc:8085/v1/conversations"
         image: "aisolate/airlock:dev"
         imagePullPolicy: "Never"
         livenessProbe:
@@ -1233,6 +1235,8 @@ spec:
           value: "true"
         - name: "AISOLATE_AUDIT_STDOUT"
           value: "true"
+        - name: "AISOLATE_CONVERSATIONS_URL"
+          value: "http://backend.aisolate.svc:8085/v1/conversations"
         image: "aisolate/airlock:dev"
         imagePullPolicy: "Never"
         livenessProbe:

@@ -58,6 +58,7 @@ class AuditLogTest {
             "7b2280eab4b5",
             "eric@example.com",
             "acme-chat",
+            "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
             "What is my salary?",
             "Your salary is 78,000 EUR.",
             AuditEvent.Outcome.ANSWERED,
@@ -98,6 +99,7 @@ class AuditLogTest {
             "revision",
             "user",
             "client",
+            "conversation",
             "text",
             "question",
             "answer",
@@ -113,6 +115,8 @@ class AuditLogTest {
     assertThat(line.path("ts").asString()).isEqualTo("2026-10-16T20:15:30.123Z");
     assertThat(line.path("event").asString()).isEqualTo("exchange");
     assertThat(line.path("trace_id").asString()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+    assertThat(line.path("conversation").asString())
+        .isEqualTo("9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10");
     assertThat(line.path("outcome").asString()).isEqualTo("answered");
     assertThat(line.path("reason").isNull()).isTrue();
     JsonNode tool = line.path("tools").get(0);
@@ -151,6 +155,7 @@ class AuditLogTest {
             "7b2280eab4b5",
             "ivy@example.com",
             "acme-chat",
+            null,
             "hi",
             "user",
             3);
@@ -160,7 +165,8 @@ class AuditLogTest {
 
     // Assert: a reader finds every field on every line
     JsonNode line = audit.events().getFirst();
-    assertThat(line.propertyNames()).hasSize(21);
+    assertThat(line.propertyNames()).hasSize(22);
+    assertThat(line.path("conversation").isNull()).isTrue();
     assertThat(line.path("figures").isNull()).isTrue();
     assertThat(line.path("event").asString()).isEqualTo("refusal");
     assertThat(line.path("outcome").asString()).isEqualTo("refused");
@@ -282,12 +288,14 @@ class AuditLogTest {
     log.record(exchange(), null);
     log.record(exchange(), KEY);
 
-    // Assert: text after client, the text in place, and the key changed nothing
+    // Assert: text after the conversation that follows client, the text in place, and the key
+    // changed nothing
     assertThat(audit.lines()).hasSize(2);
     assertThat(audit.lines().get(1)).isEqualTo(audit.lines().getFirst());
     JsonNode line = audit.events().getFirst();
     List<String> keys = new ArrayList<>(line.propertyNames());
-    assertThat(keys.get(keys.indexOf("client") + 1)).isEqualTo("text");
+    assertThat(keys.subList(keys.indexOf("client") + 1, keys.indexOf("client") + 3))
+        .containsExactly("conversation", "text");
     assertThat(line.path("text").asString()).isEqualTo("clear");
     assertThat(line.path("question").asString()).isEqualTo(QUESTION);
     assertThat(line.has("sealed")).isFalse();
@@ -410,6 +418,7 @@ class AuditLogTest {
         "7b2280eab4b5",
         "eric@example.com",
         "acme-chat",
+        null,
         QUESTION,
         ANSWER,
         AuditEvent.Outcome.ANSWERED,

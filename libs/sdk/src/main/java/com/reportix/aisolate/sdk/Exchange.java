@@ -8,6 +8,9 @@ public interface Exchange {
   /** The user's message as typed. */
   String question();
 
+  /** The conversation this exchange belongs to; empty when the airlock keeps none. Never null. */
+  Conversation conversation();
+
   /**
    * Puts passages into the model's context under one evidence id ({@code ev-n}) and tells the
    * browser that {@code source} contributed {@code passages.size()} of them, text withheld.

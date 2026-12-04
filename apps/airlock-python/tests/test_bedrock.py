@@ -405,3 +405,16 @@ async def test_given_bedrock_refusing_the_main_models_credentials_when_asked_the
     assert frames(response.text) == [("error", {"message": prompts.ERROR_MODEL_UNAVAILABLE, "type": "error"})]
     assert f"model endpoint bedrock failed with {CREDENTIALS}" in caplog.text
     assert SENTINEL not in caplog.text + response.text + out.getvalue()
+
+
+async def test_given_a_question_with_a_lone_surrogate_when_asked_then_sent_as_its_escape_as_jackson_writes_it():
+    # Arrange
+    stub = Converse(converse_text("Three months."))
+
+    # Act
+    reply = await _bedrock(stub).chat([{"role": "user", "content": "Is my \ud800 notice period three months?"}])
+
+    # Assert: signed over the bytes sent, the escape among them
+    assert reply.text == "Three months."
+    assert b"Is my \\uD800 notice" in stub.requests[0].content
+    assert stub.sent(0)["messages"][0]["content"][0]["text"] == "Is my \ud800 notice period three months?"

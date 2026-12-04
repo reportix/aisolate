@@ -331,6 +331,7 @@ public final class ConfigurationLoader {
           problems.add(where + ": spec.space " + spec.space() + " is no Space");
         }
         validateAirlockAccess(spec.access(), where);
+        validateConversations(spec.conversations(), where);
         validateLlms(spec.llms(), where + ": spec.llms");
         validateDataSources(spec.dataSources(), where + ": spec.dataSources");
       }
@@ -376,6 +377,15 @@ public final class ConfigurationLoader {
       validateNames("client", callers, where + ": spec.access.callers");
       Names.clientProblems(access == null ? List.of() : access.clients())
           .forEach(problem -> problems.add(where + ": spec.access.clients " + problem));
+    }
+
+    /** Kept for no day is not kept: keep says whether, so the days are at least one. */
+    private void validateConversations(AirlockDocument.Conversations conversations, String where) {
+      if (conversations != null
+          && conversations.retentionDays() != null
+          && conversations.retentionDays() < 1) {
+        problems.add(where + ": spec.conversations.retentionDays must be at least 1");
+      }
     }
 
     /**

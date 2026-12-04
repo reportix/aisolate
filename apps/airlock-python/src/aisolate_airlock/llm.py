@@ -15,7 +15,11 @@ from aisolate import LlmError
 from aisolate_runtime import bedrock
 from prometheus_client import Counter
 
-from aisolate_airlock import converse, sigv4, tracing
+from aisolate_airlock import converse, jsonw, sigv4, tracing
+
+# Every body as Jackson's UTF-8 generator writes it (jsonw.utf8_body), as Spring AI sends the Java airlock's: a lone
+# surrogate in what was asked is its escape, where httpx's own encoder would raise.
+_JSON = {"Content-Type": "application/json"}
 
 TOKENS = Counter("gen_ai_client_token_usage", "Measures number of input and output tokens used",
                  ["airlock", "version", "gen_ai_operation_name", "gen_ai_request_model", "gen_ai_system", "gen_ai_token_type"])
@@ -110,7 +114,7 @@ class Ollama(_Model):
             try:
                 async with httpx2.AsyncClient(timeout=self.timeout, transport=self._transport) as http:
                     with tracing.span("http post"):
-                        response = await http.post(f"{self.url}/api/chat", json=body)
+                        response = await http.post(f"{self.url}/api/chat", content=jsonw.utf8_body(body), headers=_JSON)
                 response.raise_for_status()
                 answer = response.json()
                 message = answer["message"]
@@ -124,8 +128,8 @@ class Ollama(_Model):
         """A handler's ``llm(id).chat``: synchronous, handlers run on worker threads."""
         with tracing.span(f"chat {self.model}", self._span()) as span:
             with httpx2.Client(timeout=self.timeout, transport=self._sync_transport) as http, tracing.span("http post"):
-                response = http.post(f"{self.url}/api/chat",
-                                     json=self._chat_body([{"role": "user", "content": prompt}]))
+                response = http.post(f"{self.url}/api/chat", headers=_JSON,
+                                     content=jsonw.utf8_body(self._chat_body([{"role": "user", "content": prompt}])))
             if response.status_code == 400 and "does not support chat" in response.text:
                 raise self._cannot_chat()
             response.raise_for_status()
@@ -137,7 +141,8 @@ class Ollama(_Model):
         """A vector for a text, one per text for a list; synchronous, handlers run on worker threads."""
         with tracing.span("embedding", {"gen_ai.request.model": self.model, "aisolate.llm": self.id}) as span:
             with httpx2.Client(timeout=self.timeout, transport=self._sync_transport) as http, tracing.span("http post"):
-                response = http.post(f"{self.url}/api/embed", json={"model": self.model, "input": input})
+                response = http.post(f"{self.url}/api/embed", headers=_JSON,
+                                     content=jsonw.utf8_body({"model": self.model, "input": input}))
             if response.status_code == 501:  # Ollama's answer for a model that cannot embed
                 raise self._cannot_embed()
             response.raise_for_status()
@@ -222,7 +227,8 @@ class OpenAi(_Model):
                 async with httpx2.AsyncClient(timeout=self.timeout, transport=self._transport,
                                               headers=self._headers) as http:
                     with tracing.span("http post"):
-                        response = await http.post(f"{self.url}/chat/completions", json=body)
+                        response = await http.post(f"{self.url}/chat/completions", content=jsonw.utf8_body(body),
+                                                   headers=_JSON)
                 response.raise_for_status()
                 answer = response.json()
                 message = answer["choices"][0]["message"]
@@ -240,8 +246,8 @@ class OpenAi(_Model):
         with tracing.span(f"chat {self.model}", self._span()) as span:
             with httpx2.Client(timeout=self.timeout, transport=self._sync_transport, headers=self._headers) as http, \
                     tracing.span("http post"):
-                response = http.post(f"{self.url}/chat/completions",
-                                     json=self._body([{"role": "user", "content": prompt}]))
+                response = http.post(f"{self.url}/chat/completions", headers=_JSON,
+                                     content=jsonw.utf8_body(self._body([{"role": "user", "content": prompt}])))
             if response.status_code == 400 and "does not support chat" in response.text:
                 raise self._cannot_chat()
             self._key_refused(response)
@@ -255,7 +261,8 @@ class OpenAi(_Model):
         with tracing.span("embedding", {"gen_ai.request.model": self.model, "aisolate.llm": self.id}) as span:
             with httpx2.Client(timeout=self.timeout, transport=self._sync_transport, headers=self._headers) as http, \
                     tracing.span("http post"):
-                response = http.post(f"{self.url}/embeddings", json={"model": self.model, "input": input})
+                response = http.post(f"{self.url}/embeddings", headers=_JSON,
+                                     content=jsonw.utf8_body({"model": self.model, "input": input}))
             if response.status_code == 501:  # Ollama's /v1 passes on /api/embed's answer
                 raise self._cannot_embed()
             self._key_refused(response)
@@ -300,7 +307,7 @@ class Bedrock(_Model):
     def _signed(self, body: dict) -> tuple[str, bytes, dict[str, str]]:
         """The URL, the bytes and the headers of one Converse request, signed now over exactly those bytes."""
         url = self.url + converse.path(self.model)
-        content = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+        content = jsonw.utf8_body(body)
         headers = {"Content-Type": "application/json"}
         return url, content, headers | sigv4.sign("POST", url, headers, content, self._credentials.credentials(),
                                                   self.region, "bedrock", datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"))

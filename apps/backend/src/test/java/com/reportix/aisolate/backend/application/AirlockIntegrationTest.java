@@ -194,6 +194,9 @@ class AirlockIntegrationTest {
     assertThat(form.path("id").asString()).isEqualTo("acme-hr");
     assertThat(form.has("llm") || form.has("prompt") || form.has("tools")).isFalse();
     assertThat(form.path("data_sources").isEmpty()).isTrue();
+    // Its row was written before the setting and holds no such key: it keeps no conversations
+    assertThat(airlock.path("conversations").path("keep").isBoolean()).isTrue();
+    assertThat(airlock.path("conversations").path("keep").asBoolean()).isFalse();
     // What ran moved to v1, with the code's place and the model resolved from the space
     assertThat(version.path("airlock_id").asString()).isEqualTo("acme-hr");
     assertThat(version.path("version").asString()).isEqualTo("v1");
@@ -754,6 +757,33 @@ class AirlockIntegrationTest {
     JsonNode saved = JSON.readTree(airlock.body());
     assertThat(strings(saved.path("roles"))).isEmpty();
     assertThat(strings(saved.path("callers"))).containsExactly("ledger-chat");
+  }
+
+  @Test
+  @Order(27)
+  void givenAnAirlock_whenSavedWithConversations_thenReadBack() {
+    // Arrange: ledger-app as its last save left it, now keeping conversations
+    String app = LEDGER + "/airlocks/ledger-app";
+    String form =
+        """
+        {"id":"ledger-app","name":"Ledger app","roles":[],"callers":["ledger-chat"],
+         "conversations":{"keep":true,"retention_days":%d}}
+        """;
+    JsonNode kept = JSON.readTree("{\"keep\":true,\"retention_days\":30}");
+
+    // Act
+    HttpResponse<String> saved = put(rita, app, form.formatted(30));
+    JsonNode read = JSON.readTree(get(rita, app).body());
+    HttpResponse<String> refused = put(rita, app, form.formatted(0));
+    JsonNode after = JSON.readTree(get(rita, app).body());
+
+    // Assert: the row answers what was saved; kept for no day is refused, and the row stays
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(read.path("conversations")).isEqualTo(kept);
+    assertThat(read.path("form").path("conversations")).isEqualTo(kept);
+    assertThat(refused.statusCode()).isEqualTo(400);
+    assertThat(errors(refused)).containsExactly("conversations.retention_days: at least 1");
+    assertThat(after.path("conversations")).isEqualTo(kept);
   }
 
   @Test

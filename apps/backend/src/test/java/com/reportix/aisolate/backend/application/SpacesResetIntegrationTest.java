@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Counts;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Slot;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
 import com.reportix.aisolate.backend.domain.space.SpacesDeletedDTO;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
@@ -31,10 +34,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -49,16 +54,18 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * DELETE /spaces, the clean-slate endpoint: the database emptied, then the cluster cleared, then
- * the audit trail and the metrics store.
+ * every conversation, the audit trail and the metrics store.
  */
 // The mock extension first: it injects the client Spring's context (built per class) hands out.
 @EnableKubernetesMockClient(crud = true)
@@ -151,6 +158,9 @@ class SpacesResetIntegrationTest {
   @Autowired CredentialRepository rows;
   @Autowired AuditService audit;
   @Autowired AuditRepository auditRows;
+  @Autowired ConversationRepository conversations;
+  @Autowired TransactionOperations transactions;
+  @Autowired JdbcClient db;
 
   @ParameterizedTest
   @Order(1)
@@ -240,6 +250,33 @@ class SpacesResetIntegrationTest {
 
   @Test
   @Order(5)
+  void givenConversations_whenTheInstallIsReset_thenNoneIsLeft() {
+    // Arrange: two people's conversations with their exchanges, and an admin's erasure on record
+    String person = "s-" + UUID.randomUUID();
+    String another = "s-" + UUID.randomUUID();
+    conversation(person, "conversation-1", 3);
+    conversation(person, "conversation-2", 1);
+    conversation(another, "conversation-1", 2);
+    conversations.recordErasure("andrew", another, null, null, new Counts(0, 0));
+    long conversationCount = count("conversations");
+    long events = count("conversation_events");
+    assertThat(conversationCount).isGreaterThanOrEqualTo(3);
+    assertThat(events).isPositive();
+
+    // Act
+    HttpResponse<String> response = deleteAllSpaces(rita);
+
+    // Assert: the erasures' record is append-only, and the reset keeps it
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()).path("conversations").asLong())
+        .isEqualTo(conversationCount);
+    assertThat(count("conversations")).isZero();
+    assertThat(count("conversation_exchanges")).isZero();
+    assertThat(count("conversation_events")).isEqualTo(events);
+  }
+
+  @Test
+  @Order(6)
   void givenAuditLinesAndAMetricsStore_whenAllSpacesDeleted_thenTheTrailAndTheSeriesGo() {
     // Arrange: one line of an airlock, as its pod hands it in; the store's admin API is on
     String token =
@@ -268,7 +305,7 @@ class SpacesResetIntegrationTest {
   }
 
   @Test
-  @Order(6)
+  @Order(7)
   void
       givenMetricsStoreWithoutItsAdminApi_whenAllSpacesDeleted_thenTheTrailGoesAndTheStoreIsNamed() {
     // Arrange: Prometheus without --web.enable-admin-api; the line the test before left
@@ -288,7 +325,7 @@ class SpacesResetIntegrationTest {
   }
 
   @Test
-  @Order(7)
+  @Order(8)
   void givenAirlockPodOutlivingTheWait_whenCleared_thenPodsNotGoneWithoutProblem() {
     // Arrange: the mock has no garbage collector, so this pod stays
     pod("reset-lab-reset-assistant-airlock-0", "airlock");
@@ -302,7 +339,7 @@ class SpacesResetIntegrationTest {
   }
 
   @Test
-  @Order(8)
+  @Order(9)
   void givenApiServerGone_whenAllSpacesDeleted_thenRowsGoneAndProblemReported() {
     // Arrange: the database is the source of truth; the cluster is reported, never required
     create(
@@ -340,6 +377,21 @@ class SpacesResetIntegrationTest {
     HttpResponse<String> deployed =
         Http.send(Http.bearer(Http.multipart(request, "POST", parts), jasmine).build());
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  /** A person's conversation of the reset lab's airlock, with that many exchanges. */
+  private void conversation(String subject, String id, int exchanges) {
+    for (int i = 0; i < exchanges; i++) {
+      transactions.executeWithoutResult(s -> {
+        Slot slot = conversations.take("reset-lab", "reset-assistant", subject, id, "pk_test");
+        conversations.insert(
+            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29]);
+      });
+    }
+  }
+
+  private long count(String table) {
+    return db.sql("SELECT count(*) FROM " + table).query(Long.class).single();
   }
 
   private static GenericKubernetesResource resource(ResourceDefinitionContext kind, String name) {

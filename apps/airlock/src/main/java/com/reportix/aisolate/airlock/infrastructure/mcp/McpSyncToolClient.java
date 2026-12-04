@@ -30,14 +30,15 @@ import tools.jackson.databind.json.JsonMapper;
  * thread the SDK sends from. The airlock id, the version's label and its revision travel in the
  * {@code _meta} of every call and list, so the tool server knows exactly whose rules to apply.
  *
- * <p>This is the only class that reads the token. It reads it on the calling thread and not inside
- * the customizer on purpose: the SDK sends from its own threads, where the security context is
- * empty. That assumes the call is made on the request thread, which holds: an exchange runs
- * synchronously inside the controller method, and on the {@code ChatClient.call()} path Spring AI
- * 2.0.1 executes tool callbacks inline. The {@code stream()} path does not: there the tool-calling
- * advisor runs tools on {@code Schedulers.boundedElastic()}, where no security context exists, so a
- * move to streaming needs a different hand-off first. A call from any other thread finds no user
- * and fails closed before anything is sent. The wrong fix for that would be {@code
+ * <p>One of the two classes that read the token, the other being the conversation client, which
+ * hands it to the backend's open alone. It reads it on the calling thread and not inside the
+ * customizer on purpose: the SDK sends from its own threads, where the security context is empty.
+ * That assumes the call is made on the request thread, which holds: an exchange runs synchronously
+ * inside the controller method, and on the {@code ChatClient.call()} path Spring AI 2.0.1 executes
+ * tool callbacks inline. The {@code stream()} path does not: there the tool-calling advisor runs
+ * tools on {@code Schedulers.boundedElastic()}, where no security context exists, so a move to
+ * streaming needs a different hand-off first. A call from any other thread finds no user and fails
+ * closed before anything is sent. The wrong fix for that would be {@code
  * MODE_INHERITABLETHREADLOCAL}: on pooled threads it is the classic cross-user leak.
  *
  * <p>The SDK's lazy {@code initialize} handshake runs inside the first caller's chain and carries

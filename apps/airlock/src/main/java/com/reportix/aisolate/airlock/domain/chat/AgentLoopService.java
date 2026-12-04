@@ -6,6 +6,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
+import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.LlmException;
 import java.time.Duration;
 import java.time.Instant;
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
@@ -85,7 +87,10 @@ public class AgentLoopService {
   /**
    * Runs one exchange to completion and streams its events to {@code eventSink}. The response is
    * already committed when this runs, so a failure here can only become an {@code error} event;
-   * nothing is thrown to the caller.
+   * nothing is thrown to the caller, but for an {@link OpenConversation} that breaks its contract:
+   * a bug, thrown where it shows. A view that is null or throws is thrown after the {@code error}
+   * event and the audit line; a {@code requested()} that throws is thrown before any event or line,
+   * since the line would name the conversation it cannot read.
    *
    * @param airlock the airlock the user talks to; {@link
    *     com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService} has already checked
@@ -100,6 +105,8 @@ public class AgentLoopService {
    *     with; never asked again here, so the line is sealed and kept whatever happens to the cache
    *     or the backend while the exchange runs. Null on a pod that does not seal, and on one whose
    *     key could not be had without failing closed: the line is then dropped and counted
+   * @param conversation the person's conversation as the pod opened it: the handlers read its view,
+   *     the audit line names the id the request named, and an answered exchange is recorded in it
    */
   public void answerUserMessage(
       AirlockDefinition airlock,
@@ -107,6 +114,7 @@ public class AgentLoopService {
       AIsolateManager manager,
       String client,
       SealingKey sealingKey,
+      OpenConversation conversation,
       Consumer<ChatEvent> eventSink) {
     Instant started = Instant.now();
     ExchangeAudit audit =
@@ -116,6 +124,7 @@ public class AgentLoopService {
                 ? manager.principal().email()
                 : manager.principal().sub(),
             client,
+            conversation.requested(),
             userMessage);
     Consumer<ChatEvent> watched =
         event -> {
@@ -123,7 +132,17 @@ public class AgentLoopService {
           eventSink.accept(event);
         };
     try {
-      runExchange(airlock, userMessage, manager, audit, started, watched);
+      // Outside runExchange's catch, so a seam that breaks its contract is thrown at its cause and
+      // not turned into the exchange's own failure; inside this try, so the line is still written.
+      Conversation view;
+      try {
+        view = Objects.requireNonNull(conversation.view(), "OpenConversation.view() returned null");
+      } catch (RuntimeException broken) {
+        // The stream is committed: its client gets an end before the bug is thrown.
+        watched.accept(ChatEvent.Error.COULD_NOT_COMPLETE);
+        throw broken;
+      }
+      runExchange(airlock, userMessage, manager, view, audit, started, watched);
     } finally {
       // The one place every outcome passes: streamed or collected, answered or failed.
       AuditEvent line =
@@ -131,6 +150,33 @@ public class AgentLoopService {
               started, Duration.between(started, Instant.now()).toMillis(), tracing.traceId());
       tracing.finished(line.outcome().json(), line.figures());
       auditLog.record(line, sealingKey);
+      // I don't know is an answer the person got; after an error they ask again, and the question
+      // that failed is no earlier question.
+      if (line.outcome() == AuditEvent.Outcome.ANSWERED
+          || line.outcome() == AuditEvent.Outcome.DONT_KNOW) {
+        record(airlock, conversation, line);
+      }
+    }
+  }
+
+  /**
+   * The exchange goes into the conversation with the line's own instant and trace, so the two can
+   * be matched. Also when the line was dropped (a pod that does not fail closed and could not have
+   * the asker's key): the person was answered, so their next question recalls this one. Whatever
+   * goes wrong here, the person already has the answer: a conversation that misses one exchange is
+   * the lesser harm.
+   */
+  private static void record(
+      AirlockDefinition airlock, OpenConversation conversation, AuditEvent line) {
+    try {
+      conversation.record(line.ts(), line.traceId(), line.question());
+    } catch (RuntimeException failed) {
+      // The type alone: a message could quote the question or name the conversation.
+      log.warn(
+          "conversation exchange not recorded for {}/{}: {}",
+          airlock.spaceId(),
+          airlock.id(),
+          failed.getClass().getSimpleName());
     }
   }
 
@@ -138,6 +184,7 @@ public class AgentLoopService {
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
+      Conversation conversation,
       ExchangeAudit audit,
       Instant started,
       Consumer<ChatEvent> eventSink) {
@@ -183,7 +230,8 @@ public class AgentLoopService {
         listNames(handlers.memories()),
         listNames(handlers.verifiers()));
     ChatExchange exchange =
-        new ChatExchange(airlock, toolServer, jsonMapper, eventSink, deadline, tracing);
+        new ChatExchange(
+            airlock, conversation, toolServer, jsonMapper, eventSink, deadline, tracing);
     try {
       ChatClient chatClient = buildChatClient(chatModel, exchange);
       ChatResponse reply = ask(chatClient, exchange, exchange.open(userMessage, handlers, manager));
@@ -199,8 +247,7 @@ public class AgentLoopService {
       } else {
         exchange.answer(
             exchange.ground(
-                extractText(reply),
-                conversation -> askInFormat(chatClient, chatModel, conversation)),
+                extractText(reply), messages -> askInFormat(chatClient, chatModel, messages)),
             handlers,
             manager);
       }
@@ -245,9 +292,10 @@ public class AgentLoopService {
       String userMessage,
       AIsolateManager manager,
       String client,
-      SealingKey sealingKey) {
+      SealingKey sealingKey,
+      OpenConversation conversation) {
     List<ChatEvent> events = new ArrayList<>();
-    answerUserMessage(airlock, userMessage, manager, client, sealingKey, events::add);
+    answerUserMessage(airlock, userMessage, manager, client, sealingKey, conversation, events::add);
     return ChatAnswer.from(events, airlock.revision(), tracing.traceId());
   }
 
@@ -347,10 +395,10 @@ public class AgentLoopService {
   }
 
   private static ChatResponse ask(
-      ChatClient chatClient, ChatExchange exchange, List<Message> conversation) {
+      ChatClient chatClient, ChatExchange exchange, List<Message> messages) {
     return chatClient
         .prompt()
-        .messages(conversation)
+        .messages(messages)
         .tools(exchange.listToolCallbacks())
         // call(), not stream(): the tool callbacks must run on this thread, where the MCP client
         // reads the user's security context (see McpSyncToolClient).
@@ -364,8 +412,8 @@ public class AgentLoopService {
    * alone and parsed all the same.
    */
   private static String askInFormat(
-      ChatClient chatClient, ChatModel chatModel, List<Message> conversation) {
-    ChatClient.ChatClientRequestSpec request = chatClient.prompt().messages(conversation);
+      ChatClient chatClient, ChatModel chatModel, List<Message> messages) {
+    ChatClient.ChatClientRequestSpec request = chatClient.prompt().messages(messages);
     if (chatModel.getOptions() instanceof StructuredOutputChatOptions structured) {
       request = request.options(structured.mutate().outputSchema(AnswerFormat.SCHEMA));
     }

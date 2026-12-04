@@ -16,7 +16,8 @@ import io.fabric8.kubernetes.model.annotation.Version;
  *
  * <p>The {@code Airlock} document as a custom resource: the Space it belongs to, who may ask it
  * besides holders of the space's roles (none of its own is fine; a calling client is required), the
- * LLMs and data sources its versions see beside the space's; its versions name it and run.
+ * LLMs and data sources its versions see beside the space's, and whether it keeps conversations;
+ * its versions name it and run.
  */
 @ValidationRule(
     value = "self.metadata.name.matches('^[a-z][a-z0-9-]{1,40}$')",
@@ -27,6 +28,11 @@ import io.fabric8.kubernetes.model.annotation.Version;
 @ValidationRule(
     value = "has(self.spec.access) && size(self.spec.access.callers) > 0",
     message = "spec.access.callers must name at least one calling client")
+@ValidationRule(
+    value =
+        "!has(self.spec.conversations) || !has(self.spec.conversations.retentionDays)"
+            + " || self.spec.conversations.retentionDays >= 1",
+    message = "spec.conversations.retentionDays must be at least 1")
 @Group("aisolate.dev")
 @Version("v1")
 @Kind("Airlock")

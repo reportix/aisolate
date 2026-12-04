@@ -4,6 +4,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockNotFoundException;
 import com.reportix.aisolate.backend.domain.airlock.ConflictException;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.audit.AuditException;
+import com.reportix.aisolate.backend.domain.conversation.ConversationException;
 import com.reportix.aisolate.backend.domain.credential.CredentialException;
 import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
@@ -62,6 +63,15 @@ public class GlobalExceptionHandler {
    */
   @ExceptionHandler(AuditException.class)
   ProblemDetail audit(AuditException e) {
+    return ProblemDetail.forStatusAndDetail(e.getStatus(), e.getMessage());
+  }
+
+  /**
+   * The conversation endpoints' own refusals, on the ingest port: a fixed sentence or a field's
+   * name, never a question, a ticket, a token or whose conversation it is.
+   */
+  @ExceptionHandler(ConversationException.class)
+  ProblemDetail conversation(ConversationException e) {
     return ProblemDetail.forStatusAndDetail(e.getStatus(), e.getMessage());
   }
 

@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import anyio
-from aisolate import AirlockRef, Answer, Evidence, LlmError, Passage, Principal, Status, Verdict
+from aisolate import AirlockRef, Answer, Conversation, Evidence, LlmError, Passage, Principal, Status, Verdict
 from aisolate.build import Handler
 from aisolate_runtime.telemetry import without_messages
 from opentelemetry import trace
 
 from aisolate_airlock import answer_format, audit, jsonw, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
+from aisolate_airlock.conversations import OpenConversation
 from aisolate_airlock.evidence import ToolEvidence
 from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages, Rows
 from aisolate_airlock.grounding import number as grounding_number
@@ -59,6 +60,8 @@ class Airlock:
     description: str = ""
     clients: tuple[str, ...] = ()
     """Machine clients admitted by azp alone, without an e-mail."""
+    keeps_conversations: bool = False
+    """Whether its airlock keeps each person's conversations: off unless its document says so."""
     testers: tuple[str, ...] | None = field(kw_only=True)
     """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft.
     Named at every construction: a default would read a forgotten list as no draft, open to everyone its
@@ -197,8 +200,9 @@ class ChatExchange:
     """The SDK's ``Exchange`` for the handlers, and everything AIsolate does around the model."""
 
     def __init__(self, airlock: Airlock, tool_server, model, emit: Callable[[dict], None], deadline: float,
-                 bearer: str, audit_: audit.ExchangeAudit):
+                 bearer: str, audit_: audit.ExchangeAudit, conversation: Conversation):
         self.airlock = airlock
+        self._conversation = conversation
         self.tool_server = tool_server
         self.model = model
         self.emit = emit
@@ -207,7 +211,7 @@ class ChatExchange:
         self.audit = audit_
         self.offered: list = []
         self.declared: dict[str, set[str]] = {}
-        self.conversation: list[dict] = []
+        self.messages: list[dict] = []
         self.browser_evidence: list[dict] = []
         self._question = ""
         self.contexts: list[str] = []
@@ -231,6 +235,10 @@ class ChatExchange:
     @property
     def question(self) -> str:
         return self._question
+
+    @property
+    def conversation(self) -> Conversation:
+        return self._conversation
 
     def add_evidence(self, source: str, passages) -> str | None:
         self._require_context_stage()
@@ -266,7 +274,7 @@ class ChatExchange:
             raise IllegalStateException("the exchange accepts evidence and context only during context preparation"
                                " (prepare and recall)")
 
-    # ── the conversation ──
+    # ── the messages the model is sent ──
 
     async def open(self, message: str, handlers, manager) -> list[dict]:
         self._question = message
@@ -283,8 +291,8 @@ class ChatExchange:
             await self._run_handler(handler, "memory_recall", tracing.PRE_LLM,
                                     lambda h=handler: h.instance.recall(self, manager))
         self.sealed = True
-        self.conversation.append({"role": "system", "content": prompts.PLATFORM_PREAMBLE + "\n\n"
-                                  + self.airlock.system_prompt + "\n\n" + prompts.ANSWER_FORMAT_INSTRUCTION})
+        self.messages.append({"role": "system", "content": prompts.PLATFORM_PREAMBLE + "\n\n"
+                              + self.airlock.system_prompt + "\n\n" + prompts.ANSWER_FORMAT_INSTRUCTION})
         context = ""
         if self.contexts:
             context += "\n\nContext for this question:" + "".join("\n\n" + t for t in self.contexts)
@@ -292,9 +300,9 @@ class ChatExchange:
             context += "\n\nDocuments for this question, each under its evidence id:" + "".join(self.passage_blocks)
         if context:
             # A document holding the delimiter would close the block, its rest read as the user's words.
-            self.conversation.append({"role": "user",
-                                      "content": "<context>" + _CONTEXT_TAG.sub("[context]", context) + "\n</context>"})
-        self.conversation.append({"role": "user", "content": message})
+            self.messages.append({"role": "user",
+                                  "content": "<context>" + _CONTEXT_TAG.sub("[context]", context) + "\n</context>"})
+        self.messages.append({"role": "user", "content": message})
         return self._within_budget()
 
     async def _run_handler(self, handler: Handler, stage: str, phase: str, call) -> None:
@@ -314,13 +322,13 @@ class ChatExchange:
         return bool(self.offered) and self.tool_calls_attempted == 0 and not self.browser_evidence
 
     def nudge_towards_tools(self, reply: str) -> list[dict]:
-        self.conversation.append({"role": "assistant", "content": reply or ""})
-        self.conversation.append({"role": "user", "content": prompts.USE_TOOLS_NUDGE})
+        self.messages.append({"role": "assistant", "content": reply or ""})
+        self.messages.append({"role": "user", "content": prompts.USE_TOOLS_NUDGE})
         return self._within_budget()
 
     def answer_from_evidence(self) -> list[dict]:
         text = prompts.ANSWER_NOW + "".join(f"\n\n[{i}] {r}" for i, r in self.tool_results_for_model.items())
-        self.conversation.append({"role": "user", "content": text})
+        self.messages.append({"role": "user", "content": text})
         return self._within_budget()
 
     # ── the model and its tools ──
@@ -333,21 +341,21 @@ class ChatExchange:
         self.audit.model_answered(reply.input_tokens, reply.output_tokens)
         return reply
 
-    async def ask(self, conversation: list[dict], with_tools: bool = True, schema: str | None = None
+    async def ask(self, messages: list[dict], with_tools: bool = True, schema: str | None = None
                   ) -> tuple[str, bool]:
-        """The model and its tool rounds; the rounds stay out of the conversation, as Spring AI's advisor
-        keeps them. A turn without tools still has each call it asks for answered and counted. Returns the
+        """The model and its tool rounds; the rounds stay out of the exchange's messages, as Spring AI's advisor
+        keeps them. A request without tools still has each call it asks for answered and counted. Returns the
         reply and whether the budget of tool calls ran out."""
         offered = [{"name": s.name, "description": s.description, "input_schema": s.input_schema}
                    for s in self.offered] if with_tools else []
         names = {s.name for s in self.offered} if with_tools else set()
-        messages = list(conversation)
+        rounds = list(messages)
         calls = 0
         while True:
-            reply = await self._model(messages, tools=offered or None, schema=schema)
+            reply = await self._model(rounds, tools=offered or None, schema=schema)
             if not reply.tool_calls:
                 return reply.text, False
-            messages.append({"role": "assistant", "content": reply.text, "tool_calls": reply.tool_calls})
+            rounds.append({"role": "assistant", "content": reply.text, "tool_calls": reply.tool_calls})
             for call in reply.tool_calls:
                 calls += 1
                 if calls > MAX_TOOL_CALLS_PER_EXCHANGE:
@@ -360,7 +368,7 @@ class ChatExchange:
                     # Gate 3: a name the airlock does not own is answered, never run.
                     self.tool_calls_attempted += 1
                     result = f"Tool not available: {name}"
-                messages.append({"role": "tool", "content": result, "tool_name": name})
+                rounds.append({"role": "tool", "content": result, "tool_name": name})
 
     async def run_tool(self, name: str, arguments) -> str:
         try:
@@ -439,15 +447,15 @@ class ChatExchange:
         from_rows = any(rows.by_handle for rows in self.citable_rows.values())
         if not as_written.figures and not from_rows:
             return as_written
-        self.conversation.append({"role": "assistant", "content": said})
-        self.conversation.append({"role": "user", "content": prompts.ANSWER_IN_FORMAT + "".join(
+        self.messages.append({"role": "assistant", "content": said})
+        self.messages.append({"role": "user", "content": prompts.ANSWER_IN_FORMAT + "".join(
             f"\n\n[{i}] {r}" for i, r in self.tool_results_for_model.items())})
         formatted = await self._in_format()
         grounded = _ground_in_format(grounding, formatted)
         if grounded is not None:
             return grounded
-        self.conversation.append({"role": "assistant", "content": formatted or ""})
-        self.conversation.append({"role": "user", "content": prompts.RETRY % _format_problem(formatted)})
+        self.messages.append({"role": "assistant", "content": formatted or ""})
+        self.messages.append({"role": "user", "content": prompts.RETRY % _format_problem(formatted)})
         grounded = _ground_in_format(grounding, await self._in_format())
         if grounded is not None:
             return grounded
@@ -473,7 +481,7 @@ class ChatExchange:
         answer = Answer(text, tuple(verdicts), self._question, grounding_json)
         for handler in memories:
             await self._run_handler(handler, "memory_remember", tracing.POST_LLM,
-                                    lambda h=handler: h.instance.remember(self, answer, manager))
+                                    lambda h=handler: _remember(h.instance, self, answer, manager))
 
     async def _verify(self, text: str, grounding_json: str, verifiers: list[Handler], manager) -> list[Verdict]:
         verdicts: list[Verdict] = []
@@ -511,7 +519,7 @@ class ChatExchange:
     def _within_budget(self) -> list[dict]:
         if self._out_of_time():
             raise DeadlineExceeded()
-        return list(self.conversation)
+        return list(self.messages)
 
     def _out_of_time(self) -> bool:
         return time.monotonic() >= self.deadline
@@ -544,6 +552,14 @@ def _format_problem(said: str | None) -> str:
         return str(problem)
 
 
+def _remember(memory, exchange: ChatExchange, answer: Answer, manager) -> None:
+    """A memory need keep nothing of its own: without ``remember`` it runs as a no-op on the same path as one with
+    it, its span and its line as Java's default ``remember`` leaves them."""
+    remember = getattr(memory, "remember", None)
+    if callable(remember):
+        remember(exchange, answer, manager)
+
+
 def _span_name(handler: Handler) -> str:
     return handler.description if handler.description and java_strip(handler.description) else handler.name
 
@@ -565,32 +581,55 @@ class AgentLoop:
 
     async def answer_user_message(self, airlock: Airlock, message: str, manager, client: str | None,
                                   emit: Callable[[dict], None], bearer: str, exchange_span=None,
-                                  sealing_key: SealingKey | None = None) -> None:
-        """``sealing_key`` is the asker's key admission took, which the exchange's audit line is sealed with; never
-        asked again here, so the line is sealed and kept whatever happens to the cache or the backend while the
-        exchange runs. None on a pod that does not seal, and on one whose key could not be had without failing closed:
-        the line is then dropped and counted."""
+                                  sealing_key: SealingKey | None = None, *, conversation: OpenConversation) -> None:
+        """Runs one exchange to its audit line. Nothing is raised to the caller but for a ``conversation`` that breaks
+        its contract, a bug raised where it shows: a view that is None or raises is raised after the ``error`` event
+        and the audit line; a ``requested`` that raises before any event or line, since the line would name the
+        conversation it cannot read.
+
+        ``sealing_key`` is the asker's key admission took, which the exchange's audit line is sealed with; never asked
+        again here, so the line is sealed and kept whatever happens to the cache or the backend while the exchange
+        runs. None on a pod that does not seal, and on one whose key could not be had without failing closed: the line
+        is then dropped and counted.
+
+        ``conversation`` is the person's as the pod opened it: the handlers read its view, the audit line names the id
+        the request named, and an exchange the person got an answer to is recorded in it after the line."""
         began = datetime.now(UTC)
         started = time.monotonic()
         # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
         asked_by = manager.principal.email if manager.principal.email is not None else manager.principal.sub
-        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, message)
+        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, conversation.requested, message)
 
         def watched(event: dict) -> None:
             exchange_audit.accept(event)
             emit(event)
 
         try:
-            await self._run(airlock, message, manager, exchange_audit, started, watched, bearer)
+            # Outside _run's catch, so a conversation that breaks its contract is raised at its cause and not turned
+            # into the exchange's own failure; inside this try, so the line is still written.
+            try:
+                view = conversation.view
+                if view is None:
+                    raise TypeError("OpenConversation.view is None")
+            except Exception:
+                # The stream is open: its client gets an end before the bug is raised.
+                watched(COULD_NOT_COMPLETE)
+                raise
+            await self._run(airlock, message, manager, view, exchange_audit, started, watched, bearer)
         finally:
+            # The one place every outcome passes: streamed or collected, answered or failed.
             line = exchange_audit.to_line(began, _ms(started), tracing.trace_id(exchange_span))
             if exchange_span is not None:
                 tracing.tag(exchange_span, "aisolate.outcome", line["outcome"])
                 for key, value in (line["figures"] or {}).items():
                     tracing.tag(exchange_span, f"aisolate.figures.{key}", value)
             self.audit_log.record(line, sealing_key)
+            # I don't know is an answer the person got; after an error they ask again, and the question that failed
+            # is no earlier question.
+            if line["outcome"] in ("answered", "dont_know"):
+                await _record(airlock, conversation, line)
 
-    async def _run(self, airlock, message, manager, exchange_audit, started, emit, bearer) -> None:
+    async def _run(self, airlock, message, manager, conversation, exchange_audit, started, emit, bearer) -> None:
         if self.model is None or self.model.provider != airlock.model:
             emit(NO_MODEL_ENDPOINT)
             return
@@ -605,7 +644,8 @@ class AgentLoop:
                  airlock.revision, _java_list(airlock.tools), _java_list(airlock.data_sources))
         log.info("handlers_resolved airlock=%s/%s context_prep=%s memory=%s verifier=%s", airlock.space,
                  airlock.id, *(_java_list(h.name for h in stage) for stage in handlers))
-        exchange = ChatExchange(airlock, self.tool_server, self.model, emit, deadline, bearer, exchange_audit)
+        exchange = ChatExchange(airlock, self.tool_server, self.model, emit, deadline, bearer, exchange_audit,
+                                conversation)
         try:
             reply, ran_out = await exchange.ask(await exchange.open(message, handlers, manager))
             if exchange.answered_without_tools():
@@ -632,11 +672,24 @@ class AgentLoop:
             raise
 
     async def collect_answer(self, airlock, message, manager, client, bearer, exchange_span=None,
-                             sealing_key: SealingKey | None = None) -> dict:
+                             sealing_key: SealingKey | None = None, *, conversation: OpenConversation) -> dict:
         events: list[dict] = []
         await self.answer_user_message(airlock, message, manager, client, events.append, bearer, exchange_span,
-                                       sealing_key)
+                                       sealing_key, conversation=conversation)
         return chat_answer(events, airlock.revision, tracing.trace_id(exchange_span))
+
+
+async def _record(airlock: Airlock, conversation: OpenConversation, line: dict) -> None:
+    """The exchange goes into the conversation with the line's own instant and trace, so the two can be matched. Also
+    when the line was dropped (a pod that does not fail closed and could not have the asker's key): the person was
+    answered, so their next question recalls this one. Whatever goes wrong here, the person already has the answer: a
+    conversation that misses one exchange is the lesser harm."""
+    try:
+        await conversation.record(datetime.fromisoformat(line["ts"]), line["trace_id"], line["question"])
+    except Exception as failed:  # noqa: BLE001 - record never raises by its contract; a bug costs one exchange
+        # The type alone: a message could quote the question or name the conversation.
+        log.warning("conversation exchange not recorded for %s/%s: %s", airlock.space, airlock.id,
+                    type(failed).__name__)
 
 
 def chat_answer(events: list[dict], revision: str, trace_id: str | None) -> dict:

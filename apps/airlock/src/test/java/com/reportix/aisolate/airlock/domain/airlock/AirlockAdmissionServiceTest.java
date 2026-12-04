@@ -38,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.JsonNode;
@@ -206,7 +207,7 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q"));
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q", null));
 
     // Assert: an admitted question's line could not be kept, so its key is not worth asking
     assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
@@ -220,7 +221,8 @@ class AirlockAdmissionServiceTest {
     Jwt nora = jwt(token("nora@example.com", "ceo"));
 
     // Act
-    Throwable thrown = catchThrowable(() -> service.admit("hr-acme", "no-such", "v1", nora, "q"));
+    Throwable thrown =
+        catchThrowable(() -> service.admit("hr-acme", "no-such", "v1", nora, "q", null));
 
     // Assert
     assertThat(thrown).isInstanceOf(AirlockNotFoundException.class);
@@ -247,7 +249,7 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService service = service(sealing(sink(1024, true), true), MACHINE);
 
     // Act
-    Admitted admitted = service.admit("hr-acme", airlock, "v1", jwt(claims), "q");
+    Admitted admitted = service.admit("hr-acme", airlock, "v1", jwt(claims), "q", null);
 
     // Assert: the person is the token's sub, never the e-mail, which can change hands
     assertThat(backend.keyRequests()).hasSize(1);
@@ -271,7 +273,7 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", asker, "q"));
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", asker, "q", null));
 
     // Assert: refused before the role is looked at, and no line, sealed or clear
     assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
@@ -287,8 +289,8 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(
-            () -> service.admit("hr-acme", "hr-assistant", "v1", intern, "What does Eric earn?"));
+        catchThrowable(() ->
+            service.admit("hr-acme", "hr-assistant", "v1", intern, "What does Eric earn?", null));
 
     // Assert
     assertThat(thrown).isInstanceOf(ForbiddenException.class);
@@ -310,8 +312,8 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(
-            () -> service.admit("hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?"));
+        catchThrowable(() ->
+            service.admit("hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?", null));
 
     // Assert: sealed for her as a refused role's line is, its reason readable beside it
     assertThat(thrown).isInstanceOf(ForbiddenException.class);
@@ -335,7 +337,7 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", intern, "q"));
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", intern, "q", null));
 
     // Assert: the refusal stands; its line is dropped and counted, never written in clear
     assertThat(thrown).isInstanceOf(ForbiddenException.class);
@@ -506,7 +508,7 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService admission = service(MACHINE);
 
     // Act
-    Admitted admitted = admission.admit("hr-acme", "machine", "v1", machine("knime"), "q");
+    Admitted admitted = admission.admit("hr-acme", "machine", "v1", machine("knime"), "q", null);
 
     // Assert
     assertThat(admitted.airlock().access().clients()).containsExactly("knime");
@@ -519,7 +521,8 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q"));
+        catchThrowable(
+            () -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", null));
 
     // Assert: no roles, so ROLE comes first
     assertThat(thrown)
@@ -545,7 +548,7 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> admission.admit("hr-acme", "chat-only", "v1", viaPartner, "q"));
+        catchThrowable(() -> admission.admit("hr-acme", "chat-only", "v1", viaPartner, "q", null));
 
     // Assert
     assertThat(thrown)
@@ -567,10 +570,34 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService admission = service(capturing, MACHINE);
 
     // Act
-    catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q"));
+    catchThrowable(() -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", null));
 
     // Assert
     assertThat(recorded).extracting(AuditEvent::user).containsExactly("sa-1");
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenARefusedRequestThatNamedAConversation_whenRefused_thenTheLineNamesIt(
+      String conversation) {
+    // Arrange: n8n is not among the clients machine lists
+    List<AuditEvent> recorded = new ArrayList<>();
+    AuditLog capturing =
+        new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()) {
+          @Override
+          public void record(AuditEvent event, SealingKey key) {
+            recorded.add(event);
+          }
+        };
+    AirlockAdmissionService admission = service(capturing, MACHINE);
+
+    // Act
+    catchThrowable(
+        () -> admission.admit("hr-acme", "machine", "v1", machine("n8n"), "q", conversation));
+
+    // Assert: the id the request named, whatever the airlock keeps; none named is null
+    assertThat(recorded).extracting(AuditEvent::conversation).containsExactly(conversation);
   }
 
   @Test
@@ -582,7 +609,8 @@ class AirlockAdmissionServiceTest {
     // Act
     Throwable thrown =
         catchThrowable(() ->
-            admission.admit("hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?"));
+            admission.admit(
+                "hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?", null));
 
     // Assert: the exception the pod answers 403 with, and the one line that says why
     assertThat(thrown)
@@ -600,6 +628,30 @@ class AirlockAdmissionServiceTest {
     assertThat(line.path("question").asString()).isEqualTo("What does Eric earn?");
   }
 
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10")
+  void givenDraft_whenAnAdmittedNonTesterAsksInAConversation_thenTheTesterRefusalNamesIt(
+      String conversation) {
+    // Arrange: the airlock admits nora, by the space's ceo; the draft's testers do not list her
+    AirlockAdmissionService admission = service(HR_ASSISTANT_DRAFT);
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    catchThrowable(() ->
+        admission.admit(
+            "hr-acme", "hr-assistant", "trial", nora, "What does Eric earn?", conversation));
+
+    // Assert: the id the request named, null when none, right after client as on every line
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("reason").asString()).isEqualTo("tester");
+    assertThat(line.has("conversation")).isTrue();
+    assertThat(line.path("conversation").isNull() ? null : line.path("conversation").asString())
+        .isEqualTo(conversation);
+    assertThat(line.propertyNames()).containsSubsequence("client", "conversation", "text");
+  }
+
   @Test
   void givenDraft_whenATokenWithAnEmptyEmailAsks_thenTheRefusalLineNamesTheEmailAsSent() {
     // Arrange: the token has an e-mail claim, the empty string. The schema's user is the claim as
@@ -609,7 +661,8 @@ class AirlockAdmissionServiceTest {
 
     // Act
     Throwable thrown =
-        catchThrowable(() -> admission.admit("hr-acme", "hr-assistant", "trial", emptyEmail, "q"));
+        catchThrowable(
+            () -> admission.admit("hr-acme", "hr-assistant", "trial", emptyEmail, "q", null));
 
     // Assert
     assertThat(thrown).isInstanceOf(ForbiddenException.class);
@@ -625,7 +678,7 @@ class AirlockAdmissionServiceTest {
     Jwt eric = jwt(token("eric@example.com", "employee"));
 
     // Act
-    Admitted admitted = admission.admit("hr-acme", "hr-assistant", "trial", eric, "q");
+    Admitted admitted = admission.admit("hr-acme", "hr-assistant", "trial", eric, "q", null);
 
     // Assert
     assertThat(admitted.airlock().version()).isEqualTo("trial");

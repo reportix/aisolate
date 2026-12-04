@@ -11,6 +11,7 @@ import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.audit.AuditRetention;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRetention;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository.Event;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
@@ -46,6 +47,7 @@ public class SpaceService {
   private final ClusterProperties cluster;
   private final TransactionOperations transactions;
   private final AuditRetention audit;
+  private final ConversationRetention conversations;
   private final Optional<PrometheusClient> metrics;
   private final VersionEvents events;
   private final Access access;
@@ -131,10 +133,10 @@ public class SpaceService {
 
   /**
    * Every space with all it holds, children first: no foreign key cascades. With a cluster, then
-   * everything applied there, once the delete committed. Last, Monitoring's stores: the audit trail
-   * (its Tracing list and the Audit page) and the product's series in the metrics store. The record
-   * of building stays, and says, in the same transaction as the delete, that each built version not
-   * withdrawn already was withdrawn by the admin who reset.
+   * everything applied there, once the delete committed. Then every conversation of everyone. Last,
+   * Monitoring's stores: the audit trail (its Tracing list and the Audit page) and the product's
+   * series in the metrics store. The record of building stays, and says, in the same transaction as
+   * the delete, that each built version not withdrawn already was withdrawn by the admin who reset.
    */
   public SpacesDeletedDTO deleteAll() {
     List<CredentialRepository.Row> gone = new ArrayList<>();
@@ -145,8 +147,10 @@ public class SpaceService {
     if (cluster.enabled()) {
       deleted = deleted.withCluster(clusterSync.clear(ClusterSyncService.PODS_PATIENCE));
     }
-    // After the pods: their last audit lines are in by then.
-    return deleted.withMonitoring(clearMonitoring());
+    // After the pods: their last appends and audit lines are in by then.
+    return deleted
+        .withConversations(conversations.dropAll().conversations())
+        .withMonitoring(clearMonitoring());
   }
 
   private SpacesDeletedDTO deleteRows(List<CredentialRepository.Row> gone) {
@@ -166,7 +170,8 @@ public class SpaceService {
     }
     int versionCount = versions.deleteAll();
     int airlockCount = airlocks.deleteAll();
-    return new SpacesDeletedDTO(spaces.deleteAll(), airlockCount, versionCount, null, null);
+    // conversations counted once the pods are gone (deleteAll)
+    return new SpacesDeletedDTO(spaces.deleteAll(), airlockCount, versionCount, 0, null, null);
   }
 
   private SpacesDeletedDTO.Monitoring clearMonitoring() {

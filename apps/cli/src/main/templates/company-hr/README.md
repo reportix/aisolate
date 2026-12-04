@@ -32,14 +32,17 @@ gradle/, gradlew, gradlew.bat       the Gradle wrapper; it provisions JDK 25 whe
 
 The template's classes: `ContractsContextPreparator` searches the employment contracts in the data
 source `hr` for the sections the asking user may read and adds them to the exchange as evidence.
-`SessionMemory` keeps each user's last three questions (200 characters each) while the airlock's
-process runs. `ContractTools` publishes two tools on AIsolate's tool server: `read_contract_terms`,
-the terms of the contracts as the HR system keeps them, and `fetch_salary`, the salary alone (The
-terms). A tool reaches the data only through the governed query AIsolate hands it and holds no
-connection and no rules. `ContractTermsVerifier` checks every figure the answer cites from them
-against the signed contract (The verifier). Grounding is AIsolate's: it checks that each figure is
-the cell it cites and each quote the contract's own words, and flags every number typed outside
-both (`docs/verification.md`).
+`SessionMemory` recalls the last three questions of the conversation the request names
+(`"conversation"` in the chat request; without one, the person's default conversation), 200
+characters each. AIsolate keeps them, sealed per person, for the airlock's retention; switch
+`conversations.keep` off in `aisolate.yaml` and nothing is kept or recalled. Run without a backend
+they live in the pod's memory and are gone at a restart. `ContractTools` publishes two tools on
+AIsolate's tool server: `read_contract_terms`, the terms of the contracts as the HR system keeps
+them, and `fetch_salary`, the salary alone (The terms). A tool reaches the data only through the
+governed query AIsolate hands it and holds no connection and no rules. `ContractTermsVerifier`
+checks every figure the answer cites from them against the signed contract (The verifier). Grounding
+is AIsolate's: it checks that each figure is the cell it cites and each quote the contract's own
+words, and flags every number typed outside both (`docs/verification.md`).
 
 ## Data sources
 

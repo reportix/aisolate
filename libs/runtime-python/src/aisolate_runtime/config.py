@@ -33,7 +33,7 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "dataSources": _DATA_SOURCES}},
     "Airlock": {"metadata": {"name": str}, "spec": {
         "space": str, "displayName": str, "description": str, "access": {"roles": [str], "callers": [str], "clients": [str]},
-        "llms": _LLMS, "dataSources": _DATA_SOURCES}},
+        "llms": _LLMS, "dataSources": _DATA_SOURCES, "conversations": {"keep": bool, "retentionDays": int}}},
     # No dataSources: a data source needs a login, and a version holds no credential.
     "AirlockVersion": {"metadata": {"name": str}, "spec": {
         "airlock": str, "version": str, "description": str,
@@ -137,6 +137,8 @@ class Version:
     access: Access
     """Its airlock's."""
     code: Code | None
+    keeps_conversations: bool
+    """Its airlock's ``spec.conversations.keep``: false unless the document says true."""
     testers: tuple[str, ...] | None
     """``spec.draft.testers`` as written: of those its airlock admits, the only ones a draft answers; none
     for a draft nobody can ask. None for a version that is no draft, which is why it has no default."""
@@ -289,6 +291,11 @@ def _check(value: Any, schema: Any, at: str) -> list[str]:
         return []
     if schema is str:
         return [] if isinstance(value, str) else [f"{at} must be a string"]
+    if schema is bool:
+        return [] if isinstance(value, bool) else [f"{at} must be a boolean"]
+    if schema is int:
+        # Python counts a boolean among its ints: true would read as 1.
+        return [] if isinstance(value, int) and not isinstance(value, bool) else [f"{at} must be an integer"]
     if isinstance(schema, list):
         if not isinstance(value, list):
             return [f"{at} must be a list"]
@@ -467,6 +474,9 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
             problems.append(f"{where}: spec.access.callers needs at least one caller")
         problems += [f"{where}: spec.access.roles {p}" for p in _role_problems(_get(spec, "access", "roles"))]
         problems += [f"{where}: spec.access.clients {p}" for p in _client_problems(_get(spec, "access", "clients"))]
+        days = _get(spec, "conversations", "retentionDays")
+        if days is not None and days < 1:
+            problems.append(f"{where}: spec.conversations.retentionDays must be at least 1")
     versions = {}
     for name, version in documents["AirlockVersion"].items():
         where = f"{file_of[f'AirlockVersion/{name}']}: AirlockVersion {name}"
@@ -530,6 +540,8 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         versions[name] = Version(
             name, space_id, airlock_id, label, spec.get("description"), prompt or "", tools, handlers, llm or "",
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
+            # Off unless said: true alone keeps, never a value Python would merely take for true.
+            _get(airlock_spec, "conversations", "keep") is True,
             testers, gateway,
         )
     return versions

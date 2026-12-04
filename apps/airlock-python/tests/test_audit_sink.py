@@ -159,7 +159,7 @@ def _exchange() -> dict:
     """An exchange with each of the four texts: question, answer, a tool argument, a quote."""
     return audit._line(datetime(2026, 10, 16, 20, 15, 30, 123000, tzinfo=UTC), "exchange",
                        "4bf92f3577b34da6a3ce929d0e0e4736", "acme", "hr", "v1", "7b2280eab4b5", "eric@example.com",
-                       "acme-chat", QUESTION, ANSWER, "answered", None,
+                       "acme-chat", None, QUESTION, ANSWER, "answered", None,
                        [{"name": "read_records", "args": {"entity": ARGUMENT}, "data_source": "hr", "rows": 1,
                          "rule_version": "v1.7b2280eab4b5", "sql_hash": "3f9a1c0d2b7e",
                          "rows_hash": "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a", "error": None}],
@@ -307,12 +307,12 @@ def test_given_no_ingest_when_recorded_then_the_clear_line_says_so():
     pod.log.record(_exchange(), None)
     pod.log.record(_exchange(), AuditBackend.key())
 
-    # Assert: text after client, the text in place, and the key changed nothing
+    # Assert: text after the conversation that follows client, the text in place, and the key changed nothing
     first, second = pod.out.getvalue().splitlines()
     assert second == first
     line = json.loads(first)
     keys = list(line)
-    assert keys[keys.index("client") + 1] == "text"
+    assert keys[keys.index("client") + 1:keys.index("client") + 3] == ["conversation", "text"]
     assert line["text"] == "clear"
     assert line["question"] == QUESTION
     assert "sealed" not in line
@@ -367,3 +367,46 @@ def test_given_an_ingest_and_keys_not_in_step_when_the_log_is_made_then_refused(
 
     # Assert
     assert str(refused.value) == "a pod with an ingest seals: its keys go with it"
+
+
+def _strict_stdout() -> tuple[io.BytesIO, io.TextIOWrapper]:
+    """Stdout as the pod has it, UTF-8 and strict, which cannot hold a lone surrogate."""
+    stdout = io.BytesIO()
+    return stdout, io.TextIOWrapper(stdout, encoding="utf-8", errors="strict", write_through=True)
+
+
+def _refusal_asking(question: str) -> dict:
+    return audit.refusal(datetime(2026, 10, 16, 20, 15, 30, 123000).astimezone(), None,
+                         "s", "a", "v", "r", "u@x", "c", None, question, "role", 3)
+
+
+def test_given_a_question_with_a_lone_surrogate_when_recorded_sealed_then_a_question_mark_on_stdout_and_in_the_buffer(
+        tmp_path):
+    # Arrange: a pod with an ingest, whose stdout and buffer both hold the sealed line
+    stdout, out = _strict_stdout()
+    token, buffer = tmp_path / "token", tmp_path / "buffer"
+    token.write_text("the-ingest-token\n")
+    buffer.mkdir()
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(buffer), 1 << 20, True)
+    log = audit.AuditLog(sink, stdout=True, out=out, keys=AuditKeys("http://127.0.0.1:9/v1/audit/keys", str(token)))
+
+    # Act
+    log.record(_refusal_asking("Is my \ud800 notice?"), AuditBackend.key())
+
+    # Assert: as the Java pod encodes its text, String.getBytes(UTF_8): a ? in its place, sealed
+    printed = stdout.getvalue()
+    assert [f.read_bytes() for f in buffer.iterdir()] == [printed.strip()]
+    opened = open_sealed(json.loads(printed), AuditBackend.private_key())
+    assert json.loads(opened["question"]) == "Is my ? notice?"
+
+
+def test_given_a_question_with_a_lone_surrogate_when_recorded_clear_then_a_question_mark_on_stdout():
+    # Arrange: a pod without an ingest, whose stdout holds the clear line
+    stdout, out = _strict_stdout()
+    log = audit.AuditLog(audit.AuditSink(None, None, None, 0, True), stdout=True, out=out)
+
+    # Act
+    log.record(_refusal_asking("Is my \ud800 notice?"))
+
+    # Assert: as the Java pod encodes its text, String.getBytes(UTF_8): a ? in its place
+    assert b'"question":"Is my ? notice?"' in stdout.getvalue()

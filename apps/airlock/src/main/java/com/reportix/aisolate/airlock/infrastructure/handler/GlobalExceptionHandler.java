@@ -6,9 +6,12 @@ import com.reportix.aisolate.airlock.domain.airlock.ForbiddenException;
 import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeFailedException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -38,9 +41,22 @@ public class GlobalExceptionHandler {
     return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "unknown airlock");
   }
 
+  /**
+   * Names the field at fault, never its value: a rejected value is the client's text. The message
+   * is judged first, so a request wrong in both answers the same whatever order the validator
+   * reports them in.
+   */
   @ExceptionHandler(MethodArgumentNotValidException.class)
-  ProblemDetail invalid() {
-    return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "message is blank or too long");
+  ProblemDetail invalid(MethodArgumentNotValidException invalid) {
+    Set<String> fields =
+        invalid.getBindingResult().getFieldErrors().stream()
+            .map(FieldError::getField)
+            .collect(Collectors.toSet());
+    String detail =
+        !fields.contains("message") && fields.contains("conversation")
+            ? "conversation is not 8 to 64 letters, digits, - or _"
+            : "message is blank or too long";
+    return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
   }
 
   /** Only a synchronous answer gets here: a stream says the same in its {@code error} event. */
