@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -46,6 +47,34 @@ class AuditLineTest {
     assertThat(parsed.columns().textMode()).isEqualTo("sealed");
     assertThat(parsed.columns().keyId()).isEqualTo(SealedLines.keyId());
     assertThat(AuditLine.columnsOf(parsed.body())).isEqualTo(parsed.columns());
+  }
+
+  @Test
+  void givenTheSealedToolCallLineOfTheVectors_whenParsed_thenAToolCallAnsweredAndSealed() {
+    // Arrange: one call a client made at the door, its arguments sealed as an exchange's are
+    String line = SealedLines.sealed("tool-call");
+
+    // Act
+    AuditLine.Columns columns = AuditLine.parse(line).columns();
+
+    // Assert
+    assertThat(columns.event()).isEqualTo("tool_call");
+    assertThat(columns.outcome()).isEqualTo("answered");
+    assertThat(columns.keyId()).isEqualTo(SealedLines.keyId());
+    assertThat(columns.textMode()).isEqualTo("sealed");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"chat", "tool-call", "TOOL_CALL"})
+  void givenASealedLineOfAnUnknownEvent_whenParsed_thenRefusedNamingTheThreeEvents(String event) {
+    // Arrange
+    String line = SealedLines.sealed("exchange", Map.of("event", event));
+
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
+
+    // Assert
+    assertRefused(thrown, "event: exchange, refusal or tool_call");
   }
 
   @Test
@@ -116,6 +145,23 @@ class AuditLineTest {
                 "the third call's arguments",
                 sealed("failed-call-between-two", line -> tool(line, 2).putObject("args"))),
             "tools[2].args: not on a sealed line"));
+    // A line of the door seals its one call's arguments as an exchange seals each call's
+    lines.add(
+        arguments(
+            named(
+                "a tool_call line's arguments",
+                sealed(
+                    "tool-call",
+                    line -> tool(line, 0).putObject("args").put("entity", "hr.compensation"))),
+            "tools[0].args: not on a sealed line"));
+    lines.add(
+        arguments(
+            named(
+                "the arguments of a call the door refused",
+                sealed(
+                    "refusal-door",
+                    line -> tool(line, 0).putObject("args").put("entity", "hr.compensation"))),
+            "tools[0].args: not on a sealed line"));
     return lines.stream();
   }
 

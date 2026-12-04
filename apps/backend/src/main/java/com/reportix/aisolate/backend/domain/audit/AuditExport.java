@@ -116,6 +116,8 @@ public class AuditExport {
         JsonNode line = JSON.readTree(row.body());
         pdf.block(
             UTC.format(c.ts()) + "    " + c.space() + " / " + c.airlock() + " / " + c.version());
+        // Most lines are exchanges: a refusal or a call at the door says what it is
+        if (!"exchange".equals(c.event())) pdf.field("Event", c.event());
         // A machine client asks without an e-mail: its client id says who.
         pdf.field("User", c.user() != null ? c.user() : c.client());
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
