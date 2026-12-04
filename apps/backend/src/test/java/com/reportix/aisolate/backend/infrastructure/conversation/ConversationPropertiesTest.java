@@ -19,13 +19,14 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 class ConversationPropertiesTest {
 
-  /** The four bounds' environment variables, as an operator sets them. */
+  /** The five bounds' environment variables, as an operator sets them. */
   private static final List<String> VARIABLES =
       List.of(
           "AISOLATE_CONVERSATIONS_RETENTION_DAYS",
           "AISOLATE_CONVERSATIONS_MAX_RETENTION_DAYS",
           "AISOLATE_CONVERSATIONS_MAX_EXCHANGES",
-          "AISOLATE_CONVERSATIONS_MAX_PER_PERSON");
+          "AISOLATE_CONVERSATIONS_MAX_PER_PERSON",
+          "AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES");
 
   @Configuration
   @EnableConfigurationProperties(ConversationProperties.class)
@@ -66,7 +67,8 @@ class ConversationPropertiesTest {
   void givenTheInstallsValues_whenAnAirlockNamesNone_thenThirtyDays(
       int retentionDays, Integer airlockDays, int expected) {
     // Arrange: the cap is 90 days, on an airlock's days and on the install's own
-    ConversationProperties properties = new ConversationProperties(retentionDays, 90, 200, 500);
+    ConversationProperties properties =
+        new ConversationProperties(retentionDays, 90, 200, 500, 262_144);
 
     // Act
     int inForce = properties.retentionInForce(airlockDays);
@@ -83,7 +85,7 @@ class ConversationPropertiesTest {
     // Act / Assert
     backend.run(started ->
         assertThat(started.getBean(ConversationProperties.class))
-            .isEqualTo(new ConversationProperties(30, 90, 200, 500)));
+            .isEqualTo(new ConversationProperties(30, 90, 200, 500, 262_144)));
   }
 
   static List<String> variables() {
@@ -106,5 +108,24 @@ class ConversationPropertiesTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining(variable)
             .hasMessageNotContainingAny(others));
+  }
+
+  @Test
+  void givenAnAnswerLimitAboveSixteenMebibytes_whenBound_thenRefused() {
+    // Arrange: the append reads twice the limit beyond its 1 MiB, so the limit bounds what one
+    // request may hold
+    ApplicationContextRunner above = backend("AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES=16777217");
+    ApplicationContextRunner atTheCap = backend("AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES=16777216");
+
+    // Act / Assert
+    above.run(started ->
+        assertThat(started)
+            .getFailure()
+            .rootCause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("AISOLATE_CONVERSATIONS_MAX_ANSWER_BYTES"));
+    atTheCap.run(started ->
+        assertThat(started.getBean(ConversationProperties.class).maxAnswerBytes())
+            .isEqualTo(16_777_216));
   }
 }

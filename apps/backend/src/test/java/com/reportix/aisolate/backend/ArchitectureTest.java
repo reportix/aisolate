@@ -125,9 +125,10 @@ class ArchitectureTest {
   /**
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
-   * audit's readers, those who build in the space, the readers of its versions' record, or anyone
-   * signed in for a list filtered to what they may see. The audit ingest, a person's audit key, the
-   * code fetch and a conversation's open and append are no user's ({@link
+   * audit's readers, those who build in the space, the readers of its versions' record, who may
+   * request an opening, the approver, the readers of openings, or anyone signed in for a list
+   * filtered to what they may see. The audit ingest, a person's audit key, the code fetch, a
+   * conversation's open and append and a person's history are no user's ({@link
    * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
@@ -159,6 +160,9 @@ class ArchitectureTest {
                                   Access.AUDIT_READER,
                                   Access.BUILDER,
                                   Access.RECORD_READER,
+                                  Access.OPENING_REQUESTER,
+                                  Access.APPROVER,
+                                  Access.OPENINGS_READER,
                                   Access.SIGNED_IN)
                               .contains(a.get("value").orElse(null))));
 
@@ -190,11 +194,13 @@ class ArchitectureTest {
   /**
    * An airlock pod hands its audit lines over and asks for a person's audit key with its airlock's
    * ingest token, and both pods fetch its code with its code token, not a user's; an airlock pod
-   * opens a person's conversation with its ingest token and the person's token, and appends to it
-   * with its ingest token and the ticket the open gave. The only endpoints without a role, each by
-   * its class and its name, so a second endpoint in those classes cannot slip past the rule above.
-   * AuditIntegrationTest, AuditKeyIntegrationTest, CodeIntegrationTest and
-   * ConversationIngestIntegrationTest pin what they check instead.
+   * opens a person's conversation with its ingest token and the person's token, appends to it with
+   * its ingest token and the ticket the open gave, and lists, reads and deletes the person's
+   * conversations with its ingest token and the person's token. The only endpoints without a role,
+   * each by its class and its name, so a second endpoint in those classes cannot slip past the rule
+   * above. AuditIntegrationTest, AuditKeyIntegrationTest, CodeIntegrationTest,
+   * ConversationIngestIntegrationTest and ConversationHistoryIntegrationTest pin what they check
+   * instead.
    */
   @ArchTest
   static final ArchRule givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole =
@@ -211,14 +217,15 @@ class ArchitectureTest {
           .should(
               ArchConditions.have(
                   DescribedPredicate.<JavaMethod>describe(
-                      "a name its class allows: ingest, keyFor, fetch, or open and append",
+                      "a name its class allows: ingest, keyFor, fetch, or a conversation's",
                       m ->
                           Map.of(
                                   AuditIngestController.class.getName(), List.of("ingest"),
                                   AuditKeyController.class.getName(), List.of("keyFor"),
                                   CodeController.class.getName(), List.of("fetch"),
                                   ConversationIngestController.class.getName(),
-                                      List.of("open", "append"))
+                                      List.of(
+                                          "open", "append", "list", "read", "delete", "deleteAll"))
                               .getOrDefault(m.getOwner().getName(), List.of())
                               .contains(m.getName()))))
           .andShould()

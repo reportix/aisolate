@@ -11,7 +11,8 @@ change to behaviour updates the page in `docs/` that describes it, in the same p
 The compose stack brings the customer database `acme` with its `hr` and `clients` schemas, seed and roles,
 AIsolate's own PostgreSQL, and Keycloak (login themes under `docker/keycloak/themes`) with two realms:
 `aisolate` (`docker/keycloak/realm-aisolate.json`), AIsolate's own, where the operators sign in to the UI and the CLI
-(`andrew` and `nora` admins, `auditor`, `jasmine` a developer, `guest` with no role), and `acme` (`docker/keycloak/realm-acme.json`), the
+(`andrew` and `nora` admins, `auditor`, `approver` who decides requests to read a person's audit text,
+`auditor-approver` with both of those roles, `jasmine` a developer, `guest` with no role), and `acme` (`docker/keycloak/realm-acme.json`), the
 organisation's, whose application users ask the airlocks (`eric`, `leo`, `nora`, `ivy`, `jasmine`). The integration
 tests start the same images through Testcontainers.
 

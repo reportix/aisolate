@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.personkey;
 
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import java.time.Instant;
+import java.util.regex.Pattern;
 
 /**
  * One row of {@code person_keys}: a person's key for one purpose. It holds no plain key: {@code
@@ -21,4 +22,8 @@ public record PersonKey(
     byte[] wrappedKey,
     String provider,
     String masterKeyRef,
-    Instant createdAt) {}
+    Instant createdAt) {
+
+  /** A key's id, as the directory makes it and a sealed line names it: pk_ and 16 hex digits. */
+  public static final Pattern KEY_ID = Pattern.compile("pk_[0-9a-f]{16}");
+}

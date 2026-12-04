@@ -8,6 +8,7 @@ import {
   CpuIcon,
   cx,
   DatabaseIcon,
+  EyeIcon,
   HomeIcon,
   PanelLeftIcon,
   SpacesIcon,
@@ -34,6 +35,7 @@ const ICONS: Record<RailIcon, ComponentType<{ size?: number; className?: string 
   llm: CpuIcon,
   "data-sources": DatabaseIcon,
   monitoring: ActivityIcon,
+  openings: EyeIcon,
 };
 
 type Props = { rail: Rail; collapsed: boolean; onToggle: () => void };

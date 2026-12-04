@@ -18,6 +18,9 @@ class InProcessConversationsTest {
 
   private static final Instant AT = Instant.parse("2026-12-03T10:15:30.123Z");
 
+  /** An exchange's answer document, which the pod's own memory takes and does not keep. */
+  private static final String ANSWER = "{\"answer\":\"Three months.\",\"dont_know\":false}";
+
   private final InProcessConversations memory = new InProcessConversations();
 
   @Test
@@ -54,7 +57,7 @@ class InProcessConversationsTest {
               .<Future<?>>mapToObj(n ->
                   threads.submit(() -> {
                     together.await();
-                    opened.get(n).record(AT, null, "Question " + n);
+                    opened.get(n).record(AT, null, "Question " + n, ANSWER);
                     return null;
                   }))
               .toList();
@@ -73,11 +76,11 @@ class InProcessConversationsTest {
   void givenAnOpenConversation_whenAnotherExchangeIsRecordedInIt_thenItsViewStaysAsItWasOpened() {
     // Arrange: a handler of the first exchange still reading its view
     OpenConversation first = memory.open("u-1", "conversation-v");
-    first.record(AT, null, "What is my notice period?");
+    first.record(AT, null, "What is my notice period?", ANSWER);
     OpenConversation second = memory.open("u-1", "conversation-v");
 
     // Act
-    second.record(AT, null, "And for a manager?");
+    second.record(AT, null, "And for a manager?", null);
 
     // Assert
     assertThat(first.view().questions()).isEmpty();
@@ -89,7 +92,7 @@ class InProcessConversationsTest {
   }
 
   private void recordIn(String id, String question) {
-    memory.open("u-1", id).record(AT, null, question);
+    memory.open("u-1", id).record(AT, null, question, ANSWER);
   }
 
   private List<String> questionsOf(String id) {

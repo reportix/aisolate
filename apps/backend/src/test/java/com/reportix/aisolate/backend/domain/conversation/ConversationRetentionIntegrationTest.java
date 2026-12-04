@@ -278,7 +278,8 @@ class ConversationRetentionIntegrationTest {
                 "v1",
                 null,
                 UUID.randomUUID().toString(),
-                new byte[29]);
+                new byte[29],
+                null);
             return slot.conversation();
           });
     }

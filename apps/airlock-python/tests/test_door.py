@@ -349,7 +349,8 @@ async def test_given_a_person_through_a_caller_of_the_chat_only_when_at_the_door
         "event": "refusal", "outcome": "refused", "reason": "client", "user": "eric@example.com",
         "client": "acme-chat", "space": "acme", "airlock": "hr", "version": "v1", "conversation": None,
         "question": None, "answer": None, "tools": tools}
-    assert f"403 POST {DOOR_PATH}: acme/hr does not admit client acme-chat" in caplog.text
+    # The route the request matched, as the Java pod's handler names it, never the request's path
+    assert f"403 POST {door.DOOR_ROUTE}: acme/hr does not admit client acme-chat" in caplog.text
     # The refusal's trace is the door's: its root, and admission under it
     spans = [s for s in SPANS.get_finished_spans() if format(s.context.trace_id, "032x") == line["trace_id"]]
     root = next(s for s in spans if s.name == "door acme/hr")

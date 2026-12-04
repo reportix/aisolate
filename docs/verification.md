@@ -169,8 +169,10 @@ says the rule found nothing wrong, not that the answer is right. To write one: [
 A tool call of an audit line can be run again, as it ran, to see whether the rows behind an answer are still
 the rows it was given. What it takes:
 
-- **Its arguments.** On a sealed line they are sealed with the asker's key, and cannot be read in AIsolate yet, so such a
-  call cannot be re-run from the line until openings exist; a line stored before sealing, or a headless pod's, holds them in clear.
+- **Its arguments.** On a sealed line they are sealed with the asker's key, so re-running its call needs them read within an
+  opening ([Audit, Openings](audit.md#openings)): an auditor's approved opening that covers the line serves each call's
+  arguments in `opened.tools`, and the read goes on the record; a line stored before sealing, or a headless pod's,
+  holds them in clear.
 - **The same revision.** The MCP server answers only for the revision it loaded. Re-run the call while the airlock
   still serves the line's `revision`, or deploy it again as it was: the revision is the hash of the global, the
   space's and the airlock's documents, so it comes back when all three are as they were.

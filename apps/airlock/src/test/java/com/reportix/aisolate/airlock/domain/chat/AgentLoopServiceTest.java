@@ -58,6 +58,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -69,8 +70,14 @@ import org.springframework.ai.retry.TransientAiException;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.ResourceAccessException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 class AgentLoopServiceTest {
 
@@ -123,6 +130,9 @@ class AgentLoopServiceTest {
   /** No spans, except where a test traces the exchange. */
   private ExchangeTracing tracing = new ExchangeTracing(ObservationRegistry.NOOP);
 
+  /** The airlock's JSON mapper, the bean Spring MVC writes the JSON answer with; a test's own. */
+  private JsonMapper airlockJson = JsonMapper.builder().build();
+
   private AgentLoopService service() {
     return service(Duration.ofMinutes(8));
   }
@@ -137,7 +147,7 @@ class AgentLoopServiceTest {
         "ollama",
         tools,
         handlerCatalog,
-        JsonMapper.builder().build(),
+        airlockJson,
         exchangeMaxDuration,
         tracing,
         new AuditLog(JsonMapper.builder().build(), meters));
@@ -1883,7 +1893,8 @@ class AgentLoopServiceTest {
   }
 
   /** One call to {@link OpenConversation#record}, and how many audit lines were out by then. */
-  record Recorded(Instant at, String traceId, String question, int auditLinesBefore) {}
+  record Recorded(
+      Instant at, String traceId, String question, String answer, int auditLinesBefore) {}
 
   /** The conversation {@link #CONVERSATION_ID}, with no earlier question, keeping each record. */
   private class RecordingConversation implements OpenConversation {
@@ -1901,18 +1912,45 @@ class AgentLoopServiceTest {
     }
 
     @Override
-    public void record(Instant at, String traceId, String question) {
-      records.add(new Recorded(at, traceId, question, audit.lines().size()));
+    public void record(Instant at, String traceId, String question, String answer) {
+      records.add(new Recorded(at, traceId, question, answer, audit.lines().size()));
     }
   }
 
-  @Test
-  void givenAnAnsweredExchange_whenFinished_thenRecordedOnceWithItsStartItsTraceAndItsQuestion() {
-    // Arrange: a tracer, so that the exchange has a trace to name
+  /**
+   * How a caller is answered: the events streamed, or the one JSON document collected from them.
+   */
+  enum Caller {
+    STREAMING,
+    ASKING_FOR_JSON
+  }
+
+  /**
+   * Asks for one exchange as {@code caller} does, and answers the document that caller has: for a
+   * streaming one, the document a JSON caller would have been sent.
+   */
+  private ChatAnswer ask(Caller caller, String question, OpenConversation conversation) {
+    return switch (caller) {
+      case STREAMING -> {
+        service()
+            .answerUserMessage(AIRLOCK, question, MANAGER, CLIENT, null, conversation, events::add);
+        yield ChatAnswer.from(events, AIRLOCK.revision(), tracing.traceId());
+      }
+      case ASKING_FOR_JSON ->
+          service().collectAnswer(AIRLOCK, question, MANAGER, CLIENT, null, conversation);
+    };
+  }
+
+  @ParameterizedTest
+  @EnumSource(Caller.class)
+  void givenAnAnsweredExchange_whenFinished_thenRecordedWithItsAnswerDocument(Caller caller) {
+    // Arrange: a tracer, so that the exchange has a trace to name; and a mapper of the airlock's
+    // own that no other writes alike, so that the document shows which one wrote it
     SimpleTracer tracer = new SimpleTracer();
     ObservationRegistry registry = ObservationRegistry.create();
     registry.observationConfig().observationHandler(new DefaultTracingObservationHandler(tracer));
     tracing = new ExchangeTracing(registry);
+    airlockJson = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
     RecordingConversation conversation = new RecordingConversation();
     tools.tool("read_records", args -> FakeToolClient.evidence(1, "own-record"));
     model
@@ -1920,50 +1958,117 @@ class AgentLoopServiceTest {
         .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
 
     // Act
-    tracing.exchange(
-        "hr-acme",
-        "acme-hr",
-        "v1",
-        () -> {
-          service()
-              .answerUserMessage(
-                  AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, conversation, events::add);
-          return null;
-        });
+    ChatAnswer answered =
+        tracing.exchange(
+            "hr-acme", "acme-hr", "v1", () -> ask(caller, "What is my salary?", conversation));
 
-    // Assert: once, after the audit line, with the line's instant and trace
+    // Assert: once, after the audit line, with the line's instant and trace, and the document a
+    // caller asking for JSON is sent, as the airlock's mapper writes it
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("outcome").asString()).isEqualTo("answered");
     assertThat(line.path("conversation").asString()).isEqualTo(CONVERSATION_ID);
     assertThat(line.path("trace_id").isString()).isTrue();
+    assertThat(answered.traceId()).isEqualTo(line.path("trace_id").asString());
     assertThat(conversation.records)
         .containsExactly(
             new Recorded(
                 Instant.parse(line.path("ts").asString()),
                 line.path("trace_id").asString(),
                 "What is my salary?",
+                airlockJson.writeValueAsString(answered),
                 1));
+    assertThat(
+            airlockJson
+                .readTree(conversation.records.getFirst().answer())
+                .path("answer")
+                .asString())
+        .isEqualTo("Your salary is 78,000 EUR.");
+    // The backend's reader refuses a document holding a key twice, and the question with it
+    assertThat(
+            JsonMapper.builder()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .build()
+                .readTree(conversation.records.getFirst().answer())
+                .isObject())
+        .isTrue();
   }
 
   @Test
-  void givenAnIDontKnow_whenFinished_thenRecorded() {
+  void givenAnIDontKnow_whenFinished_thenRecordedWithItsDocument() {
     // Arrange: no rows for this user, so the answer is the denial
     RecordingConversation conversation = new RecordingConversation();
     tools.tool("read_records", args -> FakeToolClient.evidence(0));
     model.toolCall("read_records", "{}").answer("Dana Okafor earns 240,000 EUR.");
 
     // Act
-    service()
-        .answerUserMessage(
-            AIRLOCK, "What does Dana earn?", MANAGER, CLIENT, null, conversation, events::add);
+    ChatAnswer answered = ask(Caller.STREAMING, "What does Dana earn?", conversation);
 
-    // Assert: a question answered I don't know is still one the person asked
+    // Assert: a question answered I don't know is still one the person asked, and its document
+    // says so
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("outcome").asString()).isEqualTo("dont_know");
     assertThat(conversation.records)
         .containsExactly(
             new Recorded(
-                Instant.parse(line.path("ts").asString()), null, "What does Dana earn?", 1));
+                Instant.parse(line.path("ts").asString()),
+                null,
+                "What does Dana earn?",
+                airlockJson.writeValueAsString(answered),
+                1));
+    JsonNode document = airlockJson.readTree(conversation.records.getFirst().answer());
+    assertThat(document.path("dont_know").asBoolean()).isTrue();
+    assertThat(document.path("answer").asString()).doesNotContain("240,000");
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenAnAnswerDocumentThatCannotBeWritten_whenFinished_thenRecordedWithItsQuestionAlone(
+      CapturedOutput output) {
+    // Arrange: a mapper that fails on the document alone, quoting it
+    airlockJson =
+        JsonMapper.builder()
+            .addModule(
+                new SimpleModule()
+                    .addSerializer(
+                        ChatAnswer.class,
+                        new ValueSerializer<ChatAnswer>() {
+                          @Override
+                          public void serialize(
+                              ChatAnswer answer, JsonGenerator json, SerializationContext context) {
+                            throw new IllegalStateException("could not write " + answer.answer());
+                          }
+                        }))
+            .build();
+    RecordingConversation conversation = new RecordingConversation();
+    model.answer("Three months.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock("ollama", List.of()),
+            "What is my notice period?",
+            MANAGER,
+            CLIENT,
+            null,
+            conversation,
+            events::add);
+
+    // Assert: the person has the answer, and the question is recorded without it; the log names
+    // the class, never the message
+    assertThat(events).last().isInstanceOf(ChatEvent.Done.class);
+    assertThat(conversation.records)
+        .singleElement()
+        .satisfies(recorded -> {
+          assertThat(recorded.question()).isEqualTo("What is my notice period?");
+          assertThat(recorded.answer()).isNull();
+        });
+    assertThat(output.getAll().lines().filter(logged -> logged.contains("answer not kept")))
+        .singleElement()
+        .satisfies(logged ->
+            assertThat(logged)
+                .endsWith(
+                    "conversation answer not kept for hr-acme/acme-hr: IllegalStateException"));
+    assertThat(output.getAll()).doesNotContain("could not write");
   }
 
   private static Arguments ending(
@@ -2041,7 +2146,7 @@ class AgentLoopServiceTest {
     OpenConversation throwing =
         new RecordingConversation() {
           @Override
-          public void record(Instant at, String traceId, String question) {
+          public void record(Instant at, String traceId, String question, String answer) {
             throw new IllegalStateException("could not store " + question + " in " + requested());
           }
         };

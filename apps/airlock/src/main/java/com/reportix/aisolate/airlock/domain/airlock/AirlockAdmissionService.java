@@ -215,13 +215,7 @@ public class AirlockAdmissionService {
       throw new AuditUnavailableException();
     }
     Instant began = Instant.now();
-    AirlockDefinition airlock =
-        airlocks
-            .findAirlock(airlockId, version)
-            .filter(found -> found.spaceId().equals(spaceId))
-            .filter(entrance::opens)
-            .orElseThrow(
-                () -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
+    AirlockDefinition airlock = served(spaceId, airlockId, version, entrance);
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
     span.asked(airlock, user.azp());
     SealingKey key;
@@ -239,17 +233,7 @@ public class AirlockAdmissionService {
           refusalLine.of(
               began, airlock, user, reason, Duration.between(began, Instant.now()).toMillis()),
           key);
-      throw new ForbiddenException(
-          airlock.spaceId()
-              + "/"
-              + airlock.id()
-              + " does not admit "
-              + switch (failure.get()) {
-                case ROLE -> "roles " + new TreeSet<>(user.roles()) + " from client " + user.azp();
-                case CLIENT -> "client " + user.azp();
-                case TESTER ->
-                    "client " + user.azp() + ": not a tester of draft " + airlock.version();
-              });
+      throw forbidden(airlock, user, failure.get());
     }
     return new Admitted(airlock, key);
   }
@@ -257,6 +241,60 @@ public class AirlockAdmissionService {
   /** The line's user: the e-mail as the token sends it, its sub when it sends none. */
   private static String asker(Principal user) {
     return user.email() != null ? user.email() : user.sub();
+  }
+
+  /**
+   * H4's checks 3 and 4 for a request of the person's history: the version (404), then the roles,
+   * callers and clients, and a draft's testers (403), exactly as a question is admitted: at the
+   * chat's entrance, never the door's, since a call at the door belongs to no conversation. No
+   * audit key is asked, no line written and the audit buffer not looked at (decision 2): the audit
+   * trail records exchanges, and reading one's own history is none, so a trail that cannot keep a
+   * line does not keep a person from their history.
+   *
+   * @param userToken the validated bearer token of the person, as Spring Security decoded it
+   * @return the version asked, its airlock's settings with it
+   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws ForbiddenException the airlock does not admit the token, or the version is a draft and
+   *     the token not one of its testers (403)
+   */
+  public AirlockDefinition admitToHistory(
+      String spaceId, String airlockId, String version, Jwt userToken) {
+    AirlockDefinition airlock = served(spaceId, airlockId, version, Entrance.CHAT);
+    Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
+    Optional<Principal.AdmissionFailure> failure = Entrance.CHAT.failure(user, airlock);
+    if (failure.isPresent()) {
+      throw forbidden(airlock, user, failure.get());
+    }
+    return airlock;
+  }
+
+  /**
+   * The version this pod serves under that label, in that space, with that entrance, else 404: a
+   * version without the entrance is unknown here.
+   */
+  private AirlockDefinition served(
+      String spaceId, String airlockId, String version, Entrance entrance) {
+    return airlocks
+        .findAirlock(airlockId, version)
+        .filter(found -> found.spaceId().equals(spaceId))
+        .filter(entrance::opens)
+        .orElseThrow(() -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
+  }
+
+  /** The refusal's reason for the pod's log, which names the airlock and never the person. */
+  private static ForbiddenException forbidden(
+      AirlockDefinition airlock, Principal user, Principal.AdmissionFailure failure) {
+    return new ForbiddenException(
+        airlock.spaceId()
+            + "/"
+            + airlock.id()
+            + " does not admit "
+            + switch (failure) {
+              case ROLE -> "roles " + new TreeSet<>(user.roles()) + " from client " + user.azp();
+              case CLIENT -> "client " + user.azp();
+              case TESTER ->
+                  "client " + user.azp() + ": not a tester of draft " + airlock.version();
+            });
   }
 
   /**
@@ -295,7 +333,12 @@ public class AirlockAdmissionService {
     }
     return Optional.of(
         new AirlockSummaryDTO(
-            airlock.id(), airlock.space(), airlock.name(), airlock.description(), versions));
+            airlock.id(),
+            airlock.space(),
+            airlock.name(),
+            airlock.description(),
+            airlock.conversations(),
+            versions));
   }
 
   /**

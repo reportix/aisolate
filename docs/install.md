@@ -22,7 +22,7 @@ databases and the model server must provide comes first.
 
 AIsolate ships no identity provider. Two groups of people sign in, and they may come from two providers: the
 **operators** (AIsolate's own users: admins, auditors, developers) sign in to the AIsolate UI and the CLI, and the
-**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open;
+**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open and a person's history requests;
 `platform.identity.operators` is the operators' one, which the backend trusts and the UI and the CLI sign in at. Leave it empty and one provider serves both.
 A space and an airlock list the roles they admit, and the provider must put the organisation's roles in the token's roles claim: a space's roles may ask every airlock of the space, an airlock's own roles that airlock only
 ([Roles](concepts.md#vocabulary)). Any OpenID Connect provider authenticates the people (Keycloak, Microsoft Entra ID, Okta).
@@ -32,16 +32,25 @@ A space and an airlock list the roles they admit, and the provider must put the 
 | OIDC discovery and JWKS | both | AIsolate validates tokens with the published keys and calls the provider for nothing else. |
 | The audience `aisolate` | both | Every token AIsolate accepts carries `aud: aisolate`. In Keycloak: an audience mapper that every client gets as a realm default, registered ones too. |
 | `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers and its builders, and the e-mail of a person who asks an airlock is how a draft names its testers. With two providers a builder, named by the e-mail of their operators' sign-in, needs an account at the provider of the people who ask airlocks with the same e-mail, and a role the airlock lists, to try their own draft. AIsolate does not check `email_verified`. |
-| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail alone, and neither asks an airlock. |
+| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail and requests to read a person's audit text, `aisolate-audit-approver` decides those requests and reads no audit line, and none of them asks an airlock. |
+| `sub` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default). An opening is its requester's by it, and an approver is told from the requester by it: a token without it, or with a blank one, is refused 403 `forbidden` on a request for an opening, on each of its steps, on the lists of the caller's openings and of those waiting for them, and on a read within an opening ([API](api.md#the-openings-endpoints)). |
 | `auth_time` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default), so a reveal of a stored credential can tell a login from five minutes ago from one from last week. Without it a reveal is refused, `the identity provider sends no auth_time claim`, and nothing else changes. A direct grant carries none even then: only a browser login does. |
 | Public PKCE clients | operators' | `aisolate-ui` for the AIsolate UI; `aisolate-cli` with the redirect `http://127.0.0.1/*`; the CLI asks for `openid profile email` and its session lasts as long as the provider's sign-in session. |
 | The chat's client | application users' | Dynamic client registration (RFC 7591) with the chat's host trusted, or a registered public PKCE client. An airlock admits it by its client id in `access.callers`, or with `*`. |
 
+**The approver's role.** Create the realm role `aisolate-audit-approver` in the organisation's identity provider, beside
+`aisolate-admin` and `aisolate-auditor`, and give it to the people who decide a request to read a person's audit text
+([Audit, Openings](audit.md#openings)). A request needs one approver, never its requester, so by default two people
+take part: an auditor and a different person with this role. An install that has one person for both sets
+`platform.audit.openings.approvals` to `1`, and then every request is approved as it is made and the record says so;
+the other settings are in [Configuration](configuration.md). On the chart's own Keycloak, an operators' realm that was
+imported before this role existed does not gain it: create it in the admin console.
+
 A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`) admits everyone who holds a token: never list one in `access.roles`.
 
-The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
+The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients. Both are complete examples. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
 
-Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
+Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation or asks for their history (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
 ## Database roles
 
@@ -108,16 +117,18 @@ keep its backup apart from the database's, since whoever holds both opens every 
 in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
 line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
 the backend logs an ERROR at start when it holds such keys. Lose the master key, or render a new one as above, and
-every conversation is gone for good: each person's memory key is replaced at their next conversation
+every conversation is gone for good: each person's memory key is replaced at their next question, never by reading
+their history, which until then shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
-memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
-`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647
-or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
-airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps and the
-conversations a person keeps in one airlock ([Configuration](configuration.md#backend)). A removed conversation can
-survive, sealed, in a database backup, beside its wrapped key; how long backups live is the operator's decision.
+memory key ([Conversations](security.md#conversations)), and each answer kept beside its question, for the person to read
+back. The chart's `platform.conversations.retentionDays` (30),
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647,
+and `.maxAnswerBytes` (262144), a whole number from 1 to 16777216, or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
+airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps, the
+conversations a person keeps in one airlock and the largest answer document kept, in bytes ([Configuration](configuration.md#backend)). A removed conversation can
+survive, sealed, in a database backup, beside its wrapped key, its answers sealed as its questions are; how long backups live is the operator's decision.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's
@@ -137,12 +148,13 @@ each opens the same wrapped keys. Set `.region` only to state the ARN's Region, 
 
 Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
 wrapped under the former one do not open under the new one. As with a new master key, the backend logs an ERROR at
-start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
+start, and replaces each person's memory key at their next question, their earlier conversations lost with it;
+reading their history replaces none, and shows those conversations unreadable
 ([Security, Conversations](security.md#conversations)).
 
 Choose the provider at the first install: changing it later, from `secret` to `aws-kms` or back, is not supported,
-since neither opens a key the other wrapped. Each person's memory key is replaced at their next conversation, every
-conversation lost with it, and a person who already had an audit key keeps it, so every line sealed for them, after
+since neither opens a key the other wrapped. Each person's memory key is replaced at their next question, every
+conversation lost with it (reading their history replaces none), and a person who already had an audit key keeps it, so every line sealed for them, after
 the change as well, stays sealed under a key the new provider does not open; changing back does the same to the keys
 made in between.
 
@@ -171,7 +183,10 @@ made in between.
   people start at once. A person's first conversation costs one `GenerateDataKeyWithoutPlaintext` (AES_256), and
   their conversations one `Decrypt` per five minutes of activity, the time the backend keeps a memory key unwrapped.
   These two share the symmetric quota of 10,000 a second or more; a conversation whose call KMS refuses is answered
-  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)).
+  without its earlier questions, and its exchange is not kept ([Conversations](security.md#conversations)). A memory
+  key that no longer opens is not kept unwrapped, so while it stays so each list or read of that person's
+  history with a text to open logs one WARN and costs at most one `Decrypt` (none when the key is another KMS key's),
+  until their next question replaces the key.
 - **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons (503);
   once a person's memory key has left the backend's memory (five minutes at most), their exchanges are answered
   without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then
@@ -264,18 +279,24 @@ the policy: keep it, since a key whose administrators' role is lost is left to A
 }
 ```
 
-AIsolate opens no audit key yet. Planned: openings, approved under a two-person rule by holders of the realm role
-`aisolate-audit-approver`. The key policy chosen at install decides how KMS takes part in them.
+AIsolate opens a person's audit key only to read that person's lines within an opening
+([Audit, Openings](audit.md#openings)): an auditor's request, which a holder of the realm role
+`aisolate-audit-approver` other than the requester approves (by default; with `platform.audit.openings.approvals: 1`
+each request is approved as it is made, and its record says so). The key policy chosen at install decides how KMS
+takes part in them.
 
-- **By default** (the policy above), the backend's role may open audit keys at any time; the openings AIsolate plans,
-  which a second person with the realm role `aisolate-audit-approver` will approve, will decide when it does, and KMS
-  logs every opening.
+- **By default** (the policy above), the backend's role may decrypt audit keys at any time, and the openings decide
+  when it does: the backend unwraps the person's key on the first read within an approved opening, records the unwrap
+  on the opening's record (`key_unwrapped`), and keeps the key in memory for at most five minutes. KMS logs every
+  `Decrypt`.
 - **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
   statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
-  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
-  will wait for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
-  audit line of that person for as long as it lives: the period and the scope are AIsolate's to enforce, so retire it
-  promptly. The approvers' AWS role belongs to the people who will hold the realm role `aisolate-audit-approver`.
+  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), a read within
+  the opening is 503 `waiting for the key service`, and a retired grant can also keep working for up to five
+  minutes. A grant opens every audit line of that person for as long as it lives: the period and the scope are
+  AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the people who hold the realm role
+  `aisolate-audit-approver`. With `platform.audit.openings.approvals: 1` AIsolate asks no second person, and the
+  grant is then the only one.
 
 ```json
     {
@@ -319,7 +340,8 @@ aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12
   --grant-id <the grant id create-grant answered>
 ```
 
-`<subject>` is the person's `sub`, exactly. This grant is what each opening will need.
+`<subject>` is the person's `sub`, exactly: the opening's page in the AIsolate UI shows it as **Subject**. This grant
+is what each opening needs.
 
 ## Builders
 

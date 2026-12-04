@@ -636,6 +636,34 @@ class ChatEndpointSecurityTest {
         .hasValue("http://localhost:3000");
   }
 
+  @Test
+  void givenAnotherOrigin_whenItPreflightsADelete_thenAllowed() {
+    // Arrange: the sample chat deletes a conversation from its own origin
+    HttpRequest request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://localhost:"
+                        + port
+                        + "/v1/spaces/hr-acme/airlocks/acme-hr/versions/v1/conversations/"
+                        + "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"))
+            .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+            .header("Origin", "http://localhost:3000")
+            .header("Access-Control-Request-Method", "DELETE")
+            .header("Access-Control-Request-Headers", "authorization")
+            .build();
+
+    // Act
+    HttpResponse<String> response = Http.send(request);
+
+    // Assert: without DELETE among the allowed methods the browser never sends the delete
+    assertThat(response.statusCode()).isIn(200, 204);
+    assertThat(response.headers().firstValue("Access-Control-Allow-Origin"))
+        .hasValue("http://localhost:3000");
+    assertThat(response.headers().allValues("Access-Control-Allow-Methods"))
+        .flatMap(methods -> List.of(methods.split(",\\s*")))
+        .contains("DELETE");
+  }
+
   private HttpResponse<String> chat(String bearer, String airlockId, String body) {
     return chat(bearer, airlockId, "text/event-stream", body);
   }

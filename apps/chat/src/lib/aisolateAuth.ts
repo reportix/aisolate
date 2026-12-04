@@ -2,7 +2,7 @@
 // client of a protected resource. Nothing here knows about Keycloak: AIsolate's discovery document names the
 // identity provider, the provider's own metadata names its endpoints. Registration is forwarded by
 // the same-origin route /api/aisolate/register (browsers cannot register anonymously themselves).
-import { trimSlash, userManagerSettings } from "@/ui";
+import { Unauthorized, trimSlash, userManagerSettings } from "@/ui";
 import { UserManager, type User } from "oidc-client-ts";
 import { useSyncExternalStore } from "react";
 import { clearChats } from "./chats";
@@ -221,6 +221,12 @@ export class NotConnected extends Error {
     super("Not connected to AIsolate");
   }
 }
+
+/**
+ * Whether a failure ends the session: no token to send (`accessToken`), or AIsolate refusing the one
+ * sent (`expectOk`'s Unauthorized). The page signs the person out on either.
+ */
+export const endsSession = (e: unknown) => e instanceof NotConnected || e instanceof Unauthorized;
 
 function registrationFor(aisolateUrl: string): Registration | undefined {
   const url = trimSlash(aisolateUrl);

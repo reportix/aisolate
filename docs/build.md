@@ -78,11 +78,11 @@ where you type says so, so look at it before you ask. Once it took a link, it ta
 reload does not open a new chat.
 
 When the airlock keeps conversations, what a tester asks your draft is remembered as anything asked of the airlock is:
-the question, never the answer, under that person and the conversation their chat names, which in the sample chat is
+the question and its answer, the answer for the person's history and never recalled, under that person and the conversation their chat names, which in the sample chat is
 always their `default` one. It belongs to the airlock, not to your draft: its other versions, a later one and the
 published one included, recall it, and your draft recalls what the person asked them in that conversation. Stopping or
 withdrawing the draft removes none of it: a conversation goes once it has sat idle for the airlock's retention days, or
-when the admin erases it ([Concepts](concepts.md#vocabulary)).
+when the admin erases it ([Concepts](concepts.md#vocabulary)). The person's history is the airlock's too: a tester reads and deletes it through the draft's own path, `…/versions/<draft>/conversations`, and sees the conversations asked of the airlock's other versions ([API](api.md#the-persons-conversations)).
 
 **Counts** on a row show what the version's exchanges came to: how many exchanges it had, how many ended in "I don't
 know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an answer, and

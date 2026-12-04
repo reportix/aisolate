@@ -9,10 +9,17 @@ import java.util.List;
  * token its door admits, to reach a version's tools.
  *
  * @param space the id of its space, which its endpoints name
+ * @param conversations whether it keeps conversations, so a client may name them and ask for
+ *     history
  * @param versions in version order; none before its first deploy
  */
 public record AirlockSummaryDTO(
-    String id, String space, String name, String description, List<Version> versions) {
+    String id,
+    String space,
+    String name,
+    String description,
+    boolean conversations,
+    List<Version> versions) {
 
   /**
    * @param endpoint where a chat client posts its messages

@@ -460,6 +460,146 @@ class MemoryKeysIntegrationTest {
         .doesNotContain(subject);
   }
 
+  // What reading a person's history asks for: the key they have, never one made or replaced
+
+  @Test
+  void givenANewPerson_whenTheirExistingKeyIsAsked_thenNoneAndNoKeyMade() {
+    // Arrange
+    String subject = subject();
+
+    // Act
+    var existing = memoryKeys().existing(subject);
+
+    // Assert
+    assertThat(existing).isEmpty();
+    assertThat(rowsOf(subject, KeyPurpose.MEMORY)).isZero();
+    assertThat(keyService.unwraps).hasValue(0);
+  }
+
+  @Test
+  void givenAKeyThatOpens_whenTheirExistingKeyIsAsked_thenThatKeyAndHeldInMemory() {
+    // Arrange
+    String subject = subject();
+    PersonKey made = directory().getOrCreate(subject, KeyPurpose.MEMORY);
+    MemoryKeys memoryKeys = memoryKeys();
+
+    // Act
+    var existing = memoryKeys.existing(subject);
+
+    // Assert: in memory as a question's key is, so the question that follows unwraps nothing
+    assertThat(existing)
+        .hasValueSatisfying(inUse -> {
+          assertThat(inUse.keyId()).isEqualTo(made.keyId());
+          assertThat(inUse.key().getEncoded()).isEqualTo(directory().unwrap(made));
+        });
+    int unwraps = keyService.unwraps.get();
+    assertThat(memoryKeys.of(subject)).isEqualTo(existing.orElseThrow());
+    assertThat(keyService.unwraps).hasValue(unwraps);
+  }
+
+  @Test
+  void givenAKeyAQuestionUnwrapped_whenTheirExistingKeyIsAsked_thenFromMemory() {
+    // Arrange
+    String subject = subject();
+    MemoryKeys memoryKeys = memoryKeys();
+    InUse asked = memoryKeys.of(subject);
+
+    // Act
+    var existing = memoryKeys.existing(subject);
+
+    // Assert
+    assertThat(existing).contains(asked);
+    assertThat(keyService.unwraps).hasValue(1);
+  }
+
+  /** A key wrapped under another master key, and one whose bytes are damaged: neither opens. */
+  static Stream<Arguments> keysThatDoNotOpen() {
+    return Stream.of(
+        arguments(named("wrapped under another master key", Reason.KEY_CHANGED)),
+        arguments(named("damaged", Reason.DAMAGED)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("keysThatDoNotOpen")
+  void givenAKeyThatDoesNotOpen_whenTheirExistingKeyIsAsked_thenNoneAndNothingReplaced(
+      Reason reason, CapturedOutput output) {
+    // Arrange
+    String subject = subject();
+    PersonKey before = keyThatDoesNotOpen(subject, reason);
+    MemoryKeys memoryKeys = memoryKeys();
+
+    // Act
+    var existing = memoryKeys.existing(subject);
+
+    // Assert: the key stays for the person's next question, and is not held in memory
+    assertThat(existing).isEmpty();
+    assertThat(rowsOf(subject, KeyPurpose.MEMORY)).isEqualTo(1);
+    assertThat(memoryKeyOf(subject)).usingRecursiveComparison().isEqualTo(before);
+    assertThat(replaced()).isZero();
+    assertThat(memoryKeys.held()).isZero();
+    assertThat(output.getAll())
+        .contains(
+            "memory key "
+                + before.keyId()
+                + " did not open ("
+                + reason
+                + "): left for its person's next question")
+        .doesNotContain(subject);
+  }
+
+  @Test
+  void givenTheKeyServiceIsDown_whenTheirExistingKeyIsAsked_thenUnavailableAndNothingIsReplaced(
+      CapturedOutput output) {
+    // Arrange
+    String subject = subject();
+    PersonKey before = directory().getOrCreate(subject, KeyPurpose.MEMORY);
+    keyService.failure.set(new KeyServiceUnavailableException("the key service is down", null));
+
+    // Act
+    var asked = assertThatThrownBy(() -> memoryKeys().existing(subject));
+
+    // Assert
+    asked.isInstanceOf(KeyServiceUnavailableException.class);
+    assertNothingReplaced(subject, before, output);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void givenACallerInATransaction_whenTheirExistingKeyIsAsked_thenRefused(boolean inMemory) {
+    // Arrange
+    String subject = subject();
+    MemoryKeys memoryKeys = memoryKeys();
+    if (inMemory) {
+      memoryKeys.of(subject);
+    }
+
+    // Act
+    var asked =
+        assertThatThrownBy(
+            () -> transactions.executeWithoutResult(tx -> memoryKeys.existing(subject)));
+
+    // Assert
+    asked.isInstanceOf(IllegalStateException.class).hasMessageContaining("transaction");
+  }
+
+  /** The person's memory key, made so that the present key service says it does not open. */
+  private PersonKey keyThatDoesNotOpen(String subject, Reason reason) {
+    if (reason == Reason.KEY_CHANGED) {
+      CreatedKey wrappedElsewhere =
+          new SecretKeyService(ANOTHER_MASTER_KEY, false).createDataKey(subject, KeyPurpose.MEMORY);
+      repository.insertIfAbsent(
+          keyId(), subject, KeyPurpose.MEMORY, wrappedElsewhere, SecretKeyService.PROVIDER);
+      return memoryKeyOf(subject);
+    }
+    PersonKey made = directory().getOrCreate(subject, KeyPurpose.MEMORY);
+    byte[] damaged = made.wrappedKey().clone();
+    damaged[damaged.length - 1] ^= 1;
+    db.sql("UPDATE person_keys SET wrapped_key = ? WHERE key_id = ?")
+        .params(damaged, made.keyId())
+        .update();
+    return memoryKeyOf(subject);
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void givenACallerInATransaction_whenAsked_thenRefused(boolean inMemory) {
