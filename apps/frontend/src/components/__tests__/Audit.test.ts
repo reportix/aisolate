@@ -662,6 +662,31 @@ describe("a gateway line's page", () => {
     // Assert
     expect(html).toContain("Which meeting room is free on Friday afternoon?");
     expect(html).not.toContain("Sealing key");
+    expect(html).not.toContain(GATEWAY_REQUEST_SEALED);
+    expect(html).not.toContain("Request opening");
+  });
+
+  it("givenAnAnswerLineStoredInClear_whenRendered_thenTheAssistantsMessageInPlace", () => {
+    // Arrange: a development install's gateway writes its answer line in clear too
+    const clear: AuditDetail = {
+      ...gatewayAnswerDetail,
+      event: {
+        ...gatewayAnswerDetail.event,
+        text: "clear",
+        sealed: undefined,
+        answer: gatewayAnswer,
+      },
+    };
+
+    // Act
+    const html = read(view(intact, clear, gatewayRequestSummary));
+
+    // Assert: the message as delivered, its tool call among it, and nothing said of a seal
+    expect(html).toContain(">Answer</h2>");
+    expect(html).toContain(gatewayAnswer.content);
+    expect(html).toContain("find_free_rooms");
+    expect(html).not.toContain(GATEWAY_ANSWER_SEALED);
+    expect(html).not.toContain("Sealing key");
   });
 
   it("givenAGatewayLine_whenRendered_thenItsTechnicalDetailsHoldItsHashTraceAndKey", () => {
@@ -674,7 +699,10 @@ describe("a gateway line's page", () => {
     expect(technical).toContain(gatewayAnswerDetail.hash);
     expect(technical).toContain("9f2c4e6a8b0d4f1e3a5c7e9b1d3f5a7c");
     expect(technical).toContain("pk_00000000000000a1");
+    // A gateway runs no governed query: no tool entry, so no rows hash, rules or fingerprint
     expect(technical).not.toContain("Rows hashes");
+    expect(technical).not.toContain(">Rules<");
+    expect(technical).not.toContain("Obligations hashes");
   });
 });
 

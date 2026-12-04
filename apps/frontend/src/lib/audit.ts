@@ -73,7 +73,7 @@ export type AuditSummary = {
   /** null on a gateway's request line, recorded before the model is called. */
   outcome: Outcome | GatewayOutcome | null;
   reason: string | null;
-  /** clear on a line stored before sealing. */
+  /** clear on a line stored before sealing, and on a development install's, a gateway's included. */
   text: TextMode;
   /** The key the line is sealed with; null when it is clear. */
   key_id: string | null;
@@ -178,7 +178,8 @@ export type AuditLine = Omit<
 
 /**
  * A gateway's line as its pod sent it: the readable part, and its text, the request on a request
- * line or the answer on an answer line, in `sealed` (in place on a line kept in clear). Every field
+ * line or the answer on an answer line, in `sealed` (in place on a development install's line, kept
+ * in clear). Every field
  * of its kind is present, null when it has nothing; the request line has no outcome.
  */
 export type GatewayLine = {
