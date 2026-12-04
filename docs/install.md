@@ -106,8 +106,9 @@ keep its backup apart from the database's, since whoever holds both opens every 
 (Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
 in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
 line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
-the backend logs an ERROR at start when it holds such keys. Lose that key and every conversation is unrecoverable:
-the sealed questions stay in the database and open for no one.
+the backend logs an ERROR at start when it holds such keys. Lose the master key, or render a new one as above, and
+every conversation is gone for good: each person's memory key is replaced at their next conversation
+([Security, Conversations](security.md#conversations)).
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
 memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),

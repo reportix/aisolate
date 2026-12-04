@@ -253,7 +253,9 @@ it. Calls, statuses and their order: [The conversation endpoints](api.md#the-con
 **Memory never fails an exchange.** Unlike the audit trail, which fails closed. A failing open, one attempt of 3
 seconds, gives an empty conversation and the exchange goes on; a failing append is tried up to three times, with pauses of
 200 milliseconds and a second, again only after a network failure or a 5xx, never after a 4xx, then dropped and counted, and the person has their answer either way. The audit line
-is written before the append and depends on neither.
+is written before the append and depends on neither; a pod that does not fail closed and cannot seal the line drops
+the line and appends the exchange all the same, so the conversation store can hold an exchange whose `trace_id`
+matches no audit line ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 **What stays readable.** The conversation tables hold no readable question and no usable key, and nor does the audit
 trail beside them for the lines a pod sealed: a pod with the backend seals every line's text for the person who asked,
@@ -307,6 +309,12 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 - **A narrow race at a person's bound.** A person at the bound (500 by default) of conversations in an airlock, who appends to
   their longest idle conversation in the instant they start a new one, loses that exchange; two new conversations
   started at once leave them one over the bound until the next. Each reaches that person's own rows alone.
+- **An airlock deleted or switched off keeps its conversations until the next retention run:** they stay up to six
+  hours, and an airlock made again under the same id in the same space, or switched on again, within that time
+  recalls them.
+- **The seal binds a question to its person, airlock, conversation id and position, not to the conversation's
+  making,** so a row of a removed conversation put back by someone who can write the database opens in a conversation
+  made again under the same id.
 
 ## Pod isolation
 
