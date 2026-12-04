@@ -518,10 +518,12 @@ reads every value.
 A lone surrogate written as an escape (`a-lone-surrogate`, `a-lone-surrogate-inside`) is one UTF-16 unit and an
 ordinary exchange with its line: that, and only that, the two cases pin. What each runtime then writes was measured
 on the Java airlock on 2026-12-03 and is pinned by no Java test: the model is sent its escape (`\uD800`), as Jackson's
-UTF-8 generator writes it; the audit line on stdout and in the buffer, and the conversation's append, carry a `?` in
-its place, as Java encodes its text in UTF-8; a pod's own memory keeps it as asked. In Python, `test_chat.py` pins
-the line's and the append's `?`, `test_audit_sink.py` the `?` on stdout and in the buffer, and `test_clients.py` and
-`test_bedrock.py` the escape sent to the model.
+UTF-8 generator writes it; the audit line's question, and the conversation's append, carry a `?` in its place, as
+Java encodes its text in UTF-8: sealed on a pod with an ingest, on stdout and in the buffer alike (a part's plain
+text, `sealing.json`), and in clear on a headless pod's stdout; a pod's own memory keeps it as asked. In Python,
+`test_chat.py` pins the clear line's and the append's `?`, `test_audit_sink.py` the `?` in the sealed question on
+stdout and in the buffer and in a headless pod's clear line, and `test_clients.py` and `test_bedrock.py` the escape
+sent to the model.
 
 ## conversations/pod.json
 
