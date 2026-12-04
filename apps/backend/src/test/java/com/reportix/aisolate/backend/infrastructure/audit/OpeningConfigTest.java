@@ -110,4 +110,31 @@ class OpeningConfigTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining(variable));
   }
+
+  // The lapse is counted back from now in the database: much beyond a hundred years the instant
+  // falls before the earliest PostgreSQL holds, and the job and the lists would fail on every run.
+  @ParameterizedTest
+  @ValueSource(ints = {36_501, Integer.MAX_VALUE})
+  void givenALapseDaysAboveAHundredYears_whenStarted_thenRefusedNamingTheRange(int lapseDays) {
+    // Arrange
+    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_OPENINGS_LAPSE_DAYS=" + lapseDays);
+
+    // Act / Assert
+    backend.run(started ->
+        assertThat(started)
+            .getFailure()
+            .rootCause()
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("AISOLATE_AUDIT_OPENINGS_LAPSE_DAYS must be from 1 to 36500"));
+  }
+
+  @Test
+  void givenALapseDaysOfAHundredYears_whenStarted_thenItsSetting() {
+    // Arrange
+    ApplicationContextRunner backend = backend("AISOLATE_AUDIT_OPENINGS_LAPSE_DAYS=36500");
+
+    // Act / Assert
+    backend.run(started ->
+        assertThat(started.getBean(OpeningProperties.class).lapseDays()).isEqualTo(36_500));
+  }
 }

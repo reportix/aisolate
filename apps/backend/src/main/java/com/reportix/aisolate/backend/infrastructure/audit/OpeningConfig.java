@@ -10,6 +10,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 class OpeningConfig {
 
+  /**
+   * The most days a request may wait for a decision: a hundred years. The lapse is counted back
+   * from now in the database, and much further back the instant falls before the earliest
+   * PostgreSQL holds: the job would end nothing and the lists of requests would fail.
+   */
+  static final int MOST_LAPSE_DAYS = 36_500;
+
   OpeningConfig(OpeningProperties properties) {
     if (properties.approvals() != 1 && properties.approvals() != 2) {
       throw new IllegalStateException(
@@ -26,10 +33,17 @@ class OpeningConfig {
         "AISOLATE_AUDIT_OPENINGS_HOURS",
         properties.hours(),
         "below 1 an approved opening would be over before it is read");
-    requireAtLeastOne(
-        "AISOLATE_AUDIT_OPENINGS_LAPSE_DAYS",
-        properties.lapseDays(),
-        "below 1 every request would lapse before an approver sees it");
+    int lapseDays = properties.lapseDays();
+    if (lapseDays < 1 || lapseDays > MOST_LAPSE_DAYS) {
+      throw new IllegalStateException(
+          "AISOLATE_AUDIT_OPENINGS_LAPSE_DAYS must be from 1 to "
+              + MOST_LAPSE_DAYS
+              + ", and is "
+              + lapseDays
+              + ": below 1 every request would lapse before an approver sees it, and above "
+              + MOST_LAPSE_DAYS
+              + " the lapse would count back to an instant the database does not hold");
+    }
   }
 
   private static void requireAtLeastOne(String variable, int value, String why) {
