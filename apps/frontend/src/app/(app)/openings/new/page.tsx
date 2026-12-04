@@ -28,7 +28,7 @@ export default function NewOpeningPage() {
     <div className="grid gap-6">
       <PageHeader
         title="New request"
-        description="Ask to read the audit text of the person whose key a sealed line names, for a period and a scope. An approver other than you decides; every step is on the record."
+        description="Ask to read the audit text of the person whose key a sealed line names, for a period and a scope. It opens once it is approved (by default by an approver other than you); every step is on the record."
       />
       {problem && <SaveBanner message={problem} />}
       <OpeningRequestForm

@@ -29,7 +29,7 @@ const view = (chain = intact, d = detail) =>
 const read = (html: string) => html.replaceAll("&#x27;", "'");
 
 const SEALED =
-  "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
+  "Sealed with the asker's key. The question, the answer and each tool's arguments are read only within an approved opening.";
 const UNREADABLE = "This line cannot be opened. Its readable part is shown; the record notes it.";
 const WAITING = "Waiting for the key service: nothing is shown until it opens this person's key.";
 

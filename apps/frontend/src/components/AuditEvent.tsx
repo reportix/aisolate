@@ -36,7 +36,7 @@ import { DefinitionRow, Mono, MonoChips } from "./Definition";
 const seconds = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
 const SEALED =
-  "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
+  "Sealed with the asker's key. The question, the answer and each tool's arguments are read only within an approved opening.";
 
 const UNREADABLE = "This line cannot be opened. Its readable part is shown; the record notes it.";
 

@@ -23,7 +23,7 @@ export default function OpeningsPage() {
     <div className="grid gap-6">
       <PageHeader
         title="Openings"
-        description="Requests to read one person's audit text for a period. A request opens once an approver other than its requester approves it, and stays open for a limited time. Every step is on the record."
+        description="Requests to read one person's audit text for a period. A request opens once it is approved (by default by an approver other than its requester), and stays open for a limited time. Every step is on the record."
       />
       {requester && (
         <OpeningsSection
