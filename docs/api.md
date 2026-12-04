@@ -474,8 +474,8 @@ received. The refusals of a read, in the order the backend decides them:
 | Status | When |
 |---|---|
 | 400 `opening: an opening's id` | `opening` is not a number |
-| 403 `not your opening` | The opening is another person's |
 | 404 `unknown opening` | No such opening |
+| 403 `not your opening` | The opening is another person's |
 | 409 `the opening is <state>` | The opening is not approved as of now: `requested`, `denied`, `withdrawn`, `lapsed`, `closed` or `expired` |
 | 503 `waiting for the key service` | The key service refused or did not answer: nothing is served and nothing recorded |
 | 503 `the record cannot be written` | The read's events could not be written: nothing is served and the key is not kept |
@@ -493,7 +493,7 @@ gets their spaces' lines, another space's 403), every page of it, as one file to
 |---|---|
 | `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line stored before sealing prints its question and answer; within an opening its heading has an `Opening <id>` line, a line it covers prints its Question, its Answer and its Tools with their arguments, and a covered line that cannot be opened prints `Text cannot be opened` |
 | `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all, and `opened` beside it for a line the opening covers |
-| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact, but a line the opening opened has both |
+| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact, but a line the opening opened has both (the Answer when answered) |
 
 Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as [above](#reading-within-an-opening); the export is one read, recorded before any file is built.
 
@@ -660,14 +660,14 @@ One opening. 404 `unknown opening`. An `id` that is no number is 400 `id: an ope
 
 `{"note": "…"}`: the note is optional on `approve` and required on `deny`, at most 2,000 characters and without U+0000 (400
 `invalid form`, `note: required`). 200 with the opening, `approved` with `expires_at` `platform.audit.openings.hours` from now, or `denied`.
-The statuses: 403 to a caller without the approver's role, then, in this order, 404 `unknown opening`, 403 `an approver never
+The statuses: 403 to a caller without the approver's role, then, in this order, 400 `id: an opening's id` and the note's 400 `invalid form`, 404 `unknown opening`, 403 `an approver never
 decides their own request`, 409 `the opening is <state>` for any opening but a request as of now (one whose time ran out is ended as
 `lapsed` first).
 
 ### `POST /v1/audit/openings/{id}/withdraw`, `/close`
 
 No body. `withdraw` takes back a request before a decision, `close` ends an approved opening early; 200 with the opening, `withdrawn` or
-`closed`. The statuses: 403 to a caller who is no auditor, then 404 `unknown opening`, 403 `not your opening` for another person's,
+`closed`. The statuses: 403 to a caller who is no auditor, then 400 `id: an opening's id`, 404 `unknown opening`, 403 `not your opening` for another person's,
 409 `the opening is <state>` for a `withdraw` of anything but a request and a `close` of anything but an approved opening, as of now.
 
 ### `GET /v1/audit/openings/events?opening=&before=`
@@ -676,12 +676,12 @@ The record, newest first, 500 at most:
 
 ```json
 {"events": [{"id": 31, "at": "2026-10-20T09:14:30.004211Z", "prev_hash": "5c1e…", "hash": "a07f…",
-             "event": {"at": "2026-10-20T09:14:30.004211Z", "event": "approved", "opening": 12,
-                       "actor": "approver@example.com", "note": null}}],
- "next_cursor": "30"}
+             "event": {"actor": "approver@example.com", "at": "2026-10-20T09:14:30.004211Z",
+                       "event": "approved", "note": null, "opening": 12}}],
+ "next_cursor": null}
 ```
 
-`opening` limits it to one opening's events (404 `unknown opening`), `before` is the `next_cursor` of the page before. `event` is the stored body, which
+`next_cursor` is `null` unless the page is full (500 events). `event` is the body in canonical form, keys sorted. `opening` limits it to one opening's events (404 `unknown opening`), `before` is the `next_cursor` of the page before. `event` is the stored body, which
 `hash` covers; the events and their fields are those of [Audit, Openings](audit.md#openings). A parameter that is no number is 400, `opening: an opening's id`
 or `before: not one this API gave`.
 
@@ -801,7 +801,7 @@ Errors are RFC 9457 problem documents.
 | 400 | An invalid form, with field errors; a blank or too long message; a deploy the backend refuses, with the reasons; a building form that breaks a rule, each field named; an approval without `If-Match` |
 | 401 | No token, a forged or expired one, or one for another audience, with `WWW-Authenticate: Bearer resource_metadata=…` |
 | 403 | `forbidden`; on the openings, `not your opening` and `an approver never decides their own request` ([The openings endpoints](#the-openings-endpoints)). At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)) |
-| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`, `unknown opening`; at a pod, any path but its own |
+| 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`, `unknown opening`, `no audit line carries this key` (a request for an opening); at a pod, any path but its own |
 | 409 | On the openings, a step or a read on an opening that does not allow it: `the opening is <state>`. On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
 | 503 | A read within an opening: `waiting for the key service` or `the record cannot be written` ([Reading within an opening](#reading-within-an-opening)) |
 | 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |

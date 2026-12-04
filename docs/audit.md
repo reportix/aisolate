@@ -217,7 +217,7 @@ report that breaks it is not a valid AIsolate Audit report; an XBRL processor ch
 
 **Export as** on an audit event's page downloads that exchange alone, through
 `GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`.
-The report of every line a search finds over a period comes from the API alone, `GET /v1/audit/export` with the
+The report of every line a search finds over a period comes from the API, and, for an opening's lines, from the opening's page (**Lines**), through `GET /v1/audit/export` with the
 list's `q`, `from`, `to` and `space`, and `airlock` and `key_id`: `aisolate-audit-<UTC date>.xbrl`. Both have the access
 of the audit endpoints ([The audit endpoints](api.md#the-audit-endpoints)), and both take `opening=<id>`: the export
 is then one read on the opening's record.
@@ -237,13 +237,13 @@ What each format holds of a line depends on whether it is sealed:
 | PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
-Within an opening (`opening=<id>`, an approved one of the caller's), a line the opening covers holds its text:
+Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:
 
 | Format | A covered line | A covered line that cannot be opened |
 |---|---|---|
 | JSON | `opened` beside the stored `event`, which stays as stored | `opened` is `{"status": "unreadable"}` |
-| PDF | The Question and the Answer, and the Tools with their arguments; the heading gains an `Opening <id>` line | `Text cannot be opened`, and the Tools without arguments |
-| XBRL | The exchange's facts with a Question and an Answer fact | The facts of a sealed line, without those two |
+| PDF | The Question and the Answer, and the Tools with their arguments | `Text cannot be opened`, and the Tools without arguments |
+| XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
 A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report
 of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report

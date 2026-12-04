@@ -95,8 +95,8 @@ public class Access {
 
   /**
    * The auditor (realm role {@code aisolate-auditor}): reads the audit and the record of every
-   * space, and requests openings of a person's audit text ({@link #openingRequester}); it changes
-   * nothing else. The admin's role does not answer for it.
+   * space, and requests, withdraws and closes openings of a person's audit text ({@link
+   * #openingRequester}); it changes nothing else. The admin's role does not answer for it.
    */
   public boolean auditor() {
     return has(AUDITOR_AUTHORITY);
