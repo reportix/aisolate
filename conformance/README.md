@@ -43,6 +43,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
+| `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion, a stream's content chunk and last chunk, each with the usage and the chat endpoint's answer document; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -1317,7 +1318,56 @@ held to its limit of 100,000,000 UTF-16 units, in both runtimes; no case pins it
 The other refusals of OpenAI's format are not cases here: they come after the body, and `CompletionRefusal` makes each
 one (`CompletionRequestTest`): 404 `not_found`, `no airlock version answers at this path`; 403 `permission_error`
 `forbidden`, `forbidden`; 503 `server_error` `audit_unavailable`, `audit unavailable`; 502 `server_error`
-`exchange_failed`, the airlock's sentence; each with `param` `null`.
+`exchange_failed`, the airlock's sentence; each with `param` `null`. `openai/answer.json` pins the body of each.
+
+## openai/answer.json
+
+What an airlock writes in OpenAI's chat completion format, compared byte for byte: the bytes a runtime writes, decoded
+from UTF-8, equal the case's text. Shared inputs: `header`, what a completion and each of its chunks begin with, `id`
+(`chatcmpl-` and the exchange's trace id), `created` (the second the request arrived) and `model` (the airlock's id);
+and `document`, the chat endpoint's JSON answer as that endpoint writes it, as text, handed over as its UTF-8 bytes. A
+case's `kind` says what is written, from what:
+
+- `completion`: `content`, `prompt_tokens` and `completion_tokens` (each `null` when the provider did not report it),
+  a `chat.completion`;
+- `content_chunk`: `content`, a stream's one content chunk;
+- `last_chunk`: `prompt_tokens` and `completion_tokens`, a stream's last chunk;
+- `error`: `refusal`, the refusal's code, and for `exchange_failed` its `sentence`, the error object of that refusal;
+- `unauthorized`: `public_url` and `path`, the 401 of a request without a usable token;
+- `model_list`: `ids`, the model list.
+
+`expect` is the body as text; for `error`, `status` and `body`; for `unauthorized`, also `www_authenticate`, the
+challenge's value. The Java runner of `unauthorized` is the identity library's, which writes that 401 for every Java
+pod; the airlock's runs the others.
+
+Pinned:
+
+- The keys in OpenAI's order: `id`, `object`, `created`, `model`, `choices`, then `usage` and `aisolate`; a choice's
+  `index`, `message` or `delta`, `finish_reason`. One choice, `index` 0. A completion's message is `role` `assistant`
+  and the answer as `content`, finish reason `stop`. The content chunk's delta is the same, finish reason `null`, with
+  no `usage` and no `aisolate`. The last chunk's delta is `{}`, finish reason `stop`, with `usage` and `aisolate`,
+  whatever `stream_options` asked.
+- `usage`: `prompt_tokens`, `completion_tokens` and their sum, `total_tokens`. A count the provider did not report is 0
+  (`completion-one-count`); `usage` is `null` when it reported neither (`completion-no-usage`, `last-chunk-no-usage`).
+- `aisolate` is the document's bytes as they came: never read and written again.
+- Compact JSON in UTF-8, strings as Jackson writes them (`completion-escaping`): a character beyond ASCII as itself, a
+  quote and a line break as `\"` and `\n`, a control character as `\u00XX` in upper-case hex (`\u0007`, `\u001F`), a
+  slash as itself.
+- The error object, `{"error": {"message", "type", "param", "code"}}`, its `message` the refusal's caller message and
+  never the exception's own, and each refusal's status: 403 `forbidden`; 503 `audit_unavailable`; 404 `not_found`,
+  `no airlock version answers at this path`, which a gateway's paths answer too for a path no version of the pod
+  serves; 404 `model_not_found`, `param` `model`; 502 `exchange_failed` with the airlock's sentence, here the one its
+  chat endpoint tells when the model is unavailable (`ChatEvent.Error.MODEL_UNAVAILABLE`, which the Java runner checks).
+  The 400s' fields are `request.json`'s.
+- `unauthorized`: on a path under a version's OpenAI base, OpenAI's error object with `code` `invalid_api_key`, saying
+  no more of why, and the challenge every path carries, naming the discovery document under `public_url`.
+- `model_list`: the airlock's id alone, `object` `model`, `created` 0, `owned_by` `aisolate`, as a gateway lists its
+  models.
+
+Not cases here: the stream's framing, each event `data: <payload>\n\n` and `data: [DONE]` after the last chunk of an
+exchange that ended whole (none after an error event), which each runtime's endpoint tests pin; and the header's own
+rule, `chatcmpl-` and 32 random hex digits when nothing traces the exchange and `created` the second the request
+arrived in, never rounded up, which a unit test pins (`CompletionsTest`), since a random id is no case.
 
 ## Grounding
 

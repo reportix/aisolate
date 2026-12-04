@@ -9,6 +9,8 @@ import com.reportix.aisolate.airlock.domain.gateway.AnswerRelay;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRequest;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayService;
+import com.reportix.aisolate.airlock.domain.openai.CompletionRefusal;
+import com.reportix.aisolate.airlock.domain.openai.Completions;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import com.reportix.aisolate.airlock.infrastructure.config.Llms;
 import com.reportix.aisolate.identity.SecurityConfig;
@@ -26,7 +28,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -52,6 +53,7 @@ public class GatewayController {
   private final Llms llms;
   private final AirlockProperties properties;
   private final JsonMapper jsonMapper;
+  private final Completions completions;
 
   /** A status and the JSON the caller is answered with. */
   private record Answer(int status, ObjectNode body) {}
@@ -91,7 +93,8 @@ public class GatewayController {
                 }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
-                return new Answer(200, modelList(admitted.gateway().gateway().models()));
+                return new Answer(
+                    200, completions.modelList(admitted.gateway().gateway().models()));
               });
           return null;
         });
@@ -219,28 +222,14 @@ public class GatewayController {
         .json(answer.status(), jsonMapper.writeValueAsBytes(answer.body()));
   }
 
+  /** A path no version of this pod serves, in the words a chat version's paths use too. */
   private Answer notFound() {
-    return error(
-        404, "no gateway answers at this path", "invalid_request_error", null, "not_found");
+    CompletionRefusal notFound = CompletionRefusal.notFound();
+    return new Answer(notFound.status(), completions.error(notFound));
   }
 
   /** OpenAI's error object: {@code {"error": {"message", "type", "param", "code"}}}. */
   private static Answer error(int status, String message, String type, String param, String code) {
     return new Answer(status, AnswerRelay.error(message, type, param, code));
-  }
-
-  /** OpenAI's model list: each model by the gateway's id, owned by AIsolate, created at 0. */
-  private ObjectNode modelList(List<String> models) {
-    ObjectNode list = jsonMapper.createObjectNode();
-    list.put("object", "list");
-    ArrayNode data = list.putArray("data");
-    for (String id : models) {
-      ObjectNode model = data.addObject();
-      model.put("id", id);
-      model.put("object", "model");
-      model.put("created", 0);
-      model.put("owned_by", "aisolate");
-    }
-    return list;
   }
 }
