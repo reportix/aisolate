@@ -1,6 +1,7 @@
 {
-  "description": "Whether an install's airlock pods seal their audit lines' text: the chart's platform.audit.text, which the controller renders as AISOLATE_AUDIT_TEXT into every airlock pod with an ingest. A case: ingest, whether the pod has the backend's ingest (false: headless), and text, the variable's value (the key absent: no variable). The runner starts its pod against a stub of the backend's ingest port with that environment, and a person asks question once with the ingest taking lines and, with an ingest, once more with it away (answering 503), so that line waits in the pod's buffer. expect is either start, the sentence the pod's start is refused with, or: text, what every line the pod wrote says (stdout, buffer and ingest alike); key_asked, whether the pod asked the backend for the asker's key; question_in, where question is found in clear, among stdout (all the pod printed), buffer (the file the second line waited in) and ingest (what the backend took), and nowhere else. A sealing pod holds it in clear nowhere. The backend's own refusal of clear lines in a sealing install is the backend's test. See conformance/README.md.",
+  "description": "Whether an install's airlock pods seal their audit lines' text: the chart's platform.audit.text, which the controller renders as AISOLATE_AUDIT_TEXT into every airlock pod with an ingest. A case: ingest, whether the pod has the backend's ingest (false: headless), and text, the variable's value (the key absent: no variable). The runner starts its pod against a stub of the backend's ingest port with that environment, and a person asks question once with the ingest taking lines and, with an ingest, once more with it away (answering 503), so that line waits in the pod's buffer. expect is either start, the sentence the pod's start is refused with, or: text, what every line the pod wrote says (stdout, buffer and ingest alike); key_asked, whether the pod asked the backend for the asker's key; question_in, where the question is found in clear, among stdout (all the pod printed), buffer (the file the second line waited in) and ingest (what the backend took), and nowhere else. The runner looks for marker, a token of question that no other text of the run holds, rather than the whole question, so a part of it in clear is found too. A sealing pod holds it in clear nowhere. The backend's own refusal of clear lines in a sealing install is the backend's test. See conformance/README.md.",
   "question": "What does clause walrus-5e1c of my contract say about notice?",
+  "marker": "walrus-5e1c",
   "cases": [
     {
       "id": "ingest-unset",
@@ -13,6 +14,13 @@
       "description": "Blank reads as absent.",
       "ingest": true,
       "text": "",
+      "expect": {"text": "sealed", "key_asked": true, "question_in": []}
+    },
+    {
+      "id": "ingest-whitespace",
+      "description": "Whitespace alone is blank too (Java's String.isBlank: Character.isWhitespace), so it reads as absent.",
+      "ingest": true,
+      "text": "  ",
       "expect": {"text": "sealed", "key_asked": true, "question_in": []}
     },
     {
@@ -50,7 +58,7 @@
     },
     {
       "id": "padded",
-      "description": "Nothing is trimmed.",
+      "description": "A mode is never trimmed into one.",
       "ingest": true,
       "text": " clear",
       "expect": {"start": "AISOLATE_AUDIT_TEXT must be sealed or clear, not \" clear\""}
@@ -58,6 +66,20 @@
     {
       "id": "other",
       "ingest": true,
+      "text": "plain",
+      "expect": {"start": "AISOLATE_AUDIT_TEXT must be sealed or clear, not \"plain\""}
+    },
+    {
+      "id": "no-break-space",
+      "description": "A no-break space is no whitespace to Character.isWhitespace, so the value is not blank, and no mode.",
+      "ingest": true,
+      "text": "\u00a0",
+      "expect": {"start": "AISOLATE_AUDIT_TEXT must be sealed or clear, not \"\u00a0\""}
+    },
+    {
+      "id": "headless-other",
+      "description": "Refused without an ingest too: the pod reads the setting whether or not it has one.",
+      "ingest": false,
       "text": "plain",
       "expect": {"start": "AISOLATE_AUDIT_TEXT must be sealed or clear, not \"plain\""}
     }

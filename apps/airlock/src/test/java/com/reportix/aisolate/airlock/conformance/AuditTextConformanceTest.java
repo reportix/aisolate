@@ -66,6 +66,13 @@ class AuditTextConformanceTest {
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final JsonNode TEXT_MODE = read();
   private static final String QUESTION = TEXT_MODE.path("question").asString();
+
+  /**
+   * A token of the question that no other text of the run holds: looked for in place of the whole
+   * question, so a part of it in clear is found too.
+   */
+  private static final String MARKER = TEXT_MODE.path("marker").asString();
+
   private static final String VARIABLE = "AISOLATE_AUDIT_TEXT";
   private static final String ANSWER =
       "{\"text\":\"Three months.\",\"figures\":[],\"quotes\":[],\"dont_know\":false}";
@@ -170,9 +177,9 @@ class AuditTextConformanceTest {
         assertThat(BACKEND.keyRequests().isEmpty())
             .isEqualTo(!expect.path("key_asked").asBoolean());
         Set<String> found = new TreeSet<>();
-        if (stdout.getAll().contains(QUESTION)) found.add("stdout");
-        if (buffered().stream().anyMatch(line -> line.contains(QUESTION))) found.add("buffer");
-        if (BACKEND.received().stream().anyMatch(line -> line.contains(QUESTION))) {
+        if (stdout.getAll().contains(MARKER)) found.add("stdout");
+        if (buffered().stream().anyMatch(line -> line.contains(MARKER))) found.add("buffer");
+        if (BACKEND.received().stream().anyMatch(line -> line.contains(MARKER))) {
           found.add("ingest");
         }
         assertThat(found)

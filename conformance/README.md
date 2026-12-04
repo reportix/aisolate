@@ -441,12 +441,13 @@ Whether an install's airlock pods seal their audit lines' text: the chart's `pla
 controller renders into every airlock pod with an ingest as `AISOLATE_AUDIT_TEXT`, beside `AISOLATE_AUDIT_URL`,
 `sealed` included. A pod without an ingest is told none.
 
-Shared input: `question`, a known question with a marker no other text of the run holds. A case: `ingest`, whether the
-pod has the backend's ingest (`false`: a headless pod), `text`, the variable's value (absent: no variable, and the
-runner removes any the machine exports), and `expect`: either `start`, the exact sentence the pod's start is refused
-with, or `text` (`sealed` or `clear`: what every copy of every line says), `key_asked` (whether the pod asked the
-backend's key endpoint) and `question_in`, where the question is found in clear: a subset of `stdout`, `buffer` and
-`ingest`, compared as a set.
+Shared inputs: `question`, a known question, and `marker`, a token of it that no other text of the run holds. A case:
+`ingest`, whether the pod has the backend's ingest (`false`: a headless pod), `text`, the variable's value (absent: no
+variable, and the runner removes any the machine exports), and `expect`: either `start`, the exact sentence the pod's
+start is refused with, or `text` (`sealed` or `clear`: what every copy of every line says), `key_asked` (whether the pod
+asked the backend's key endpoint) and `question_in`, where the question is found in clear: a subset of `stdout`,
+`buffer` and `ingest`, compared as a set. The runner looks for `marker` there, not the whole question, so a part of the
+question in clear, cut or split across lines, is found too.
 
 The runner starts a pod of its own for each case, as the controller renders one, against a stub of the backend's ingest
 port: with an ingest, the stub's ingest URL, a token file and a buffer directory; without one, no URL. A person the
@@ -455,8 +456,10 @@ empty, makes the ingest answer 503 and asks again, so the second line waits on t
 the pod printed, its own log included, and holds each of its trail lines; `buffer` is the files in the buffer
 directory; `ingest` the lines the stub took.
 
-Pinned: no variable or a blank one is `sealed`, so an absent setting never makes an install clear; `sealed` and
-`clear` are read exactly; any other value (`CLEAR`, ` clear`, `plain`) stops the start, before any question, with
+Pinned: no variable or a blank one is `sealed`, so an absent setting never makes an install clear. Blank is Java's
+`String.isBlank`: empty, or whitespace alone by `Character.isWhitespace`, which a no-break space is not. `sealed` and
+`clear` are read exactly, a mode never trimmed into one; any other value (`CLEAR`, ` clear`, `plain`, a no-break space)
+stops the start, before any question, with or without an ingest, with
 `AISOLATE_AUDIT_TEXT must be sealed or clear, not "<value>"`, the one sentence the backend and the controller refuse it
 with too (Java `AuditText.of`, Python `audit.text_mode`). With an ingest and `sealed` the pod is the sealing pod of
 `sealing.json` and `keys.json`: it asks for the asker's key, and the question is nowhere in clear. With an ingest and
