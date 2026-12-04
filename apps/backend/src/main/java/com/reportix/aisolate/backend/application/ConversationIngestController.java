@@ -37,7 +37,8 @@ public class ConversationIngestController {
       HttpServletRequest request)
       throws IOException {
     ConversationService.Opened opened =
-        conversations.open(bearer(authorization), userToken, body(request));
+        conversations.open(
+            bearer(authorization), userToken, body(request, ConversationService.MAX_BODY_BYTES));
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(opened);
   }
 
@@ -47,7 +48,7 @@ public class ConversationIngestController {
       HttpServletRequest request)
       throws IOException {
     ConversationService.Appended appended =
-        conversations.append(bearer(authorization), body(request));
+        conversations.append(bearer(authorization), body(request, conversations.appendBodyLimit()));
     return ResponseEntity.status(appended.repeat() ? HttpStatus.OK : HttpStatus.CREATED)
         .cacheControl(CacheControl.noStore())
         .body(Map.of("position", appended.position()));
@@ -60,11 +61,11 @@ public class ConversationIngestController {
   }
 
   /**
-   * One byte past the most the service reads, so that it tells a body too large; the rest is never
-   * held. Read whatever its content type: a 415 or a 400 of Spring's would answer before the token
-   * is looked at, and the order of the checks is the contract's.
+   * One byte past the most the service reads of that call, so that it tells a body too large; the
+   * rest is never held. Read whatever its content type: a 415 or a 400 of Spring's would answer
+   * before the token is looked at, and the order of the checks is the contract's.
    */
-  private static byte[] body(HttpServletRequest request) throws IOException {
-    return request.getInputStream().readNBytes(ConversationService.MAX_BODY_BYTES + 1);
+  private static byte[] body(HttpServletRequest request, int limit) throws IOException {
+    return request.getInputStream().readNBytes(limit + 1);
   }
 }

@@ -241,7 +241,7 @@ class AccessIntegrationTest {
         Slot slot =
             conversations.take("roles-lab", "roles-assistant", subject, "default", "pk_test");
         conversations.insert(
-            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29]);
+            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29], null);
       });
     }
 

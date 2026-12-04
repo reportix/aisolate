@@ -73,8 +73,8 @@ public class ConversationRepository {
   }
 
   /**
-   * In the caller's transaction, with the slot it took. A ticket that stored already is a {@code
-   * DuplicateKeyException}.
+   * In the caller's transaction, with the slot it took; sealedAnswer null when no answer is kept. A
+   * ticket that stored already is a {@code DuplicateKeyException}.
    */
   public void insert(
       Slot slot,
@@ -82,10 +82,11 @@ public class ConversationRepository {
       String version,
       String traceId,
       String ticketId,
-      byte[] sealedQuestion) {
+      byte[] sealedQuestion,
+      byte[] sealedAnswer) {
     db.sql(
             "INSERT INTO conversation_exchanges (conversation, position, at, version, trace_id,"
-                + " ticket, question) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                + " ticket, question, answer) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .params(
             slot.conversation(),
             slot.position(),
@@ -93,7 +94,8 @@ public class ConversationRepository {
             version,
             traceId,
             ticketId,
-            sealedQuestion)
+            sealedQuestion,
+            sealedAnswer)
         .update();
   }
 

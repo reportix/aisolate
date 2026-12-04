@@ -262,7 +262,8 @@ class ConversationPersonTokenIntegrationTest {
           null,
           UUID.randomUUID().toString(),
           ConversationSeal.seal(
-              key, address, Part.QUESTION, question.getBytes(StandardCharsets.UTF_8)));
+              key, address, Part.QUESTION, question.getBytes(StandardCharsets.UTF_8)),
+          null);
     });
     return keyId;
   }
