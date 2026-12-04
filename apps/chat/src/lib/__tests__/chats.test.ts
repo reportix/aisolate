@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Chat } from "../chats";
+import type { AirlockChats, AirlockLists, Chat, Kept } from "../chats";
+import type { KeptConversation } from "../history";
 import type { Message } from "../types";
 
 function memoryStorage(): Storage {
@@ -21,6 +22,18 @@ async function freshModule(localStorage = memoryStorage()) {
   vi.stubGlobal("window", { localStorage });
   return import("../chats");
 }
+
+const entries = (storage: Storage) =>
+  Array.from({ length: storage.length }, (_, i) => {
+    const key = storage.key(i) ?? "";
+    return [key, storage.getItem(key)] as const;
+  });
+
+/** A question and its answer, as the stream leaves them. */
+const answered = (question: string, answer: string): Message[] => [
+  { id: "u-1", role: "user", content: question, toolCalls: [], evidence: [], status: "done" },
+  { id: "a-1", role: "assistant", content: answer, toolCalls: [], evidence: [], status: "done" },
+];
 
 const chat = (id: string, updatedAt: number): Chat => ({
   id,
@@ -57,22 +70,10 @@ describe("titleFrom", () => {
   });
 });
 
-describe("sortedChats", () => {
-  it("givenChatsOutOfOrder_whenSorting_thenNewestUpdatedFirst", async () => {
-    // Arrange
-    const { sortedChats } = await freshModule();
-    const chats = { a: chat("a", 1), b: chat("b", 3), c: chat("c", 2) };
-    // Act
-    const sorted = sortedChats(chats);
-    // Assert
-    expect(sorted.map((c) => c.id)).toEqual(["b", "c", "a"]);
-  });
-});
-
 describe("listChats", () => {
   const listing = [
-    { id: "hr", name: "HR", description: "", versions: [] },
-    { id: "finance", name: "Finance", description: "", versions: [] },
+    { id: "hr", name: "HR", description: "", conversations: false, versions: [] },
+    { id: "finance", name: "Finance", description: "", conversations: false, versions: [] },
   ];
   const on = (airlockId: string, id: string, updatedAt: number): Chat => ({
     ...chat(id, updatedAt),
@@ -104,6 +105,131 @@ describe("listChats", () => {
       ["b", false],
       ["a", true],
     ]);
+  });
+
+  it("givenConversationsAnAirlockKeeps_whenListing_thenTheyMergeWithTheBrowsersNewestFirst", async () => {
+    // Arrange
+    const { listChats } = await freshModule();
+    const keeping = [
+      { id: "hr", name: "HR", description: "", conversations: true, versions: [] },
+      listing[1],
+    ];
+    const lists = {
+      hr: {
+        base: "http://localhost:8080/v1/spaces/s/airlocks/hr/versions/v1/conversations",
+        conversations: [
+          kept("notice-period", "What is my notice period?", "2026-12-03T10:16:05Z"),
+          kept("unreadable-title", null, "2026-12-01T08:00:00Z"),
+        ],
+        next: null,
+      },
+    };
+    const chats = {
+      budget: on("finance", "budget", Date.parse("2026-12-02T09:00:00Z")),
+      // A chat this browser began before HR kept conversations, which HR has kept since.
+      "notice-period": on("hr", "notice-period", Date.parse("2026-11-20T09:00:00Z")),
+    };
+    // Act
+    const rows = listChats(chats, keeping, lists);
+    // Assert
+    expect(rows.map((r) => [r.id, r.title, r.kept])).toEqual([
+      ["notice-period", "What is my notice period?", "airlock"],
+      ["budget", "budget", "browser"],
+      ["unreadable-title", "Untitled conversation", "airlock"],
+    ]);
+  });
+
+  it("givenAnInstallThatKeepsNoConversation_whenListing_thenTheAirlocksChatsAreTheBrowsers", async () => {
+    // Arrange
+    const { listChats } = await freshModule();
+    const keeping = [{ id: "hr", name: "HR", description: "", conversations: true, versions: [] }];
+    // Act
+    const rows = listChats({ a: on("hr", "a", 1) }, keeping, { hr: "headless" });
+    // Assert
+    expect(rows.map((r) => [r.id, r.kept])).toEqual([["a", "browser"]]);
+  });
+});
+
+const kept = (id: string, title: string | null, lastExchangeAt: string): KeptConversation => ({
+  id,
+  title,
+  created_at: lastExchangeAt,
+  last_exchange_at: lastExchangeAt,
+  exchanges: 1,
+});
+
+describe("keptBy", () => {
+  const hr = (conversations: boolean) => ({ id: "hr", conversations });
+  const list: AirlockChats = { base: "b", conversations: [], next: null };
+
+  it.each<{ state: string; conversations: boolean; lists: AirlockLists; where: Kept }>([
+    {
+      state: "AnAirlockThatKeepsConversations",
+      conversations: true,
+      lists: { hr: list },
+      where: "airlock",
+    },
+    { state: "ItsListNotReadYet", conversations: true, lists: {}, where: "airlock" },
+    {
+      state: "AnInstallThatKeepsNone",
+      conversations: true,
+      lists: { hr: "headless" },
+      where: "browser",
+    },
+    { state: "AnAirlockThatKeepsNone", conversations: false, lists: {}, where: "browser" },
+  ])(
+    "given$state_whenKeptBy_thenItsChatsAreKeptBy$where",
+    async ({ conversations, lists, where }) => {
+      // Arrange
+      const { keptBy } = await freshModule();
+      // Act / Assert
+      expect(keptBy(hr(conversations), lists)).toBe(where);
+    },
+  );
+});
+
+describe("withPage", () => {
+  const BASE = "http://localhost:8080/v1/spaces/s/airlocks/hr/versions/v1/conversations";
+  const read: AirlockChats = {
+    base: BASE,
+    conversations: [
+      kept("b", "B", "2026-12-03T10:00:00Z"),
+      kept("c", "C", "2026-12-02T10:00:00Z"),
+      kept("d", "D", "2026-12-01T10:00:00Z"),
+    ],
+    next: "after-d",
+  };
+
+  it("givenTheNextPage_whenRead_thenItsConversationsFollowAndItsCursorIsTheNext", async () => {
+    // Arrange
+    const { withPage } = await freshModule();
+    const page = { conversations: [kept("e", "E", "2026-11-30T10:00:00Z")], next_cursor: null };
+    // Act
+    const list = withPage(read, BASE, page, "next");
+    // Assert
+    expect(list.conversations.map((c) => c.id)).toEqual(["b", "c", "d", "e"]);
+    expect(list.next).toBeNull();
+  });
+
+  it("givenTheFirstPageReadAgainAfterAnAnswer_whenRead_thenTheMovedOneLeadsAndThePagesReadStay", async () => {
+    // Arrange
+    const { withPage } = await freshModule();
+    const page = {
+      conversations: [
+        kept("c", "C", "2026-12-04T09:00:00Z"),
+        kept("b", "B", "2026-12-03T10:00:00Z"),
+      ],
+      next_cursor: "after-b",
+    };
+    // Act
+    const list = withPage(read, BASE, page, "first");
+    // Assert
+    expect(list.conversations.map((c) => [c.id, c.last_exchange_at])).toEqual([
+      ["c", "2026-12-04T09:00:00Z"],
+      ["b", "2026-12-03T10:00:00Z"],
+      ["d", "2026-12-01T10:00:00Z"],
+    ]);
+    expect(list.next).toBe("after-d");
   });
 });
 
@@ -200,6 +326,23 @@ describe("chatsOwner", () => {
     expect(chatsStore.getSnapshot()).toEqual({});
     expect(activeChatStore.getSnapshot()).toBeNull();
   });
+
+  it.each([
+    { state: "Cleared", leave: (m: Awaited<ReturnType<typeof freshModule>>) => m.clearChats() },
+    {
+      state: "MarkSignsIn",
+      leave: (m: Awaited<ReturnType<typeof freshModule>>) => m.chatsOwner("mark"),
+    },
+  ])("givenElenasChatHeldInMemory_when$state_thenItIsGone", async ({ leave }) => {
+    // Arrange
+    const chats = await freshModule();
+    chats.chatsOwner("elena");
+    chats.chatFor("What is my salary?", { airlockId: "acme-hr", version: "v1" }, "airlock");
+    // Act
+    leave(chats);
+    // Assert
+    expect(chats.heldChatsStore.getSnapshot()).toEqual({});
+  });
 });
 
 describe("chatFor", () => {
@@ -215,6 +358,55 @@ describe("chatFor", () => {
     expect(retried).toBe(first);
     expect(Object.keys(chatsStore.getSnapshot())).toEqual([first]);
     expect(activeChatStore.getSnapshot()).toBe(first);
+  });
+
+  it("givenNoOpenChatOfAnAirlockThatKeepsConversations_whenAFailedFirstMessageIsRetried_thenBothLandInOneChatHeldInMemory", async () => {
+    // Arrange
+    const { activeChatStore, chatFor, chatsStore, heldChatsStore } = await freshModule();
+    const first = chatFor("What is my salary?", hr, "airlock");
+    // Act
+    const retried = chatFor("What is my salary?", hr, "airlock");
+    // Assert
+    expect(retried).toBe(first);
+    expect(chatsStore.getSnapshot()).toEqual({});
+    expect(heldChatsStore.getSnapshot()).toEqual({ [first]: { id: first, ...hr } });
+    expect(activeChatStore.getSnapshot()).toBe(first);
+  });
+
+  it.each([
+    { state: "AnAirlockThatKeepsConversations", kept: "airlock" as const, saved: false },
+    { state: "AnAirlockThatKeepsNone", kept: "browser" as const, saved: true },
+  ])(
+    "given$state_whenAChatIsAskedAndAnswered_thenTheBrowserKeepsItOnlyWhenTheAirlockDoesNot",
+    async ({ kept, saved }) => {
+      // Arrange
+      const storage = memoryStorage();
+      const { chatFor, chatsOwner, saveMessages } = await freshModule(storage);
+      chatsOwner("elena");
+      const id = chatFor("What is my salary?", hr, kept);
+      // Act
+      saveMessages(id, answered("What is my salary?", "Your gross salary is 78,000 EUR."), kept);
+      // Assert
+      const stored = JSON.stringify(Object.fromEntries(entries(storage)));
+      expect(stored.includes("What is my salary?")).toBe(saved);
+      expect(stored.includes("78,000 EUR")).toBe(saved);
+    },
+  );
+
+  it("givenABrowserChatOfAnAirlockThatNowKeepsConversations_whenAnswered_thenTheNewAnswerIsNotWritten", async () => {
+    // Arrange
+    const storage = memoryStorage();
+    const { activeChatStore, chatFor, chatsOwner, saveMessages, upsertChat } =
+      await freshModule(storage);
+    chatsOwner("elena");
+    upsertChat(chat("salary", 1));
+    activeChatStore.set("salary");
+    const id = chatFor("And my bonus?", hr, "airlock");
+    // Act
+    saveMessages(id, answered("And my bonus?", "Your bonus is 4,000 EUR."), "airlock");
+    // Assert
+    expect(id).toBe("salary");
+    expect(JSON.stringify(Object.fromEntries(entries(storage)))).not.toContain("4,000 EUR");
   });
 
   it("givenAnOpenChat_whenAMessageIsSent_thenItGoesToThatChat", async () => {

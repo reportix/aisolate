@@ -1,4 +1,5 @@
 import { ApiError, authHeaders, expectOk } from "@/ui";
+import type { ConversationPage, KeptExchange } from "./history";
 import type { Settings } from "./settings";
 import { parseSse } from "./sse";
 import type { StreamEvent } from "./types";
@@ -14,11 +15,15 @@ export type AirlockVersion = {
   tools: string[];
 };
 
-/** What AIsolate lists for a chat client: an airlock its token admits, with every version that runs. */
+/**
+ * What AIsolate lists for a chat client: an airlock its token admits, with every version that runs.
+ * `conversations`: the airlock keeps the person's conversations, and serves them beside its chat.
+ */
 export type AirlockListing = {
   id: string;
   name: string;
   description: string;
+  conversations: boolean;
   versions: AirlockVersion[];
 };
 
@@ -28,13 +33,19 @@ export type AirlockListing = {
  */
 const STALL_TIMEOUT_MS = 120_000;
 
-/** POSTs one message to the AIsolate airlock endpoint and streams its events. */
+/**
+ * POSTs one message to the AIsolate airlock endpoint and streams its events.
+ *
+ * @param conversation the chat's id, for an airlock that keeps conversations: the exchange is kept
+ *     in it, and the airlock recalls the chat's earlier questions from it
+ */
 export async function streamChat(
   message: string,
   token: string,
   signal: AbortSignal,
   onEvent: (e: StreamEvent) => void,
   target: Target,
+  conversation?: string,
 ): Promise<void> {
   // One discovery call per message resolves the version's endpoint; nothing here caches it, so a
   // version pulled mid-chat is caught on the very next message instead of failing silently later.
@@ -46,10 +57,7 @@ export async function streamChat(
   if (!version) {
     throw new ApiError(404, `Version ${target.version} of ${airlock.name} is not available to you`);
   }
-  // The token goes to AIsolate only, whatever host a listing names.
-  if (new URL(version.endpoint).origin !== new URL(target.aisolateUrl).origin) {
-    throw new ApiError(502, "AIsolate named an endpoint on another host");
-  }
+  onAIsolate(version.endpoint, target.aisolateUrl);
   // The watchdog's abort ends the request too, so events arriving late change nothing.
   const stalled = new AbortController();
   const res = await expectOk(
@@ -57,7 +65,7 @@ export async function streamChat(
       method: "POST",
       signal: AbortSignal.any([signal, stalled.signal]),
       headers: { ...authHeaders(token, "text/event-stream"), "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(conversation ? { message, conversation } : { message }),
     }),
   );
   if (!res.body) throw new ApiError(res.status, "Empty response");
@@ -92,6 +100,68 @@ export async function listAirlocks(token: string, aisolateUrl: string): Promise<
   return json<AirlockListing[]>(
     await fetch(`${aisolateUrl}/v1/airlocks`, { headers: authHeaders(token) }),
   );
+}
+
+/** The person's token goes to AIsolate only, whatever host a listing names. */
+function onAIsolate(endpoint: string, aisolateUrl: string) {
+  if (new URL(endpoint).origin !== new URL(aisolateUrl).origin) {
+    throw new ApiError(502, "AIsolate named an endpoint on another host");
+  }
+}
+
+/**
+ * Where a version's pod serves the person's conversations: beside its chat endpoint, `/chat`
+ * replaced by `/conversations`. Refused, as the chat is, when not on AIsolate's origin, and when the
+ * endpoint is no chat endpoint, so no other path is ever made from it.
+ */
+export function historyBase(version: AirlockVersion, aisolateUrl: string): string {
+  onAIsolate(version.endpoint, aisolateUrl);
+  if (!/\/chat$/.test(version.endpoint)) {
+    throw new ApiError(502, "AIsolate named an endpoint that is no chat endpoint");
+  }
+  return version.endpoint.replace(/\/chat$/, "/conversations");
+}
+
+const withCursor = (url: string, cursor?: string) =>
+  cursor ? `${url}?${new URLSearchParams({ cursor })}` : url;
+
+/** A page of the person's conversations with the airlock, newest first; the first without a cursor. */
+export async function listConversations(
+  token: string,
+  base: string,
+  cursor?: string,
+): Promise<ConversationPage> {
+  return json<ConversationPage>(
+    await fetch(withCursor(base, cursor), { method: "GET", headers: authHeaders(token) }),
+  );
+}
+
+/** Every exchange of one of the person's conversations, oldest first, page after page. */
+export async function readConversation(
+  token: string,
+  base: string,
+  id: string,
+): Promise<KeptExchange[]> {
+  const url = `${base}/${encodeURIComponent(id)}`;
+  const exchanges: KeptExchange[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await json<{ exchanges: KeptExchange[]; next_cursor: string | null }>(
+      await fetch(withCursor(url, cursor), { method: "GET", headers: authHeaders(token) }),
+    );
+    exchanges.push(...page.exchanges);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return exchanges;
+}
+
+/** Deletes one of the person's conversations at the airlock; one already gone (404) is deleted too. */
+export async function deleteConversation(token: string, base: string, id: string): Promise<void> {
+  const res = await fetch(`${base}/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  if (res.status !== 404) await expectOk(res);
 }
 
 async function json<T>(res: Response): Promise<T> {
