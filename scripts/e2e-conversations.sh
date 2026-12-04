@@ -1,24 +1,36 @@
 #!/usr/bin/env bash
+# WARNING: a run changes the install it is given. It asks questions as the two people; the version answers nothing
+# while its pods are replaced (step 5); it ERASES every conversation the first person has in that airlock (step 8);
+# the run's audit lines, the erasure's record and the second person's conversation stay behind. Step 6 copies the
+# whole database, every person's sealed rows and the ciphertext of their keys included, to a temporary file on the
+# machine running the script, owner-only, removed when the step ends and at any exit. Run it on a test install.
+#
 # The conversations end to end on a running install: one version of an airlock that keeps conversations
 # (spec.conversations.keep) and lists a memory handler, asked by two people the airlock admits. Each step is one
 # assertion: the second question of a conversation recalls the first; another conversation and another person do
-# not; memory survives the airlock's pods being replaced; no question is in the backend's database in clear; the audit
-# line names its conversation; the admin's erasure removes one person's conversations and nobody else's.
+# not; memory survives the airlock's pods being replaced; no question is in the backend's database in clear, in any
+# form a column could hold it; the audit line names its conversation; the admin's erasure removes one person's
+# conversations and nobody else's. One line per step; the first FAIL prints the step's output with the pods and their
+# logs, and exits 1.
+#
 # The counts come from the version's airlock pods' log lines `conversation_opened airlock=<space>/<airlock>
-# questions=<n>` written since the step began, never from text. Every question carries a marker made for the run.
-# One line per step; the first FAIL prints the step's output with the pods and their logs, and exits 1.
+# questions=<n>` written since the step began, never from text. That line names no person and no conversation, so the
+# version must be otherwise idle while the script runs. A step fails when its window holds a `conversation not opened
+# for <space>/<airlock>` line, when its open is in another pod than the exchange's audit line (where the pods print
+# their audit lines), or when a pod's log rotated or its container restarted during the step. Every question carries
+# a marker made for the run.
 #
 # The install: the chart with the AIsolate UI (headless=false), so its backend's database is the Deployment db; the
 # kube context may exec into it, read the airlock pods' logs and restart the version's airlock Deployment. Every
 # question, token and erasure goes through the two hosts as a client's would; the identity providers are the ones
 # each host names (/.well-known/oauth-protected-resource), each issuing tokens to a password grant of the client
-# given. A run leaves the first person's conversations in that airlock erased and new ones made; it can run again.
-# A host the machine cannot resolve is reached through curl's own config, which the run reads: for a port-forward to
-# the ingress controller, `connect-to = "::127.0.0.1:<port>"` in <dir>/.curlrc with CURL_HOME=<dir>.
-# Needs bash 3.2 or newer, curl, jq and kubectl.
+# given. A run leaves the first person one new conversation there, so it can run again. Needs bash 3.2 or newer,
+# curl, jq, kubectl, od and base64.
 #
 #   --api-host <url>             the backend's host, scheme included (https://api.aisolate.example.com)
 #   --airlock-host <url>         the release host, discovery and the airlocks (https://aisolate.example.com)
+#   --connect-to <addr>:<port>   every host through this address, for example a port-forward to the ingress
+#                                controller (127.0.0.1:8080); left out, each host as it resolves
 #   --context <ctx>              the kube context of the install
 #   --namespace <ns>             its namespace
 #   --space <id>, --airlock <id>, --version <name>
@@ -33,18 +45,21 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --api-host <url> --airlock-host <url> --context <ctx> --namespace <ns> --space <id>" \
-    "--airlock <id> --version <name> --first <user> --second <user> --admin <user>" \
+  echo "usage: $0 --api-host <url> --airlock-host <url> [--connect-to <addr>:<port>] --context <ctx>" \
+    "--namespace <ns> --space <id> --airlock <id> --version <name> --first <user> --second <user> --admin <user>" \
     "[--users-client <id>] [--operators-client <id>]; passwords in E2E_FIRST_PASSWORD, E2E_SECOND_PASSWORD," \
     "E2E_ADMIN_PASSWORD" >&2
+  echo "WARNING: it erases the first person's conversations in that airlock, replaces the version's pods and copies" \
+    "the whole database to a temporary file here: run it on a test install" >&2
   exit 2
 }
-api="" release="" ctx="" ns="" space="" airlock="" version="" first="" second="" admin=""
+api="" release="" connect="" ctx="" ns="" space="" airlock="" version="" first="" second="" admin=""
 users_client=aisolate-chat operators_client=aisolate-ui
 while [ $# -gt 0 ]; do
   case $1 in
     --api-host) api=${2:?$1 needs a value}; shift 2 ;;
     --airlock-host) release=${2:?$1 needs a value}; shift 2 ;;
+    --connect-to) connect=${2:?$1 needs a value}; shift 2 ;;
     --context) ctx=${2:?$1 needs a value}; shift 2 ;;
     --namespace) ns=${2:?$1 needs a value}; shift 2 ;;
     --space) space=${2:?$1 needs a value}; shift 2 ;;
@@ -64,12 +79,15 @@ done
 for variable in E2E_FIRST_PASSWORD E2E_SECOND_PASSWORD E2E_ADMIN_PASSWORD; do
   [ -n "${!variable:-}" ] || { echo "$0 needs $variable" >&2; exit 2; }
 done
-for tool in curl jq kubectl od; do command -v "$tool" >/dev/null || { echo "$0 needs $tool" >&2; exit 2; }; done
+for tool in curl jq kubectl od base64; do
+  command -v "$tool" >/dev/null || { echo "$0 needs $tool" >&2; exit 2; }
+done
 api=${api%/} release=${release%/}
 
-umask 077   # the tokens' header files
+umask 077   # the tokens' header files and the copy of the database: owner-only
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM HUP   # an interrupted run still runs the EXIT trap, so the copy goes
 random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 run=$(random 6)
 c1=e2e-c1-$run c2=e2e-c2-$run
@@ -78,11 +96,13 @@ question="What is my notice period? $marker"
 selector=aisolate.dev/role=airlock,aisolate.dev/space=$space
 selector=$selector,aisolate.dev/airlock=$airlock,aisolate.dev/version=$version
 opened="conversation_opened airlock=$space/$airlock questions="
+not_opened="conversation not opened for $space/$airlock"
 
 k() { kubectl --context "$ctx" -n "$ns" "$@"; }
-# No request waits more than a minute; curl's own config applies (no -q).
-http() { curl -sS --max-time 60 "$@"; }
-# The backend's database, as its owner over the pod's socket; the values in psql variables, quoted by psql.
+# No request waits more than a minute; no curlrc is read; every host through --connect-to when it is given.
+http() { curl -q -sS --max-time 60 ${connect:+--connect-to "::$connect"} "$@"; }
+# The backend's database, as its owner over the pod's socket; the values in psql variables, quoted by psql. The SQL
+# comes as a here-string: no heredoc sits inside a command substitution.
 sql() { k exec -i deployment/db -c postgres -- psql -X -q -U aisolate -d aisolate -v ON_ERROR_STOP=1 -At "$@"; }
 pods() {
   k get pods -l "$selector" -o json | jq -r '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name'
@@ -125,7 +145,7 @@ diagnose() {
 }
 
 # <title> <function>: one PASS or FAIL line. The function runs in a subshell with errexit, which a `||` around it
-# would switch off; its output is shown only when it fails. A step may leave a note, printed under its PASS line.
+# would switch off; its output is shown only when it fails. A step may leave a note of what it checked.
 step() {
   local title=$1 start=$SECONDS rc
   shift
@@ -135,7 +155,7 @@ step() {
   set -e
   if [ "$rc" = 0 ]; then
     echo "PASS $title ($((SECONDS - start))s)"
-    if [ -f "$tmp/note" ]; then echo "  note: $(cat "$tmp/note")"; rm -f "$tmp/note"; fi
+    if [ -f "$tmp/note" ]; then echo "  checked: $(cat "$tmp/note")"; rm -f "$tmp/note"; fi
     return 0
   fi
   echo "FAIL $title ($((SECONDS - start))s)"
@@ -158,7 +178,7 @@ wait_route() {
 }
 
 # The tokens, the endpoint discovery lists for each person, the airlock's setting by the backend's own row, its pods,
-# and what the first person already keeps there: the erasure of step 8 counts that too.
+# and what the first person already keeps there and the erasures recorded for them: step 8 counts beyond those.
 prepare() {
   local issuer who endpoint keep
   for who in users:"$release" operators:"$api"; do
@@ -178,44 +198,75 @@ prepare() {
   keep=$(http -f "$api/v1/spaces/$space/airlocks/$airlock" -H @"$(auth admin)" | jq -c .conversations)
   [ "$(jq -r .keep <<<"$keep")" = true ] || { echo "$space/$airlock keeps no conversations: $keep"; return 1; }
   [ -n "$(pods)" ] || { echo "no airlock pod for $selector"; return 1; }
-  sql -v sp="$space" -v al="$airlock" -v sub="$(cat "$tmp/sub1")" >"$tmp/baseline" <<'EOF'
-SELECT count(DISTINCT c.id) || ' ' || count(e.conversation) FROM conversations c
-  LEFT JOIN conversation_exchanges e ON e.conversation = c.id
-  WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject = :'sub';
-EOF
+  sql -v sp="$space" -v al="$airlock" -v sub="$(cat "$tmp/sub1")" >"$tmp/baseline" <<<"
+    SELECT count(DISTINCT c.id) || ' ' || count(e.conversation) FROM conversations c
+      LEFT JOIN conversation_exchanges e ON e.conversation = c.id
+      WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject = :'sub';
+    SELECT count(*) FROM conversation_events
+      WHERE subject = :'sub' AND space = :'sp' AND airlock = :'al' AND action = 'erased';"
   wait_route
 }
 
-opened_lines() { k logs "$1" --all-containers 2>/dev/null | grep -F "$opened" || true; }
-# How many open lines each of the version's pods has logged so far: what a step's lines come after.
+# A pod's whole log. Its errors fail the step: a missing pods/log permission is no "nothing logged".
+pod_log() { k logs "$1" --all-containers; }
+# How many lines each of the version's pods has logged so far: a step's window is what comes after.
 snapshot() {
-  local pod
+  local list pod
+  list=$(pods) || return 1
   : >"$tmp/snapshot"
-  for pod in $(pods); do echo "$pod $(opened_lines "$pod" | wc -l | tr -d ' ')" >>"$tmp/snapshot"; done
-}
-# The open lines logged since the snapshot; a pod that came since, or restarted, counts from its start.
-opened_since() {
-  local pod seen lines count
-  for pod in $(pods); do
-    seen=$(awk -v p="$pod" '$1 == p { print $2 }' "$tmp/snapshot")
-    lines=$(opened_lines "$pod")
-    count=$(printf '%s' "$lines" | grep -c . || true)
-    [ -n "$seen" ] && [ "$seen" -le "$count" ] || seen=0
-    [ "$count" -gt "$seen" ] && printf '%s\n' "$lines" | tail -n "$((count - seen))"
+  for pod in $list; do
+    pod_log "$pod" >"$tmp/log" || return 1
+    echo "$pod $(wc -l <"$tmp/log" | tr -d ' ')" >>"$tmp/snapshot"
   done
-  return 0
 }
-# <n>: exactly one open since the snapshot, which recalled n questions.
+# The lines each pod logged since the snapshot, as "<pod> <line>", in $tmp/window. A pod that came since counts from
+# its start; a pod whose log is shorter than at the snapshot (rotated, or its container restarted) fails the step.
+window() {
+  local list pod seen count
+  list=$(pods) || return 1
+  : >"$tmp/window"
+  for pod in $list; do
+    pod_log "$pod" >"$tmp/log" || return 1
+    count=$(wc -l <"$tmp/log" | tr -d ' ')
+    seen=$(awk -v p="$pod" '$1 == p { print $2 }' "$tmp/snapshot")
+    seen=${seen:-0}
+    if [ "$count" -lt "$seen" ]; then
+      echo "the log of $pod is shorter than at the step's start: it rotated or its container restarted"
+      return 1
+    fi
+    tail -n "+$((seen + 1))" "$tmp/log" | sed "s/^/$pod /" >>"$tmp/window"
+  done
+}
+# <n>: in the window, exactly one open of this airlock, which recalled n questions, and no failed open; when the pods
+# print their audit lines, the open is in the pod that wrote the line of the exchange just answered.
 expect_opened() {
-  local lines=""
+  local trace pod audited
+  trace=$(jq -r '.trace_id // ""' "$tmp/answer.json")
   for _ in $(seq 1 20); do
-    lines=$(opened_since)
-    [ -n "$lines" ] && break
+    window || return 1
+    grep -F "$opened" "$tmp/window" >"$tmp/opened" || true
+    [ -s "$tmp/opened" ] && break
     sleep 1
   done
-  echo "opened since the step began: ${lines:-nothing}"
-  [ -n "$lines" ] && [ "$(printf '%s\n' "$lines" | wc -l | tr -d ' ')" = 1 ] || return 1
-  [ "$(printf '%s\n' "$lines" | sed -n 's/.*questions=\([0-9]*\).*/\1/p')" = "$1" ]
+  for _ in $(seq 1 10); do
+    grep -F "\"trace_id\":\"$trace\"" "$tmp/window" | grep -F ' {"ts"' | cut -d' ' -f1 | sort -u >"$tmp/audited" \
+      || true
+    [ -s "$tmp/audited" ] && break
+    sleep 1
+    window || return 1
+  done
+  if grep -F "$not_opened" "$tmp/window"; then echo "a failed open in the step's window"; return 1; fi
+  echo "opened since the step began: $(cat "$tmp/opened")"
+  [ -s "$tmp/opened" ] && [ "$(wc -l <"$tmp/opened" | tr -d ' ')" = 1 ] || { echo "not exactly one open"; return 1; }
+  pod=$(cut -d' ' -f1 "$tmp/opened")
+  if [ -s "$tmp/audited" ]; then
+    audited=$(tr '\n' ' ' <"$tmp/audited")
+    [ "$audited" = "$pod " ] || { echo "the open is in $pod, the audit line of $trace in $audited"; return 1; }
+    echo "the open and the audit line of $trace are both in $pod"
+  else
+    echo "no pod printed an audit line of ${trace:-the exchange}: the open is not tied to the request"
+  fi
+  [ "$(sed -n 's/.*questions=\([0-9]*\).*/\1/p' "$tmp/opened")" = "$1" ]
 }
 
 # <who> <conversation>: the run's question, as a script asks, the whole exchange as JSON; 200 or the step fails.
@@ -240,6 +291,7 @@ step_restart() {
   [ -n "$deployment" ] || { echo "no Deployment for $selector"; return 1; }
   snapshot
   before=$(k get pods -l "$selector" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}')
+  [ -n "$before" ] || { echo "no pod of the version before the restart"; return 1; }
   k rollout restart "deployment/$deployment"
   k rollout status "deployment/$deployment" --timeout=600s
   after=$(k get pods -l "$selector" -o json \
@@ -254,45 +306,97 @@ step_restart() {
   expect_opened 2
 }
 
-# The three conversations by their ids; then a dump of what holds questions, sealed. With sealed audit lines a
-# question can be nowhere else, so the dump is the whole database; with clear ones the trail holds the text by
-# design, and the dump is the conversation tables and the key directory alone.
+# The marker as a stored question could hold it: as text, as the lowercase hex of its UTF-8 bytes (how pg_dump prints
+# a bytea), and as base64 and base64url at each of the three offsets it can start at within base64's groups of three
+# bytes, less the characters at either end that a neighbouring byte also decides. One form a line, none empty.
+forms() {
+  local k b64 start end
+  printf '%s\n' "$marker"
+  printf '%s' "$marker" | od -An -v -tx1 | tr -d ' \n'
+  echo
+  for k in 0 1 2; do
+    b64=$(printf '%.*s%s' "$k" "xx" "$marker" | base64 | tr -d '\n')
+    start=$(((8 * k + 5) / 6)) end=$(((8 * k + 8 * ${#marker}) / 6))
+    printf '%s\n' "${b64:$start:$((end - start))}" | sed 'p;y|+/|-_|'
+  done
+}
+# <file>: the numbers of its lines that hold any form of the marker; never the lines themselves.
+find_marker() { grep -nF -f "$tmp/forms" "$1" | cut -d: -f1 || true; }
+# Before the search is trusted: the marker in clear, in hex and in base64 at each offset is found, and another
+# marker of the same shape is not.
+self_test() {
+  local k found
+  {
+    printf 'before %s after\n' "$marker"
+    printf '\\\\x%s\n' "$(printf '<<%s>>' "$marker" | od -An -v -tx1 | tr -d ' \n')"
+    for k in 0 1 2; do printf '%.*s%s?' "$k" "Q:" "$marker" | base64 | tr -d '\n'; echo; done
+    printf 'e2e-marker-%s-%s\n' "$(random 6)" "$(random 8)"
+  } >"$tmp/sample"
+  found=$(find_marker "$tmp/sample" | tr '\n' ' ')
+  echo "the search's self-test: sample lines 1 to 5 hold the marker, 6 another; found in $found"
+  [ "$found" = "1 2 3 4 5 " ]
+}
+
+# The three conversations by their ids; then the marker searched for wherever a question could be stored. In SQL:
+# every bytea column the catalogue lists, the run's own exchanges first. In a data-only dump of the whole database, as
+# text, hex and base64, after two controls that the dump holds what the search covers: the run's conversation id and
+# the hex of one of its stored questions. The audit line of step 2 must be sealed: a clear line holds its question in
+# clear, by design of the clear format, so it fails the step.
 step_database() {
-  local rows text=""
+  local rows mode exchanges columns stored hits bytes
+  trap 'rm -f "$tmp/dump.sql"' EXIT   # this step's subshell: the copy of the database goes however it ends
   rows=$(sql -v sp="$space" -v al="$airlock" -v s1="$(cat "$tmp/sub1")" -v s2="$(cat "$tmp/sub2")" -v c1="$c1" \
-    -v c2="$c2" <<'EOF'
-SELECT CASE subject WHEN :'s1' THEN 'first' ELSE 'second' END || ' ' || conversation_id FROM conversations
-  WHERE space = :'sp' AND airlock = :'al' AND subject IN (:'s1', :'s2') AND conversation_id IN (:'c1', :'c2')
-  ORDER BY 1;
-EOF
-  )
+    -v c2="$c2" <<<"
+    SELECT CASE subject WHEN :'s1' THEN 'first' ELSE 'second' END || ' ' || conversation_id FROM conversations
+      WHERE space = :'sp' AND airlock = :'al' AND subject IN (:'s1', :'s2') AND conversation_id IN (:'c1', :'c2')
+      ORDER BY 1;")
   echo "conversations: $(echo "$rows" | tr '\n' ',')"
   [ "$rows" = "$(printf 'first %s\nfirst %s\nsecond %s' "$c1" "$c2" "$c1")" ]
   for _ in $(seq 1 30); do
-    text=$(sql -v sp="$space" -v al="$airlock" -v t="$(cat "$tmp/trace")" <<'EOF'
-SELECT coalesce(body::jsonb ->> 'text', 'clear') FROM audit_events
-  WHERE space = :'sp' AND airlock = :'al' AND trace_id = :'t';
-EOF
-    )
-    [ -n "$text" ] && break
+    mode=$(sql -v sp="$space" -v al="$airlock" -v t="$(cat "$tmp/trace")" <<<"
+      SELECT text_mode FROM audit_events WHERE space = :'sp' AND airlock = :'al' AND trace_id = :'t';")
+    [ -n "$mode" ] && break
     sleep 2
   done
-  echo "the audit line of step 2: ${text:-not stored}"
-  case $text in
-    sealed)
-      k exec deployment/db -c postgres -- pg_dump -U aisolate -d aisolate --data-only >"$tmp/dump.sql"
-      echo "audit lines sealed: the dump is the whole database" >"$tmp/note" ;;
-    clear)
-      k exec deployment/db -c postgres -- pg_dump -U aisolate -d aisolate --data-only -t conversations \
-        -t conversation_exchanges -t conversation_events -t person_keys >"$tmp/dump.sql"
-      echo "audit lines in clear: the dump is conversations, conversation_exchanges, conversation_events and" \
-        "person_keys alone" >"$tmp/note" ;;
-    *) return 1 ;;
-  esac
-  echo "dump: $(wc -c <"$tmp/dump.sql" | tr -d ' ') bytes," \
-    "$(grep -cF "$marker" "$tmp/dump.sql" || true) lines holding the marker"
-  grep -qF "$c1" "$tmp/dump.sql" || { echo "the dump holds no conversation of the run"; return 1; }
-  ! grep -qF "$marker" "$tmp/dump.sql"
+  echo "the audit line of step 2: ${mode:-not stored}"
+  [ "$mode" = sealed ] || { echo "the audit line is not sealed: a clear line holds the question in clear"; return 1; }
+
+  exchanges=$(sql -v sp="$space" -v al="$airlock" -v s1="$(cat "$tmp/sub1")" -v s2="$(cat "$tmp/sub2")" \
+    -v c1="$c1" -v c2="$c2" -v m="$marker" <<<"
+    SELECT count(*) || ' ' || count(*) FILTER (WHERE position(convert_to(:'m', 'UTF8') IN e.question) > 0)
+      FROM conversation_exchanges e JOIN conversations c ON c.id = e.conversation
+      WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject IN (:'s1', :'s2')
+        AND c.conversation_id IN (:'c1', :'c2');")
+  echo "the run's exchanges, and those whose question holds the marker's bytes: $exchanges"
+  [ "$exchanges" = "5 0" ]
+  columns=$(sql -v m="$marker" <<<"
+    SELECT format('SELECT %L || '' '' || count(*) FROM %I.%I WHERE position(convert_to(%L, ''UTF8'') IN %I) > 0',
+        table_schema || '.' || table_name || '.' || column_name, table_schema, table_name, :'m', column_name)
+      FROM information_schema.columns
+      WHERE data_type = 'bytea' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+      ORDER BY 1 \\gexec")
+  echo "bytea columns, rows holding the marker's bytes: $(echo "$columns" | tr '\n' ',')"
+  echo "$columns" | grep -q '\.conversation_exchanges\.question 0$' \
+    || { echo "the catalogue lists no conversation_exchanges.question"; return 1; }
+  if echo "$columns" | grep -qv ' 0$'; then echo "a bytea column holds the marker's bytes"; return 1; fi
+
+  forms | grep -v '^$' >"$tmp/forms"
+  self_test
+  stored=$(sql -v sp="$space" -v al="$airlock" -v s1="$(cat "$tmp/sub1")" -v c1="$c1" <<<"
+    SELECT encode(e.question, 'hex') FROM conversation_exchanges e JOIN conversations c ON c.id = e.conversation
+      WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject = :'s1' AND c.conversation_id = :'c1'
+      ORDER BY e.position LIMIT 1;")
+  [ -n "$stored" ] || { echo "no stored question of the run"; return 1; }
+  k exec deployment/db -c postgres -- pg_dump -U aisolate -d aisolate --data-only >"$tmp/dump.sql"
+  bytes=$(wc -c <"$tmp/dump.sql" | tr -d ' ')
+  grep -qF "$c1" "$tmp/dump.sql" || { echo "the dump ($bytes bytes) holds no conversation of the run"; return 1; }
+  grep -qF "$stored" "$tmp/dump.sql" || { echo "the dump ($bytes bytes) holds no stored question's hex"; return 1; }
+  echo "controls: the dump holds $c1 and the hex of one of the run's stored questions"
+  hits=$(find_marker "$tmp/dump.sql" | tr '\n' ' ')
+  echo "dump: $bytes bytes; lines holding a form of the marker: ${hits:-none}"
+  [ -z "$hits" ]
+  echo "$(echo "$columns" | wc -l | tr -d ' ') bytea columns by SQL; a dump of the whole database ($bytes bytes)" \
+    "as text, hex and base64, whose controls held; no marker; step 2's audit line sealed" >"$tmp/note"
 }
 
 # The list answers summaries; the line itself, with its conversation, is one event's.
@@ -315,24 +419,31 @@ step_audit() {
   [ "$(jq -r .event.conversation "$tmp/event.json")" = "$c1" ]
 }
 
+# The erasure: its counts, nothing of the first person's left there, its record; then the first person's C1 starts
+# afresh while the second person's still opens with its question.
 step_erase() {
-  local code kept want
-  want=$(awk '{ print $1 + 2 " " $2 + 4 }' "$tmp/baseline")
+  local code want after
+  want=$(head -n 1 "$tmp/baseline" | awk '{ print $1 + 2 " " $2 + 4 }')
   code=$(http -o "$tmp/erased.json" -w '%{http_code}' -X DELETE -G "$api/v1/conversations" -H @"$(auth admin)" \
     --data-urlencode "subject=$(cat "$tmp/sub1")" --data-urlencode "space=$space" --data-urlencode "airlock=$airlock")
-  echo "erasure: $code $(cat "$tmp/erased.json"); before the run $first kept $(cat "$tmp/baseline") there"
+  echo "erasure: $code $(cat "$tmp/erased.json"); before the run $first kept $(head -n 1 "$tmp/baseline") there"
   [ "$code" = 200 ]
   [ "$(jq -r '"\(.conversations) \(.exchanges)"' "$tmp/erased.json")" = "$want" ]
+  after=$(sql -v sp="$space" -v al="$airlock" -v sub="$(cat "$tmp/sub1")" <<<"
+    SELECT count(*) FROM conversations WHERE space = :'sp' AND airlock = :'al' AND subject = :'sub';
+    SELECT count(*) FROM conversation_events
+      WHERE subject = :'sub' AND space = :'sp' AND airlock = :'al' AND action = 'erased';
+    SELECT conversations || ' ' || exchanges FROM conversation_events
+      WHERE subject = :'sub' AND space = :'sp' AND airlock = :'al' AND action = 'erased' ORDER BY id DESC LIMIT 1;")
+  echo "after it: $first's conversations there, the erasures recorded for them, the newest one's counts:" \
+    "$(echo "$after" | tr '\n' ',')"
+  [ "$after" = "$(printf '0\n%s\n%s' "$(($(sed -n 2p "$tmp/baseline") + 1))" "$want")" ]
   snapshot
   ask first "$c1"
   expect_opened 0
-  kept=$(sql -v sp="$space" -v al="$airlock" -v s2="$(cat "$tmp/sub2")" -v c1="$c1" <<'EOF'
-SELECT count(e.conversation) FROM conversations c JOIN conversation_exchanges e ON e.conversation = c.id
-  WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject = :'s2' AND c.conversation_id = :'c1';
-EOF
-  )
-  echo "$second's conversation: $kept exchange(s)"
-  [ "$kept" = 1 ]
+  snapshot
+  ask second "$c1"
+  expect_opened 1
 }
 
 # As step(): in an if or under a ||, the subshell's errexit would be ignored.
@@ -346,14 +457,15 @@ if [ "$rc" != 0 ]; then
   diagnose
   exit 1
 fi
-erased=$(awk '{ print $1 + 2 " conversations and " $2 + 4 " exchanges" }' "$tmp/baseline")
+erased=$(head -n 1 "$tmp/baseline" | awk '{ print $1 + 2 " conversations and " $2 + 4 " exchanges" }')
 echo "run $run: $space/$airlock/$version at $(cat "$tmp/endpoint"), conversations $c1 and $c2"
 step "1. $first asks naming C1: 200, opened with questions=0" step_first
 step "2. $first asks again naming C1: questions=1" step_again
 step "3. $first asks naming C2: questions=0" step_other_conversation
 step "4. $second asks naming C1: questions=0" step_other_person
 step "5. the airlock's pods replaced (rollout restart); $first asks naming C1: questions=2" step_restart
-step "6. the database keeps the 3 conversations, and a data-only dump holds no question's marker" step_database
+step "6. the database keeps the 3 conversations, and holds no question's marker in any form" step_database
 step "7. the audit line of step 2 names conversation C1" step_audit
-step "8. the admin erases $first's: $erased go; C1 opens with questions=0; $second's stays" step_erase
+title="8. the admin erases $first's: $erased go, none left, the erasure recorded;"
+step "$title C1 opens with questions=0 for $first, questions=1 for $second" step_erase
 echo "done: 8 steps passed (${SECONDS}s)"
