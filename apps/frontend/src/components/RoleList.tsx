@@ -23,6 +23,13 @@ export function roleProblem(item: string): string | null {
   return null;
 }
 
+/** The backend's rule for a tool caller: an exact client id, so `*` is no client and no whitespace inside. */
+export function clientProblem(item: string): string | null {
+  if (item === "*") return "* is no wildcard: list each client id";
+  if (/\s/.test(item)) return `${item}: a client id has no whitespace`;
+  return null;
+}
+
 type Props = {
   value: string[];
   onChange: (next: string[]) => void;

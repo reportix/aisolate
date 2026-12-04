@@ -8,7 +8,7 @@ import { number } from "./text";
 export type TraceSummary = {
   id: number;
   ts: string;
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | "tool_call";
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -180,6 +180,8 @@ function labelOf(step: Step, call: number): string {
   switch (step.kind) {
     case "exchange":
       return capital(step.name);
+    case "door":
+      return "Door";
     case "embedding":
       return llmOf(step) ? `Embedding · ${llmOf(step)}` : "Embedding";
     case "model":

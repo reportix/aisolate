@@ -292,3 +292,13 @@ describe("the tracing filters keep no question", () => {
     expect(query).toBe("?space=acme&from=2026-10-12T10%3A00%3A00.000Z");
   });
 });
+
+describe("a door request's root step", () => {
+  it("givenADoorStep_whenRowsBuilt_thenItIsLabelledDoor", () => {
+    // Arrange / Act
+    const rows = rowsOf([step("d", "door acme/hr/v1", "door", 0)]);
+
+    // Assert
+    expect(rows.map((r) => r.label)).toEqual(["Door"]);
+  });
+});

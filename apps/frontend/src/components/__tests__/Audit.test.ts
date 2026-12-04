@@ -189,4 +189,100 @@ describe("AuditEventView", () => {
     expect(html).toContain("Nothing was answered: refused · no listed role.");
     expect(html).toContain("No tool was called.");
   });
+
+  describe("a tool call through the door", () => {
+    const call = {
+      ...detail,
+      event: {
+        ...detail.event,
+        event: "tool_call" as const,
+        question: undefined,
+        answer: undefined,
+        grounding: undefined,
+        model: null,
+        verifiers: [],
+        evidence: [],
+        text: "sealed" as const,
+        tools: [
+          {
+            name: "read_my_records",
+            data_source: "hr",
+            rows: 3,
+            rule_version: "1.7b2280eab4b5",
+            rules: ["own-record"],
+            sql_hash: "3f9a1c0d2b7e",
+            rows_hash: "5c1e9b0a",
+            error: null,
+          },
+        ],
+      },
+    };
+
+    it("givenAToolCall_whenRendered_thenAToolCallSectionAndNoQuestionOrAnswer", () => {
+      // Arrange / Act
+      const html = read(view(intact, call));
+
+      // Assert
+      expect(html).toContain(">Tool call</h2>");
+      for (const label of [
+        "Tool",
+        "Data source",
+        "Rows",
+        "Rule version",
+        "Rules",
+        "Statement hash",
+        "Rows hash",
+        "Error",
+      ]) {
+        expect(html).toContain(`>${label}</dt>`);
+      }
+      expect(html).toContain("3f9a1c0d2b7e");
+      expect(html).toContain("own-record");
+      expect(html).toContain("Arguments: sealed");
+      expect(html).toContain(">Duration</dt>");
+      expect(html).toContain(">Client</dt>");
+      expect(html).toContain("Tool call: answered");
+      expect(html).not.toContain(">Question</h2>");
+      expect(html).not.toContain(">Answer</h2>");
+      expect(html).not.toContain("Question and answer");
+      expect(html).not.toContain(">Tools</h2>");
+    });
+
+    it("givenADoorRefusal_whenRendered_thenItSaysItWasRefusedAtTheToolsDoor", () => {
+      // Arrange
+      const refusal = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal" as const,
+          outcome: "refused" as const,
+          reason: "tool",
+          question: null,
+          tools: [],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain("Refused at the tools' door");
+      expect(html).not.toContain(">Question</h2>");
+      expect(html).toContain("Refused · Tool not listed");
+    });
+
+    it.each([
+      ["answered", "Tool call: answered"],
+      ["error", "Tool call: error"],
+    ] as const)(
+      "givenAToolCallLineThatIs%s_whenListed_thenItsOutcomeCellReads_%s",
+      (outcome, said) => {
+        // Arrange / Act
+        const html = table([{ ...summary, event: "tool_call", outcome }]);
+
+        // Assert
+        expect(html).toContain(`>${said}</td>`);
+      },
+    );
+  });
 });

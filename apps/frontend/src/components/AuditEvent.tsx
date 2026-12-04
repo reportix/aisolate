@@ -46,9 +46,47 @@ export function AuditEventView({
   chain: ChainStatus | null;
 }) {
   const sealed = isSealed(e);
+  const toolCall = e.event === "tool_call";
+  // A door request has no question: refused, it says where, in place of the question a chat refusal shows.
+  const doorRefusal = e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+  const call = e.tools[0];
   return (
     <>
-      {sealed ? (
+      {toolCall ? (
+        <Section title="Tool call">
+          <dl className="divide-y divide-hairline">
+            <DefinitionRow label="Tool">
+              <Mono value={call?.name ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Data source">
+              <Mono value={call?.data_source ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows">{call?.rows ?? "—"}</DefinitionRow>
+            <DefinitionRow label="Rule version">
+              <Mono value={call?.rule_version ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rules">
+              <MonoChips names={call?.rules ?? []} />
+            </DefinitionRow>
+            <DefinitionRow label="Statement hash">
+              <Mono value={call?.sql_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Rows hash">
+              <Mono value={call?.rows_hash ?? ""} />
+            </DefinitionRow>
+            <DefinitionRow label="Error">
+              <Mono value={call?.error ?? ""} />
+            </DefinitionRow>
+          </dl>
+          <p className="px-4 py-3 text-sm text-ink-secondary">Arguments: sealed</p>
+        </Section>
+      ) : doorRefusal ? (
+        <Section title="Request">
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
+            Refused at the tools&apos; door
+          </p>
+        </Section>
+      ) : sealed ? (
         <Section title="Question and answer">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">{SEALED}</p>
         </Section>
@@ -72,34 +110,36 @@ export function AuditEventView({
           </Section>
         </>
       )}
-      <Section
-        title="Tools"
-        description={
-          sealed
-            ? "Each call the model made. Its arguments are sealed."
-            : "Each call the model made, with the arguments it ran with."
-        }
-      >
-        <Table>
-          <thead>
-            <tr>
-              <Th>Tool</Th>
-              <Th>Data source</Th>
-              <Th>Rows</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
-            {e.tools.map((t, i) => (
-              <Tr key={i}>
-                <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
-                <Td>{t.data_source ?? "—"}</Td>
-                <Td>{t.rows ?? "—"}</Td>
-              </Tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
+      {!toolCall && (
+        <Section
+          title="Tools"
+          description={
+            sealed
+              ? "Each call the model made. Its arguments are sealed."
+              : "Each call the model made, with the arguments it ran with."
+          }
+        >
+          <Table>
+            <thead>
+              <tr>
+                <Th>Tool</Th>
+                <Th>Data source</Th>
+                <Th>Rows</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
+              {e.tools.map((t, i) => (
+                <Tr key={i}>
+                  <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
+                  <Td>{t.data_source ?? "—"}</Td>
+                  <Td>{t.rows ?? "—"}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </Table>
+        </Section>
+      )}
       <Section title="Details">
         <dl className="divide-y divide-hairline">
           <DefinitionRow label="Outcome">{outcomeLabel(e)}</DefinitionRow>
@@ -113,23 +153,33 @@ export function AuditEventView({
           <DefinitionRow label="User">
             <Mono value={e.user ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Model">
-            {e.model ? (
-              <Mono
-                value={`${e.model.provider}/${e.model.name}`}
-                from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
-              />
-            ) : (
-              <Quiet>none reached</Quiet>
-            )}
-          </DefinitionRow>
-          <DefinitionRow label="Tokens in / out">
-            {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
-          </DefinitionRow>
+          {!toolCall && (
+            <>
+              <DefinitionRow label="Model">
+                {e.model ? (
+                  <Mono
+                    value={`${e.model.provider}/${e.model.name}`}
+                    from={`${e.model.calls} ${e.model.calls === 1 ? "call" : "calls"}`}
+                  />
+                ) : (
+                  <Quiet>none reached</Quiet>
+                )}
+              </DefinitionRow>
+              <DefinitionRow label="Tokens in / out">
+                {tokens(e.model?.input_tokens ?? null, e.model?.output_tokens ?? null)}
+              </DefinitionRow>
+            </>
+          )}
           <DefinitionRow label="Duration">{`${seconds.format(e.duration_ms / 1000)} s`}</DefinitionRow>
-          <DefinitionRow label="Verdicts">
-            <MonoChips names={e.verifiers.map((v) => `${v.name}: ${v.verdict}`)} />
-          </DefinitionRow>
+          {toolCall ? (
+            <DefinitionRow label="Client">
+              <Mono value={e.client ?? ""} />
+            </DefinitionRow>
+          ) : (
+            <DefinitionRow label="Verdicts">
+              <MonoChips names={e.verifiers.map((v) => `${v.name}: ${v.verdict}`)} />
+            </DefinitionRow>
+          )}
           <DefinitionRow label="Tamper check">
             <ChainState chain={chain} plain />
           </DefinitionRow>
@@ -164,9 +214,11 @@ export function AuditEventView({
           <DefinitionRow label="Revision">
             <Mono value={e.revision ?? ""} />
           </DefinitionRow>
-          <DefinitionRow label="Client">
-            <Mono value={e.client ?? ""} />
-          </DefinitionRow>
+          {!toolCall && (
+            <DefinitionRow label="Client">
+              <Mono value={e.client ?? ""} />
+            </DefinitionRow>
+          )}
           <DefinitionRow label="Trace">
             <Mono value={e.trace_id ?? ""} />
           </DefinitionRow>

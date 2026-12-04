@@ -35,7 +35,7 @@ export type AuditSummary = {
   id: number;
   received_at: string;
   ts: string;
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | "tool_call";
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -68,6 +68,8 @@ export type AuditTool = {
   data_source: string | null;
   rows: number | null;
   rule_version: string | null;
+  /** The rules the call's query was held to; a door call lists them. */
+  rules?: string[] | null;
   sql_hash: string | null;
   rows_hash: string | null;
   /** Why a call read nothing; null or absent when it read its data. */
@@ -176,6 +178,9 @@ export const REASONS: Record<string, string> = {
   client: "client not admitted",
   // The airlock admitted the asker; the draft that answered admits its testers alone.
   tester: "not a tester of the draft",
+  // A door request: the tool is not in the version's list, or the airlock's tool call limit is spent.
+  tool: "Tool not listed",
+  limit: "Tool call limit",
   llm_unavailable: "model unavailable",
   no_model_endpoint: "no model endpoint",
   deadline: "out of time",
@@ -185,9 +190,22 @@ export const REASONS: Record<string, string> = {
 /** "Answered": an outcome by its word, the backend's own for one the UI does not know. */
 export const outcomeOf = (o: Outcome) => OUTCOMES[o] ?? o;
 
-/** "Answered", or "Refused · no listed role" with the reason a refusal or an error names. */
-export const outcomeLabel = ({ outcome, reason }: Pick<AuditSummary, "outcome" | "reason">) =>
-  reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+/**
+ * "Answered", or "Refused · no listed role" with the reason a refusal or an error names; a call
+ * through the door reads "Tool call: answered" or "Tool call: error".
+ */
+export function outcomeLabel({
+  event,
+  outcome,
+  reason,
+}: Pick<AuditSummary, "outcome" | "reason"> & { event?: AuditSummary["event"] }): string {
+  if (event === "tool_call") return `Tool call: ${outcomeOf(outcome).toLowerCase()}`;
+  return reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+}
+
+/** The list's Outcome cell: the outcome's word, and a door call's own sentence. */
+export const outcomeCell = (e: Pick<AuditSummary, "event" | "outcome" | "reason">) =>
+  e.event === "tool_call" ? outcomeLabel(e) : outcomeOf(e.outcome);
 
 /** The list's query: the search, the period as its first instant counted back from `now`, the cursor. */
 export function eventsQuery(filters: AuditFilters, now: number, cursor?: string | null): string {

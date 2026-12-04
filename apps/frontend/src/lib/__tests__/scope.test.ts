@@ -5,6 +5,7 @@ import {
   emptyAirlockForm,
   emptySpaceForm,
   spaceFormOf,
+  toolsOpenLine,
   writeOwner,
 } from "../scope";
 import { airlockOf, spaceOf } from "./airlock.fixture";
@@ -76,6 +77,7 @@ describe("writeOwner", () => {
       roles: ["hr-lead"],
       callers: ["acme-chat"],
       clients: ["acme-batch"],
+      tool_callers: [],
       conversations: { keep: false, retention_days: null },
       llms: [],
       data_sources: [],
@@ -98,6 +100,21 @@ describe("writeOwner", () => {
       keep: true,
       retention_days: 14,
     });
+  });
+
+  it("givenAnAirlockWithToolCallers_whenWriteItsRoles_thenTheToolCallersGoBackUnchanged", async () => {
+    // Arrange: a deploy set them; a PUT without the key empties the list
+    const open = airlockOf({ tool_callers: ["agents"] });
+    const fetch = vi.fn(async () => Response.json(open));
+    vi.stubGlobal("fetch", fetch);
+    const route = { spaceId: "acme", airlockId: "hr", space: SPACE, airlock: open };
+
+    // Act
+    await writeOwner("token", route, { roles: ["hr-lead"] });
+
+    // Assert
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).tool_callers).toStrictEqual(["agents"]);
   });
 
   it("givenASpaceRoute_whenWriteItsLlms_thenTheWholeSpaceGoesBackWithTheLlmsReplaced", async () => {
@@ -169,5 +186,21 @@ describe("conversationsOf", () => {
 
     // Assert
     expect(sent).toStrictEqual(expected);
+  });
+});
+
+describe("toolsOpenLine", () => {
+  it("givenToolCallers_whenSaid_thenTheyAreNamedInOrder", () => {
+    // Arrange / Act
+    const said = toolsOpenLine(["agents", "reporting"]);
+
+    // Assert
+    expect(said).toBe("Its tools are open to agents, reporting");
+  });
+});
+
+describe("emptyAirlockForm tool callers", () => {
+  it("givenANewAirlock_whenEmptied_thenItsToolsStayClosed", () => {
+    expect(emptyAirlockForm().tool_callers).toEqual([]);
   });
 });

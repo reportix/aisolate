@@ -298,3 +298,58 @@ describe("IdentityForm of an airlock's conversations", () => {
     expect(html).toContain("1 problem");
   });
 });
+
+describe("IdentityForm of an airlock's tool callers", () => {
+  const render = (lists: ("roles" | "toolCallers")[], onSubmit = vi.fn()) => {
+    const html = renderToStaticMarkup(
+      createElement(IdentityForm, {
+        initial: {
+          id: "hr",
+          name: "HR",
+          description: "",
+          roles: ["staff"],
+          tool_callers: ["agents"],
+        },
+        id: "fixed",
+        url: { label: "Airlock URL", path: "/spaces/acme/airlocks/" },
+        lists,
+        label: "Save",
+        errors: [],
+        busy: false,
+        onSubmit,
+        onCancel: () => undefined,
+      }),
+    );
+    return { html, onSubmit };
+  };
+
+  it("givenTheToolCallersList_whenRendered_thenAToolCallersFieldWithItsHelpAndPlaceholder", () => {
+    // Arrange / Act
+    const { html } = render(["roles", "toolCallers"]);
+
+    // Assert
+    expect(labels(html)).toEqual(["Name", "Airlock URL", "Description", "Roles", "Tool callers"]);
+    expect(html.replaceAll("&#x27;", "'")).toContain(
+      "OAuth clients that may call this airlock's tools directly, by their exact client id. Rows leave AIsolate through them. None: the tools stay closed.",
+    );
+    expect(html).toContain('placeholder="a client id, then Enter"');
+    expect(html).toContain("agents");
+  });
+
+  it.each([
+    ["Shown", ["roles", "toolCallers"] as const, ["agents"]],
+    // A form that does not show them must not send [], which closes the tools.
+    ["NotShown", ["roles"] as const, undefined],
+  ])("givenTheToolCallersList%s_whenSubmitted_thenTheSaveSendsThemOnlyThen", (_, lists, sent) => {
+    // Arrange
+    const { onSubmit } = render([...lists]);
+
+    // Act
+    columns.at(-1)!.onSubmit();
+
+    // Assert
+    const identity = onSubmit.mock.calls[0][0] as Identity;
+    expect(identity.tool_callers).toEqual(sent);
+    expect("tool_callers" in identity).toBe(sent !== undefined);
+  });
+});
