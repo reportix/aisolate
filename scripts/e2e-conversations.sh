@@ -17,11 +17,13 @@
 # conversations and nobody else's. One line per step; the first FAIL prints the step's output with the pods and their
 # logs, and exits 1.
 #
-# The history steps (8 to 14 and 16) ask as a client does, each person with their own token, at the version's path
-# beside its chat endpoint (the endpoint discovery lists, /chat replaced by /conversations). They read statuses,
-# Cache-Control, which every answer, a refusal too, must hold no-store, and of the list and of a read the run's two
-# conversations' ids, exchange counts and positions; a title, a question and an answer are compared inside the
-# script and never printed, and the admin's counts are printed as their five numbers alone. They leave behind what
+# The history steps (8 to 14 and 16): step 8 asks discovery on the release host as the first person; steps 9 to 12,
+# 14 and 16 ask as a client does, each person with their own token, at the version's path beside its chat endpoint
+# (the endpoint discovery lists, /chat replaced by /conversations); step 13 asks the backend's host for the admin's
+# counts. They read statuses, Cache-Control, which every answer of the version's path, a refusal too, must hold
+# no-store, and of the list and of a read the run's two conversations' ids, exchange counts and positions; a title, a
+# question and an answer are compared inside the script and never printed, and the admin's counts are printed as
+# their five numbers alone. They leave behind what
 # the steps before them leave, less what they delete: the first person's C2 (step 14), and every conversation of the
 # first person's in that airlock (step 16), which records no erasure; the second person's C1, with its two
 # exchanges, stays; the outsider is only refused, and has nothing there.
@@ -365,32 +367,84 @@ self_test() {
   [ "$found" = "1 2 3 4 5 " ]
 }
 
-# Every run of 40 bytes of step 1's answer, one a line: as text within each of its lines, and as the lowercase hex of
-# its UTF-8 bytes, how pg_dump prints a bytea. A run of 40 characters holds one of 40 bytes, so finding none of these
-# finds none of those. Its words, the answer's text, and not the whole document: the document's trace id and revision
-# are rightly in clear in the audit line's body, where runs of them would be found.
-runs() {
-  jq -j '.answer // ""' "$tmp/answer1.json" >"$tmp/answer1.txt"
-  LC_ALL=C awk '{ for (i = 1; i + 39 <= length($0); i++) print substr($0, i, 40) }' "$tmp/answer1.txt"
-  od -An -v -tx1 "$tmp/answer1.txt" | tr -d ' \n' \
-    | LC_ALL=C awk '{ for (i = 1; i + 79 <= length($0); i += 2) print substr($0, i, 80) }'
+# <document>: the first and the last byte of its answer's text, counted from 1: what lies within the quotes of the
+# first "answer":"…" it holds, its escapes included. Nothing when there is none, or the text is empty. Neither JSON
+# writer of the pods puts "answer":" anywhere else first: the answer is a document's first key, and a quote within a
+# string is escaped.
+answer_span() {
+  LC_ALL=C awk '{ doc = doc (NR > 1 ? "\n" : "") $0 }
+    END {
+      s = index(doc, "\"answer\":\"")
+      if (s == 0) exit
+      s += 10
+      for (i = s; i <= length(doc); i++) {
+        c = substr(doc, i, 1)
+        if (c == "\\") i++
+        else if (c == "\"") { if (i > s) print s, i - 1; exit }
+      }
+    }' "$1"
 }
-# <file>: the numbers of its lines that hold any run of the answer, byte for byte; never the lines themselves.
-find_runs() { LC_ALL=C grep -nF -f "$tmp/runs" "$1" | cut -d: -f1 || true; }
-# Before that search is trusted: a run amid other text, and the hex of the whole answer as a bytea prints it, are
-# found; 39 bytes of a run, and another line, are not.
+# <document>: every run of 40 bytes of an answer document that holds a byte of its answer's text, one a line, three
+# ways: as the document holds it, as COPY prints it in a text column (each backslash doubled), and as the lowercase hex
+# pg_dump prints a bytea in. The document, not the text alone: it is what the backend keeps, byte for byte (H3), so a
+# copy kept unsealed holds these runs whatever the answer is, however short, however many its lines, whatever its
+# writer escaped. Runs that hold none of the answer are left out: the document's trace id and revision are rightly in
+# clear in the audit line's body. A run of 40 characters holds one of 40 bytes, so finding none of these finds none of
+# those.
+runs() {
+  local first last
+  read -r first last <<<"$(answer_span "$1")"
+  [ -n "$last" ] || return 0
+  LC_ALL=C awk -v first="$first" -v last="$last" '{ doc = doc (NR > 1 ? "\n" : "") $0 }
+    END {
+      for (w = (first > 40 ? first - 39 : 1); w <= last && w + 39 <= length(doc); w++) {
+        run = substr(doc, w, 40)
+        if (index(run, "\n")) continue
+        print run
+        if (!index(run, "\\")) continue
+        copied = ""
+        for (k = 1; k <= 40; k++) { c = substr(run, k, 1); copied = copied c (c == "\\" ? c : "") }
+        print copied
+      }
+    }' "$1"
+  # byte w of the document is the hex's characters 2w - 1 and 2w
+  od -An -v -tx1 "$1" | tr -d ' \n' | LC_ALL=C awk -v first="$first" -v last="$last" '{
+    for (w = (first > 40 ? first - 39 : 1); w <= last && 2 * w + 78 <= length($0); w++) print substr($0, 2 * w - 1, 80)
+  }'
+}
+# <runs> <file>: the numbers of the file's lines that hold any of the runs, byte for byte; never the lines themselves.
+find_runs() { LC_ALL=C grep -nF -f "$1" "$2" | cut -d: -f1 || true; }
+# <document>: two lines of a dump that keeps it unsealed, a text column's as COPY prints it, then a bytea's in hex.
+planted() {
+  printf '1\t%s\n' "$(LC_ALL=C sed 's/\\/\\\\/g' "$1")"
+  printf '2\t\\\\x%s\n' "$(od -An -v -tx1 "$1" | tr -d ' \n')"
+}
+# Before that search is trusted: step 1's document planted as a dump would hold it unsealed is found, in a text column
+# and in a bytea, while 39 bytes of a run and another line are not. Then the same for two answers made here, whatever
+# step 1's was: one of short lines, which no run of its text alone covers, and a bare "I don't know"; beside each, the
+# line an audit body holds of the same document, its trace id and revision, which must not be found.
 runs_self_test() {
-  local run found
-  run=$(head -n 1 "$tmp/runs")
+  local found trace made text
   {
-    printf 'before %s after\n' "$run"
-    printf '\\\\x3c%s3e\n' "$(od -An -v -tx1 "$tmp/answer1.txt" | tr -d ' \n')"
-    printf '%s\n' "$run" | cut -b 1-39
+    planted "$tmp/answer1.json"
+    head -n 1 "$tmp/runs" | cut -b 1-39
     printf 'e2e-answer-%s\n' "$(random 8)"
   } >"$tmp/sample"
-  found=$(find_runs "$tmp/sample" | tr '\n' ' ')
-  echo "the answer's search self-test: sample lines 1 and 2 hold a run, 3 and 4 none; found in $found"
+  found=$(find_runs "$tmp/runs" "$tmp/sample" | tr '\n' ' ')
+  echo "the answer's search self-test, step 1's: sample lines 1 and 2 hold the document, 3 and 4 not; found in $found"
   [ "$found" = "1 2 " ]
+  trace=$(random 16)
+  for made in "short lines" "I don't know"; do
+    text="I don't know"
+    [ "$made" = "short lines" ] && text=$'Your notice period:\n- three months\n- per the staff handbook\n- in writing'
+    jq -nc --arg a "$text" --arg t "$trace" \
+      '{answer: $a, dont_know: false, segments: [], revision: "r1", trace_id: $t}' >"$tmp/made.json"
+    runs "$tmp/made.json" >"$tmp/made.runs"
+    { planted "$tmp/made.json"; printf '3\t{"ts":"x","trace_id":"%s","revision":"r1"}\n' "$trace"; } >"$tmp/sample"
+    found=$(find_runs "$tmp/made.runs" "$tmp/sample" | tr '\n' ' ')
+    echo "a made answer, $made: sample lines 1 and 2 hold it, 3 its trace id; found in $found"
+    [ "$found" = "1 2 " ]
+  done
 }
 # <dump> <line numbers>: each with the table the dump copies there, so that a hit can be placed once the copy is
 # gone; never the line itself.
@@ -401,10 +455,10 @@ placed() {
 # The three conversations by their ids; then the marker searched for wherever a question could be stored. In SQL:
 # every bytea column the catalogue lists, the run's own exchanges first. In a data-only dump of the whole database, as
 # text, hex and base64, after two controls that the dump holds what the search covers: the run's conversation id and
-# the hex of one of its stored questions. In the same dump, every run of 40 bytes of step 1's answer, as text and hex,
-# after a self-test of that search and a control that the dump holds the hex of that answer as it is stored. The audit
-# line of step 2 must be sealed: a clear line holds its question in clear, by design of the clear format, so it fails
-# the step.
+# the hex of one of its stored questions. In the same dump, every run of 40 bytes of step 1's answer document that
+# holds a byte of its answer, as text, as COPY prints it and as hex, after a self-test of that search and a control
+# that the dump holds the hex of that answer as it is stored. The audit line of step 2 must be sealed: a clear line
+# holds its question in clear, by design of the clear format, so it fails the step.
 step_database() {
   local rows mode exchanges columns column stored answer hits bytes
   trap 'rm -f "$tmp/dump.sql"' EXIT   # this step's subshell: the copy of the database goes however it ends
@@ -457,8 +511,8 @@ step_database() {
       WHERE c.space = :'sp' AND c.airlock = :'al' AND c.subject = :'s1' AND c.conversation_id = :'c1'
         AND e.position = 1;")
   [ -n "$answer" ] || { echo "step 1's answer is not kept"; return 1; }
-  runs >"$tmp/runs"
-  [ -s "$tmp/runs" ] || { echo "step 1's answer holds no run of 40 bytes: nothing to search for"; return 1; }
+  runs "$tmp/answer1.json" >"$tmp/runs"
+  [ -s "$tmp/runs" ] || { echo "step 1's answer document holds no answer text to search for"; return 1; }
   runs_self_test
   k exec deployment/db -c postgres -- pg_dump -U aisolate -d aisolate --data-only >"$tmp/dump.sql"
   bytes=$(wc -c <"$tmp/dump.sql" | tr -d ' ')
@@ -472,15 +526,15 @@ step_database() {
     return 1
   fi
   echo "dump: $bytes bytes; no line holds a form of the marker"
-  hits=$(find_runs "$tmp/dump.sql" | tr '\n' ' ')
+  hits=$(find_runs "$tmp/runs" "$tmp/dump.sql" | tr '\n' ' ')
   if [ -n "$hits" ]; then
-    echo "lines holding a run of 40 bytes of step 1's answer: $(placed "$tmp/dump.sql" "$hits")"
+    echo "lines holding a run of 40 bytes of step 1's answer document: $(placed "$tmp/dump.sql" "$hits")"
     return 1
   fi
-  echo "no line holds any of the $(wc -l <"$tmp/runs" | tr -d ' ') runs of 40 bytes of step 1's answer"
+  echo "no line holds any of the $(wc -l <"$tmp/runs" | tr -d ' ') runs of step 1's answer document"
   echo "$(echo "$columns" | wc -l | tr -d ' ') bytea columns by SQL; a dump of the whole database ($bytes bytes)" \
-    "as text, hex and base64, whose controls held; no marker; no run of 40 bytes of step 1's answer, as text or" \
-    "hex; step 2's audit line sealed" >"$tmp/note"
+    "as text, hex and base64, whose controls held; no marker; no run of 40 bytes of step 1's answer document that" \
+    "holds its answer, as text, as COPY prints it or as hex; step 2's audit line sealed" >"$tmp/note"
 }
 
 # The list answers summaries; the line itself, with its conversation, is one event's.
