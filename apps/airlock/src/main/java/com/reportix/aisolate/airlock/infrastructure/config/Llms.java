@@ -15,7 +15,8 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 /**
  * The pod's LLM catalog, one client per LLM, built once at start.
  *
- * @param main the one that answers the exchange; null in a discovery pod, which serves no airlock
+ * @param main the one that answers the exchange; null in a discovery pod, which serves no airlock,
+ *     and in a gateway's, whose models answer its callers alone
  */
 public record Llms(CatalogLlm main, Map<String, CatalogLlm> byId) {
 
@@ -49,7 +50,8 @@ public record Llms(CatalogLlm main, Map<String, CatalogLlm> byId) {
                                   readTimeout);
                           default -> new OllamaLlm(entry, http, observations, retry);
                         }));
-    return new Llms(byId.get(catalog.main()), byId);
+    // An immutable map refuses a null key: a catalogue read without a main one has none to look up.
+    return new Llms(catalog.main() == null ? null : byId.get(catalog.main()), byId);
   }
 
   /** What {@code aisolate.llm(id)} returns. */

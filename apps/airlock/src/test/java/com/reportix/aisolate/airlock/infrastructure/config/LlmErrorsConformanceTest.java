@@ -65,7 +65,7 @@ class LlmErrorsConformanceTest {
     LlmCatalog[] read = new LlmCatalog[1];
 
     // Act
-    Throwable thrown = catchThrowable(() -> read[0] = LlmCatalog.read(env::get));
+    Throwable thrown = catchThrowable(() -> read[0] = LlmCatalog.read(env::get, true));
 
     // Assert
     JsonNode expect = c.path("expect");
@@ -94,7 +94,7 @@ class LlmErrorsConformanceTest {
       Llms llms =
           Llms.connect(
               onStub(
-                  LlmCatalog.read(env(c)::get),
+                  LlmCatalog.read(env(c)::get, true),
                   "http://127.0.0.1:" + server.getAddress().getPort()),
               RestClient.builder(),
               ObservationRegistry.NOOP,

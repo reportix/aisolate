@@ -44,6 +44,19 @@ public class SecurityConfig {
    */
   public static final String RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 
+  /** What a gateway's paths end in, after its version's path: OpenAI's base path. */
+  public static final String OPENAI_BASE_PATH = "/openai/v1";
+
+  private static final String PROBLEM_UNAUTHORIZED = "{\"status\":401,\"title\":\"Unauthorized\"}";
+
+  /**
+   * OpenAI's error object, which an OpenAI client reads its error from. Like the problem document,
+   * it does not say why the token was refused.
+   */
+  private static final String OPENAI_UNAUTHORIZED =
+      "{\"error\":{\"message\":\"unauthorized\",\"type\":\"invalid_request_error\","
+          + "\"param\":null,\"code\":\"invalid_api_key\"}}";
+
   /**
    * The AIsolate UI roles by their exact names. Normalising every role instead would let any group
    * spelt {@code AIsolate_Admin} (Okta's {@code groups}) grant backend access. Developers are no
@@ -63,17 +76,7 @@ public class SecurityConfig {
     requireAudience(resourceServer);
     String publicUrl = properties.publicUrl();
     String issuer = resourceServer.getJwt().getIssuerUri();
-    AuthenticationEntryPoint unauthorized =
-        (request, response, exception) -> {
-          // Written directly: sendError() would dispatch to /error and run this entry point twice.
-          response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-          // RFC 9728: tell generic clients where the discovery document is.
-          response.setHeader(
-              "WWW-Authenticate",
-              "Bearer resource_metadata=\"" + publicUrl + RESOURCE_METADATA_PATH + "\"");
-          response.setContentType("application/problem+json");
-          response.getWriter().write("{\"status\":401,\"title\":\"Unauthorized\"}");
-        };
+    AuthenticationEntryPoint unauthorized = unauthorized(publicUrl);
     return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .csrf(csrf -> csrf.disable())
         .cors(Customizer.withDefaults())
@@ -104,6 +107,29 @@ public class SecurityConfig {
                             .resourceName("AIsolate")))
                 .authenticationEntryPoint(unauthorized))
         .build();
+  }
+
+  /**
+   * The 401 of a request without a usable token, whatever the process: the challenge on every path,
+   * and the body in the format its caller reads, OpenAI's on a gateway's paths, the problem
+   * document everywhere else. Which body is chosen by the path alone: the status and the challenge,
+   * what decides, are the same.
+   */
+  static AuthenticationEntryPoint unauthorized(String publicUrl) {
+    String challenge = "Bearer resource_metadata=\"" + publicUrl + RESOURCE_METADATA_PATH + "\"";
+    return (request, response, exception) -> {
+      // Written directly: sendError() would dispatch to /error and run this entry point twice.
+      response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+      // RFC 9728: tell generic clients where the discovery document is.
+      response.setHeader("WWW-Authenticate", challenge);
+      if (request.getRequestURI().contains(OPENAI_BASE_PATH + "/")) {
+        response.setContentType("application/json");
+        response.getWriter().write(OPENAI_UNAUTHORIZED);
+      } else {
+        response.setContentType("application/problem+json");
+        response.getWriter().write(PROBLEM_UNAUTHORIZED);
+      }
+    };
   }
 
   /**

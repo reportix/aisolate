@@ -1,5 +1,6 @@
 package com.reportix.aisolate.airlock.domain.airlock;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 /**
@@ -12,8 +13,22 @@ public record AirlockSummaryDTO(
     String id, String space, String name, String description, List<Version> versions) {
 
   /**
-   * @param endpoint where a chat client posts its messages
-   * @param tools the tools its model may call
+   * @param kind {@link #CHAT} or {@link #GATEWAY}
+   * @param endpoint where a chat client posts its messages; a gateway's OpenAI base URL, which an
+   *     OpenAI client appends its paths to
+   * @param tools the tools a chat version's model may call; null for a gateway, and then left out
+   * @param models the models a gateway serves, in its order, by the ids a request names; null for a
+   *     chat version, and then left out, so a chat version is listed as it was
    */
-  public record Version(String version, String description, String endpoint, List<String> tools) {}
+  public record Version(
+      String version,
+      String description,
+      String kind,
+      String endpoint,
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> tools,
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<String> models) {
+
+    public static final String CHAT = "chat";
+    public static final String GATEWAY = "gateway";
+  }
 }

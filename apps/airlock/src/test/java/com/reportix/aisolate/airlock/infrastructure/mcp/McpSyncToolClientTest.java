@@ -98,6 +98,7 @@ class McpSyncToolClientTest {
                         new AirlockProperties.ToolServer(origin),
                         List.of(),
                         null,
+                        null,
                         null),
                     JSON);
   }

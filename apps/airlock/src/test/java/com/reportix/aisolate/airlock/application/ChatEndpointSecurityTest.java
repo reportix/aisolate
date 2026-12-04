@@ -57,6 +57,7 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The endpoint of an airlock with real Keycloak tokens. The model and the tool server are stubs:
@@ -467,6 +468,41 @@ class ChatEndpointSecurityTest {
     assertThat(model.prompts()).isEmpty();
   }
 
+  /** Stream or document, the two forms of the chat path. */
+  @ParameterizedTest
+  @ValueSource(strings = {"application/json", "text/event-stream"})
+  void givenAGateway_whenItsChatPathIsAsked_then404AsAnUnknownVersionAndNoLineOrModelCall(
+      String accept) {
+    // Arrange: eric's roles admit him to acme-hr, whose gateway answers on its OpenAI paths alone
+    String eric = Tokens.forUser("eric", "password");
+    HttpResponse<String> unknown =
+        chat("hr-acme", eric, "acme-hr", "no-such", accept, "{\"message\":\"hi\"}");
+
+    // Act
+    HttpResponse<String> response =
+        chat(
+            "hr-acme",
+            eric,
+            "acme-hr",
+            "gateway",
+            accept,
+            "{\"message\":\"What does Eric earn?\"}");
+
+    // Assert: the same answer as a version that does not exist, nothing admitted or refused, so no
+    // line; the model is never asked
+    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(withoutInstance(response.body())).isEqualTo(withoutInstance(unknown.body()));
+    assertThat(audit.lines()).isEmpty();
+    assertThat(model.prompts()).isEmpty();
+  }
+
+  /** A problem document without the path it names, which differs between two paths. */
+  private static JsonNode withoutInstance(String problem) {
+    JsonNode document = JSON.readTree(problem);
+    ((ObjectNode) document).remove("instance");
+    return document;
+  }
+
   static Stream<Arguments> messagesTheEndpointRefuses() {
     return Stream.of(
         arguments(named("blank", "  ")),
@@ -580,13 +616,62 @@ class ChatEndpointSecurityTest {
     // Act
     HttpResponse<String> response = chat(noToken, "acme-hr", "{\"message\":\"hi\"}");
 
-    // Assert: a generic client learns where to authenticate from the challenge itself
+    // Assert: a generic client learns where to authenticate from the challenge itself; the body
+    // is the problem document it always was
+    assertThat(response.statusCode()).isEqualTo(401);
     assertThat(response.headers().firstValue("WWW-Authenticate"))
         .hasValueSatisfying(h ->
             assertThat(h)
                 .startsWith("Bearer")
                 .contains(
                     "resource_metadata=\"http://localhost:8080/.well-known/oauth-protected-resource\""));
+    assertThat(response.headers().firstValue("Content-Type"))
+        .hasValueSatisfying(ct -> assertThat(ct).startsWith("application/problem+json"));
+    assertThat(response.body()).isEqualTo("{\"status\":401,\"title\":\"Unauthorized\"}");
+  }
+
+  static Stream<Arguments> gatewayRequestsWithoutAUsableToken() {
+    return Stream.of(
+        arguments(named("the model list, no token", "GET"), "models", null),
+        arguments(named("a completion, no token", "POST"), "chat/completions", null),
+        arguments(named("the model list, a token no issuer signed", "GET"), "models", "not-a-jwt"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("gatewayRequestsWithoutAUsableToken")
+  void givenNoUsableToken_whenAnOpenAiPath_then401InOpenAisErrorFormatWithTheChallenge(
+      String method, String path, String bearer) {
+    // Arrange: an OpenAI client reads its error from this body
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://localhost:"
+                        + port
+                        + "/v1/spaces/hr-acme/airlocks/acme-hr/versions/gateway/openai/v1/"
+                        + path))
+            .header("Content-Type", "application/json")
+            .method(
+                method,
+                method.equals("GET")
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString("{\"model\":\"scripted\"}"));
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, bearer).build());
+
+    // Assert: OpenAI's own error object, and the same challenge as every other path
+    assertThat(response.statusCode()).isEqualTo(401);
+    assertThat(response.headers().firstValue("WWW-Authenticate"))
+        .hasValue(
+            "Bearer"
+                + " resource_metadata=\"http://localhost:8080/.well-known/oauth-protected-resource\"");
+    assertThat(response.headers().firstValue("Content-Type"))
+        .hasValueSatisfying(ct -> assertThat(ct).startsWith("application/json"));
+    assertThat(response.body())
+        .isEqualTo(
+            "{\"error\":{\"message\":\"unauthorized\",\"type\":\"invalid_request_error\","
+                + "\"param\":null,\"code\":\"invalid_api_key\"}}");
+    assertThat(audit.lines()).isEmpty();
   }
 
   @Test
@@ -648,9 +733,14 @@ class ChatEndpointSecurityTest {
     return chat(SPACES.getOrDefault(airlockId, "hr-acme"), bearer, airlockId, accept, body);
   }
 
-  /** A null {@code accept} sends none, which is what a plain client does. */
   private HttpResponse<String> chat(
       String space, String bearer, String airlockId, String accept, String body) {
+    return chat(space, bearer, airlockId, "v1", accept, body);
+  }
+
+  /** A null {@code accept} sends none, which is what a plain client does. */
+  private HttpResponse<String> chat(
+      String space, String bearer, String airlockId, String version, String accept, String body) {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(
                 URI.create(
@@ -660,7 +750,9 @@ class ChatEndpointSecurityTest {
                         + space
                         + "/airlocks/"
                         + airlockId
-                        + "/versions/v1/chat"))
+                        + "/versions/"
+                        + version
+                        + "/chat"))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body));
     if (accept != null) {

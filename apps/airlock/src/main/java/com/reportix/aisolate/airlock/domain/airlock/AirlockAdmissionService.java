@@ -41,7 +41,8 @@ public class AirlockAdmissionService {
    * In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the
    * token's roles and client, then a draft's testers (403). The key is asked once the version is
    * known, since a 404 writes no line, and before the roles, since a refusal's line is sealed for
-   * its asker too.
+   * its asker too. A gateway is no version of the chat path: it answers on its OpenAI paths alone,
+   * so here it is 404 as an unknown version is, before anything is admitted, refused or written.
    *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
@@ -52,7 +53,7 @@ public class AirlockAdmissionService {
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
    *     nothing is admitted, a refusal included. Its buffer is full, or it seals and cannot have
    *     the asker's key
-   * @throws AirlockNotFoundException no such airlock version in this space (404)
+   * @throws AirlockNotFoundException no such airlock version in this space, or a gateway (404)
    * @throws ForbiddenException the airlock admits none of the token's roles or not the calling
    *     client, or the version is a draft and the token not one of its testers (403); one {@code
    *     refusal} line is written to the audit trail first
@@ -84,6 +85,7 @@ public class AirlockAdmissionService {
         airlocks
             .findAirlock(airlockId, version)
             .filter(found -> found.spaceId().equals(spaceId))
+            .filter(found -> found.gateway() == null)
             .orElseThrow(
                 () -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
@@ -136,9 +138,11 @@ public class AirlockAdmissionService {
 
   /**
    * The airlocks this token may use, each with the versions it may ask, by label, and the endpoint
-   * a chat client posts to: a draft is listed to its testers alone. An airlock that refuses the
-   * token stays hidden, like an unknown one, and so does one whose every version is a draft the
-   * token does not test; one before its first deploy is listed with none.
+   * a chat client posts to: a draft is listed to its testers alone. A gateway is listed as a
+   * version of its airlock to whoever its airlock admits, with its OpenAI base URL and its models.
+   * An airlock that refuses the token stays hidden, like an unknown one, and so does one whose
+   * every version is a draft the token does not test; one before its first deploy is listed with
+   * none.
    */
   public List<AirlockSummaryDTO> listAdmittedAirlocks(Map<String, Object> claims) {
     Principal user = Principal.of(claims, properties.rolesClaim());
@@ -170,12 +174,27 @@ public class AirlockAdmissionService {
             airlock.id(), airlock.space(), airlock.name(), airlock.description(), versions));
   }
 
+  /**
+   * A gateway by its models, which the projection carries for it alone: a version listed without
+   * them, by a controller older than gateways among others, is a chat version.
+   */
   private AirlockSummaryDTO.Version summarize(
       DiscoveredAirlock airlock, DiscoveredAirlock.Version version) {
+    if (version.models() != null) {
+      return new AirlockSummaryDTO.Version(
+          version.version(),
+          version.description(),
+          AirlockSummaryDTO.Version.GATEWAY,
+          properties.gatewayEndpoint(airlock.space(), airlock.id(), version.version()),
+          null,
+          version.models());
+    }
     return new AirlockSummaryDTO.Version(
         version.version(),
         version.description(),
+        AirlockSummaryDTO.Version.CHAT,
         properties.chatEndpoint(airlock.space(), airlock.id(), version.version()),
-        version.tools());
+        version.tools(),
+        null);
   }
 }

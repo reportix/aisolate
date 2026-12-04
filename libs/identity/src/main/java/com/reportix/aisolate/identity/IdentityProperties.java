@@ -27,13 +27,20 @@ public record IdentityProperties(
    * @param version the version's label within the airlock, for example {@code v1}
    */
   public String chatEndpoint(String spaceId, String airlockId, String version) {
-    return publicUrl
-        + "/v1/spaces/"
-        + spaceId
-        + "/airlocks/"
-        + airlockId
-        + "/versions/"
-        + version
-        + "/chat";
+    return versionUrl(spaceId, airlockId, version) + "/chat";
+  }
+
+  /**
+   * The OpenAI base URL of one gateway: an OpenAI client is given it and appends {@code
+   * /chat/completions} and {@code /models}.
+   *
+   * @param version the gateway's label within the airlock
+   */
+  public String gatewayEndpoint(String spaceId, String airlockId, String version) {
+    return versionUrl(spaceId, airlockId, version) + SecurityConfig.OPENAI_BASE_PATH;
+  }
+
+  private String versionUrl(String spaceId, String airlockId, String version) {
+    return publicUrl + "/v1/spaces/" + spaceId + "/airlocks/" + airlockId + "/versions/" + version;
   }
 }

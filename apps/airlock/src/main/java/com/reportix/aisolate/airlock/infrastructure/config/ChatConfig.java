@@ -1,5 +1,7 @@
 package com.reportix.aisolate.airlock.infrastructure.config;
 
+import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
+import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
@@ -7,6 +9,7 @@ import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.config.AirlockVersionDocument;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationFilter;
 import io.micrometer.observation.ObservationRegistry;
@@ -14,6 +17,10 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.InstantSource;
+import java.util.List;
+import java.util.Set;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -101,6 +108,7 @@ public class ChatConfig {
   Llms llms(
       Environment env,
       AirlockProperties properties,
+      AirlockCatalog airlocks,
       RestClient.Builder http,
       ObjectProvider<ObservationRegistry> observations,
       RetryTemplate retry) {
@@ -108,12 +116,35 @@ public class ChatConfig {
       return Llms.NONE;
     }
     return Llms.connect(
-        LlmCatalog.read(env::getProperty),
+        catalogOf(airlocks.served(), env::getProperty),
         http,
         observations.getIfAvailable(() -> ObservationRegistry.NOOP),
         retry,
         env.getProperty(
             "spring.http.client.settings.read-timeout", Duration.class, Duration.ofSeconds(90)));
+  }
+
+  /**
+   * The catalog as the controller renders it for what this pod serves. A pod whose one version is a
+   * gateway is given that gateway's models and no main one, and each of them must be there, as a
+   * chat version's main one must; any other pod, one serving several versions among them, has its
+   * main one.
+   */
+  static LlmCatalog catalogOf(List<AirlockDefinition> served, UnaryOperator<String> env) {
+    AirlockVersionDocument.Gateway gateway =
+        served.size() == 1 ? served.getFirst().gateway() : null;
+    LlmCatalog catalog = LlmCatalog.read(env, gateway == null);
+    if (gateway != null) {
+      Set<String> given =
+          catalog.entries().stream().map(LlmCatalog.Entry::id).collect(Collectors.toSet());
+      for (String model : gateway.models()) {
+        if (!given.contains(model)) {
+          throw new IllegalStateException(
+              "gateway model " + model + " is none of the AISOLATE_LLM_<i>_ID");
+        }
+      }
+    }
+    return catalog;
   }
 
   /**

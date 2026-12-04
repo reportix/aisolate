@@ -259,6 +259,7 @@ class AuditConformanceTest {
         "prompt",
         new AirlockDefinition.HandlerSelection(null, null, null, null),
         false,
+        null,
         null);
   }
 
