@@ -867,7 +867,7 @@ class Hands:
 @pytest.mark.parametrize(("accept", "status"), [("text/event-stream", 200), ("application/json", 500)],
                          ids=["stream", "json"])
 async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends_with_an_error_and_still_its_line(
-        raises, accept, status):
+        raises, accept, status, caplog):
     # Arrange
     model = Model()
     client, out = harness(model, conversations=Hands(BrokenConversation(raises)))
@@ -884,6 +884,12 @@ async def test_given_a_conversation_whose_view_is_broken_when_asked_then_it_ends
     [line] = lines(out)
     assert (line["outcome"], line["reason"], line["conversation"]) == ("error", "internal", "conversation-0012")
     assert model.calls == []
+    # The pod's log names the bug by its class alone, never by its message, and holds no traceback of it
+    failed = [r for r in caplog.records if r.getMessage().startswith("exchange failed for")]
+    assert [(r.levelname, r.getMessage(), r.exc_info) for r in failed] == [
+        ("ERROR", f"exchange failed for acme/hr: {'RuntimeError' if raises else 'TypeError'}", None)]
+    assert "a bug in the conversation's code" not in caplog.text
+    assert "OpenConversation.view is None" not in caplog.text
 
 
 class RaisingRecord:

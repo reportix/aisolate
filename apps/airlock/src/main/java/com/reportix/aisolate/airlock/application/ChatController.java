@@ -2,8 +2,11 @@ package com.reportix.aisolate.airlock.application;
 
 import com.reportix.aisolate.airlock.domain.airlock.Admitted;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService;
+import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatAnswer;
+import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
+import com.reportix.aisolate.airlock.domain.chat.ExchangeFailedException;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
 import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
@@ -16,6 +19,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -32,6 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @RestController
 @RequiredArgsConstructor
+@Slf4j
 public class ChatController {
 
   /**
@@ -89,14 +94,19 @@ public class ChatController {
           // nowhere.
           OpenConversation conversation =
               conversations.openFor(admitted.airlock(), jwt, request.conversation());
-          agentLoop.answerUserMessage(
-              admitted.airlock(),
-              request.message(),
-              managers.createFor(admitted.airlock(), jwt),
-              jwt.getClaimAsString("azp"),
-              admitted.sealingKey(),
-              conversation,
-              new SseStream(response, jsonMapper).open());
+          try {
+            agentLoop.answerUserMessage(
+                admitted.airlock(),
+                request.message(),
+                managers.createFor(admitted.airlock(), jwt),
+                jwt.getClaimAsString("azp"),
+                admitted.sealingKey(),
+                conversation,
+                new SseStream(response, jsonMapper).open());
+          } catch (RuntimeException broken) {
+            // The stream has its closing error frame already, where the exchange had begun
+            logByItsClass(admitted.airlock(), broken);
+          }
           return null;
         });
   }
@@ -118,13 +128,34 @@ public class ChatController {
           Admitted admitted =
               airlockAdmission.admit(
                   spaceId, airlockId, version, jwt, request.message(), request.conversation());
-          return agentLoop.collectAnswer(
-              admitted.airlock(),
-              request.message(),
-              managers.createFor(admitted.airlock(), jwt),
-              jwt.getClaimAsString("azp"),
-              admitted.sealingKey(),
-              conversations.openFor(admitted.airlock(), jwt, request.conversation()));
+          try {
+            return agentLoop.collectAnswer(
+                admitted.airlock(),
+                request.message(),
+                managers.createFor(admitted.airlock(), jwt),
+                jwt.getClaimAsString("azp"),
+                admitted.sealingKey(),
+                conversations.openFor(admitted.airlock(), jwt, request.conversation()));
+          } catch (ExchangeFailedException failed) {
+            throw failed;
+          } catch (RuntimeException broken) {
+            logByItsClass(admitted.airlock(), broken);
+            // Told as any failure is told: the could-not-complete sentence, 500
+            throw new ExchangeFailedException(ChatEvent.Error.COULD_NOT_COMPLETE);
+          }
         });
+  }
+
+  /**
+   * Only an {@link OpenConversation} that breaks its contract is thrown out of the agent loop: a
+   * bug. Logged here by its class alone, since its message could quote what the conversation held,
+   * and not left to the servlet container, which would log the message with the trace.
+   */
+  private static void logByItsClass(AirlockDefinition airlock, RuntimeException broken) {
+    log.error(
+        "exchange failed for {}/{}: {}",
+        airlock.spaceId(),
+        airlock.id(),
+        broken.getClass().getSimpleName());
   }
 }

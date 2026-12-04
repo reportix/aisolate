@@ -232,8 +232,9 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                     end(503 if unavailable else 500, failed)
                     return problem(503 if unavailable else 500, str(failed), path)
                 except Exception as broken:  # noqa: BLE001 - a conversation that broke its contract: a bug
-                    # Its line is written; the bug shows here, and the person is told what any failure tells.
-                    log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+                    # Its line is written; the bug shows here, by its class alone, since its message could quote what
+                    # the conversation held, and the person is told what any failure tells.
+                    log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, type(broken).__name__)
                     end(500, broken)
                     return problem(500, prompts.ERROR_COULD_NOT_COMPLETE, path)
                 end(200)
@@ -284,8 +285,9 @@ def _stream(agent, airlock, message, manager, client, token, conversation, excha
             await agent.answer_user_message(airlock, message, manager, client, emit, token, exchange_span, sealing_key,
                                             conversation=conversation)
         except Exception as bug:  # noqa: BLE001 - a conversation that broke its contract
-            # The stream has its error frame and the audit trail its line; the bug shows here.
-            log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+            # The stream has its error frame and the audit trail its line, where the exchange had begun; the bug shows
+            # here, by its class alone, since its message could quote what the conversation held.
+            log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, type(bug).__name__)
             broken = bug
         finally:
             end(200, broken)

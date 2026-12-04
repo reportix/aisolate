@@ -3,6 +3,11 @@ package com.reportix.aisolate.airlock.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
+import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
+import com.reportix.aisolate.airlock.domain.chat.OpenConversation;
+import com.reportix.aisolate.airlock.infrastructure.conversation.BackendConversations;
+import com.reportix.aisolate.airlock.infrastructure.conversation.ConversationsFactory;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -12,6 +17,8 @@ import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.HandlerJars;
 import com.reportix.aisolate.plugins.testing.PluginJars;
+import com.reportix.aisolate.sdk.Conversation;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -49,6 +56,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -375,6 +383,76 @@ class ConversationChatIntegrationTest {
           .matches("[0-9a-f]{32}")
           .isEqualTo(answer.path("trace_id").asString());
       assertThat(Instant.parse(appended.path("at").asString())).isBetween(before, Instant.now());
+    }
+  }
+
+  /**
+   * The same pod handed a conversation that breaks its contract: its view throws, with a message
+   * that quotes what it held. A bug of AIsolate's own, which the pod logs by its class alone.
+   */
+  @Nested
+  @Import(WithAConversationThatBreaksItsContract.Broken.class)
+  class WithAConversationThatBreaksItsContract {
+
+    @TestConfiguration
+    static class Broken {
+      @Bean
+      @Primary
+      ConversationsFactory brokenConversations() {
+        return new ConversationsFactory(
+            "", null, new SimpleMeterRegistry(), BackendConversations.Waits.DEFAULT) {
+          @Override
+          public OpenConversation openFor(AirlockDefinition airlock, Jwt jwt, String requested) {
+            return new OpenConversation() {
+              @Override
+              public String requested() {
+                return requested;
+              }
+
+              @Override
+              public Conversation view() {
+                throw new IllegalStateException("could not read what " + requested + " asked");
+              }
+
+              @Override
+              public void record(Instant at, String traceId, String question) {}
+            };
+          }
+        };
+      }
+    }
+
+    // This context's own, not the enclosing class's
+    @LocalServerPort int brokenPort;
+    @Autowired ScriptedChatModel brokenModel;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/event-stream", "application/json"})
+    void givenAConversationWhoseViewThrows_whenAsked_thenAnErrorAndTheLogNamesItsClassAlone(
+        String accept, CapturedOutput output) throws Exception {
+      // Act
+      HttpResponse<String> response =
+          chat(brokenPort, KEEPER, eric, accept, "What is my notice period?", "conversation-0033");
+
+      // Assert: the person is told what any failure tells, and the model is never asked
+      if (accept.equals("application/json")) {
+        assertThat(response.statusCode()).isEqualTo(500);
+        assertThat(JSON.readTree(response.body()).path("detail").asString())
+            .isEqualTo(ChatEvent.Error.COULD_NOT_COMPLETE.message());
+      } else {
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(frames(response))
+            .singleElement()
+            .satisfies(frame -> assertThat(frame).contains("\"type\":\"error\""));
+      }
+      assertThat(brokenModel.prompts()).isEmpty();
+      // One line of its own, its class and no message, and nothing of it from the container
+      assertThat(output.getAll().lines().filter(line -> line.contains("exchange failed for")))
+          .singleElement()
+          .satisfies(line ->
+              assertThat(line)
+                  .endsWith("exchange failed for memory-lab/keeper: IllegalStateException"));
+      assertThat(output.getAll()).doesNotContain("could not read what", "conversation-0033 asked");
     }
   }
 

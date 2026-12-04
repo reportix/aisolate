@@ -166,7 +166,7 @@ closed set: the names the documents give, the tools a version lists, the outcome
 tool series (`spring_ai_tool_seconds`) name a tool the model invents `unknown`. No
 e-mail, question or answer is ever a label. The trace's own observations (`aisolate.trace.*`) make no meters.
 
-A conversation leaves no span of its own, and the pod logs four lines about it. No line, series or span of a
+A conversation leaves no span of its own, and the pod logs five lines about it. No line, series or span of a
 conversation carries a question, a conversation id, a ticket or a token:
 
 | Level | Line | When |
@@ -175,6 +175,7 @@ conversation carries a question, a conversation id, a ticket or a token:
 | WARN | `conversation not opened for <space>/<airlock>: <the status, or the exception's class>` | The open failed: the exchange went on with an empty conversation |
 | WARN | `conversation exchange not stored for <space>/<airlock>: <the status, or the exception's class>` | An append was given up after its attempts |
 | WARN | `conversation exchange not recorded for <space>/<airlock>: <the exception's class>` | The recording itself raised, which is a fault |
+| ERROR | `exchange failed for <space>/<airlock>: <the exception's class>` | The conversation the pod opened broke its contract, a fault of AIsolate's own: the exchange ended with the error that any failure ends with, its audit line written where the exchange had begun |
 
 The backend logs, at INFO, `conversation retention: removed <n> conversations and <m> exchanges` when a run removed
 any, and `conversation retention: the reset removed <n> conversations and <m> exchanges` after `DELETE /v1/spaces`;
