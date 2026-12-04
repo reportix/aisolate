@@ -205,17 +205,18 @@ public final class SealedLines {
 
   /**
    * The case's line as a pod of a development install writes it: its text in clear, {@code "text":
-   * "clear"} in its place after the conversation, and these fields replaced, its question among
-   * them.
+   * "clear"} in its place after the conversation (after the client on a gateway's line, which has
+   * none), and these fields replaced, its question or its request among them.
    */
   public static String clearMarked(String caseId, Map<String, Object> fields) {
+    JsonNode written = caseOf(file(), caseId).path("line");
+    String followed = written.has("conversation") ? "conversation" : "client";
     ObjectNode line = JSON.createObjectNode();
-    caseOf(file(), caseId)
-        .path("line")
+    written
         .properties()
         .forEach(field -> {
           line.set(field.getKey(), field.getValue().deepCopy());
-          if (field.getKey().equals("conversation")) line.put("text", "clear");
+          if (field.getKey().equals(followed)) line.put("text", "clear");
         });
     fields.forEach((field, value) -> {
       if (!line.has(field)) {

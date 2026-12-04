@@ -425,6 +425,33 @@ class AuditIntegrationTest {
     assertThat(query("SELECT body FROM audit_events")).noneMatch(body -> body.contains(marker));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"gateway-request", "gateway-answer"})
+  void givenASealingInstall_whenAGatewaysClearLineIsIngested_then400AndNoRowHoldsItsText(
+      String caseId) throws SQLException {
+    // Arrange: the line a development install's gateway writes, its request or its answer this
+    // test's alone, with the ingest token of the version it names, so only its text can refuse it
+    String marker = "marker-" + UUID.randomUUID();
+    ObjectNode line =
+        (ObjectNode)
+            JSON.readTree(
+                SealedLines.clearMarked(caseId, Map.of("space", space, "airlock", airlock)));
+    ObjectNode text =
+        (ObjectNode) line.path(caseId.equals("gateway-request") ? "request" : "answer");
+    text.put("marker", marker);
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+
+    // Act
+    HttpResponse<String> response = ingest(token, JSON.writeValueAsString(line));
+
+    // Assert: refused as an airlock's clear line is, and nowhere stored or answered
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()).path("detail").asString())
+        .isEqualTo("text: sealed is required");
+    assertThat(response.body()).doesNotContain(marker);
+    assertThat(query("SELECT body FROM audit_events")).noneMatch(body -> body.contains(marker));
+  }
+
   /**
    * Each a pod's call, by its method and path ({@code SPACE} the space under test), and the bearer
    * sent for a line of that space.

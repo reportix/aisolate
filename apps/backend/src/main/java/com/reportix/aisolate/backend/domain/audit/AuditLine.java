@@ -191,8 +191,9 @@ public record AuditLine(String body, String digest, Columns columns) {
   /**
    * A sealed line is taken in either install, checked alike: a pod of an install switched to clear
    * may still hold lines it sealed before. A clear line only in a development install, and only
-   * when it says it is clear and holds no seal, so no line is ever stored as both. A sealing
-   * install's table takes no question, answer, grounding, request or tool arguments in clear.
+   * when it says it is clear and holds no seal, so no line is ever stored as both, and a gateway's
+   * the text of its kind ({@link #requireGatewayText}). A sealing install's table takes no
+   * question, answer, grounding, request or tool arguments in clear.
    */
   private static void requireText(Map<String, Object> line, AuditText install) {
     Object text = line.get("text");
@@ -205,6 +206,23 @@ public record AuditLine(String body, String digest, Columns columns) {
     } else if (line.containsKey("sealed")) {
       // A key alone, its value null included, as on a sealed line
       throw AuditException.invalid("sealed: not on a clear line");
+    } else {
+      requireGatewayText(text(line.get("event")), line);
+    }
+  }
+
+  /**
+   * A gateway's clear line holds its own text and no other, as its seal holds its own part: a
+   * request line its {@code request}, always; an answer line its {@code answer}, null when nothing
+   * was delivered. Neither holds an exchange's question or grounding, nor the other line's text, so
+   * a reader finds a gateway's text where its kind puts it.
+   */
+  private static void requireGatewayText(String event, Map<String, Object> line) {
+    if (GATEWAY_REQUEST.equals(event) && line.get("request") == null) {
+      throw AuditException.invalid("request: required on a " + GATEWAY_REQUEST);
+    }
+    for (String other : notOn(event)) {
+      if (line.containsKey(other)) throw AuditException.invalid(other + ": none on a " + event);
     }
   }
 
@@ -264,22 +282,24 @@ public record AuditLine(String body, String digest, Columns columns) {
    * delivered. Neither seals an exchange's question or grounding, nor the other line's part.
    */
   private static void requireGatewayParts(String event, Map<?, ?> parts) {
-    List<String> others;
-    if (GATEWAY_REQUEST.equals(event)) {
-      if (!parts.containsKey("request")) {
-        throw AuditException.invalid("sealed: parts.request is required on a " + GATEWAY_REQUEST);
-      }
-      others = List.of("question", "answer", "grounding");
-    } else if (GATEWAY_ANSWER.equals(event)) {
-      others = List.of("question", "grounding", "request");
-    } else {
-      return;
+    if (GATEWAY_REQUEST.equals(event) && !parts.containsKey("request")) {
+      throw AuditException.invalid("sealed: parts.request is required on a " + GATEWAY_REQUEST);
     }
-    for (String other : others) {
+    for (String other : notOn(event)) {
       if (parts.containsKey(other)) {
         throw AuditException.invalid("sealed: parts." + other + ": none on a " + event);
       }
     }
+  }
+
+  /**
+   * The texts a gateway's line never holds, sealed or clear: an exchange's question and grounding,
+   * and the other line's; none for an airlock's line.
+   */
+  private static List<String> notOn(String event) {
+    if (GATEWAY_REQUEST.equals(event)) return List.of("question", "answer", "grounding");
+    if (GATEWAY_ANSWER.equals(event)) return List.of("question", "grounding", "request");
+    return List.of();
   }
 
   /** The columns a stored body gives, for verify. */

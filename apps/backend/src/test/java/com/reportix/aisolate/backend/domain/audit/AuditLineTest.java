@@ -452,6 +452,95 @@ class AuditLineTest {
     assertThat(outcome).isEqualTo(expected);
   }
 
+  static Stream<Arguments> gatewayLinesInClear() {
+    List<Arguments> lines = new ArrayList<>();
+    // A sealing install takes none: its gateways seal, as its airlocks do
+    for (String caseId : List.of("gateway-request", "gateway-answer")) {
+      lines.add(
+          arguments(
+              AuditText.SEALED,
+              named(caseId + " in clear", clearGateway(caseId, line -> {})),
+              "400 text: sealed is required"));
+    }
+    // A development install takes them as its gateways write them: the line's own text in place
+    lines.add(
+        arguments(
+            AuditText.CLEAR,
+            named("a request line", clearGateway("gateway-request", line -> {})),
+            "taken, clear, qwen, its request kept"));
+    lines.add(
+        arguments(
+            AuditText.CLEAR,
+            named("an answer line", clearGateway("gateway-answer", line -> {})),
+            "taken, clear, qwen, its answer kept"));
+    lines.add(
+        arguments(
+            AuditText.CLEAR,
+            named(
+                "an answer line that delivered nothing, as answer_too_large writes it",
+                clearGateway("gateway-answer", line -> line.putNull("answer"))),
+            "taken, clear, qwen, its answer kept"));
+    // Each of a gateway's lines holds its own text and no other, as its seal holds its own part
+    lines.add(
+        arguments(
+            AuditText.CLEAR,
+            named(
+                "a request line without its request",
+                clearGateway("gateway-request", line -> line.remove("request"))),
+            "400 request: required on a gateway_request"));
+    lines.add(
+        arguments(
+            AuditText.CLEAR,
+            named(
+                "a request line whose request is null",
+                clearGateway("gateway-request", line -> line.putNull("request"))),
+            "400 request: required on a gateway_request"));
+    for (String field : List.of("question", "answer", "grounding")) {
+      lines.add(
+          arguments(
+              AuditText.CLEAR,
+              named(
+                  "a request line holding " + field,
+                  clearGateway("gateway-request", line -> line.put(field, "an exchange's text"))),
+              "400 " + field + ": none on a gateway_request"));
+    }
+    for (String field : List.of("question", "grounding", "request")) {
+      lines.add(
+          arguments(
+              AuditText.CLEAR,
+              named(
+                  "an answer line holding " + field,
+                  clearGateway("gateway-answer", line -> line.putNull(field))),
+              "400 " + field + ": none on a gateway_answer"));
+    }
+    return lines.stream();
+  }
+
+  @ParameterizedTest(name = "{0}: {1}")
+  @MethodSource("gatewayLinesInClear")
+  void givenAGatewayLineInClear_whenParsedInAnInstall_thenTakenAsWrittenOrRefused(
+      AuditText install, String line, String expected) {
+    // Act
+    String verdict;
+    try {
+      AuditLine parsed = AuditLine.parse(line, install);
+      String text = parsed.columns().event().equals("gateway_request") ? "request" : "answer";
+      boolean kept = JSON.readTree(parsed.body()).path(text).equals(JSON.readTree(line).path(text));
+      verdict =
+          "taken, %s, %s, its %s %s"
+              .formatted(
+                  parsed.columns().textMode(),
+                  parsed.columns().modelId(),
+                  text,
+                  kept ? "kept" : "changed");
+    } catch (AuditException refused) {
+      verdict = refused.getStatus().value() + " " + refused.getMessage();
+    }
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
+  }
+
   private static void assertRefused(Throwable thrown, String detail) {
     assertThat(thrown).isInstanceOf(AuditException.class).hasMessage(detail);
     assertThat(((AuditException) thrown).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -467,6 +556,13 @@ class AuditLineTest {
   /** The case's sealed line after {@code change}. */
   private static String sealed(String caseId, Consumer<ObjectNode> change) {
     ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.sealed(caseId));
+    change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  /** A gateway's line as a pod of a development install writes it, after {@code change}. */
+  private static String clearGateway(String caseId, Consumer<ObjectNode> change) {
+    ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.clearMarked(caseId, Map.of()));
     change.accept(line);
     return JSON.writeValueAsString(line);
   }
