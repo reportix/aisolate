@@ -22,7 +22,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
 | `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
@@ -290,9 +290,17 @@ arguments' refusal: answered to the model, not logged.
   entry's keys are its properties, without `args` on a sealed line. A runner checks the order of the lines its runtime
   writes, both kinds, not only the schema. `ts` has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as
   `java.time.Instant` prints it.
+- A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
+  the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
+  tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
+  are `null` for a failed call, as the rest of its evidence is, and `obligations_hash` is `null` too when the tool
+  server sent none (an older image). Both are readable on a clear and on a sealed line alike: neither is in a part of
+  the seal or in its additional authenticated data. The chat's `evidence` event carries `rules` and never
+  `obligations_hash`, which is the audit line's alone, as `rows_hash` is.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
   schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
+  `exchange.json`'s call has `rules` and a fingerprint; `tool-error.json`'s failed call has `null` for both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -351,7 +359,9 @@ The scheme:
   and `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry
   per tool call in call order, `null` where the call's `args` is null. No readable field changes. `conversation` is a
   readable field like `client`, and no part's additional authenticated data names it, so the lines of this file
-  carry it, `null`, and their parts are those they had before the field existed.
+  carry it, `null`, and their parts are those they had before the field existed. So are a tool entry's `rules` and
+  `obligations_hash`: each line of this file carries them, in `line` and in `expect.line` alike, and every `n` and `c`
+  is what it was before they existed.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
   have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.

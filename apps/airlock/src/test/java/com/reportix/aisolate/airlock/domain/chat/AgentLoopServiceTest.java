@@ -71,6 +71,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class AgentLoopServiceTest {
 
@@ -1027,6 +1028,50 @@ class AgentLoopServiceTest {
     assertThat(tool.path("error").asString()).isEqualTo(error);
     assertThat(tool.path("data_source").asString()).isEqualTo("hr");
     assertThat(tool.path("args").isNull()).isTrue();
+    // Nothing was applied to a call that failed: neither the rules nor their fingerprint
+    assertThat(tool.path("rules").isNull()).isTrue();
+    assertThat(tool.path("obligations_hash").isNull()).isTrue();
+  }
+
+  static Stream<Arguments> fingerprintsSent() {
+    return Stream.of(
+        arguments(named("a fingerprint", FakeToolClient.OBLIGATIONS_HASH)),
+        arguments(named("nothing applied", "")),
+        // A tool server of an older image sends none: the line must not say nothing was applied
+        arguments(named("none, from an older tool server", null)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("fingerprintsSent")
+  void givenAToolResult_whenTheExchangeEnds_thenTheLineCarriesItsRulesAndTheFingerprintAsSent(
+      String sent) {
+    // Arrange
+    ObjectNode result =
+        (ObjectNode) JsonMapper.shared().readTree(FakeToolClient.evidence(1, "own-record"));
+    if (sent == null) {
+      result.remove("obligations_hash");
+    } else {
+      result.put("obligations_hash", sent);
+    }
+    String returned = JsonMapper.shared().writeValueAsString(result);
+    tools.tool("read_records", args -> returned);
+    model
+        .toolCall("read_records", "{}")
+        .answerCiting("Your salary is {f1}.", "ev-1", "r1", "gross_salary");
+
+    // Act
+    service()
+        .answerUserMessage(
+            AIRLOCK, "What is my salary?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert
+    JsonNode tool = audit.events().getFirst().path("tools").get(0);
+    assertThat(tool.path("rules").valueStream().map(JsonNode::asString))
+        .containsExactly("own-record");
+    assertThat(tool.has("obligations_hash")).isTrue();
+    assertThat(
+            tool.get("obligations_hash").isNull() ? null : tool.get("obligations_hash").asString())
+        .isEqualTo(sent);
   }
 
   static Stream<Arguments> twoFailedCalls() {
