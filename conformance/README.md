@@ -32,7 +32,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
 | `cases/conversations/setting.json` | Whether an airlock keeps conversations: its Airlock's `spec.conversations.keep`, off unless said, and the loader's refusals of `retentionDays` below 1 and of any other field | `AirlockDocument.keepsConversations`, `ConfigurationLoader` | `libs/config` `ConversationsSettingConformanceTest` | `libs/runtime-python/tests/conformance/test_conversations_setting.py` |
 | `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call) and the field the refusal names, and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `GlobalExceptionHandler`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
-| `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer, when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
+| `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer and the answer document it sends within the open's limit (H2, H3), when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
@@ -575,8 +575,10 @@ A case is `keep` (whether the airlock keeps conversations), `backend` (whether t
 `AISOLATE_CONVERSATIONS_URL`: the stub's `http://127.0.0.1:<port>/v1/conversations`), `requested` (the id the
 request named, `null` for none), `open`, `record` and `append`, which the runner plays in this order: it opens the
 conversation for an admitted exchange with `user_token` and `subject`, reads the view a handler would be handed,
-then, unless `record` is `null`, records `{at, trace_id, question}` in it as an answered exchange does (`at` an
-instant, `trace_id` a string or `null`), and reads the view of the same open again.
+then, unless `record` is `null`, records `{at, trace_id, question, answer}` in it as an answered exchange does (`at`
+an instant, `trace_id` a string or `null`, `answer` the exchange's JSON answer document as text, the one a caller
+asking for JSON receives, or `null` when there is none to keep), and reads the view of the same open again. The pod
+never reads inside the document: the cases' documents are a plain answer's, or shorter where a case measures them.
 
 The stub serves `POST /v1/conversations/open` and `POST /v1/conversations/exchanges` and keeps every request it
 receives, in order: method, path, body, and every header with every value it was sent (names lower-case). It
@@ -601,8 +603,10 @@ answers each one and closes the connection.
   The view is what the open answered: the exchange's own record is not in it.
 - `append_requests`: each attempt the stub received for the append, in order: `path` and `body`, compared as JSON;
   each carries exactly one `Authorization`, `Bearer <ingest_token>`, exactly one `Content-Type`,
-  `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. The stub received nothing but
-  `open_request` and these.
+  `application/json`, and no `AIsolate-User-Token` at all, which the runner checks. Every character beyond ASCII
+  in the strings of the expected `body` is in the text of the body the stub received as itself, never as a
+  `\uXXXX` escape, which the runner checks on that text, since comparing as JSON cannot tell. The stub received
+  nothing but `open_request` and these.
 - `metrics`: a list, each element `{"name", "labels"}`: `name` is `aisolate.conversation.opens` or
   `aisolate.conversation.appends` (Python: `aisolate_conversation_opens`, `aisolate_conversation_appends`), `labels`
   every label of the series, `airlock`, `version` and `result`. The runner asserts that the counter of that name
@@ -616,7 +620,8 @@ answers each one and closes the connection.
   sum of the first `append_attempts - 1` pauses.
 
 Whatever the case, the runner's captured output holds neither token, the ticket of the open's answer, the
-requested id, the recorded question nor any question of the open's answer; and every case runs with a proxy the
+requested id, the recorded question, the recorded answer nor any question of the open's answer; and every case
+runs with a proxy the
 process is configured with, which the pod never uses: the person's token goes to the configured URL and nowhere
 else. The Java runner installs a default `ProxySelector` that records what it is asked and checks it was asked
 nothing; a Python runner points the environment's proxy variables (`HTTP_PROXY`, `ALL_PROXY` and their lower case,
@@ -642,25 +647,33 @@ may keep a time to the microsecond: the backend writes milliseconds.
 Pinned: an airlock that keeps none calls nothing and records nothing, the URL set or not; the open is one attempt,
 `POST <url>/open` with `Authorization: Bearer <ingest token>`, `AIsolate-User-Token: <the person's token>` and
 `Content-Type: application/json`, its body `{"space", "airlock", "version", "conversation"}`, `conversation` left out
-when the request named none; the conversation is opened only by a 200 whose body is a JSON object holding a
-`ticket` that is a non-blank string and `questions` that is a list, each element an object whose `text` is a string
-and whose `at` is a string usable by the three rules above: the pattern, a date that exists, an instant within the
-years 0001 to 9999. A ticket is blank when it is empty once every space, tab, CR and LF at its start and at its end
-is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
-`str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Telling takes time
-in proportion to the ticket's length, whatever it holds: `open-ticket-of-inner-spaces` holds a run of 200,000 spaces
-between two letters, which a pattern for the trailing ones (`[ \t\r\n]+\z`) takes about a minute over. Keys the answer
-holds that the pod does not know are ignored, and the answer's `conversation` is not read: the view's id is the one
-asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to
+when the request named none; the conversation is opened only by a 200 whose body is a JSON object holding a `ticket`
+that is a non-blank string, `questions` that is a list, each element an object whose `text` is a string and whose `at`
+is a string usable by the three rules above: the pattern, a date that exists, an instant within the years 0001 to
+9999, and `max_answer_bytes` that is a JSON integer from 0 to 2147483647 (H2). A whole number in any other form does
+not count: not a string holding one, not a boolean, which Python's `bool` would pass for an `int`, and not a number written with
+a fraction, `64.0` included, whatever its value (`open-answer-limit-not-whole-…`); an answer without it is not C2's
+either (`open-no-answer-limit`). A ticket is blank when it is empty once every space, tab, CR and LF at its start and
+at its end is removed, those four characters exactly, as for the token file: a ticket of U+00A0 alone, which Python's
+`str.strip()` removes, or of U+3000 alone, which Java's `String.isBlank()` calls blank, is a ticket. Telling takes
+time in proportion to the ticket's length, whatever it holds: `open-ticket-of-inner-spaces` holds a run of 200,000
+spaces between two letters, which a pattern for the trailing ones (`[ \t\r\n]+\z`) takes about a minute over. Keys the
+answer holds that the pod does not know are ignored, and the answer's `conversation` is not read: the view's id is the
+one asked for; the view holds the answer's last 20 questions in its order. Anything else is an empty conversation to
 which nothing is appended, counted `refused` for a 401 and `unavailable` otherwise, and logged by the status (a 200
-that is not C2's: `200`) or the exception's class; a redirect is not followed, since it would carry the person's
-token to wherever it points. An append is
-`POST <url>/exchanges` with the ingest token and no person's token, its body `{"ticket", "at", "trace_id",
-"question"}`: the open's ticket, `at` written as the audit line's `ts` (`2026-12-03T10:18:00Z` when its millisecond
-is 0), `trace_id` as recorded, `null` included, and the question; a 200 or a 201 stores it; a 5xx, a network
-failure or a wait run out is tried again, up to three attempts with the one body; anything else is not; given up,
-it is counted `failed` once and logged by the last status or exception's class. `conversation_opened …
-questions=<n>` counts the questions of the view.
+that is not C2's: `200`) or the exception's class; a redirect is not followed, since it would carry the person's token
+to wherever it points. An append is `POST <url>/exchanges` with the ingest token and no person's token, its body
+`{"ticket", "at", "trace_id", "question", "answer"}`: the open's ticket, `at` written as the audit line's `ts`
+(`2026-12-03T10:18:00Z` when its millisecond is 0), `trace_id` as recorded, `null` included, the question, and the
+answer as recorded, a JSON string holding the document, or `null` when the record has none or its UTF-8 is longer than
+the open's `max_answer_bytes`, counted in bytes and not in characters (`answer-at-the-limit`, `answer-over-the-limit`,
+`answer-limit-…`): the question is sent either way, and the backend checks the size again. The body holds every
+character beyond ASCII as itself (`answer-beyond-ascii`): the backend reads at most 1 MiB and twice its own limit of
+an append, since a JSON string at most doubles a compact document whose characters beyond ASCII are themselves, and an
+escape would make a two-byte character six. A 200 or a 201 stores it; a 5xx, a network failure or a wait run out is
+tried again, up to three attempts with the one body; anything else is not; given up, it is counted `failed` once and
+logged by the last status or exception's class. `conversation_opened … questions=<n>` counts the questions of the
+view.
 
 The open's answer is read as `BackendConversations` reads it, decoded to text and then read by Jackson 3.3.0 within the
 same limits as the request, measured through it on 2026-12-03, and an answer past one is unusable, counted and logged as
@@ -686,7 +699,9 @@ each one of three:
   `sub` and `user_token` as its value, its view checked as `view` above; `as`, when present, names the open for a
   later `view` step.
 - `{"view": "<name>", "expect_view"}`: the view of the open named so, read again now, after the steps since.
-- `{"record": {"at", "trace_id", "question"}}`: recorded in the conversation the last open step opened.
+- `{"record": {"at", "trace_id", "question", "answer"}}`: recorded in the conversation the last open step opened.
+  The answer is taken and not kept, a document or `null` alike: the pod's own memory recalls questions alone, and
+  nothing in the pod reads an answer.
 
 `expect_requests`: a count, the number of requests the stub, never given to the pod, received over the whole
 script (`0`); `expect_metrics`: as `metrics` above, over the whole script (`[]`). Pinned:

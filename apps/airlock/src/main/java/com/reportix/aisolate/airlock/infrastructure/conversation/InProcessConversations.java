@@ -88,8 +88,9 @@ public final class InProcessConversations {
       return view;
     }
 
+    /** The answer is not kept: a handler is handed questions alone, and nothing here reads one. */
     @Override
-    public void record(Instant at, String traceId, String question) {
+    public void record(Instant at, String traceId, String question, String answer) {
       InProcessConversations.this.record(key, new PastQuestion(question, at));
     }
   }

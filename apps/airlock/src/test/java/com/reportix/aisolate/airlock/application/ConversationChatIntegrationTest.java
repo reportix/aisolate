@@ -2,6 +2,8 @@ package com.reportix.aisolate.airlock.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
@@ -32,6 +34,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -53,6 +56,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -350,6 +355,80 @@ class ConversationChatIntegrationTest {
         .contains("Conversation conversation-0042, asked before: [What is my notice period?]");
   }
 
+  /** What the scripted model answers: characters beyond ASCII, and a surrogate standing alone. */
+  static Stream<Arguments> answersBeyondAscii() {
+    return Stream.of(
+        arguments(named("beyond ASCII", "Drei Monate – für Führungskräfte sechs 📅.")),
+        // Written by a String writer, it stays a character that UTF-8 cannot hold; written as
+        // Spring MVC writes the body, it is an escape
+        arguments(named("a lone surrogate", "Drei Monate \uD800 für Führungskräfte.")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("answersBeyondAscii")
+  void givenACallerAskingForJson_whenAnswered_thenTheStoredAnswerIsItsBodyByteForByte(String said) {
+    // Arrange
+    model.answer(said);
+
+    // Act
+    HttpResponse<byte[]> response =
+        chat(
+            port,
+            KEEPER,
+            "v1",
+            eric,
+            "application/json",
+            "And for managers?",
+            "conversation-0051",
+            HttpResponse.BodyHandlers.ofByteArray());
+
+    // Assert: the backend holds the very bytes the caller was sent
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(BACKEND.stored())
+        .singleElement()
+        .satisfies(stored -> {
+          assertThat(stored.question()).isEqualTo("And for managers?");
+          assertThat(stored.answer().getBytes(StandardCharsets.UTF_8)).isEqualTo(response.body());
+        });
+    // The append's own body holds the answer's characters as themselves, never as escapes: the
+    // backend's bound on it assumes a JSON string at most doubles the document. The question is
+    // ASCII, so only the answer can hold them
+    assertThat(BACKEND.requests().getLast().body()).contains("für Führungskräfte");
+  }
+
+  @Test
+  void givenAStreamingCaller_whenAnswered_thenTheStoredAnswerIsTheDocumentAJsonCallerGets() {
+    // Arrange: the same answer, however asked
+    model
+        .answer("Drei Monate – für Führungskräfte sechs.")
+        .answer("Drei Monate – für Führungskräfte sechs.");
+
+    // Act: the same question, streamed, then as JSON
+    frames(chat(port, KEEPER, eric, "What is my notice period?", "conversation-0052"));
+    HttpResponse<String> collected =
+        chat(
+            port,
+            KEEPER,
+            eric,
+            "application/json",
+            "What is my notice period?",
+            "conversation-0053");
+
+    // Assert: each document names its own exchange's trace, and is otherwise the other's, byte for
+    // byte
+    assertThat(collected.statusCode()).as("body: %s", collected.body()).isEqualTo(200);
+    List<ConversationBackendStub.Stored> stored = BACKEND.stored();
+    assertThat(stored).hasSize(2);
+    String streamedTrace = stored.get(0).traceId();
+    String collectedTrace = stored.get(1).traceId();
+    assertThat(streamedTrace).matches("[0-9a-f]{32}").isNotEqualTo(collectedTrace);
+    assertThat(JSON.readTree(stored.get(0).answer()).path("trace_id").asString())
+        .isEqualTo(streamedTrace);
+    assertThat(stored.get(1).answer()).isEqualTo(collected.body());
+    assertThat(stored.get(0).answer().replace(streamedTrace, collectedTrace))
+        .isEqualTo(stored.get(1).answer());
+  }
+
   /**
    * The same pod with an audit ingest, as the controller renders it beside the backend: it seals
    * its lines, so admission asks for the asker's audit key before anything else is done for them.
@@ -515,7 +594,7 @@ class ConversationChatIntegrationTest {
               }
 
               @Override
-              public void record(Instant at, String traceId, String question) {}
+              public void record(Instant at, String traceId, String question, String answer) {}
             };
           }
         };
@@ -890,6 +969,26 @@ class ConversationChatIntegrationTest {
       String accept,
       String message,
       String conversation) {
+    return chat(
+        port,
+        airlock,
+        version,
+        bearer,
+        accept,
+        message,
+        conversation,
+        HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static <T> HttpResponse<T> chat(
+      int port,
+      String airlock,
+      String version,
+      String bearer,
+      String accept,
+      String message,
+      String conversation,
+      HttpResponse.BodyHandler<T> answer) {
     String body =
         JSON.writeValueAsString(
             conversation == null
@@ -908,7 +1007,7 @@ class ConversationChatIntegrationTest {
             .header("Content-Type", "application/json")
             .header("Accept", accept)
             .POST(HttpRequest.BodyPublishers.ofString(body));
-    return Http.send(Http.bearer(request, bearer).build());
+    return Http.send(Http.bearer(request, bearer).build(), answer);
   }
 
   /** The {@code data:} lines of an SSE body, in order. */

@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -33,7 +34,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * A person's conversation kept at the backend: opened (C2) with the version's ingest token and the
  * person's token, then each answered exchange appended (C4) with the ingest token and the ticket
- * the open gave, never with the person's token.
+ * the open gave, never with the person's token: its question, and its answer document when that is
+ * no longer than the open said the backend keeps (H2, H3).
  *
  * <p>Memory never fails an exchange: whatever the backend does, the open gives a conversation,
  * empty when it could not be opened, and nothing is appended to one that was not; neither call
@@ -43,7 +45,8 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>Beside the MCP client, the one class that reads the person's raw token: it goes into the
  * open's {@value #USER_TOKEN} header and nowhere else, and is not kept once the open is sent.
- * Nothing here logs, counts or throws a token, the ticket, a question or the conversation's id.
+ * Nothing here logs, counts or throws a token, the ticket, a question, an answer or the
+ * conversation's id.
  */
 @Slf4j
 public final class BackendConversations {
@@ -127,8 +130,9 @@ public final class BackendConversations {
   }
 
   /**
-   * C2, after admission. Any answer but a 200 whose body holds a ticket and a list of well-formed
-   * questions gives an empty conversation under the requested id, to which nothing is appended.
+   * C2, after admission. Any answer but a 200 whose body holds a ticket, a list of well-formed
+   * questions and the largest answer kept gives an empty conversation under the requested id, to
+   * which nothing is appended.
    *
    * @param jwt the admitted person's token, whose value the backend checks itself
    * @param requested the id the request named; null for none
@@ -162,7 +166,7 @@ public final class BackendConversations {
     }
     count("opens", airlock, result);
     log.warn("conversation not opened for {}/{}: {}", airlock.spaceId(), airlock.id(), failure);
-    return new Kept(airlock, requested, Conversation.of(requested, List.of()), null);
+    return new Kept(airlock, requested, Conversation.of(requested, List.of()), null, 0);
   }
 
   private HttpRequest openRequest(AirlockDefinition airlock, String userToken, String requested)
@@ -200,11 +204,13 @@ public final class BackendConversations {
     }
     JsonNode ticket = answer.get("ticket");
     JsonNode questions = answer.get("questions");
+    JsonNode maxAnswerBytes = answer.get("max_answer_bytes");
     if (ticket == null
         || !ticket.isString()
         || trimmed(ticket.asString()).isEmpty()
         || questions == null
-        || !questions.isArray()) {
+        || !questions.isArray()
+        || !wholeNumber(maxAnswerBytes)) {
       return null;
     }
     List<PastQuestion> past = new ArrayList<>();
@@ -230,17 +236,45 @@ public final class BackendConversations {
       past.add(new PastQuestion(text.asString(), when));
     }
     // The view's id is the one asked for: the answer's own is not read.
-    return new Kept(airlock, requested, Conversation.of(requested, past), ticket.asString());
+    return new Kept(
+        airlock,
+        requested,
+        Conversation.of(requested, past),
+        ticket.asString(),
+        maxAnswerBytes.intValue());
   }
 
-  /** C4, after the audit line; never throws. */
+  /**
+   * H2's limit: a JSON integer from 0 to 2147483647, and nothing a lenient reading takes for one: a
+   * string of digits, a boolean, a number written with a fraction, {@code 64.0} included.
+   */
+  private static boolean wholeNumber(JsonNode limit) {
+    return limit != null
+        && limit.isIntegralNumber()
+        && limit.canConvertToInt()
+        && limit.intValue() >= 0;
+  }
+
+  /**
+   * C4, after the audit line; never throws. The body holds every character beyond ASCII as itself,
+   * as Jackson writes it by default: the backend reads at most 1 MiB and twice its limit of an
+   * append, since a JSON string at most doubles a document so written, where an escape would make a
+   * two-byte character six.
+   */
   private void append(
-      AirlockDefinition airlock, String ticket, Instant at, String traceId, String question) {
+      AirlockDefinition airlock,
+      String ticket,
+      int maxAnswerBytes,
+      Instant at,
+      String traceId,
+      String question,
+      String answer) {
     String failure;
     try {
       ObjectNode body = JSON.createObjectNode().put("ticket", ticket).put("at", at.toString());
       body.put("trace_id", traceId);
       body.put("question", question);
+      body.put("answer", kept(answer, maxAnswerBytes));
       String sent = JSON.writeValueAsString(body);
       int attempt = 0;
       while (true) {
@@ -271,6 +305,18 @@ public final class BackendConversations {
     count("appends", airlock, "failed");
     log.warn(
         "conversation exchange not stored for {}/{}: {}", airlock.spaceId(), airlock.id(), failure);
+  }
+
+  /**
+   * The answer when its UTF-8 is at most the open's limit, else null: the question is kept whatever
+   * the answer's size, and the backend checks that size again.
+   */
+  private static String kept(String answer, int maxAnswerBytes) {
+    // No character takes less than a byte: one this long is too long, and is not encoded
+    if (answer == null || answer.length() > maxAnswerBytes) {
+      return null;
+    }
+    return answer.getBytes(StandardCharsets.UTF_8).length <= maxAnswerBytes ? answer : null;
   }
 
   private HttpRequest appendRequest(String body) throws IOException {
@@ -361,11 +407,20 @@ public final class BackendConversations {
     /** Null when the open failed: nothing to append with. */
     private final String ticket;
 
-    private Kept(AirlockDefinition airlock, String requested, Conversation view, String ticket) {
+    /** The largest answer document the backend keeps, in bytes of UTF-8; H2's. */
+    private final int maxAnswerBytes;
+
+    private Kept(
+        AirlockDefinition airlock,
+        String requested,
+        Conversation view,
+        String ticket,
+        int maxAnswerBytes) {
       this.airlock = airlock;
       this.requested = requested;
       this.view = view;
       this.ticket = ticket;
+      this.maxAnswerBytes = maxAnswerBytes;
     }
 
     @Override
@@ -379,9 +434,9 @@ public final class BackendConversations {
     }
 
     @Override
-    public void record(Instant at, String traceId, String question) {
+    public void record(Instant at, String traceId, String question, String answer) {
       if (ticket != null) {
-        append(airlock, ticket, at, traceId, question);
+        append(airlock, ticket, maxAnswerBytes, at, traceId, question, answer);
       }
     }
   }
