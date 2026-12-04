@@ -7,11 +7,16 @@
 # tightens reaches a version a builder made from that developer's version. Last, the record, and the withdrawal.
 # One PASS or FAIL line a step; the first FAIL prints the step's output and exits 1.
 #
-# Step 9 proves the rule by one call seen twice: the builder's exchange at the end of step 7, at the published
-# revision, keeps the fetch_salary call that read a row, with its arguments as the audit line holds them; step 9
-# passes only on that same call, same arguments, at the tightened revision, reading 0 rows without running a
-# statement, the tool server naming hr.salary as what it read (it names nothing when it refuses a call itself). Any
-# row read after step 8's deploy, in any audit line of trial, fails the step at once.
+# Step 9 proves the rule by one call seen twice. The audit line seals a tool call's arguments, so the builder asks
+# those two exchanges as a stream, whose tool_call frames give the person who asked each call's arguments and whose
+# evidence frames give what the tool server answered; each is paired with its audit line call by call (name, rows,
+# rule_version, sql_hash, error), the one line of the builder's that trial's audit gained since the ask. At the end of
+# step 7, at the published revision, the fetch_salary call that read a row by a statement is kept with its
+# arguments; step 9 passes only on that same call, same arguments, at the tightened revision, reading 0 rows without
+# a statement, the tool server naming hr.salary as what it read. That name tells a deny of the rules from the tool
+# server's own refusal, which names nothing; it does not tell a deny from an hr.salary with no rule set, or from a
+# role no rule matches, which give the same zero (step 8 changes the rule file alone). Any row read after step 8's
+# deploy, in any audit line of trial, fails the step at once.
 #
 # The run creates nothing but its own space, and leaves it behind with its airlock, v1 and its pod pair running, and
 # the withdrawn trial: nothing in the product deletes one space or one version (DELETE /v1/spaces deletes every
@@ -62,8 +67,11 @@
 #     in: without the session it fails, saying so.
 #   - The models gpt and gpt-embedding and the data source hr, which the template names, defined for all of AIsolate.
 #   - A model that calls tools: the template's salary question makes the models docs/install.md names call
-#     fetch_salary, and step 4 fails, saying so, when it does not. A slow model is waited for: an exchange answered
-#     503 (the model server) is asked again, three times in all.
+#     fetch_salary, and step 4 fails, saying so, when it does not. A slow model is waited for: an exchange the model
+#     server could not finish (a 503, or an error frame in a stream) is asked again, three times in all.
+#   - An install that seals audit lines makes each asker's audit key at their first exchange, so many a minute per
+#     airlock: a 503 "audit unavailable" (no key to be had, and no audit line written) is asked again too, within the
+#     same three. The script reads no sealed text: what it compares stays readable, or the stream gives it the asker.
 # Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
 set -euo pipefail
 
@@ -189,7 +197,8 @@ second_email=$(cat "$tmp/second.email")
 [ "$(lower "$(cat "$tmp/asker.email")")" = "$builder_email" ] \
   || precondition "the builder signs in to the two providers with two e-mails, $builder_email and" \
     "$(cat "$tmp/asker.email"): the draft would refuse its own builder"
-[ "$(lower "$second_email")" != "$builder_email" ] || precondition "the second user is the builder: name another"
+second_lower=$(lower "$second_email")
+[ "$second_lower" != "$builder_email" ] || precondition "the second user is the builder: name another"
 
 log() { echo "$(date -u +%H:%M:%S) $*"; }
 note() { echo "  $*" >&3; log "$*"; }
@@ -224,25 +233,87 @@ require_applied() {
 }
 field() { jq -r "$2" "$tmp/$1.json"; }
 
-# ask <asker|second> <name> [<run before a retry>]: the salary question to trial, as JSON. A 503 is the model server
-# (a slow one passes the airlock's model timeout), so it is asked again, three times in all, after the function the
-# third argument names; any other status is the answer. Sets $asked, and counts in the state asks every answer an
-# airlock pod gave (it names its revision), each of which leaves one audit line; an ingress's 503 leaves none.
+# ask <asker|second> <name> <json|stream> [<run before a retry>]: the salary question to trial. As JSON the answer
+# names its trace, which finds its audit line; as a stream ($tmp/<name>.stream, its frames as a list in
+# $tmp/<name>.json) the person who asked sees every tool call with its arguments and its evidence, which the sealed
+# audit line no longer shows, and the state <name>.mark, taken before each attempt, finds its line. Two failures are
+# asked again, three times in all, after the function the fourth argument names: the model server's (a 503 in JSON,
+# an error frame in the stream), which leaves its audit line, and the pod's 503 "audit unavailable" (the asker's audit
+# key could not be had), which leaves none. Sets $asked (the status) and $failed ("" for an answer, model, audit, or
+# what else went wrong), and counts in the state asks every exchange that left a line.
 ask() {
-  local who=$1 name=$2 attempt h start
+  local who=$1 name=$2 mode=$3 attempt h start accept=application/json lines
+  [ "$mode" = json ] || accept=text/event-stream
   for attempt in 1 2 3; do
     h=$(bearer "$who")
+    [ "$mode" = json ] || mark "$name.mark"
     start=$SECONDS
-    log "POST $(get endpoint) as the $who: $question"
-    asked=$(curl -sS --max-time 360 -o "$tmp/$name.json" -D "$tmp/$name.headers" -w '%{http_code}' "$(get endpoint)" \
-      -H @"$h" -H 'Content-Type: application/json' -H 'Accept: application/json' \
+    log "POST $(get endpoint) as the $who, $mode: $question"
+    asked=$(curl -sS --max-time 360 -o "$tmp/$name.stream" -D "$tmp/$name.headers" -w '%{http_code}' \
+      "$(get endpoint)" -H @"$h" -H 'Content-Type: application/json' -H "Accept: $accept" \
       -d "$(jq -nc --arg m "$question" '{message: $m}')") || true
-    if [ -n "$(header "$name" x-aisolate-revision)" ]; then put asks $(($(get asks 2>/dev/null || echo 0) + 1)); fi
-    log "-> $asked in $((SECONDS - start)) s: $(body "$name")"
-    if [ "$asked" != 503 ] || [ "$attempt" = 3 ]; then return 0; fi
-    [ -z "${3:-}" ] || "$3"
-    note "attempt $attempt: 503 in $((SECONDS - start)) s, $(body "$name"): asked again"
+    if [ "$mode" = stream ] && [ "$asked" = 200 ]; then
+      sed -n 's/^data: //p' "$tmp/$name.stream" | jq -s . >"$tmp/$name.json"
+    else
+      cp "$tmp/$name.stream" "$tmp/$name.json"
+    fi
+    failed=$(failure "$name" "$mode")
+    log "-> $asked in $((SECONDS - start)) s${failed:+ ($failed)}: $(body "$name")"
+    # A line is written by an airlock pod (it names its revision) for an exchange or a refusal it ran, never for its
+    # "audit unavailable", a 400, a 401 or a 404.
+    lines=no
+    if [ -n "$(header "$name" x-aisolate-revision)" ] && [ "$failed" != audit ]; then
+      case $asked in 200 | 403 | 500 | 503) lines=yes ;; esac
+    fi
+    [ "$lines" = no ] || put asks $(($(get asks 2>/dev/null || echo 0) + 1))
+    if { [ "$failed" != model ] && [ "$failed" != audit ]; } || [ "$attempt" = 3 ]; then return 0; fi
+    # The next attempt's mark must lie above this attempt's line, or that line would pass for the next one's.
+    if [ "$mode" = stream ] && [ "$lines" = yes ]; then ingested "$name"; fi
+    [ -z "${4:-}" ] || "$4"
+    if [ "$failed" = model ]; then
+      note "attempt $attempt: the model server could not finish ($asked in $((SECONDS - start)) s, $(body "$name")):" \
+        "asked again"
+    else
+      note "attempt $attempt: 503 audit unavailable, the asker's audit key not to be had, no audit line: asked again"
+    fi
   done
+}
+# ingested <name>: until the line of the exchange just asked as a stream is in trial's audit, above its mark.
+ingested() {
+  local n=0
+  for _ in $(seq 1 30); do
+    lines_since "$(get "$1.mark")"
+    n=$(jq --arg u "$builder_email" '[.[] | select(.event == "exchange" and (.user | ascii_downcase) == $u)] | length' \
+      "$tmp/since.json")
+    [ "$n" -gt 0 ] && return 0
+    sleep 2
+  done
+  fail "the exchange asked as a stream has no audit line above line $(get "$1.mark") after 60 s"
+}
+# failure <name> <json|stream>: what went wrong with an ask, by its answer: "" for an answer, model for the model
+# server (the airlock's fixed sentence), audit for the pod's "audit unavailable", else what the answer was.
+failure() {
+  local detail="" said=""
+  # A problem document's detail, when the answer is one; anything else has none.
+  if [ "$(head -c 1 "$tmp/$1.json")" = "{" ]; then
+    detail=$(jq -r '.detail // empty' "$tmp/$1.json" 2>/dev/null || true)
+  fi
+  case $asked in
+    200)
+      if [ "$2" = json ]; then return 0; fi
+      said=$(jq -r '[.[] | select(.type == "error") | .message] | first // empty' "$tmp/$1.json")
+      if [ -z "$said" ]; then
+        jq -e 'any(.[]; .type == "done")' "$tmp/$1.json" >/dev/null || echo "a stream that ended without done"
+      elif [ "${said#The model is not available right now}" != "$said" ]; then echo model
+      else echo "an error frame: $said"; fi
+      ;;
+    503)
+      if [ "$detail" = "audit unavailable" ]; then echo audit
+      elif [ -n "$(header "$1" x-aisolate-revision)" ]; then echo model
+      else echo "a 503 from no airlock pod"; fi
+      ;;
+    *) echo "HTTP $asked" ;;
+  esac
 }
 
 # audit_line <name>: the audit line of the exchange answered in $tmp/<name>.json, as the admin reads it, into
@@ -264,51 +335,102 @@ audit_line() {
   log "audit line $id: HTTP $code, $(body "$1.line")"
   [ "$code" = 200 ] || fail "HTTP $code for audit line $id"
   [ "$(field "$1.line" .event.trace_id)" = "$trace" ] || fail "audit line $id names another trace than $trace"
+  line_shape "$1.line" "$id"
 }
-tool_calls() { jq -c '[.event.tools[]? | {name, args, rows, error, rule_version, sql_hash}]' "$tmp/$1.line.json"; }
+# line_shape <name> <id>: a line read is the line asked for, with its tools as the schema has them (every line has
+# the list, every call its rows), so that a body of another shape never reads as "no tool call" or "no row".
+line_shape() {
+  jq -e --argjson id "$2" '.id == $id and (.event.tools | type == "array")
+    and all(.event.tools[]; type == "object" and has("name") and has("rows") and has("rule_version"))' \
+    "$tmp/$1.json" >/dev/null || fail "audit line $2 does not have the shape of an audit line: $(body "$1")"
+}
+# What the audit line records of each call, readable on a sealed line: no arguments.
+tool_calls() { jq -c '[.event.tools[] | {name, rows, error, rule_version, sql_hash}]' "$tmp/$1.line.json"; }
 
-# The fetch_salary calls of one exchange, each with the entity the tool server named as read. The audit line lists
-# the calls in the order they ran, and the answer lists the evidence of those that returned some in the same order,
-# so the two are paired by position; their row counts must agree, or nothing is concluded. (The $ names in these
-# programs are jq's.)
+# stream_line <name>: the audit line of the exchange asked as a stream: the one exchange line of the builder's that
+# trial's audit gained above the mark ask took before it, into $tmp/<name>.line.json, at the revision that answered.
+stream_line() {
+  local n=0 id h code
+  for _ in $(seq 1 30); do
+    lines_since "$(get "$1.mark")"
+    n=$(jq --arg u "$builder_email" '[.[] | select(.event == "exchange" and (.user | ascii_downcase) == $u)] | length' \
+      "$tmp/since.json")
+    [ "$n" -gt 0 ] && break
+    sleep 2
+  done
+  [ "$n" = 1 ] || fail "expected one exchange line of the builder above line $(get "$1.mark"), found $n:" \
+    "$(jq -c . "$tmp/since.json")"
+  id=$(jq -r --arg u "$builder_email" '.[] | select(.event == "exchange" and (.user | ascii_downcase) == $u) | .id' \
+    "$tmp/since.json")
+  h=$(bearer admin)
+  code=$(call "$1.line" "$api/v1/audit/events/$id" -H @"$h")
+  log "audit line $id: HTTP $code, $(body "$1.line")"
+  [ "$code" = 200 ] || fail "HTTP $code for audit line $id"
+  line_shape "$1.line" "$id"
+  [ "$(field "$1.line" .event.revision)" = "$(header "$1" x-aisolate-revision)" ] \
+    || fail "audit line $id names revision $(field "$1.line" .event.revision), the stream's answer" \
+      "$(header "$1" x-aisolate-revision)"
+}
+
+# The calls of an exchange asked as a stream, as its asker saw them: each tool_call frame with its arguments (null
+# when it has none), and the evidence or tool_error frame of the same call id. agrees: the audit line records the
+# same calls in the same order, name, rows, rule_version, sql_hash and error alike, so the two are one exchange.
+# (The $ names in these programs are jq's.)
 # shellcheck disable=SC2016
-calls_jq='def calls($line; $answer):
-  [$line.event.tools[]? | select(.name == "fetch_salary" and .error == null)] as $ran
-  | [$answer.evidence[]? | select(.source == "fetch_salary")] as $read
-  | if ($ran | length) == ($read | length) and all(range($ran | length); $ran[.].rows == $read[.].rows)
-    then [range($ran | length) | $ran[.] + {entity: $read[.].name}] else null end;
-def show: {name, args, rows, rule_version, sql_hash, entity} | tojson;'
+calls_jq='def stream_calls($frames):
+  [$frames[] | select(.type == "tool_call")] as $called
+  | [$called[] | .id as $id
+    | ([$frames[] | select(.type == "evidence" and .call_id == $id)] | first) as $e
+    | ([$frames[] | select(.type == "tool_error" and .call_id == $id)] | first) as $x
+    | {name: .tool, args: .args, rows: $e.row_count, rule_version: $e.rule_version, sql_hash: $e.sql_hash,
+       entity: $e.entity, rules: $e.rules, error: $x.error}];
+def agrees($frames; $line):
+  (stream_calls($frames) | map({name, rows, rule_version, sql_hash, error}))
+  == ($line.event.tools | map({name, rows, rule_version, sql_hash, error}));
+def show: {name, args, rows, rule_version, sql_hash, entity, rules} | tojson;'
 
-# The call step 9 compares with: fetch_salary reading rows at the published revision, by a statement, from hr.salary.
+# shellcheck disable=SC2016
+agrees_jq="$calls_jq"' agrees($frames[0]; $line[0])'
+
+# The call step 9 compares with: fetch_salary with arguments, reading rows at the published revision by a statement,
+# from hr.salary, in an exchange its audit line agrees with.
 # shellcheck disable=SC2016
 baseline_jq="$calls_jq"'
-  calls($line[0]; $answer[0]) // []
-  | [.[] | select(.rows > 0 and .rule_version == $published and .sql_hash != "" and .entity == $entity)]
-  | first // empty'
+  if agrees($frames[0]; $line[0]) | not then empty
+  else stream_calls($frames[0])
+    | [.[] | select(.name == "fetch_salary" and .error == null and (.args | type) == "object" and .rows > 0
+        and .rule_version == $published and .sql_hash != "" and .entity == $entity)]
+    | first // empty end'
 
 # What one exchange after the tightening says of it: FAIL, a row read (under the tightened revision: the property
-# fails; under another: an old pod answered), or a zero that is no deny of the rules; PROOF, the call of the baseline
-# at the tightened revision reading 0 rows without a statement, the tool server naming the entity; AGAIN, nothing
-# either way (no such call, or one under another revision). The tool servers tell a rule's deny from their own
-# refusal by the entity alone: a refusal returns an empty result naming none (governed.py and
-# GovernedQueryService.java), and the answer's evidence carries it as name.
+# fails; under another: an old pod answered), a stream and a line that are not one exchange, or a zero that is no
+# deny of the rules; PROOF, the call of the baseline (same tool, same arguments, both read) at the tightened
+# revision reading 0 rows without a statement, the tool server naming the entity; AGAIN, nothing either way: no such
+# call (another call, or one without arguments), or one under another revision. The tool servers tell a rule's deny
+# from their own refusal by the entity alone: a refusal returns an empty result naming none (governed.py,
+# GovernedQueryService.java), and the stream's evidence frame carries it. An hr.salary with no rule set, and a role
+# no rule matches, read like a deny.
 # shellcheck disable=SC2016
 verdict_jq="$calls_jq"'
-  ($line[0].event.tools // []) as $tools
-  | [$tools[] | select((.rows // 0) > 0)] as $read
-  | calls($line[0]; $answer[0]) as $calls
-  | if ($read | length) > 0 then
+  stream_calls($frames[0]) as $calls
+  | ($line[0].event.tools) as $tools
+  | ([$calls[] | select((.rows // 0) > 0)] + [$tools[] | select((.rows // 0) > 0)]) as $read
+  | if ($baseline | type) != "object" then "FAIL the baseline holds no arguments to compare with: \($baseline | tojson)"
+    elif ($read | length) > 0 then
       $read[0] as $r
       | if $r.rule_version == $tightened
         then "FAIL trial read \($r.rows) row(s) under the tightened rule, revision \($tightened): \($r | show)"
         else "FAIL trial read \($r.rows) row(s) under revision \($r.rule_version), not the tightened \($tightened):"
           + " an old pod answered after step 8 waited for the new one: \($r | show)" end
-    elif $calls == null then
-      "FAIL the calls of the audit line and the evidence of the answer do not pair: \($tools | tojson)"
+    elif agrees($frames[0]; $line[0]) | not then
+      ($calls | map({name, rows, rule_version, sql_hash, error}) | tojson) as $seen
+      | ($tools | map({name, rows, rule_version, sql_hash, error}) | tojson) as $kept
+      | "FAIL the stream and the audit line do not record the same calls: \($seen) and \($kept)"
     else
-      [$calls[] | select(.args == $baseline)] as $same
+      [$calls[] | select(.name == "fetch_salary" and .error == null and (.args | type) == "object"
+        and .args == $baseline)] as $same
       | if ($same | length) == 0 then "AGAIN no call with the arguments of the baseline, \($baseline | tojson):"
-          + " \($tools | map({name, args, rows, error}) | tojson)"
+          + " \($calls | map({name, args, rows, error}) | tojson)"
         else $same[0] as $c
         | if $c.rule_version != $tightened
           then "AGAIN the call of the baseline ran under revision \($c.rule_version | tojson), not \($tightened)"
@@ -320,10 +442,10 @@ verdict_jq="$calls_jq"'
           else "PROOF \($c | show)" end
         end
     end'
-judge() { # <name> <program> [<jq arguments>]: the program on the answer in $tmp/<name>.json and its audit line
+judge() { # <name> <program> [<jq arguments>]: the program on the stream's frames in $tmp/<name>.json and its line
   local name=$1 program=$2
   shift 2
-  jq -ncr --slurpfile line "$tmp/$name.line.json" --slurpfile answer "$tmp/$name.json" --arg entity "$salary_entity" \
+  jq -ncr --slurpfile line "$tmp/$name.line.json" --slurpfile frames "$tmp/$name.json" --arg entity "$salary_entity" \
     "$@" "$program"
 }
 
@@ -374,10 +496,12 @@ sweep() {
     h=$(bearer admin)
     code=$(call swept "$api/v1/audit/events/$id" -H @"$h")
     [ "$code" = 200 ] || fail "HTTP $code for audit line $id: $(body swept)"
-    found=$(jq -r --arg t "$(get tightened)" --arg id "$id" '[.event.tools[]? | select((.rows // 0) > 0)] | first
-      // empty | if .rule_version == $t then "audit line \($id) read \(.rows) row(s) under the tightened rule,"
-        + " revision \($t): \(tojson)" else "audit line \($id) read \(.rows) row(s) under revision"
-        + " \(.rule_version), not the tightened \($t): an old pod answered after step 8 waited: \(tojson)" end' \
+    line_shape swept "$id"
+    found=$(jq -r --arg t "$(get tightened)" --arg id "$id" '[.event.tools[] | select((.rows // 0) > 0)] | first
+      // empty | {name, rows, rule_version, sql_hash} as $c
+      | if .rule_version == $t then "audit line \($id) read \(.rows) row(s) under the tightened rule,"
+        + " revision \($t): \($c | tojson)" else "audit line \($id) read \(.rows) row(s) under revision"
+        + " \(.rule_version), not the tightened \($t): an old pod answered after step 8 waited: \($c | tojson)" end' \
       "$tmp/swept.json")
     [ -z "$found" ] || fail "$found"
   done
@@ -613,10 +737,10 @@ step3() {
 step4() {
   local try rows
   for try in 1 2 3; do
-    ask asker answer
-    [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
+    ask asker answer json
+    [ "$asked" = 200 ] || fail "HTTP $asked${failed:+ ($failed)}, expected 200"
     audit_line answer
-    rows=$(jq '[.event.tools[]?.rows // 0] | max // 0' "$tmp/answer.line.json")
+    rows=$(jq '[.event.tools[].rows // 0] | max // 0' "$tmp/answer.line.json")
     if [ "$rows" -gt 0 ]; then
       detail "200 at revision $(field answer .revision); the audit line's tool calls: $(tool_calls answer)" \
         "(exchange $try of 3 at most)"
@@ -634,12 +758,13 @@ step4() {
 }
 
 step5() {
-  local n=0
-  # The 403 carries no trace id, so its line is the one trial's audit list gains after it: counted once the list has
-  # stopped growing, not at first sight.
+  local n=0 text
+  # The 403 carries no trace id (its body is a problem document), and a sealed line no question, so its line is the
+  # one trial's audit list gains after it, found by the event, the outcome, the reason and the user it keeps readable,
+  # and counted once the list has stopped growing, not at first sight.
   mark refusal
-  ask second refused
-  [ "$asked" = 403 ] || fail "HTTP $asked, expected 403"
+  ask second refused json
+  [ "$asked" = 403 ] || fail "HTTP $asked${failed:+ ($failed)}, expected 403"
   log "trial's audit lines above $(get refusal), as the admin"
   for _ in $(seq 1 30); do
     lines_since "$(get refusal)"
@@ -651,14 +776,15 @@ step5() {
   lines_since "$(get refusal)"
   log "-> $(jq -c . "$tmp/since.json")"
   [ "$(jq length "$tmp/since.json")" = 1 ] || fail "expected one audit line for the one 403"
-  jq -e --arg u "$(lower "$second_email")" --arg q "$question" '.[0] | .event == "refusal"
-    and .outcome == "refused" and .reason == "tester" and .question == $q
-    and (.user | ascii_downcase) == $u' "$tmp/since.json" >/dev/null \
-    || fail "expected a refusal line, reason tester, of the second user's question"
+  jq -e --arg u "$(lower "$second_email")" '.[0] | .event == "refusal" and .outcome == "refused"
+    and .reason == "tester" and (.user | ascii_downcase) == $u' "$tmp/since.json" >/dev/null \
+    || fail "expected a refusal line of the second user, reason tester"
+  text=$(jq -r '.[0] | if .text == "sealed" then "its text sealed with key \(.key_id)" else "its text \(.text)" end' \
+    "$tmp/since.json")
   listed second || fail "discovery's answer to the second user failed: $(cat "$tmp/listed")"
   log "GET $airlocks/v1/airlocks as the second user: $airlock lists $(cat "$tmp/listed")"
   [ "$(cat "$tmp/listed")" = "[\"$version\"]" ] || fail "expected discovery to list $version alone to the second user"
-  detail "403; one refusal line, reason tester; discovery lists them $airlock with $(cat "$tmp/listed") alone"
+  detail "403; one refusal line, reason tester, $text; discovery lists them $airlock with $(cat "$tmp/listed") alone"
 }
 
 step6() {
@@ -696,31 +822,51 @@ step7() {
   put published "$(get revision)"
   [ -z "$ns" ] || wait_ready "$(get revision)"
   wait_listed second yes
-  ask second published
-  [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
+  ask second published json
+  [ "$asked" = 200 ] || fail "HTTP $asked${failed:+ ($failed)}, expected 200"
   [ "$(field published .revision)" = "$(get published)" ] || fail "the answer names revision" \
     "$(field published .revision), not the published $(get published)"
-  # The baseline of step 9: the builder's own question at the published revision, before the rule tightens, and the
-  # fetch_salary call that read a row by a statement, kept with its arguments.
+  # Its line read now, so that the marks taken after it (the baseline's, step 8's) hold every line of step 7 below.
+  audit_line published
+  # The baseline of step 9: the builder's own question at the published revision, before the rule tightens, asked as
+  # a stream for the arguments, and the fetch_salary call that read a row by a statement, kept with them.
   for try in 1 2 3; do
-    ask asker baseline
-    [ "$asked" = 200 ] || fail "HTTP $asked, expected 200"
-    [ "$(field baseline .revision)" = "$(get published)" ] || fail "the builder's answer names revision" \
-      "$(field baseline .revision), not the published $(get published)"
-    audit_line baseline
+    ask asker baseline stream
+    if [ "$asked" != 200 ] || [ -n "$failed" ]; then
+      fail "HTTP $asked${failed:+ ($failed)}, expected the stream of an answer"
+    fi
+    [ "$(header baseline x-aisolate-revision)" = "$(get published)" ] || fail "the builder's answer comes from" \
+      "revision $(header baseline x-aisolate-revision), not the published $(get published)"
+    stream_line baseline
+    agree baseline
     kept=$(judge baseline "$baseline_jq" --arg published "$(get published)")
     if [ -n "$kept" ]; then
       put baseline "$(jq -c .args <<<"$kept")"
-      put baseline_call "$(jq -c '{name, args, rows, rule_version, sql_hash, entity}' <<<"$kept")"
+      put baseline_call "$(jq -c '{name, args, rows, rule_version, sql_hash, entity, rules}' <<<"$kept")"
+      put baseline_line "$(sealed_as baseline)"
       detail "discovery lists trial to them, and their answer is 200 at revision $(get published); the builder's" \
-        "baseline for step 9 (exchange $try of 3 at most): $(get baseline_call)"
+        "baseline for step 9, from the stream (exchange $try of 3 at most): $(get baseline_call), $(get baseline_line)"
       return 0
     fi
-    [ "$try" = 3 ] || note "baseline exchange $try: no fetch_salary call read a row at revision $(get published):" \
-      "$(tool_calls baseline): asked again"
+    [ "$try" = 3 ] || note "baseline exchange $try: no fetch_salary call with arguments read a row at revision" \
+      "$(get published): $(stream_summary baseline): asked again"
   done
-  fail "three exchanges of the builder at revision $(get published), and no fetch_salary call read a row by a" \
-    "statement: no baseline for step 9: $(tool_calls baseline)"
+  fail "three exchanges of the builder at revision $(get published), and no fetch_salary call with arguments read a" \
+    "row by a statement: no baseline for step 9: $(stream_summary baseline)"
+}
+# agree <name>: the stream and its audit line record the same calls, or the step fails: they are one exchange.
+agree() {
+  [ "$(judge "$1" "$agrees_jq")" = true ] || fail "the stream and audit line" \
+    "$(field "$1.line" .id) do not record the same calls: $(stream_summary "$1") and $(tool_calls "$1")"
+}
+# What the stream showed its asker of each call.
+stream_summary() {
+  jq -c "$calls_jq"' stream_calls(.) | map({name, args, rows, rule_version, sql_hash, entity, error})' "$tmp/$1.json"
+}
+# How the line is kept: "audit line <id>, its text sealed with key <key_id>", or its text clear.
+sealed_as() {
+  jq -r '"audit line \(.id), " + (if .event.text == "sealed" then "its text sealed with key \(.event.sealed.key_id)"
+    else "its text \(.event.text)" end)' "$tmp/$1.line.json"
 }
 
 step8() {
@@ -754,24 +900,30 @@ step8() {
   fi
 }
 
+# Step 9 rests on the call of the baseline seen again: same tool, same arguments (both from the stream its asker
+# read, both present), at the revision step 8 waited for, 0 rows, no statement run, the tool server naming hr.salary
+# (a refusal of its own names nothing); the stream and its audit line agreeing call by call; and every audit line of
+# trial since the deploy swept for a row. A row read anywhere fails at once and is never asked again.
 step9() {
   local try verdict
   for try in 1 2 3; do
-    ask asker tightened sweep
-    if [ "$asked" != 200 ]; then
+    ask asker tightened stream sweep
+    if [ "$asked" != 200 ] || [ -n "$failed" ]; then
       sweep
-      fail "HTTP $asked, expected 200"
+      fail "HTTP $asked${failed:+ ($failed)}, expected the stream of an answer"
     fi
-    audit_line tightened
+    stream_line tightened
     verdict=$(judge tightened "$verdict_jq" --argjson baseline "$(get baseline)" --arg tightened "$(get tightened)")
     log "verdict: $verdict"
     case $verdict in
       PROOF*)
         sweep
-        detail "200, \"$(field tightened '.answer | gsub("\\s+"; " ")')\"; the call of the baseline, which read" \
-          "$(jq -r .rows <<<"$(get baseline_call)") row(s) at revision $(get published), now reads" \
-          "${verdict#PROOF }: 0 rows, no statement run, the tool server naming $salary_entity as for a deny of" \
-          "the rules; $(get swept) audit line(s) since the deploy, none read a row (exchange $try of 3 at most)"
+        detail "\"$(jq -r '[.[] | select(.type == "done") | .answer] | first // "" | gsub("\\s+"; " ")' \
+          "$tmp/tightened.json")\"; the call of the baseline, which read $(jq -r .rows <<<"$(get baseline_call)")" \
+          "row(s) at revision $(get published), now reads ${verdict#PROOF }: the same arguments, 0 rows, no" \
+          "statement run, the tool server naming $salary_entity as for a deny of the rules; the stream and" \
+          "$(sealed_as tightened) agree call by call; $(get swept) audit line(s) of trial since the deploy, none" \
+          "read a row (exchange $try of 3 at most)"
         return 0
         ;;
       FAIL*) fail "${verdict#FAIL }" ;;
@@ -850,7 +1002,7 @@ step() {
   echo "FAIL $title ($((SECONDS - start))s)"
   cat "$tmp/step.log"
   diagnose
-  echo "the space $space stays: no route deletes one space"
+  echo "the space $space stays: no route deletes one space or one version"
   exit 1
 }
 
