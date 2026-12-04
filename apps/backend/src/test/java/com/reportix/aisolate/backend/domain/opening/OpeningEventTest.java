@@ -13,7 +13,6 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
@@ -129,26 +128,5 @@ class OpeningEventTest {
 
     // Assert
     assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
-  }
-
-  @ParameterizedTest
-  @CsvSource({
-    "REQUESTED, requested",
-    "APPROVED, approved",
-    "DENIED, denied",
-    "WITHDRAWN, withdrawn",
-    "LAPSED, lapsed",
-    "CLOSED, closed",
-    "EXPIRED, expired",
-    "KEY_UNWRAPPED, key_unwrapped",
-    "READ, read",
-    "UNREADABLE, unreadable"
-  })
-  void givenAKind_whenStored_thenTheColumnsWord(Kind kind, String word) {
-    // Act
-    String stored = kind.stored();
-
-    // Assert
-    assertThat(stored).isEqualTo(word);
   }
 }

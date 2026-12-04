@@ -5,10 +5,12 @@ import com.reportix.aisolate.backend.domain.audit.AuditService;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +49,7 @@ public class OpeningRecord {
 
   private final JdbcClient db;
   private final TransactionOperations transactions;
+  private final Clock clock;
 
   /** A row as {@link #list} gives it: its link in the chain and its body. */
   public record Entry(long id, String prevHash, String hash, String body) {}
@@ -62,30 +65,77 @@ public class OpeningRecord {
       AuditService.Broken broken) {}
 
   /**
-   * One row, in the caller's transaction and never in one of its own: the step and its record
-   * commit together or not at all. Chained under one advisory lock, so two steps at once never take
-   * the same head. Printed to stdout once the transaction commits, never for a step rolled back.
+   * One event, stamped and chained here, in the caller's transaction and never in one of its own:
+   * the step and its record commit together or not at all. The writer's role and the chain's
+   * advisory lock come first, so two steps at once never take the same head; then {@code at}, from
+   * the backend's clock, so ids and instants rise together and a month retention drops never takes
+   * a row the chain still runs through. The columns are those of the body built here: a caller
+   * cannot hand in an event they disagree with. Printed to stdout once the transaction commits,
+   * never for a step rolled back.
    *
+   * @param actor who acted: the e-mail as sent, else the username; null where no person did
+   * @param fields every field of the event, null where empty: the map may hold nulls (a {@code
+   *     HashMap} or a {@code LinkedHashMap}; {@code Map.of} holds none)
+   * @return the event as stored
+   * @throws IllegalArgumentException a field named as a column; the transaction is lost with it
    * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
    */
   @Transactional(propagation = Propagation.MANDATORY)
-  public void append(OpeningEvent event) {
+  public OpeningEvent append(
+      long openingId, OpeningEvent.Kind kind, String actor, Map<String, Object> fields) {
+    OpeningEvent event =
+        asWriter(() -> {
+          lockChain();
+          OpeningEvent stamped = OpeningEvent.of(clock.instant(), openingId, kind, actor, fields);
+          chain(stamped);
+          return stamped;
+        });
+    printAfterCommit(event);
+    return event;
+  }
+
+  /**
+   * An event made elsewhere, at the instant it names: for a test that needs a chosen month. The
+   * public {@link #append(long, OpeningEvent.Kind, String, Map)} is the backend's.
+   *
+   * @throws IllegalArgumentException an event whose columns are not what its body gives
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  void append(OpeningEvent event) {
+    if (!event.equals(OpeningEvent.fromBody(event.body()))) {
+      throw new IllegalArgumentException("the event's columns are not what its body gives");
+    }
     asWriter(() -> {
-      db.sql("SELECT pg_advisory_xact_lock(?, 0)").param(CHAIN_LOCK).query().listOfRows();
-      String prev = head().orElse(AuditLine.GENESIS);
-      return db.sql(
-              "INSERT INTO audit_opening_events (at, opening_id, event, actor, body, prev_hash,"
-                  + " hash) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .params(
-              Timestamp.from(event.at()),
-              event.openingId(),
-              event.kind().stored(),
-              event.actor(),
-              event.body(),
-              prev,
-              AuditLine.chain(prev, event.body()))
-          .update();
+      lockChain();
+      chain(event);
+      return null;
     });
+    printAfterCommit(event);
+  }
+
+  /** Until the transaction ends: one event chained at a time, across replicas. */
+  private void lockChain() {
+    db.sql("SELECT pg_advisory_xact_lock(?, 0)").param(CHAIN_LOCK).query().listOfRows();
+  }
+
+  /** The row of {@code event}, linked to the newest; under the chain's lock. */
+  private void chain(OpeningEvent event) {
+    String prev = head().orElse(AuditLine.GENESIS);
+    db.sql(
+            "INSERT INTO audit_opening_events (at, opening_id, event, actor, body, prev_hash,"
+                + " hash) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .params(
+            Timestamp.from(event.at()),
+            event.openingId(),
+            event.kind().stored(),
+            event.actor(),
+            event.body(),
+            prev,
+            AuditLine.chain(prev, event.body()))
+        .update();
+  }
+
+  private static void printAfterCommit(OpeningEvent event) {
     TransactionSynchronizationManager.registerSynchronization(
         new TransactionSynchronization() {
           @Override
@@ -145,7 +195,7 @@ public class OpeningRecord {
           String head = head().orElse(null);
           Row last = null;
           List<Row> page;
-          while (!(page = chain(last == null ? 0 : last.id())).isEmpty()) {
+          while (!(page = walk(last == null ? 0 : last.id())).isEmpty()) {
             for (Row row : page) {
               String reason = check(last, row);
               if (reason != null) {
@@ -219,7 +269,7 @@ public class OpeningRecord {
       String hash) {}
 
   /** The chain after {@code after}, oldest first, a page of it. */
-  private List<Row> chain(long after) {
+  private List<Row> walk(long after) {
     return db.sql(
             "SELECT id, at, opening_id, event, actor, body, prev_hash, hash FROM"
                 + " audit_opening_events WHERE id > ? ORDER BY id LIMIT ?")

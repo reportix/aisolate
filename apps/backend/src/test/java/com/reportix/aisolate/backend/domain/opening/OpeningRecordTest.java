@@ -19,9 +19,11 @@ import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -38,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +71,9 @@ class OpeningRecordTest {
 
   private static final String AUDITOR = "auditor@example.com";
   private static final String APPROVER = "approver@example.com";
+
+  /** A field no column is read from: a change to it shows in the hash alone. */
+  private static final Map<String, Object> NOTE = Map.of("note", "Within the period.");
 
   /** The logger the backend's logback configuration prints alone, for a SIEM. */
   private static final String STDOUT = "aisolate.audit.openings";
@@ -115,15 +122,14 @@ class OpeningRecordTest {
 
   @Test
   void givenEvents_whenAppended_thenOneChainThatVerifies() {
-    // Arrange: two openings, the record's chain runs across both
+    // Arrange: the record empty, as each test finds it
+
+    // Act: two openings, the record's chain runs across both
     List<OpeningEvent> events =
         List.of(
-            event(1, Kind.REQUESTED, AUDITOR),
-            event(1, Kind.APPROVED, APPROVER),
-            event(2, Kind.REQUESTED, AUDITOR));
-
-    // Act
-    events.forEach(this::appended);
+            appended(1, Kind.REQUESTED, AUDITOR),
+            appended(1, Kind.APPROVED, APPROVER),
+            appended(2, Kind.REQUESTED, AUDITOR));
 
     // Assert
     List<OpeningRecord.Entry> chain = record.list(null, null).reversed();
@@ -149,6 +155,34 @@ class OpeningRecordTest {
   }
 
   @Test
+  void givenAStep_whenAppended_thenStampedNowToTheMicrosecondAndReturnedAsStored() {
+    // Arrange
+    Instant before = Instant.now().truncatedTo(ChronoUnit.MICROS);
+
+    // Act
+    OpeningEvent event = appended(1, Kind.READ, AUDITOR);
+
+    // Assert: the record's instant is the backend's, never one a caller chose
+    assertThat(event.at()).isBetween(before, Instant.now());
+    assertThat(event.at()).isEqualTo(event.at().truncatedTo(ChronoUnit.MICROS));
+    assertThat(event).isEqualTo(OpeningEvent.fromBody(event.body()));
+    assertThat(record.list(null, null))
+        .extracting(OpeningRecord.Entry::body)
+        .containsExactly(event.body());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Kind.class)
+  void givenAnyKind_whenAppended_thenTheTableTakesItsWord(Kind kind) {
+    // Act: a kind whose word the column's CHECK does not admit fails here
+    appended(1, kind, AUDITOR);
+
+    // Assert
+    assertThat(db.sql("SELECT event FROM audit_opening_events").query(String.class).single())
+        .isEqualTo(kind.stored());
+  }
+
+  @Test
   void givenAppendsAtOnce_whenSixteenThreads_thenTheChainHolds() throws Exception {
     // Arrange: sixteen steps that start together, each in its own transaction
     CountDownLatch start = new CountDownLatch(1);
@@ -158,7 +192,7 @@ class OpeningRecordTest {
               .<Future<?>>mapToObj(opening ->
                   threads.submit(() -> {
                     start.await();
-                    appended(event(opening, Kind.REQUESTED, AUDITOR));
+                    appended(opening, Kind.REQUESTED, AUDITOR);
                     return null;
                   }))
               .toList();
@@ -168,20 +202,26 @@ class OpeningRecordTest {
       for (Future<?> append : appends) append.get(1, TimeUnit.MINUTES);
     }
 
-    // Assert: none chained to a head another had already taken
+    // Assert: none chained to a head another had already taken, and the instants rise with the
+    // ids, so a month retention drops never holds a row the chain still runs through
     assertThat(count()).isEqualTo(16);
     OpeningRecord.Verification verification = record.verify();
     assertThat(verification.status()).isEqualTo("ok");
     assertThat(verification.events()).isEqualTo(16);
+    assertThat(
+            db.sql("SELECT at FROM audit_opening_events ORDER BY id")
+                .query((rs, n) -> rs.getObject(1, OffsetDateTime.class).toInstant())
+                .list())
+        .isSorted();
   }
 
   @Test
   void givenABodyChanged_whenVerified_thenAlteredAtThatRow() {
-    // Arrange
+    // Arrange: a field no column is read from, so the hash alone tells
     List<Long> ids = threeEvents();
     behindTheTrigger(
-        "UPDATE audit_opening_events SET body = replace(body, 'approver@', 'auditor@') WHERE id ="
-            + " ?",
+        "UPDATE audit_opening_events SET body = replace(body, 'Within the period.', 'Outside"
+            + " the period.') WHERE id = ?",
         ids.get(1));
 
     // Act
@@ -225,13 +265,26 @@ class OpeningRecordTest {
     assertThat(verification.broken().reason()).isEqualTo("removed");
   }
 
-  @Test
-  void givenNoTransaction_whenAppended_thenRefused() {
-    // Arrange
-    OpeningEvent event = event(1, Kind.REQUESTED, AUDITOR);
+  static Stream<Arguments> appends() {
+    return Stream.of(
+        arguments(
+            named(
+                "the backend's",
+                (Consumer<OpeningRecord>) r -> r.append(1, Kind.REQUESTED, AUDITOR, NOTE))),
+        arguments(
+            named(
+                "a test's, at a chosen instant",
+                (Consumer<OpeningRecord>)
+                    r ->
+                        r.append(
+                            OpeningEvent.of(Instant.now(), 1, Kind.REQUESTED, AUDITOR, NOTE)))));
+  }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("appends")
+  void givenNoTransaction_whenAppended_thenRefused(Consumer<OpeningRecord> append) {
     // Act
-    Throwable thrown = catchThrowable(() -> record.append(event));
+    Throwable thrown = catchThrowable(() -> append.accept(record));
 
     // Assert: alone, the row would commit whatever became of its step
     assertThat(thrown).isInstanceOf(IllegalTransactionStateException.class);
@@ -239,14 +292,29 @@ class OpeningRecordTest {
     assertThat(printed.list).isEmpty();
   }
 
+  // A row whose columns are not its body's would stand in the install's one chain as altered for
+  // as long as the record is kept.
   @Test
-  void givenARolledBackTransaction_whenAppended_thenNoRowAndNoStdoutLine() {
-    // Arrange
-    OpeningEvent event = event(1, Kind.REQUESTED, AUDITOR);
+  void givenAnEventWhoseColumnsAreNotItsBodys_whenAppended_thenRefused() {
+    // Arrange: the body of the first opening's event, the column of the second's
+    OpeningEvent made = OpeningEvent.of(Instant.now(), 1, Kind.REQUESTED, AUDITOR, NOTE);
+    OpeningEvent mismatched =
+        new OpeningEvent(made.body(), made.at(), 2, made.kind(), made.actor());
 
     // Act
+    Throwable thrown =
+        catchThrowable(() -> transactions.executeWithoutResult(step -> record.append(mismatched)));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+    assertThat(count()).isZero();
+  }
+
+  @Test
+  void givenARolledBackTransaction_whenAppended_thenNoRowAndNoStdoutLine() {
+    // Act
     transactions.executeWithoutResult(step -> {
-      record.append(event);
+      record.append(1, Kind.REQUESTED, AUDITOR, NOTE);
       step.setRollbackOnly();
     });
 
@@ -259,29 +327,19 @@ class OpeningRecordTest {
   @ExtendWith(OutputCaptureExtension.class)
   void givenACommit_whenAppended_thenTheBodyIsOneStdoutLine(CapturedOutput output) {
     // Arrange: a reason a SIEM would split in two were it printed as written
-    OpeningEvent event =
-        OpeningEvent.of(
-            Instant.now(),
-            1,
-            Kind.REQUESTED,
-            AUDITOR,
-            Map.of("reason", "Two lines:\n{\"event\":\"closed\"}"));
+    Map<String, Object> fields = Map.of("reason", "Two lines:\n{\"event\":\"closed\"}");
 
     // Act
-    int beforeCommit =
-        transactions.execute(step -> {
-          record.append(event);
-          return printed.list.size();
-        });
+    Map.Entry<OpeningEvent, Integer> appended =
+        transactions.execute(step ->
+            Map.entry(record.append(1, Kind.REQUESTED, AUDITOR, fields), printed.list.size()));
 
     // Assert: nothing until the commit, then the body alone, and on stdout a line of its own that
     // the log's pattern does not wrap
-    assertThat(beforeCommit).isZero();
-    assertThat(printed.list)
-        .extracting(ILoggingEvent::getFormattedMessage)
-        .containsExactly(event.body());
-    assertThat(output.getOut().lines().filter(line -> line.contains(event.body())))
-        .containsExactly(event.body());
+    String body = appended.getKey().body();
+    assertThat(appended.getValue()).isZero();
+    assertThat(printed.list).extracting(ILoggingEvent::getFormattedMessage).containsExactly(body);
+    assertThat(output.getOut().lines().filter(line -> line.contains(body))).containsExactly(body);
   }
 
   @Test
@@ -295,10 +353,10 @@ class OpeningRecordTest {
       record.ensurePartition(start(old));
       trail.ensurePartition(start(old));
     }
-    appended(event(start(beyond).plus(Duration.ofDays(3)), 1, Kind.REQUESTED, AUDITOR));
-    appended(event(start(beyond).plus(Duration.ofDays(4)), 1, Kind.APPROVED, APPROVER));
-    appended(event(start(oldestKept).plus(Duration.ofDays(3)), 1, Kind.CLOSED, AUDITOR));
-    appended(event(2, Kind.REQUESTED, AUDITOR));
+    appendedAt(start(beyond).plus(Duration.ofDays(3)), 1, Kind.REQUESTED, AUDITOR);
+    appendedAt(start(beyond).plus(Duration.ofDays(4)), 1, Kind.APPROVED, APPROVER);
+    appendedAt(start(oldestKept).plus(Duration.ofDays(3)), 1, Kind.CLOSED, AUDITOR);
+    appended(2, Kind.REQUESTED, AUDITOR);
     List<OpeningRecord.Entry> kept = record.list(null, null).subList(0, 2).reversed();
 
     // Act
@@ -377,7 +435,7 @@ class OpeningRecordTest {
         transactions.execute(step -> {
           if (role != null) db.sql("SET LOCAL ROLE " + role).update();
           String before = currentUser();
-          record.append(event(1, Kind.READ, AUDITOR));
+          record.append(1, Kind.READ, AUDITOR, NOTE);
           return List.of(before, currentUser());
         });
 
@@ -436,9 +494,9 @@ class OpeningRecordTest {
    * ids, oldest first.
    */
   private List<Long> threeEvents() {
-    appended(event(1, Kind.REQUESTED, AUDITOR));
-    appended(event(1, Kind.APPROVED, APPROVER));
-    appended(event(2, Kind.REQUESTED, AUDITOR));
+    appended(1, Kind.REQUESTED, AUDITOR);
+    appended(1, Kind.APPROVED, APPROVER);
+    appended(2, Kind.REQUESTED, AUDITOR);
     return record.list(null, null).reversed().stream().map(OpeningRecord.Entry::id).toList();
   }
 
@@ -454,16 +512,14 @@ class OpeningRecordTest {
   }
 
   /** One step's event, committed by a transaction that holds nothing else. */
-  private void appended(OpeningEvent event) {
-    transactions.executeWithoutResult(step -> record.append(event));
+  private OpeningEvent appended(long opening, Kind kind, String actor) {
+    return transactions.execute(step -> record.append(opening, kind, actor, NOTE));
   }
 
-  private static OpeningEvent event(long opening, Kind kind, String actor) {
-    return event(Instant.now(), opening, kind, actor);
-  }
-
-  private static OpeningEvent event(Instant at, long opening, Kind kind, String actor) {
-    return OpeningEvent.of(at, opening, kind, actor, Map.of("note", "Within the period."));
+  /** One event at an instant of the test's choosing, which only a test may name. */
+  private void appendedAt(Instant at, long opening, Kind kind, String actor) {
+    transactions.executeWithoutResult(
+        step -> record.append(OpeningEvent.of(at, opening, kind, actor, NOTE)));
   }
 
   private int count() {
