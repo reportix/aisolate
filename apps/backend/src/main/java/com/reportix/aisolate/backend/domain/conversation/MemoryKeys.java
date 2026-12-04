@@ -99,6 +99,9 @@ public class MemoryKeys {
    * <p>A key the key service says does not open is replaced, once, and the new key answered.
    *
    * @throws KeyServiceUnavailableException the key service cannot serve now; nothing was replaced
+   * @throws KeyUnreadableException the key did not open, was replaced, and the key just made does
+   *     not open either: the key service's fault, not the person's, and no second replacement would
+   *     mend it
    * @throws IllegalStateException inside a transaction, whether or not the key is in memory
    */
   public InUse of(String subject) {
@@ -128,8 +131,12 @@ public class MemoryKeys {
     return inUse;
   }
 
-  /** Every second, so that a key leaves on time also when no one asks for a key. */
-  @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
+  /**
+   * Every second, so that a key leaves on time also when no one asks for a key. At a fixed rate:
+   * with virtual threads, Spring Boot's scheduler runs each fixed-rate run on a thread of its own,
+   * and a fixed-delay task on its one thread, behind the retention jobs and the cluster's resync.
+   */
+  @Scheduled(fixedRate = 1, timeUnit = TimeUnit.SECONDS)
   void forgetExpired() {
     synchronized (inMemory) {
       forgetExpired(clock.instant());

@@ -54,6 +54,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.IntervalTask;
 import org.springframework.scheduling.config.ScheduledTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
@@ -326,9 +327,11 @@ class MemoryKeysIntegrationTest {
             .map(IntervalTask.class::cast)
             .toList();
 
-    // Assert
+    // Assert: at a fixed rate, which with virtual threads runs on a thread of its own, where a
+    // fixed delay waits for the scheduler's one thread, behind the retention jobs and the resync
     assertThat(sweeps)
         .singleElement()
+        .isInstanceOf(FixedRateTask.class)
         .extracting(IntervalTask::getIntervalDuration)
         .isEqualTo(Duration.ofSeconds(1));
   }
