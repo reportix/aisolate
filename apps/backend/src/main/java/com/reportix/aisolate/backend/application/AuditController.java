@@ -151,17 +151,16 @@ public class AuditController {
       @JsonRawValue String event,
       @JsonInclude(JsonInclude.Include.NON_NULL) Opened opened) {
 
-    static EventDTO of(AuditRepository.Row row) {
-      return of(row, null);
-    }
-
     static EventDTO of(AuditRepository.Row row, Opened opened) {
       return new EventDTO(
           row.id(), row.receivedAt(), row.prevHash(), row.hash(), row.body(), opened);
     }
   }
 
-  /** The JSON export: each line as {@code GET /events/{id}} gives it, newest first. */
+  /**
+   * The JSON export: each line as {@code GET /events/{id}} gives it, newest first, with what the
+   * export's opening opened of it.
+   */
   public record ExportDTO(List<EventDTO> events) {}
 
   @GetMapping("/events")
@@ -213,24 +212,35 @@ public class AuditController {
     return EventDTO.of(row, opened);
   }
 
-  /** Every line the list finds for the search and the period, as one file to download. */
+  /**
+   * Every line the list finds for the filters, the search and the period, as one file to download.
+   * With {@code opening}, the lines it covers hold their text, and the export is one read on its
+   * record.
+   */
   @GetMapping("/export")
   @PreAuthorize(Access.AUDIT_READER)
   public ResponseEntity<?> export(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam String format,
       @RequestParam(required = false) String space,
+      @RequestParam(required = false) String airlock,
+      @RequestParam(name = "key_id", required = false) String keyId,
       @RequestParam(required = false) String q,
       @RequestParam(required = false) String from,
-      @RequestParam(required = false) String to) {
+      @RequestParam(required = false) String to,
+      @RequestParam(required = false) String opening) {
     requireFormat(format);
+    Long openingId = openingId(opening);
     requireAudited(space);
-    List<AuditRepository.Row> rows = audit.all(space, access.auditedSpaces(), q, from, to);
+    List<AuditRepository.Row> rows =
+        audit.all(space, access.auditedSpaces(), airlock, keyId, q, from, to);
     Instant now = Instant.now();
     return file(
         jwt,
         format,
         rows,
+        opened(openingId, rows),
+        openingId,
         "aisolate-audit-" + LocalDate.ofInstant(now, ZoneOffset.UTC),
         space,
         q,
@@ -239,25 +249,43 @@ public class AuditController {
         now);
   }
 
-  /** One event alone, as one file to download: the report of that exchange or refusal. */
+  /**
+   * One event alone, as one file to download: the report of that exchange or refusal. With {@code
+   * opening}, its text when the opening covers it.
+   */
   @GetMapping("/events/{id}/export")
   @PreAuthorize(Access.AUDIT_READER)
   public ResponseEntity<?> exportEvent(
-      @AuthenticationPrincipal Jwt jwt, @PathVariable long id, @RequestParam String format) {
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable long id,
+      @RequestParam String format,
+      @RequestParam(required = false) String opening) {
     requireFormat(format);
+    Long openingId = openingId(opening);
     AuditRepository.Row row = audit.find(id);
     String space = row.columns().space();
     requireAudited(space);
+    List<AuditRepository.Row> rows = List.of(row);
     return file(
         jwt,
         format,
-        List.of(row),
+        rows,
+        opened(openingId, rows),
+        openingId,
         "aisolate-audit-event-" + id,
         space,
         null,
         null,
         null,
         Instant.now());
+  }
+
+  /**
+   * What the opening opened of the export's lines, by id, in one read for them all, recorded before
+   * any file is built; empty without an opening.
+   */
+  private Map<Long, Opened> opened(Long openingId, List<AuditRepository.Row> rows) {
+    return openingId == null ? Map.of() : reader.read(openingId, rows);
   }
 
   private static void requireFormat(String format) {
@@ -270,6 +298,8 @@ public class AuditController {
       Jwt jwt,
       String format,
       List<AuditRepository.Row> rows,
+      Map<Long, Opened> opened,
+      Long openingId,
       String name,
       String space,
       String q,
@@ -279,15 +309,20 @@ public class AuditController {
     return switch (format) {
       case "json" ->
           attachment(name + ".json", MediaType.APPLICATION_JSON)
-              .body(new ExportDTO(rows.stream().map(EventDTO::of).toList()));
+              .body(
+                  new ExportDTO(
+                      rows.stream().map(row -> EventDTO.of(row, opened.get(row.id()))).toList()));
       case "pdf" -> {
         String email = jwt.getClaimAsString("email");
         String by = Creator.of(jwt.getClaims()).name() + (email == null ? "" : " (" + email + ")");
         yield attachment(name + ".pdf", MediaType.APPLICATION_PDF)
-            .body(exports.pdf(rows, new AuditExport.Heading(space, q, from, to, now, by)));
+            .body(
+                exports.pdf(
+                    rows, opened, new AuditExport.Heading(space, q, from, to, now, by, openingId)));
       }
       default ->
-          attachment(name + ".xbrl", MediaType.APPLICATION_XML).body(exports.xbrl(rows, from, to));
+          attachment(name + ".xbrl", MediaType.APPLICATION_XML)
+              .body(exports.xbrl(rows, opened, from, to));
     };
   }
 

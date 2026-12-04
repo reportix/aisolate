@@ -32,6 +32,8 @@ import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -40,16 +42,23 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.catalina.connector.Connector;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -74,6 +83,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.support.TransactionOperations;
+import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -106,8 +116,8 @@ class OpeningReadIntegrationTest {
    * One clock for the class's contexts, the restarted one's included: they append to one record,
    * whose ids and instants rise together.
    *
-   * <p>The time budget: two expiries of 8 hours, twice the five minutes a key is kept, and two
-   * minutes, about 16 hours in all. The record's partitions hold this month and the next, so the
+   * <p>The time budget: three expiries of 8 hours, twice the five minutes a key is kept, and two
+   * minutes, about 24 hours in all. The record's partitions hold this month and the next, so the
    * total must stay under 28 days whatever day the class starts on; {@link MovableClock#advance}
    * refuses to go further, naming the cause.
    */
@@ -124,6 +134,7 @@ class OpeningReadIntegrationTest {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String EVENTS = "/v1/audit/events";
+  private static final String EXPORT = "/v1/audit/export";
   private static final String OPENINGS = "/v1/audit/openings";
 
   /** The vectors' key: every case is sealed with it. */
@@ -624,7 +635,193 @@ class OpeningReadIntegrationTest {
     assertThat(keys.get(opening)).isEmpty();
   }
 
+  @Test
+  void givenAnOpening_whenExportedInEachFormat_thenTextForItsLinesAlone() throws Exception {
+    // Arrange: the export spans the 16th and the 19th; the opening covers the 16th. The person's
+    // lines alone, by their key: another test's line under another key repeats the exchange's
+    // trace id, and the XBRL report keeps an exchange's first line alone, the newest here
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    String query =
+        EXPORT + "?space=acme&key_id=" + KEY + "&from=2026-10-16&to=2026-10-19&opening=" + opening;
+
+    // Act
+    Map<String, HttpResponse<byte[]>> files = exports(query);
+
+    // Assert
+    files.forEach((format, file) ->
+        assertThat(file.statusCode()).as(format + ": " + utf8(file)).isEqualTo(200));
+    // The PDF: the four questions of the 16th, each call with its arguments
+    String pdf = pdfText(files.get("pdf").body());
+    assertThat(pdf)
+        .contains(
+            "Opening " + opening,
+            "Question What is my gross salary?",
+            "Question What is my gross salary, and what does the policy say about it?",
+            "Answer Your gross salary is 78,000 EUR.",
+            "Tools read_my_records {\"entity\":\"hr.compensation\"} (1 row),"
+                + " read_records (login_refused), read_policy {} (0 rows)");
+    assertThat(pdf.split("Question ", -1)).hasSize(COVERED.size() + 1);
+    // the 19th's, which the opening does not cover, sealed
+    assertThat(block(pdf, "2026-10-19 10:43:05 UTC"))
+        .contains("Text sealed")
+        .doesNotContain("Question", "Answer");
+    // The XBRL: a question for each of the four
+    assertThat(facts(files.get("xbrl").body(), "Question"))
+        .hasSize(COVERED.size())
+        .contains(
+            "What is my gross salary?",
+            "What is my gross salary, and what does the policy say about it?");
+    // The JSON: each line as stored, opened on the four alone
+    Map<Long, JsonNode> json = byId(JSON.readTree(files.get("json").body()));
+    assertThat(opened(json)).containsExactlyInAnyOrderElementsOf(ids(COVERED));
+    for (String id : COVERED) {
+      JsonNode exported = json.get(lines.get(id));
+      assertThat(exported.path("opened").path("question"))
+          .as(id)
+          .isEqualTo(clear(id).path("question"));
+      assertThat(exported.path("event")).as(id).isEqualTo(JSON.readTree(storedBody(lines.get(id))));
+    }
+    // One read for each export, of the four
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded))
+        .containsExactly("read", "read", "read", "key_unwrapped", "approved", "requested");
+    recorded.stream()
+        .filter(e -> kindOf(e).equals("read"))
+        .forEach(read -> assertThat(read.path("event").path("lines").asInt()).isEqualTo(4));
+  }
+
+  @Test
+  void givenAnOpening_whenOneEventIsExported_thenItsText() throws Exception {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    long id = lines.get("failed-call-between-two");
+    String question = clear("failed-call-between-two").path("question").asString();
+
+    // Act
+    Map<String, HttpResponse<byte[]>> files =
+        exports(EVENTS + "/" + id + "/export?opening=" + opening);
+
+    // Assert
+    files.forEach((format, file) ->
+        assertThat(file.statusCode()).as(format + ": " + utf8(file)).isEqualTo(200));
+    assertThat(pdfText(files.get("pdf").body()))
+        .contains(
+            "Opening " + opening,
+            "Events 1",
+            "Question " + question,
+            "Tools read_my_records {\"entity\":\"hr.compensation\"} (1 row),"
+                + " read_records (login_refused), read_policy {} (0 rows)");
+    assertThat(facts(files.get("xbrl").body(), "Question")).containsExactly(question);
+    JsonNode json = JSON.readTree(files.get("json").body()).path("events");
+    assertThat(json).hasSize(1);
+    assertThat(json.get(0).path("opened").path("question").asString()).isEqualTo(question);
+    // One read for each export, of that line
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded))
+        .containsExactly("read", "read", "read", "key_unwrapped", "approved", "requested");
+    recorded.stream()
+        .filter(e -> kindOf(e).equals("read"))
+        .map(e -> e.path("event"))
+        .forEach(read -> {
+          assertThat(read.path("lines").asInt()).isEqualTo(1);
+          assertThat(read.path("first_id").asLong()).isEqualTo(id);
+          assertThat(read.path("last_id").asLong()).isEqualTo(id);
+        });
+  }
+
+  @Test
+  void givenAnExportWithoutAnOpening_whenMade_thenAsBefore() throws Exception {
+    // Arrange: an opening of the auditor's that covers the lines, which the exports do not name
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    long recordBefore = recordSize();
+    String list = EXPORT + "?space=acme&from=2026-10-16&to=2026-10-19";
+    String event = EVENTS + "/" + lines.get("failed-call-between-two") + "/export";
+
+    // Act
+    List<Map<String, HttpResponse<byte[]>>> made = List.of(exports(list), exports(event));
+
+    // Assert: in each format, nothing of the text, and nothing on the record
+    for (Map<String, HttpResponse<byte[]>> files : made) {
+      files.forEach((format, file) ->
+          assertThat(file.statusCode()).as(format + ": " + utf8(file)).isEqualTo(200));
+      assertThat(pdfText(files.get("pdf").body()))
+          .contains("Text sealed", "Tools read_my_records (1 row)")
+          .doesNotContain("Opening", "Question", "Answer", TEXT, "hr.compensation");
+      assertThat(facts(files.get("xbrl").body(), "Question")).isEmpty();
+      assertThat(facts(files.get("xbrl").body(), "Answer")).isEmpty();
+      assertThat(utf8(files.get("json"))).doesNotContain("\"opened\"", TEXT);
+    }
+    assertThat(recordSize()).isEqualTo(recordBefore);
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+  }
+
+  @Test
+  void givenAnExpiredOpening_whenExported_then409AndNoFile() {
+    // Arrange: expired by the clock alone, before the job ran
+    long opening = inState("expired");
+    List<String> before = kinds(events(opening));
+
+    // Act
+    List<HttpResponse<byte[]>> refused = new ArrayList<>();
+    refused.addAll(exports(EXPORT + "?space=acme&opening=" + opening).values());
+    refused.addAll(
+        exports(EVENTS + "/" + lines.get("exchange") + "/export?opening=" + opening).values());
+
+    // Assert
+    for (HttpResponse<byte[]> response : refused) {
+      assertThat(response.statusCode()).as(utf8(response)).isEqualTo(409);
+      assertThat(JSON.readTree(response.body()).path("detail").asString())
+          .isEqualTo("the opening is expired");
+      assertThat(response.headers().firstValue("Content-Disposition")).isEmpty();
+      assertThat(utf8(response)).doesNotContain(TEXT);
+    }
+    assertThat(kinds(events(opening))).isEqualTo(before);
+  }
+
   // Beyond the brief's table: what this task adds to hold its guarantees
+
+  // The export's key_id and airlock filters, which let a reader export exactly an opening's lines.
+  // Each case ingests its three lines on a day of its own, which no opening covers.
+  static Stream<Arguments> exportFilters() {
+    return Stream.of(
+        arguments(named("the key", "&key_id=" + KEY), "2026-10-23", List.of("mine/hr", "mine/pay")),
+        arguments(
+            named("the airlock", "&airlock=hr"), "2026-10-24", List.of("mine/hr", "theirs/hr")),
+        arguments(
+            named("both", "&key_id=" + KEY + "&airlock=hr"), "2026-10-25", List.of("mine/hr")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("exportFilters")
+  void givenTheKeyOrAirlockFilter_whenExported_thenTheirLinesAlone(
+      String filter, String day, List<String> expected) {
+    // Arrange: the person's line in two airlocks, another person's in one
+    String at = day + "T08:00:00Z";
+    ingested(SealedLines.sealed("exchange", Map.of("ts", at)));
+    ingested(SealedLines.sealed("exchange", Map.of("ts", at, "airlock", "pay")));
+    ObjectNode theirs =
+        (ObjectNode) SealedLines.JSON.readTree(SealedLines.sealed("exchange", Map.of("ts", at)));
+    ((ObjectNode) theirs.path("sealed")).put("key_id", OTHER_KEY);
+    ingested(SealedLines.JSON.writeValueAsString(theirs));
+
+    // Act
+    HttpResponse<byte[]> json =
+        backend.download(
+            "auditor", EXPORT + "?format=json&space=acme&from=" + day + "&to=" + day + filter);
+
+    // Assert
+    assertThat(json.statusCode()).as(utf8(json)).isEqualTo(200);
+    List<String> exported = new ArrayList<>();
+    JSON.readTree(json.body())
+        .path("events")
+        .forEach(e -> {
+          JsonNode line = e.path("event");
+          String whose =
+              line.path("sealed").path("key_id").asString().equals(KEY) ? "mine" : "theirs";
+          exported.add(whose + "/" + line.path("airlock").asString());
+        });
+    assertThat(exported).containsExactlyInAnyOrderElementsOf(expected);
+  }
 
   // Decision 12: the key is kept until five minutes later or the opening's end, whichever comes
   // first. The clock is not moved, so only the end can have taken it.
@@ -775,7 +972,10 @@ class OpeningReadIntegrationTest {
   @CsvSource({
     "/v1/audit/events?key_id=pk_1,          key_id: pk_ and 16 hex digits",
     "/v1/audit/events?opening=abc,          opening: an opening's id",
-    "/v1/audit/events/1?opening=abc,        opening: an opening's id"
+    "/v1/audit/events/1?opening=abc,        opening: an opening's id",
+    "/v1/audit/export?format=json&key_id=pk_1, key_id: pk_ and 16 hex digits",
+    "/v1/audit/export?format=json&opening=abc, opening: an opening's id",
+    "/v1/audit/events/1/export?format=json&opening=abc, opening: an opening's id"
   })
   void givenAMalformedKeyIdOrOpening_whenRead_then400NamingIt(String path, String detail) {
     // Arrange: the auditor, whom the endpoints' role admits, so nothing but the parameter refuses
@@ -937,6 +1137,52 @@ class OpeningReadIntegrationTest {
     return JSON.readTree(SealedLines.clear(caseId));
   }
 
+  /** The export at this path, in each format, each a file of its own and a read of its own. */
+  private Map<String, HttpResponse<byte[]>> exports(String path) {
+    Map<String, HttpResponse<byte[]>> files = new LinkedHashMap<>();
+    for (String format : List.of("pdf", "xbrl", "json")) {
+      String query = (path.contains("?") ? "&" : "?") + "format=" + format;
+      files.put(format, backend.download("auditor", path + query));
+    }
+    return files;
+  }
+
+  /** The PDF's text, its whitespace one space: a value the PDF wraps reads as one line. */
+  private static String pdfText(byte[] pdf) throws IOException {
+    try (PDDocument document = Loader.loadPDF(pdf)) {
+      return new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
+    }
+  }
+
+  /** The PDF's block of the line at this time: from its first line to the next line's. */
+  private static String block(String pdf, String head) {
+    int start = pdf.indexOf(head);
+    assertThat(start).as(head).isNotNegative();
+    int next = pdf.indexOf(" UTC acme / ", start + head.length());
+    return pdf.substring(start, next < 0 ? pdf.length() : next);
+  }
+
+  /** The texts of the report's facts of that concept, in document order. */
+  private static List<String> facts(byte[] xml, String concept) throws Exception {
+    NodeList nodes =
+        DocumentBuilderFactory.newNSInstance()
+            .newDocumentBuilder()
+            .parse(new ByteArrayInputStream(xml))
+            .getElementsByTagNameNS("*", concept);
+    return IntStream.range(0, nodes.getLength())
+        .mapToObj(i -> nodes.item(i).getTextContent())
+        .toList();
+  }
+
+  private static String utf8(HttpResponse<byte[]> response) {
+    return new String(response.body(), StandardCharsets.UTF_8);
+  }
+
+  /** Every event the record holds, of every opening. */
+  private long recordSize() {
+    return db.sql("SELECT count(*) FROM audit_opening_events").query(Long.class).single();
+  }
+
   private String storedBody(long id) {
     return db.sql("SELECT body FROM audit_events WHERE id = ?")
         .param(id)
@@ -1001,6 +1247,16 @@ class OpeningReadIntegrationTest {
                       ? HttpRequest.BodyPublishers.noBody()
                       : HttpRequest.BodyPublishers.ofString(body));
       return Http.send(Http.bearer(request, token).build());
+    }
+
+    /** A file, its bytes as sent. */
+    HttpResponse<byte[]> download(String caller, String path) {
+      String token = tokens.computeIfAbsent(caller, user -> Tokens.forOperator(user, "password"));
+      HttpRequest request =
+          Http.bearer(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)), token)
+              .GET()
+              .build();
+      return Http.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 
     JsonNode get(String caller, String path) {

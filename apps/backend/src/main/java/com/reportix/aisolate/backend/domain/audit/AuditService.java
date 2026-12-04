@@ -141,17 +141,28 @@ public class AuditService {
   }
 
   /**
-   * Every line {@link #list} finds for the search and the period, newest first, with its body: the
-   * export's. All in memory, as the PDF and the zip are built; stream if exports outgrow the heap.
+   * Every line {@link #list} finds for the filters, the search and the period, newest first, with
+   * its body: the export's. All in memory, as the PDF and the zip are built; stream if exports
+   * outgrow the heap.
+   *
+   * @param airlock only the lines of this airlock; null for every airlock
+   * @param keyId only the lines sealed with this person's key, so a reader exports exactly an
+   *     opening's lines; null for every line
    */
   public List<AuditRepository.Row> all(
-      String space, List<String> spaces, String search, String from, String to) {
+      String space,
+      List<String> spaces,
+      String airlock,
+      String keyId,
+      String search,
+      String from,
+      String to) {
     List<AuditRepository.Row> rows = new ArrayList<>();
     String cursor = null;
     do {
       Page page =
           list(
-              space, spaces, null, null, null, null, null, null, search, from, to, cursor,
+              space, spaces, airlock, null, null, null, null, keyId, search, from, to, cursor,
               MAX_PAGE);
       Map<Long, String> bodies =
           bodies(page.events().stream().map(AuditRepository.Row::id).toList());
