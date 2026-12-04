@@ -35,11 +35,12 @@ import tools.jackson.databind.JsonNode;
  * that is stored.
  *
  * <p>A stored text that does not open fails nothing: a title is then null and an exchange
- * unreadable, and each is counted (decisions 8 and 12). Nor does a memory key that does not open,
- * whose every text is then unreadable: reading never makes nor replaces a key, which the person's
- * next question does (plan D's decision 2), so that a backend started on a wrong master key costs
- * no one their conversations for merely reading them. Nothing here logs, or puts into what it
- * throws, a question, an answer, a title, a conversation id, a cursor, a token or a subject.
+ * unreadable, and each is counted (plan E's decisions 8 and 12). Nor does a memory key that does
+ * not open, whose every text is then unreadable: reading never makes nor replaces a key, which the
+ * person's next question does (plan D's decision 2), so that a backend started on a wrong master
+ * key costs no one their conversations for merely reading them. Nothing here logs, or puts into
+ * what it throws, a question, an answer, a title, a conversation id, a cursor, a token or a
+ * subject.
  */
 @Service
 public class ConversationHistoryService {
