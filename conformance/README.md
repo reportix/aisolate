@@ -20,7 +20,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
-| `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps; a gateway's two lines, `gateway_request` and `gateway_answer`, in `gateway-line.schema.json`, which the sealed lines of `sealing.json`'s gateway cases are held to | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/` | An airlock's audit event (`audit-event.schema.json` and its examples): shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/gateway-line.schema.json` | A gateway's two lines, `gateway_request` and `gateway_answer`: their fields and key order, the stored line's sealed part and the stdout copy's digest of it | `GatewayLine`, `AuditLog`, `AuditSeal.digested` | `apps/airlock` `GatewayLineConformanceTest`, which validates the lines the airlock writes, stored and printed | `apps/airlock-python/tests/conformance/test_sealing.py`, which validates the sealed lines of `sealing.json`'s gateway cases against it; the Python airlock writes no gateway line, as its pod refuses a gateway |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against its event's schema: `audit-event.schema.json` for `exchange` and `refusal`, `gateway-line.schema.json` for `gateway_request` and `gateway_answer`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
@@ -238,12 +239,17 @@ arguments' refusal: answered to the model, not logged.
 - `gateway-line.schema.json`: the two lines of one request to a gateway, each line's fields in `$defs` under its
   event: `gateway_request`, in the pod's buffer before the model is called, and `gateway_answer`, when the call ends.
   Their text is `request`, the body as received, and `answer`, the assistant's message as delivered: `clear` or
-  `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. Every field of the line's
-  kind is always present, null when it has nothing, and the keys go in the order of the event's `properties`, `text`
-  after `client`, since a gateway's lines have no `conversation`: a clear line's keys are the properties without
-  `sealed`, a sealed line's the properties without `request` or `answer`. The answer line's `ts` is at least one
-  millisecond after its request line's, which shares its trace id and key. A request the gateway turns away writes
-  `audit-event.schema.json`'s `refusal` line instead.
+  `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. A gateway's pod writes
+  them sealed or not at all: a pod without an ingest drops them and counts the drop. Every field of the line's
+  kind is always present, null when it has nothing (`status` when the caller left before any status was sent), and
+  the keys go in the order of the event's `properties`, `text` after `client`, since a gateway's lines have no
+  `conversation`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
+  `request` or `answer`. The answer line's `ts` is at least one millisecond after its request line's, which shares its
+  trace id and key, so a part's additional authenticated data differs between the two. A part is `part` (`n` and `c`)
+  in the stored line, which the backend takes, and `digested_part` in the pod's stdout copy of that line, which is the
+  stored line with each part's `n` and `c` replaced by `sha256`: the SHA-256 of the part's `c` as stored, the bytes of
+  its base64 text, as 64 lower-case hex digits. A request the gateway turns away writes `audit-event.schema.json`'s
+  `refusal` line instead.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
   schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
@@ -260,6 +266,13 @@ The runner for the airlock builds each event through its own audit code (for the
 pod without an ingest; for outcomes: an exchange that ends with that answer or failure) and compares the line it
 writes. It also records each example's event on a pod with an ingest, with `sealing.json`'s `key`, and checks the
 sealed line's keys against the schema as above.
+
+The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
+and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
+the schema, each of its parts against `part` and not `digested_part`, and the line printed on stdout against the
+schema, each of its parts against `digested_part` and not `part`; for both, the keys are the event's properties
+without its text, holding the keys the line requires, and `sealed` and `parts` follow the schema's order. No Python
+runner writes a gateway line.
 
 ## audit/sealing.json
 

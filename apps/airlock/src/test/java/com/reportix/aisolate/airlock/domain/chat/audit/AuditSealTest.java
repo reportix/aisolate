@@ -349,6 +349,66 @@ class AuditSealTest {
             parts.get("tools").get(0).get("n").asString());
   }
 
+  @Test
+  void givenASealedLine_whenDigested_thenEachPartIsTheSha256OfItsCiphertextAsStored()
+      throws Exception {
+    // Arrange: every kind of part, a failed call's null among them
+    ObjectNode sealed =
+        AuditSeal.seal(
+            line(
+                "4bf92f3577b34da6a3ce929d0e0e4736",
+                ANSWER,
+                GROUNDING,
+                List.of(ran(Map.of("entity", ARGUMENT)), failed(), ran(Map.of()))),
+            key,
+            FRESH);
+    String before = JSON.writeValueAsString(sealed);
+
+    // Act
+    ObjectNode digested = AuditSeal.digested(sealed);
+
+    // Assert: the sealed line left as it was; the copy is that line but for its parts, each in its
+    // place, a null staying null
+    assertThat(JSON.writeValueAsString(sealed)).isEqualTo(before);
+    JsonNode parts = sealed.get("sealed").get("parts");
+    JsonNode digestedParts = digested.get("sealed").get("parts");
+    assertThat(names(digested)).isEqualTo(names(sealed));
+    assertThat(names(digested.get("sealed"))).isEqualTo(names(sealed.get("sealed")));
+    assertThat(names(digestedParts)).isEqualTo(names(parts));
+    for (String name : List.of("question", "answer", "grounding")) {
+      assertThat(digestedParts.get(name)).isEqualTo(digestOf(parts.get(name)));
+    }
+    assertThat(digestedParts.get("tools").get(0)).isEqualTo(digestOf(parts.get("tools").get(0)));
+    assertThat(digestedParts.get("tools").get(1).isNull()).isTrue();
+    assertThat(digestedParts.get("tools").get(2)).isEqualTo(digestOf(parts.get("tools").get(2)));
+    ObjectNode expected = sealed.deepCopy();
+    ((ObjectNode) expected.get("sealed")).set("parts", digestedParts);
+    assertThat(digested).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> notSealedLines() {
+    // A method source runs after @BeforeAll, so the key is made
+    ObjectNode withoutCiphertext = AuditSeal.seal(exchange(), key, FRESH);
+    ((ObjectNode) withoutCiphertext.get("sealed").get("parts").get("answer")).remove("c");
+    return Stream.of(
+        arguments(named("a clear line", AuditSeal.clear(exchange())), "the line is not sealed"),
+        arguments(named("a part without its ciphertext", withoutCiphertext), "a part has no c"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("notSealedLines")
+  void givenWhatIsNoSealedLine_whenDigested_thenRefusedNamingWhat(ObjectNode line, String message) {
+    // Act
+    Throwable thrown = catchThrowable(() -> AuditSeal.digested(line));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalStateException.class).hasMessage(message);
+  }
+
+  private static JsonNode digestOf(JsonNode part) throws Exception {
+    return JSON.createObjectNode().put("sha256", GatewayLineTest.sha256(part.get("c").asString()));
+  }
+
   static Stream<String> tampers() {
     return TAMPERS.stream();
   }

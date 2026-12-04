@@ -2,8 +2,11 @@ package com.reportix.aisolate.airlock.domain.chat.audit;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.spec.MGF1ParameterSpec;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
@@ -157,6 +160,52 @@ public final class AuditSeal {
     }
   }
 
+  /**
+   * The stdout copy of a sealed line: the line with each part's {@code n} and {@code c} replaced by
+   * {@code {"sha256": "<hex>"}}, the SHA-256 of the part's {@code c} as the line holds it (the
+   * bytes of its base64 text), as 64 lower-case hex digits; a {@code null} in {@code parts.tools}
+   * stays null. It ties a SIEM's entry to the stored line and, unlike a hash of the plain text,
+   * confirms no guess of what was said. Every other field, {@code wrapped_key} included, is copied
+   * as it is.
+   *
+   * @param sealedLine as {@link #seal} wrote it; left as it is
+   * @throws IllegalStateException a line without {@code sealed.parts}, or a part without its {@code
+   *     c} as text; the message names which, never a value
+   */
+  public static ObjectNode digested(ObjectNode sealedLine) {
+    JsonNode parts = sealedLine.path("sealed").path("parts");
+    if (!parts.isObject()) throw new IllegalStateException("the line is not sealed");
+    ObjectNode digests = NODES.objectNode();
+    for (Map.Entry<String, JsonNode> part : parts.properties()) {
+      if (part.getValue().isArray()) {
+        ArrayNode calls = digests.putArray(part.getKey());
+        for (JsonNode call : part.getValue()) {
+          if (call.isNull()) calls.addNull();
+          else calls.add(digest(call));
+        }
+      } else {
+        digests.set(part.getKey(), digest(part.getValue()));
+      }
+    }
+    ObjectNode copy = sealedLine.deepCopy();
+    // Replaced in place, so parts stays where seal put it
+    ((ObjectNode) copy.get("sealed")).set("parts", digests);
+    return copy;
+  }
+
+  private static ObjectNode digest(JsonNode part) {
+    JsonNode ciphertext = part.path("c");
+    if (!ciphertext.isString()) throw new IllegalStateException("a part has no c");
+    try {
+      byte[] hash =
+          MessageDigest.getInstance("SHA-256")
+              .digest(ciphertext.asString().getBytes(StandardCharsets.UTF_8));
+      return NODES.objectNode().put("sha256", HexFormat.of().formatHex(hash));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is missing from the JVM", e);
+    }
+  }
+
   /** The line without its text, saying so where {@link #clear} would. */
   private static ObjectNode readable(ObjectNode line) {
     String followed = textFollows(line);
@@ -217,9 +266,9 @@ public final class AuditSeal {
 
   /**
    * The field {@code text} goes after: {@code conversation}, which follows {@code client}, so the
-   * readable names of who asked stay together; {@code client} on a line without one, as a line
-   * written before the field. Without {@code client} there is no place for it, and a line that
-   * already has one was marked before.
+   * readable names of who asked stay together; {@code client} on a line without one: a line written
+   * before the field, or a gateway's, whose lines have no {@code conversation}. Without {@code
+   * client} there is no place for it, and a line that already has one was marked before.
    */
   private static String textFollows(ObjectNode line) {
     if (!line.has("client")) {
