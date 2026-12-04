@@ -15,9 +15,11 @@ import com.reportix.aisolate.backend.domain.space.SpaceFormDTO;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -258,17 +260,8 @@ class ConversationRetentionIntegrationTest {
     return db.sql("SELECT count(*) FROM audit_events").query(Long.class).single();
   }
 
-  /** An exchange line of the airlock, as its pod writes it. */
+  /** An exchange line of the airlock, as its pod writes it: sealed, the only line the ingest takes. */
   private String line(String airlock) {
-    return """
-    {"ts":"2026-12-03T10:15:30.123Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736",\
-    "space":"%s","airlock":"%s","version":"v1","revision":"7b2280eab4b5",\
-    "user":"jasmine@example.com","client":"acme-chat","question":"What is my notice period?",\
-    "answer":"Three months.","outcome":"answered","reason":null,"tools":[],"evidence":[],\
-    "verifiers":[],"figures":{"sourced":0,"computed":0,"unsourced":0,"mismatch":0},\
-    "grounding":null,"model":{"provider":"ollama","name":"granite4.1:8b","calls":1,\
-    "input_tokens":184,"output_tokens":21},"duration_ms":611}\
-    """
-        .formatted(space, airlock);
+    return SealedLines.sealed("exchange", Map.of("space", space, "airlock", airlock));
   }
 }
