@@ -1424,6 +1424,22 @@ async def test_given_a_refused_history_request_when_logged_then_the_line_names_n
         assert secret not in log, secret
 
 
+async def test_given_ssl_cert_file_names_no_bundle_when_a_person_asks_and_lists_then_both_reach_the_backend(
+        conversation_backend, ingest_token_file, tmp_path, monkeypatch):
+    # Arrange: a pod whose environment names a CA bundle that is not there, which an SSL context reading the
+    # environment fails to load
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "no-such-bundle.pem"))
+    client, _ = lab(Model("Three months."), conversation_backend, ingest_token_file)
+    await ask(client, KEEPER, ERIC, "What is my notice period?", "conversation-of-eric", "application/json")
+
+    # Act
+    listed = await history(client, ERIC, "GET")
+
+    # Assert: the open, the append and the history request each trust the system's CAs alone, as the Java pod does
+    # (docs/configuration.md)
+    assert ids(listed) == ["conversation-of-eric"]
+
+
 async def test_given_no_audit_key_and_a_full_buffer_when_a_person_reads_their_history_then_served_and_no_key_asked(
         backend, conversation_backend, ingest_token_file, tmp_path):
     # Arrange: a pod failing closed whose audit trail can keep nothing now, after eric's exchange

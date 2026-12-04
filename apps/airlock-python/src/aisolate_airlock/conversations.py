@@ -286,9 +286,10 @@ class BackendConversations:
         """A history request's one attempt, bounded whole, its body read to the end. Sent through a transport alone,
         no client: a client logs every request's URL, and this one's path holds the conversation's id, which no line
         may carry. A transport reads no proxy from the environment and follows no redirect: either would carry the
-        person's token somewhere other than the configured URL."""
+        person's token somewhere other than the configured URL. Nor does it read SSL_CERT_FILE or SSL_CERT_DIR, as the
+        open's client and the Java pod read neither: the system's CAs alone vouch for the backend."""
         with anyio.fail_after(self._history_wait):
-            async with httpx2.AsyncHTTPTransport() as transport:
+            async with httpx2.AsyncHTTPTransport(trust_env=False) as transport:
                 timeout = httpx2.Timeout(self._history_wait, connect=self._connect)
                 request = httpx2.Request(method, url, headers=headers, extensions={"timeout": timeout.as_dict()})
                 answer = await transport.handle_async_request(request)
