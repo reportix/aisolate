@@ -1523,7 +1523,9 @@ public final class SessionMemory implements ConversationMemory {
   }
 
   static String shorten(String question) {
-    return question.length() <= MAX_QUESTION_LENGTH ? question : question.substring(0, MAX_QUESTION_LENGTH);
+    return question.codePointCount(0, question.length()) <= MAX_QUESTION_LENGTH
+        ? question
+        : question.substring(0, question.offsetByCodePoints(0, MAX_QUESTION_LENGTH));
   }
 }
 ```
@@ -1532,8 +1534,8 @@ public final class SessionMemory implements ConversationMemory {
   in its Airlock's `spec`:
 
 ```yaml
-  conversations:
-    keep: true                 # each person's questions, sealed, per conversation; left out: nothing is kept
+  conversations:               # to stop keeping, write false: left out, the airlock keeps its setting
+    keep: true                 # each person's questions, sealed, per conversation
 ```
 
   Each README's sentence on `SessionMemory` says: the last three questions of the conversation the request names

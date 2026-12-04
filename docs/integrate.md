@@ -28,7 +28,13 @@ curl -s -X POST "$AISOLATE/v1/spaces/acme/airlocks/hr/versions/v1/chat" \
 The header must be exactly `Accept: application/json` (or `application/*`): an `Accept` that also lists `*/*` or
 `text/event-stream`, as many HTTP clients send by default, gets the stream, so set it explicitly in the tool.
 
-The request body is `{"message": …}`, at most 4,000 characters. An exchange that cannot finish is a problem
+The request body is `{"message": …}`, at most 4,000 characters. A request that names no conversation is in the
+conversation `default` of the token's `sub`, so every call made with tokens of one `sub` shares that conversation. A workflow
+that wants several conversations names each: `{"message": …, "conversation": "<8 to 64 letters, digits, - or _>"}`,
+an id of its own ([API](api.md#the-chat-endpoint)); whether the airlock keeps conversations at all is its
+`spec.conversations.keep`. A workflow that continues a conversation waits for the end of the previous call's answer
+before it sends the next question: on a stream, the end of the stream, which comes after the `done` event; the JSON
+answer is complete when it returns. An exchange that cannot finish is a problem
 document, not a partial answer: 503 when the model server is not available, 500 otherwise. An exchange runs at
 most `AISOLATE_EXCHANGE_MAX_DURATION` (eight minutes by default), so give the HTTP step a longer timeout than
 that. The other statuses are the stream's: [Errors](api.md#errors).
