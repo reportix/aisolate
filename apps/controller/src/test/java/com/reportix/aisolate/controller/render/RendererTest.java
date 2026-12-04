@@ -768,6 +768,8 @@ class RendererTest {
     assertThat(findDeployment(hr, HR_POD).getSpec().getReplicas()).isEqualTo(3);
     assertThat(findToolsEnv(closed))
         .isEqualTo(Map.of(HR_POD + "/airlock", List.of(), HR_MCP + "/tools", List.of()));
+    // A door's pod writes lines as any airlock pod with an ingest does: it is told the mode too
+    assertThat(findEnv(findDeployment(hr, HR_POD), AUDIT_TEXT)).isEqualTo("sealed");
   }
 
   @Test
