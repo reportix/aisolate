@@ -145,7 +145,9 @@ builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's
 `helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
 (`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and
 `running_since`) and the table `version_events`, the record of building
-([Security](security.md#the-record-of-building)); every version that exists keeps what it was.
+([Security](security.md#the-record-of-building)); every version that exists keeps what it was. For conversations they
+add the tables `conversations`, `conversation_exchanges` and `conversation_events`
+([Security](security.md#conversations)), after builders' own.
 
 **On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
 installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still
@@ -161,9 +163,8 @@ backend's database, and they run once the CRDs are applied and the space is appl
 backend's five-minute resync. Upgrade the controller with the backend too: a controller older than the backend renders a draft
 without its testers ([Residual risks](security.md#residual-risks)).
 
-Helm installs the definitions in the chart's `crds/` on the first install only, and never changes them on an
-upgrade. Apply them yourself, with `kubectl`, before the upgrade that brings conversations: until the `Airlock`
-definition lists `spec.conversations`, no airlock keeps anything. That upgrade, with the AIsolate UI, also gives the controller the
+Apply the CRDs in the same way before the upgrade that brings conversations: until the `Airlock` definition lists
+`spec.conversations`, no airlock keeps anything. That upgrade, with the AIsolate UI, also gives the controller the
 backend's conversation URL (`conversations.url`), which changes the pod template of every version's airlock
 Deployment, so every version's airlock pod restarts once. The Deployment's strategy is `Recreate`: the old pod stops
 before the new one starts, and the airlock answers nothing meanwhile ([The pods of an
@@ -189,7 +190,8 @@ backend starts:
    ```
 
 3. Either restore the database's backup from before the upgrade, which holds no record of building (what was recorded
-   since is lost with it), or delete the built versions' rows, which no other row refers to; the record stays:
+   since is lost with it, and so is every conversation kept since), or delete the built versions' rows, which no other
+   row refers to; the record stays:
 
    ```bash
    kubectl -n aisolate exec deployment/db -- psql -U aisolate -d aisolate \

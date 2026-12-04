@@ -41,7 +41,7 @@ it and when. What an auditor needs of it:
   every space, gives the others.
 - **The audit trail keeps its shape.** Every line already names the version that answered, a built version included, so
   its exchanges are as auditable as any version's; a draft's refusal is one more `refusal` line, with the reason
-  `tester`. Whom a space names as builders is not a row of the record, as the space's developers are not.
+  `tester`, naming the conversation the request named as every line does. Whom a space names as builders is not a row of the record, as the space's developers are not.
 - **Who a `repaired` row names.** Whoever made a built version fit again: its builder, saving it or restarting it, or a
   developer or the admin whose deploy or save of the opened version found it fitting again.
 - **An `invalid` row** names why the version stopped fitting, by whoever's step found it; a later `invalid` row of the

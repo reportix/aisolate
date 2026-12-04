@@ -132,6 +132,13 @@ follows, as that version is now, so a rule a developer tightens holds for it at 
 defines for itself, for those handlers. A builder is offered none of those models and cannot choose one: the model
 that answers is always one the admin or a developer keeps in the catalogue of the airlock, its space or the install.
 
+**A draft's conversations are its airlock's.** Whether a version keeps conversations is its airlock's
+`spec.conversations`, which no builder sets, and a conversation is kept by airlock, person and id, whichever version
+answered ([Conversations](#conversations)). So a draft of an airlock that keeps them keeps what its testers ask, and the
+airlock's other versions recall it; the draft's memory handlers, the opened version's, are handed what the person asked
+those versions in the same conversation. A request a draft refuses, `tester` included, opens no conversation and adds
+nothing to one.
+
 ## Identity
 
 One token, issued at login and validated by every AIsolate process it reaches. Two trust domains: the **operators**
@@ -315,8 +322,8 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 
 - **The backend can open anyone's conversations.** It must, to recall them without anyone's approval. With the
   `secret` provider the master key is in the backend pod's environment, so whoever reads it and the database opens
-  every person's conversations. No endpoint of the API reads a conversation: an admin can erase one without reading
-  it, not read it.
+  every person's conversations. No endpoint of the API reads a conversation, the Build page's included: an admin can
+  erase one without reading it, not read it.
 - **Lines stored before audit sealing hold their questions in clear.** In the same database as the sealed
   conversations, with the user of each line: whoever reads the database reads those questions and answers. A sealed
   line still names in clear who asked which airlock, when and under which conversation id, as the conversation tables
@@ -327,7 +334,8 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   guessed.
 - **The developer's code shares the pod.** The pod holds the version's ingest token and the tokens of the people
   asking, so hostile code there could open the conversations of the people who ask that airlock, and add questions to
-  them. It already sees every question the pod serves.
+  them. It already sees every question the pod serves. A version built in the AIsolate UI runs the code of the version
+  it follows, in a pod of its own with its own ingest token, so that code is there too.
 - **A question is unsealed between the pod and the backend.** The append carries it in clear, and the backend seals
   it; the network policies protect it there, not the sealing. The audit line crosses already sealed.
 - **A memory key that no longer opens is replaced, for good.** When the key service says a person's memory key does
@@ -569,14 +577,14 @@ Every step of a version opened for building or built in the AIsolate UI is one r
 the space, the airlock and the version, its builder, and what the step carries (the version it was built from, a
 note, why a version is Invalid, how long a draft was idle). The steps are `opened`, `closed`, `built`,
 `publication_asked`, `approved`, `refused`, `withdrawn`, `stopped`, `restarted`, `invalid` and `repaired`. The table is
-append-only, as `credential_events` and `audit_events` are: written as the role `aisolate_audit_writer`, which may
+append-only, as `credential_events`, `audit_events` and `conversation_events` are: written as the role `aisolate_audit_writer`, which may
 INSERT and SELECT, with triggers that refuse UPDATE, DELETE and TRUNCATE. A row joins the transaction of its step, so
 the record never names a step that did not happen and no step happens unrecorded. The admin, the auditor and the
 space's developers read the space's record, and a builder reads the rows of their own versions
 (`GET /v1/spaces/{space}/build/events`). The record is kept by the names of the space, the airlock and the version,
 and outlives a space: a space created later under the same id shows those rows. The audit trail keeps its shape: every
 line already names the version that answered, and a draft's refusal is one more `refusal` line, with the reason
-`tester`.
+`tester`, naming the conversation the request named as every line does.
 
 ## Residual risks
 
@@ -703,7 +711,10 @@ line already names the version that answered, and a draft's refusal is one more 
 - A draft's document names people. Every other document names roles and never people; a draft's
   tester list is e-mails in a cluster document, and whoever reads the `AirlockVersion` resources reads them.
 - A builder may pick any model the airlock sees, one outside the network included when the admin or a developer defined
-  one. The catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike).
+  one. The catalogue is the boundary ([Amazon Bedrock](bedrock.md) and the other providers alike). On an airlock that
+  keeps conversations, the opened version's memory handlers tell that model what a tester asked the airlock's other
+  versions in the conversation the draft is asked in, the sample chat's `default` one included
+  ([Drafts](#drafts)).
 - A space with many builders runs many pod pairs. The limits bound them ([Build a version](build.md#limits)).
 - A controller older than the backend, a rolled-back image for one, renders a draft without its testers: the draft
   then answers everyone its airlock admits, never more.

@@ -144,7 +144,9 @@ memory handler reads the conversation of the exchange: `exchange.conversation()`
 Python. Its `id()` (Python `id`) is the id the request named, `default` when it named none; its `questions()` (Python `questions`) are the person's
 earlier questions in that conversation, oldest first, the last 20 at most, each a `PastQuestion` with its `text` and
 its `at` (UTC). Never an answer. On an airlock that keeps none the conversation is empty. A handler sees the
-conversation in use and nothing else: no call lists the person's other conversations or another person's.
+conversation in use and nothing else: no call lists the person's other conversations or another person's. The
+conversation is the airlock's, whichever version answered: a version built from yours runs your memory handlers on the
+same conversations, so they are handed what a draft's testers asked, and the draft's handlers what was asked of yours.
 
 `recall` decides what the model is told, usually by `exchange.addContext(…)` (Python `exchange.add_context(…)`). `remember` is optional: in Java it does
 nothing unless overridden, and in Python a `@memory` class needs `recall` alone. Define it only to keep something of
