@@ -130,6 +130,19 @@ def test_given_a_long_string_under_a_key_the_request_ignores_when_read_then_take
     assert request["x"] == "a" * 11
 
 
+# What Jackson 3.3.0 did with each, on the Java airlock's request and in BackendConversations' answer (2026-12-04).
+@pytest.mark.parametrize("read", [jsonw.read_request, jsonw.read_answer], ids=["request", "answer"])
+@pytest.mark.parametrize(("name", "taken"), [("\\ud800", False), ("\\udc00", False), ("\\ud800a", False),
+                                             ("\\ud83d\\ude00", True)], ids=["high", "low", "high-then-a", "a-pair"])
+def test_given_a_name_with_a_surrogate_escape_when_read_then_refused_unless_it_is_a_pair(read, name, taken) -> None:
+    # Act
+    read_as_name = _taken(read, f'{{"message":"hi","{name}":1}}'.encode())
+    read_as_value = _taken(read, f'{{"message":"hi","x":"{name}"}}'.encode())
+
+    # Assert: a value keeps a lone surrogate, as Jackson's does
+    assert (read_as_name, read_as_value) == (taken, True)
+
+
 def _taken(read, document: bytes) -> bool:
     try:
         read(document)

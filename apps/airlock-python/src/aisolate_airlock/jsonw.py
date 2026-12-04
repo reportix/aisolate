@@ -140,8 +140,9 @@ def _digits(text: str) -> str:
 
 def _walk(value, name_length, strings: bool) -> None:
     """One pass over what the parser gave, iterative so that no depth of the value can exhaust the stack: ValueError
-    at a 501st level, at a name longer than ``name_length`` allows, and with ``strings`` at a string past the limit.
-    A name given twice is seen once, its last value: the parser keeps no other (conformance/README.md)."""
+    at a 501st level, at a name longer than ``name_length`` allows or holding a lone surrogate, which Jackson takes in
+    a value but not in a name, and with ``strings`` at a string past the limit. A name given twice is seen once, its
+    last value: the parser keeps no other (conformance/README.md)."""
     pending = [(value, 1)] if isinstance(value, (dict, list)) else []
     while pending:
         node, depth = pending.pop()
@@ -149,7 +150,11 @@ def _walk(value, name_length, strings: bool) -> None:
             raise ValueError("nested deeper than the reader takes")
         if isinstance(node, dict):
             for name in node:
-                if name_length(name) > MAX_NAME:
+                try:
+                    too_long = name_length(name) > MAX_NAME
+                except UnicodeEncodeError:
+                    raise ValueError("a name with a lone surrogate, which the reader refuses") from None
+                if too_long:
                     raise ValueError("a name longer than the reader takes")
             node = node.values()
         for child in node:
@@ -161,15 +166,17 @@ def _walk(value, name_length, strings: bool) -> None:
 
 def _string_over(text: str) -> bool:
     """Past the string limit in UTF-16 units; one that cannot be, at two units a character at most, is not encoded."""
-    return 2 * len(text) > MAX_STRING and _utf16_length(text) > MAX_STRING
+    return 2 * len(text) > MAX_STRING and len(text.encode("utf-16-le", "surrogatepass")) // 2 > MAX_STRING
 
 
-def _utf8_length(text: str) -> int:
-    return len(text.encode("utf-8", "surrogatepass"))
+def _utf8_length(name: str) -> int:
+    """A request's name in UTF-8 bytes; UnicodeEncodeError for a lone surrogate."""
+    return len(name.encode("utf-8"))
 
 
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+def _utf16_length(name: str) -> int:
+    """An answer's name in UTF-16 units; UnicodeEncodeError for a lone surrogate."""
+    return len(name.encode("utf-16-le")) // 2
 
 
 def _not_a_number(constant: str):
