@@ -513,8 +513,8 @@ in `aisolate_door_calls_total` and the door request's span is named `door <space
 - an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python; in Java, Spring cannot
   bind an empty value to the integer, so the pod does not start;
 - a tool without a description is listed with `""` by Python; the Java SDK's `Tool` leaves a missing description out;
-- the 403, 404 and 503 problem documents carry the extra `type` and `instance` keys in the Python pod, as the chat's
-  already do.
+- the 403, 404, 500 and 503 problem documents carry the extra `type` and `instance` keys in the Python pod, as the
+  chat's already do.
 
 ## The audit endpoints
 
