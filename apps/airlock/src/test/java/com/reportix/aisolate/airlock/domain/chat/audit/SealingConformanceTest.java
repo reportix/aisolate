@@ -166,8 +166,11 @@ class SealingConformanceTest {
   /** What opening must give: each part the line has by its name, as {@link SealOpener} names it. */
   private static Map<String, JsonNode> parts(ObjectNode line) {
     Map<String, JsonNode> parts = new LinkedHashMap<>();
-    for (String field : List.of("question", "answer", "grounding")) {
-      if (!line.path(field).isNull()) parts.put(field, line.get(field));
+    // A gateway's line has none of a chat line's text, and a chat line no request: missing is
+    // not having it, as null is
+    for (String field : List.of("question", "answer", "grounding", "request")) {
+      JsonNode value = line.path(field);
+      if (!value.isNull() && !value.isMissingNode()) parts.put(field, value);
     }
     int call = 0;
     for (JsonNode tool : line.path("tools")) {

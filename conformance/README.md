@@ -20,8 +20,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
 | `cases/errors/data-source.json` | A tool call whose read fails: its error (`login_refused`, `unreachable`, `failed`) from the exception's causes, the model's sentence, `_meta` for the airlock | `ToolError`, `GovernedToolsConfig` | `apps/tool-server` `DataSourceErrorConformanceTest` | `apps/tool-server-python/tests/conformance/test_data_source_errors.py` |
 | `cases/errors/failure-log.json` | A tool call that fails other than on its arguments, on a real Postgres or in the plugin's code, as the tool server pod logs and traces it: the tool, its data source, the error, the SQLSTATEs, each exception's type with its frames, never a message; the span's status and `error.type` | `GovernedToolsConfig`, `ToolError.sqlStates`, `FailureTrace`, `NotAResultException`, `TracingConfig` | `apps/tool-server` `ToolFailureLogConformanceTest` (beside `GovernedToolsConfig`, whose tools it calls) | `apps/tool-server-python/tests/conformance/test_failure_log.py` |
-| `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
-| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against `audit-event.schema.json`) |
+| `cases/audit/` | The audit event: shape and order of a clear and of a sealed line, outcome, `rows_hash`, what the grounding keeps; a gateway's two lines, `gateway_request` and `gateway_answer`, in `gateway-line.schema.json`, which the sealed lines of `sealing.json`'s gateway cases are held to | `AuditEvent`, `AuditLog`, `AuditSeal`, `ExchangeAudit`, `Answers`, `ChatExchange.rowsHash` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
+| `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against its event's schema: `audit-event.schema.json` for `exchange` and `refusal`, `gateway-line.schema.json` for `gateway_request` and `gateway_answer`) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
@@ -228,6 +228,14 @@ arguments' refusal: answered to the model, not logged.
   `question`, `answer` and `grounding`, with `sealed` last; a tool entry's keys are its properties, without `args` on
   a sealed line. A runner checks the order of the lines its runtime writes, both kinds, not only the schema. `ts`
   has no fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+- `gateway-line.schema.json`: the two lines of one request to a gateway, each line's fields in `$defs` under its
+  event: `gateway_request`, in the pod's buffer before the model is called, and `gateway_answer`, when the call ends.
+  Their text is `request`, the body as received, and `answer`, the assistant's message as delivered: `clear` or
+  `sealed` as on a chat line, a sealed one's `parts` that one part and `tools`, always `[]`. Every field of the line's
+  kind is always present, null when it has nothing, and the keys go in the order of the event's `properties`, `text`
+  after `client`: a clear line's keys are the properties without `sealed`, a sealed line's the properties without
+  `request` or `answer`. The answer line's `ts` is at least one millisecond after its request line's, which shares its
+  trace id and key. A request the gateway turns away writes `audit-event.schema.json`'s `refusal` line instead.
 - `exchange.json`, `refusal.json`, `refusal-tester.json` (a draft refusing a person its airlock admits),
   `error.json`, `tool-error.json` (a call whose data source refused the login): one line each, valid against the
   schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them.
@@ -248,8 +256,8 @@ sealed line's keys against the schema as above.
 ## audit/sealing.json
 
 An audit line's text sealed inside the pod with the asker's public key (`AuditSeal.seal`), and what does not open
-afterwards. The text is `question`, `answer`, `grounding` and each tool call's `args`: the parts. Every other field
-stays readable.
+afterwards. The text is `question`, `answer`, `grounding`, `request` (on a gateway's request line) and each tool
+call's `args`: the parts. Every other field stays readable.
 
 Shared inputs: `key`, the asker's key pair, and `other_key`, another person's, each as `key_id`, `public_key` (base64
 of the DER `SubjectPublicKeyInfo`) and `private_key` (base64 of the DER PKCS#8), RSA-3072; `line_key`, the 32 bytes
@@ -276,21 +284,22 @@ The scheme:
 - **A part's additional authenticated data** is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>` as UTF-8: the line's own
   values, `<ts>` exactly as the line writes it, a null `trace_id` as the empty string, `<key_id>` the key's, and
-  `<part>` one of `question`, `answer`, `grounding` and `tools[<i>].args`, `<i>` counting from 0. So a part opens
-  only on its own line and in its own place.
+  `<part>` one of `question`, `answer`, `grounding`, `request` and `tools[<i>].args`, `<i>` counting from 0. So a part
+  opens only on its own line and in its own place.
 - **A character UTF-8 cannot encode**, an unpaired surrogate, is written as `?` in a part's plain text and in its
   additional authenticated data, the byte Java's `String.getBytes` writes for it: the question `hi` followed by a
   space and one is sealed as `"hi ?"`.
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `client`, no `question`, `answer` or `grounding`, no `args` in its
-  tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer` and
-  `grounding`, each only when the line has it (a null field has no part), then `tools`, always there: one entry per
-  tool call in call order, `null` where the call's `args` is null. No readable field changes.
+- **The sealed line** has `"text": "sealed"` after `client`, no `question`, `answer`, `grounding` or `request`, no
+  `args` in its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`,
+  `answer`, `grounding` and `request`, each only when the line has it (a null field has no part), then `tools`, always
+  there: one entry per tool call in call order, `null` where the call's `args` is null, and `[]` on a line without
+  `tools`, as a gateway's lines are. No readable field changes.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
-  has, in the order `question`, `answer`, `grounding`, `tools[0].args`, `tools[1].args`, …; a part the line does not
-  have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
+  has, in the order `question`, `answer`, `grounding`, `request`, `tools[0].args`, `tools[1].args`, …; a part the line
+  does not have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
 
 A key is taken only when its id is `pk_` and 16 lower-case hex digits and its bytes are the DER
 `SubjectPublicKeyInfo` of an RSA key of at least 3,072 bits with the public exponent 65537 (`SealingKey.of`); each
@@ -306,6 +315,8 @@ tests hold its `sealing_key` to that.
 | `failed-call-between-two` | Three calls, the second failed (`args` null, `error` `login_refused`), the third run with `{}`: `parts.tools` is a part, `null`, a part, and the third is bound as `tools[2].args` |
 | `no-trace-id` | The values of `tool-error.json` with `trace_id` null, the empty string in the additional authenticated data; its one call failed, so `parts.tools` is `[null]` |
 | `awkward-text` | The question `a\|b`, a newline, a tab, U+001F and `é 日本 😀 "\`; the arguments of the example above: nested, keys unsorted, a decimal |
+| `gateway-request` | A gateway's request line (`gateway-line.schema.json`), its identity asserted by a machine client: `request` a chat completion request with a tool, keys unsorted, a decimal and U+1F4C5 in a user message, so `parts` is `request` and `tools: []` |
+| `gateway-answer` | The answer line of the same request, its `ts` later than the request line's: `answer` an assistant message with text and one tool call, whose `arguments` is JSON in a string, so `parts` is `answer` and `tools: []` |
 
 A runner, for each case:
 
@@ -317,8 +328,9 @@ A runner, for each case:
    `key.private_key`: the parts are those `line` has, each equal to its value as JSON. RSA-OAEP is randomised, so
    two wraps are never equal: each runtime opens the other's instead.
 
-The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03;
-`wrapped_keys.python` by the Python airlock (`seal.py`), the same day.
+The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03, those of
+`gateway-request` and `gateway-answer` on 2026-12-04; `wrapped_keys.python` by the Python airlock (`seal.py`), on
+2026-12-03.
 
 The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
 After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the

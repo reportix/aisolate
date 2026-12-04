@@ -22,8 +22,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * What an audit line says of its text: sealed under the asker's key, or clear. The text is the
- * question, the answer, the grounding and each tool call's arguments; every other field stays
- * readable.
+ * question, the answer, the grounding, the request a gateway received and each tool call's
+ * arguments; every other field stays readable.
  *
  * <p>A sealed line has one random AES-256-GCM key, which seals each part under a nonce of its own
  * and is itself wrapped with the person's RSA key. A part's additional authenticated data names its
@@ -44,7 +44,8 @@ public final class AuditSeal {
   private static final int TAG_BITS = 128;
 
   /** The parts that are fields of the line, in the order they are sealed and written. */
-  private static final List<String> TEXT_FIELDS = List.of("question", "answer", "grounding");
+  private static final List<String> TEXT_FIELDS =
+      List.of("question", "answer", "grounding", "request");
 
   /**
    * The readable fields every part's additional authenticated data names, in that order, which a
@@ -92,16 +93,16 @@ public final class AuditSeal {
 
   /**
    * The sealed line: {@code "text":"sealed"} after {@code client}, no {@code question}, {@code
-   * answer} or {@code grounding}, no {@code args} in a tool entry, and {@code sealed} last, so the
-   * readable fields stay together at the front. {@code sealed.parts} holds a part for each of the
-   * three the line has (null is not having it) and {@code tools}, one entry per tool call, null
-   * where the call recorded no arguments.
+   * answer}, {@code grounding} or {@code request}, no {@code args} in a tool entry, and {@code
+   * sealed} last, so the readable fields stay together at the front. {@code sealed.parts} holds a
+   * part for each of the four the line has (null is not having it) and {@code tools}, one entry per
+   * tool call, null where the call recorded no arguments: empty on a line without {@code tools}.
    *
    * @param line the line as AuditLog builds it, the grounding stripped, without {@code text}; it is
    *     left as it is
    * @param random answers that many fresh random bytes; it is asked for the line key (32) first,
    *     then for one nonce (12) per part the line has, in the order question, answer, grounding,
-   *     tools[0].args, tools[1].args, …
+   *     request, tools[0].args, tools[1].args, …
    * @throws IllegalStateException before any randomness is asked, a key whose id, size or exponent
    *     {@link SealingKey} would refuse now, a line {@link #clear} would refuse, one whose space,
    *     airlock, version or ts is missing or no text (the additional authenticated data would bind

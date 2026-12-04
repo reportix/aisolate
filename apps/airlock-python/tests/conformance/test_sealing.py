@@ -19,7 +19,16 @@ RUNTIME = "python"
 TAMPERED = "java"
 
 VECTORS = read_case("audit", "sealing.json")
-SCHEMA = json.loads((conformance_dir() / "audit" / "audit-event.schema.json").read_text(encoding="utf-8"))
+
+
+def _schema(name: str) -> dict:
+    return json.loads((conformance_dir() / "audit" / name).read_text(encoding="utf-8"))
+
+
+# The schema of each event's line: a chat line's or a gateway's. An event neither names has no schema, and fails.
+CHAT_LINE = _schema("audit-event.schema.json")
+GATEWAY_LINE = _schema("gateway-line.schema.json")
+SCHEMAS = {"exchange": CHAT_LINE, "refusal": CHAT_LINE, "gateway_request": GATEWAY_LINE, "gateway_answer": GATEWAY_LINE}
 CASES = VECTORS["cases"]
 IDS = [case["id"] for case in CASES]
 KEY = seal.sealing_key(VECTORS["key"]["key_id"], base64.b64decode(VECTORS["key"]["public_key"]))
@@ -61,9 +70,11 @@ def _sealed(case: dict, runtime: str) -> dict:
 
 
 def _parts(line: dict) -> dict:
-    """What opening must give: each part the line has by its name, as ``open_sealed`` names it."""
-    parts = {field: line[field] for field in ("question", "answer", "grounding") if line[field] is not None}
-    parts |= {f"tools[{call}].args": tool["args"] for call, tool in enumerate(line["tools"])
+    """What opening must give: each part the line has by its name, as ``open_sealed`` names it. A gateway's line has
+    none of a chat line's text, and a chat line no request: missing is not having it, as null is."""
+    parts = {field: line[field] for field in ("question", "answer", "grounding", "request")
+             if line.get(field) is not None}
+    parts |= {f"tools[{call}].args": tool["args"] for call, tool in enumerate(line.get("tools") or [])
               if tool["args"] is not None}
     return parts
 
@@ -105,7 +116,7 @@ def test_given_a_case_when_its_line_is_opened_with_either_runtimes_wrap_then_the
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
-def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_the_schema(case):
+def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_its_events_schema(case):
     # Arrange: the schema requires the wrap, which the case leaves out: this runtime's is put back
     line = _sealed(case, RUNTIME)
 
@@ -113,7 +124,7 @@ def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_
     written = json.loads(jsonw.dumps(line))
 
     # Assert
-    jsonschema.validate(written, SCHEMA)
+    jsonschema.validate(written, SCHEMAS[written["event"]])
 
 
 @pytest.mark.parametrize("tamper", TAMPERS)
