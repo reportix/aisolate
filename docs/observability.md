@@ -82,10 +82,11 @@ provenance, never what they are. Spring Security makes no spans here: its spans 
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class (in Python its name, without its module), and no message and no exception event: an exception's message may
 quote any of these. A request's path can hold a conversation id (a person's history is read at
-`…/versions/<v>/conversations/<id>`), so the airlock pod's server span carries the route the request matched in
-`http.url`, `UNKNOWN` when none did, and never the path; the span's name and its other tags were the route already. The
-pod's 403 line, `403 <method> <route>: …`, names that route too, for every request, the chat endpoint's included, and
-never the path.
+`…/versions/<v>/conversations/<id>`), so the airlock pod's server span never carries the path. The Java pod's carries
+the route the request matched in `http.url`, `UNKNOWN` when none did; the span's name and its other tags were the route
+already. The Python pod's carries the route in its name (`http get <route>`) and in `http.route`, and has no
+`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request, the chat
+endpoint's included, and never the path.
 The question and the answer are in the audit line
 only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
