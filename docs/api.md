@@ -449,7 +449,7 @@ past it, with `platform.audit.failClosed` on, the request is 503 `audit_unavaila
 
 | Field | Holds |
 |---|---|
-| `messages[]` | `role` and `content` everywhere; `name` on `system`, `developer`, `user` and `assistant`; `tool_calls` (`[{"id", "type": "function", "function": {"name", "arguments"}}]`, each call's `index` as OpenAI's clients write it back) on `assistant`, whose `content` may be null beside tool calls; `refusal`, `audio` and `function_call` on `assistant`, `null` only, which OpenAI's client writes back from an answer; `tool_call_id` on `tool`. `content` is a string or an array of parts of type `text` |
+| `messages[]` | `role` and `content` everywhere; `name` on `system`, `developer`, `user` and `assistant`; `tool_calls` (`[{"id", "type": "function", "function": {"name", "arguments"}}]`, each call's `index` as OpenAI's clients write it back) on `assistant`, whose `content` may be null beside tool calls; `refusal`, `audio` and `function_call` on `assistant`, `null` only, which OpenAI's client writes back from an answer; `annotations` on `assistant`, `null` or empty (`[]`), which OpenAI's Python client writes back from an answer (measured with 3.57.0); `tool_call_id` on `tool`. `content` is a string or an array of parts of type `text` |
 | `tools`, `tool_choice` | The caller's own function tools, `{"type": "function", "function": {"name", "description", "parameters", "strict"}}`, and `none`, `auto`, `required` or `{"type": "function", "function": {"name"}}`. The gateway runs no tool: the model's call goes back to the caller, which runs it and sends the result as a `tool` message. `parameters` is the caller's JSON Schema, not checked |
 | `stream`, `stream_options` | `stream: true` streams; `stream_options` is `{"include_usage"}`, only with `stream: true` |
 | `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty` | As OpenAI defines them; `stop` is a string or 1 to 4 strings |
@@ -458,7 +458,8 @@ past it, with `platform.audit.failClosed` on, the request is 503 `audit_unavaila
 Any other field is 400 `field`, never dropped, and so is a content part that is not `text` (an image, audio or a file),
 and `user`, which a gateway refuses because the person comes from the token. A field set to `null` counts as absent for
 the provider rules below. The body is parsed as one JSON object: a body that is no object, holds a key twice or is not
-UTF-8 is 400 `invalid`, since a duplicate could be read one way here and another way by the model's server. The model's
+UTF-8 is 400 `invalid`, since a duplicate could be read one way here and another way by the model's server, and so is
+one nested deeper than 128 levels, the body itself the first: its request line holds it a level deeper. The model's
 server is sent the parsed request, re-serialised, with `model` replaced by the catalogue's model name; the request
 line seals the body as received.
 
@@ -489,12 +490,16 @@ typed fields is an upstream error, in the same way.
 read that is
 admitted writes no audit line, and one refused at admission (403, or 400 for the header) writes its `refusal` line.
 
-**Limits.** A body past `platform.gateway.maxRequestBytes` (1,048,576) is 413 `request_too_large`, and no model is
-reached. The gateway's Ingress admits bodies up to twice that limit, so up to it the pod refuses with its refusal line;
+**Limits.** A body past `platform.gateway.maxRequestBytes` (1,048,576) is 413 `request_too_large`, and so is one whose
+canonical form, which its request line seals, passes it: its keys sorted, nothing between them, and each number as a
+decimal writes it, so `1e-6` counts as `0.000001`. No model is reached, and no request line is longer than the backend
+takes. The gateway's Ingress admits bodies up to twice that limit, so up to it the pod refuses with its refusal line;
 beyond it the ingress answers 413 itself, with no line and no model reached. An answer past
 `platform.gateway.maxAnswerBytes` (1,048,576) is cut, and the line holds what was delivered, with the outcome `cut`; the
 model read timeout (`AISOLATE_MODEL_READ_TIMEOUT`) and the exchange's maximum duration
-(`AISOLATE_EXCHANGE_MAX_DURATION`) apply as for a chat, and a call that passes either is 504 `timeout`.
+(`AISOLATE_EXCHANGE_MAX_DURATION`) apply as for a chat, and a call that passes either is 504 `timeout`. A plain answer
+comes whole once the model is done, so it must arrive within the model read timeout (90 s by default): a long generation
+needs `stream: true`, where the timeout counts the silence between two chunks.
 
 **Errors**, all in OpenAI's error format, `{"error": {"message", "type", "param", "code"}}`, so an existing client shows
 them. A refusal's message names a field's path, never a value from the body:
@@ -505,7 +510,7 @@ them. A refusal's message names a field's path, never a value from the body:
 | 401 | `invalid_request_error` / `invalid_api_key` | No token, or an invalid one, on these paths and on the bare base URL; `WWW-Authenticate: Bearer resource_metadata=…` is kept |
 | 403 | `permission_error` / `forbidden`, message `forbidden` | The person or the client is not admitted, or an unlisted client sent the header; the reason stays in the audit line |
 | 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model the gateway does not offer; a path that is no gateway of this pod |
-| 413 | `invalid_request_error` / `request_too_large` | The body is past the limit |
+| 413 | `invalid_request_error` / `request_too_large` | The body, or its canonical form, is past the limit |
 | 502 | `server_error` / `upstream_error`, `credentials_refused` or `answer_too_large` | The model's server is unreachable or fails, or answers in no way the gateway can relay; its catalogue credentials are refused (a 401 or 403 from it, with a plain message, never the credentials); a plain answer read past `maxAnswerBytes` + 65536 bytes, or holding a message past `maxAnswerBytes`, is `answer_too_large`, with the outcome `cut` and no `answer` part |
 | 503 | `server_error` / `audit_unavailable`, message `audit unavailable` | The pod's audit buffer is full, the person's audit key cannot be had, or the request line was not kept, with `platform.audit.failClosed` on; **no line is written and no model is reached**, so asking again is safe |
 | 504 | `server_error` / `timeout` | The model is too slow |
@@ -670,15 +675,21 @@ gets their spaces' lines, another space's 403), every page of it, as one file to
 
 A gateway's lines are in the `json` file as stored and left out of the `pdf` and the `xbrl` report, since their taxonomy
 and layout are made for exchanges and refusals ([Compliance](compliance.md)); a gateway's `refusal` line is the existing
-event, so it stays in all three. Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as
-[above](#reading-within-an-opening); the export is one read, recorded before any file is built.
+event, so it stays in all three; the `pdf` and the `xbrl` report leave a gateway's lines out before any line is read.
+Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as [above](#reading-within-an-opening); the export is
+one read, recorded before any file is built.
+
+The `json` file is built in memory, and within an opening it is that one read, every covered line's text opened and
+its record written before a byte is sent, so it is not sent a page at a time but bounded: when the lines it would hold
+are stored in more than 128 MiB, it is 400 `the export holds more than 128 MiB of lines: narrow its period, space or
+airlock`, measured before any line is read. A gateway's line can pass a megabyte.
 
 ### `GET /v1/audit/events/{id}/export?format=&opening=`
 
 One event alone, in the same three formats, named for it: `aisolate-audit-event-15.pdf`, `.json` or `.xbrl`; the AIsolate UI's
 **Export as** on the event's page. The access of `GET /v1/audit/events/{id}`; 404 `unknown audit event`, 400 for
-another `format`. It takes `opening`, and no `key_id`: the event is one. A gateway's line exports as `json` alone: its
-`pdf` and `xbrl` are empty reports, and the AIsolate UI offers no other format for it.
+another `format`. It takes `opening`, and no `key_id`: the event is one. A gateway's line exports as `json` alone:
+`pdf` or `xbrl` is 400 `export a gateway line as JSON`, and the AIsolate UI offers no other format for it.
 
 ### `GET /v1/audit/verify?space=&airlock=`
 
@@ -725,16 +736,18 @@ Content-Type: application/json
  "text": "sealed", …, "sealed": {"v": 1, "key_id": "pk_00000000000000a1", "wrapped_key": "…", "parts": {…}}}
 ```
 
-201 `{"id": 1042}`; an exact repeat of a line already stored (a retry whose answer was lost) is 200 with the
-stored line's `id`. No token is 401. A token that is not the ingest token of the version the line names (its
-`space`, `airlock` and `version`) is 403: one version's pod cannot write another's lines. A body that is no
-audit line (no `ts`, `event`, `space`, `airlock`, `version` or `outcome`, or an unknown `event` or `outcome`)
-is 400, and so is a line that is not sealed: its `text` is not `sealed`, it still carries a `question`, `answer` or
-`grounding` or an `args` in a tool, or its `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex
-digits, no `wrapped_key`, `parts` that are no object, or `parts.tools` not as long as `tools`). The 400 names the
-field, never a value. A name that holds a slash is no version's, so it is 403 whatever the token. The token is no
-user's: this, the key endpoint, the code fetch and the conversations' append take no person's token, and the
-conversations' open alone takes one ([Security, Audit trail](security.md#audit-trail)).
+201 `{"id": 1042}`; an exact repeat of a line already stored (a retry whose answer was lost) is 200 with the stored
+line's `id`. No token is 401. A token that is not the ingest token of the version the line names (its `space`, `airlock`
+and `version`) is 403: one version's pod cannot write another's lines. A body that is no audit line (no `ts`, `event`,
+`space`, `airlock`, `version` or `outcome`, or an unknown `event` or `outcome`) is 400, and so is a line that is not
+sealed: its `text` is not `sealed`, it still carries a `question`, `answer` or `grounding` or an `args` in a tool, or
+its `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex digits, no `wrapped_key`, `parts` that are
+no object, or `parts.tools` not as long as `tools`), or a gateway's line whose seal is not of its kind: a
+`gateway_request` without `parts.request`, or either line with a part that is not its own (`question` or `grounding`,
+`answer` on a request line, `request` on an answer line). A `gateway_answer` may hold no `answer` part: nothing was
+delivered. The 400 names the field, never a value. A name that holds a slash is no version's, so it is 403 whatever the
+token. The token is no user's: this, the key endpoint, the code fetch and the conversations' append take no person's
+token, and the conversations' open alone takes one ([Security, Audit trail](security.md#audit-trail)).
 
 ### `POST /v1/audit/keys`
 
@@ -986,7 +999,8 @@ number of its `tools` (`null` on a refusal).
 
 A gateway call is one row, not two: its answer line stands for it, with `event` `gateway_answer`, the gateway's model
 as `model`, and `status`, the HTTP status the caller got. When no answer line is stored (the pod stopped mid-call, or
-the call has not ended) the row is its request line with `outcome` `no_answer`.
+the call has not ended) the row is its request line with `outcome` `no_answer`, and so it is when the answer line falls
+after `to`, which the list does not take. Each row is read from its line without the sealed part.
 
 ### `GET /v1/traces/{trace_id}`
 
@@ -1007,13 +1021,15 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 }
 ```
 
-For a gateway call `event` is the request line and `answer_event` (with `answer_event_id`) the answer line, `null`
-when none is stored; the trace page shows them side by side. `event` is the audit line as `GET /v1/audit/events/{id}`
-gives it: the tools' names and row counts, and for a line
-stored before sealing the question, the answer and the arguments, come from it, never from a span ([What never goes into a
-span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
-holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or
-`unavailable` when the store did not answer. `steps` is `null` unless `held`.
+For a gateway call `event` is the request line and `answer_event` (with `answer_event_id`) the answer line, `null` when
+none is stored; the trace page shows them side by side. A call whose request line is not stored (with
+`platform.audit.failClosed` off, a line the buffer did not keep) has its answer line as `event` and `answer_event`
+`null`: the trace page shows that line as the answer, with **No request recorded**. `event` is the audit line as `GET
+/v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line stored before sealing the question, the
+answer and the arguments, come from it, never from a span ([What never goes into a
+span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer holds
+the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or `unavailable` when
+the store did not answer. `steps` is `null` unless `held`.
 
 A step is a span: `kind` one of `exchange`, `admission`, `handler`, `verifier`, `embedding`, `model`, `tool`,
 `mcp`, `query`, `sql`, `http` or `other`, read from its name and attributes ([Observability](observability.md#what-one-trace-shows)); `start_us` microseconds after the trace's first span, `duration_us` its own; `error` when its status is

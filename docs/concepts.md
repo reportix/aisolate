@@ -137,7 +137,8 @@ gateway needs the backend, which keeps its audit lines whole: in a headless inst
 **The person comes from the token.** The bearer is the person's token from the users' identity provider, and
 admission is the airlock's: the person is the token's `sub`, and the lines are sealed with that person's key. A
 machine client the gateway lists in `gateway.onBehalfOf` may instead name the person in the header
-`AIsolate-On-Behalf-Of`, for a system that keeps one fixed key of its own and asks for many people; its lines then name
+`AIsolate-On-Behalf-Of`, for a system that asks for many people under an identity of its own: it gets its own
+short-lived token by the client-credentials grant, renews it, and names each person in the header. Its lines then name
 that person and record the client in `asserted_by`. The audit trail says who asked, not who proved it: see [Security,
 Gateways](security.md#gateways).
 
@@ -157,7 +158,7 @@ The residual risks are in [Security, Residual risks](security.md#residual-risks)
 |---|---|---|
 | Customer's chat | The organisation's app; `apps/chat` is the sample | Signs the user in with PKCE, discovers the airlocks, posts questions with the user's token, renders the answer and its evidence. |
 | Airlock pod | `aisolate/airlock`, one per version | The version's endpoint. Validates the token, admits the user who holds a role the space or the airlock lists and the client the airlock lists, or a machine client the airlock lists, runs the version's handlers and the agent loop, streams the answer. Serves its version only. |
-| Gateway pod | `aisolate/airlock`, one per gateway version | The version's OpenAI base URL: validates the token, admits as an airlock does, reaches only the models its block names, relays the answer as it arrives (a Bedrock answer is translated) and writes the audit lines. No MCP server, no data source, no conversation. |
+| Gateway pod | `aisolate/airlock`, one per gateway version | The version's OpenAI base URL: validates the token, admits as an airlock does, is given only the models its block names (its NetworkPolicy names only their hosts), relays the answer as it arrives (a Bedrock answer is translated) and writes the audit lines. No MCP server, no data source, no conversation. |
 | MCP server | `aisolate/tool-server`, one per version | Publishes the version's tools. Validates the token again, evaluates the rules, compiles them into one SELECT on the tool's data source, returns evidence. Reachable from its own airlock pod only. |
 | Controller | `aisolate/controller`, one per install | Watches `Space`, `Airlock` and `AirlockVersion` and renders the pod pair, Services, routes, policies, the documents' ConfigMap and the token Secrets of every valid version. Reports status. |
 | Backend | `aisolate/backend`, with the AIsolate UI only | The UI's API and the CLI's endpoint. Keeps spaces, airlocks, versions and their code in its own PostgreSQL, applies them to the cluster after every write, keeps credentials in Secrets. |

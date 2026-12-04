@@ -4,7 +4,9 @@ A workflow tool such as n8n or KNIME, or a script, asks an airlock the way a cha
 question and reads the answer. Nothing else is installed on either side. This page is the contract the ready-made
 integrations in the [`aisolate-integrations`](https://github.com/reportix/aisolate-integrations) repository rely
 on: an n8n community node (also an AI Agent tool) and an n8n workflow, a KNIME workflow and a KNIME extension whose
-AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask.
+AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask. Discovery lists
+gateways too, as versions with `kind: gateway` and `models` in place of `tools`: an integration that asks airlocks
+leaves those versions out, as the sample chat does, since a gateway has no chat path.
 
 A system that speaks OpenAI's chat completions API asks a **gateway** instead, with OpenAI's own client: [Point an
 OpenAI
@@ -159,11 +161,13 @@ print(answer.choices[0].message.content)
 `response_format` work as OpenAI defines them, within [what a gateway admits](api.md#the-gateway-endpoints); a field it
 does not admit is 400, never dropped, and a field the model's provider cannot honour is 400 for that model.
 
-**A system that keeps one fixed key.** A product with a single configured key for every user cannot hand each person's
-token to the gateway. Register it as a machine client at the identity provider, list it in the gateway's
-`spec.gateway.onBehalfOf` ([Documents](documents.md#a-gateways-document)), and have it name the person on every
-request in
-the header `AIsolate-On-Behalf-Of`, with the person's subject (`sub`) as the identity provider issues it:
+**A system that asks for many people.** A product that asks with one identity of its own for every user cannot hand
+each person's token to the gateway, and no fixed key is taken either. Register it as a machine client at the identity
+provider, list it in the gateway's `spec.gateway.onBehalfOf` ([Documents](documents.md#a-gateways-document)), and have
+it get its own short-lived token by the client-credentials grant, renew it before it expires (OpenAI's client sends the
+key it was given, so a renewed token goes in a new client, or `client.with_options(api_key=…)`), and name the person on
+every request in the header `AIsolate-On-Behalf-Of`, with the person's subject (`sub`) as the identity provider issues
+it:
 
 ```python
 client = OpenAI(

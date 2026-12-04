@@ -258,10 +258,10 @@ request (measured live on 2026-12-04).
 
 | OpenAI's request | Converse |
 |---|---|
-| `system` and `developer` messages | the system blocks |
-| `user` text | a user message |
+| `system` and `developer` messages | the system blocks, each text part a block of its own |
+| `user` text | a user message, each text part a text block of its own |
 | an `assistant` message | its text and one `toolUse` block per tool call, in order; `arguments` are parsed as a JSON object, and anything else is 400 `field`, refused with a `refusal` line before any request line |
-| consecutive `tool` messages | one user message of `toolResult` blocks |
+| consecutive `tool` messages | one user message of `toolResult` blocks, each text part of a result a block of its own |
 | `max_tokens` or `max_completion_tokens`, `temperature`, `top_p`, `stop` | `inferenceConfig` |
 | `tools` | `toolSpec`s (a tool without `parameters` takes an empty object schema); no `toolConfig` for `tools: []` |
 | `tool_choice` `auto`, `required`, a named function | `auto`, `any`, `tool` |
@@ -289,7 +289,9 @@ calls or tool results in `messages` while `tools` is absent or empty (Converse r
 without a `toolConfig`, and the gateway invents none: measured on 2026-12-04, `ValidationException`, "The toolConfig
 field must be defined when using toolUse and toolResult content blocks"); a `system` or `developer` message after the
 first other message (the system blocks come first); an assistant message with neither text nor tool calls (Converse
-refuses empty content). A blank text is no block, in every role.
+refuses empty content). Each text part the caller wrote is a block of its own, since Converse takes several in one
+message and joined they would run together (`Hello` and `world` would reach the model as `Helloworld`); a blank one is
+no block, in every role, and a tool result whose text is all blank keeps it as its one block.
 
 **No fall back to words.** The chat path asks the format request again in words when a model refuses `outputConfig`
 ([The format request](#the-format-request)). A gateway does not: the caller wrote the request and the model's refusal is
@@ -305,6 +307,11 @@ gives the caller that error: 400, type `invalid_request_error`, the service's me
 | `ValidationException` | 400 `invalid_request_error`, the service's message, `code` null |
 | `ThrottlingException` | 429, the service's message, type `requests`, code `rate_limit_exceeded`, as OpenAI writes a 429 |
 | Anything else, or no answer | 502 `upstream_error` naming the status; 504 `timeout` when the read timeout passes |
+
+**Concurrency.** The pod keeps two connection pools for each Bedrock model, one for plain calls and one for streamed
+ones, each at the AWS SDK's default of 50 connections. A 51st call to the same model at once waits up to the SDK's
+acquire timeout, 10 seconds, for a connection to free; when none does it is 502 `upstream_error`, not 504 `timeout`,
+since Bedrock never heard of the call. More at once takes more of the gateway's pods (`platform.airlock.replicas`).
 
 The log and the audit line's readable part hold the status and the error code alone: the service's message goes back to
 the caller and nowhere else. In a stream the service names its exceptions with a lower-case first letter

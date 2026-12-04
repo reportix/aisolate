@@ -94,9 +94,8 @@ catalogue's model name only, and its answer the server's token counts. A caller'
 exchange. What never goes into a span holds here too, and for the request's body in particular: no prompt, answer, tool
 argument or JSON key the caller chose, and no `AIsolate-On-Behalf-Of` subject or token. The audit lines, not the spans,
 hold the person: a gateway call's two lines share its `trace_id`, and **Monitoring > Tracing** lists one row per call,
-with the
-outcome `no_answer` while no answer line is stored; the trace page shows the request line and the answer line side by
-side.
+with the outcome `no_answer` while no answer line is stored within the period; the trace page shows the request line
+and the answer line side by side, and an answer line stored alone as the answer, with **No request recorded**.
 
 ### What never goes into a span
 

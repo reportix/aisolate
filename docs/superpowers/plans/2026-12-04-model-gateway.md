@@ -996,8 +996,9 @@ sends a request, are admitted for each provider.
 
   Nothing else of Decision 13 reaches the translation.
 - *The translation's own choices* (`ConverseTranslation`, `ConverseTranslationTest`):
-  - a message's text parts are joined into one text block; a blank text is no block, in every role, since Converse
-    refuses blank text blocks;
+  - each of a message's text parts is a text block of its own (the final review's A-M2: joined, `Hello` and `world`
+    reached the model as `Helloworld`); a blank text is no block, in every role, since Converse refuses blank text
+    blocks, and a tool result whose text is all blank keeps it as its one block;
   - a tool without `parameters` takes `{"type":"object","properties":{}}`;
   - a `json_schema` keeps its `name` and `description` beside `closedSchema`'s bytes;
   - a `reasoningContent` block is dropped, and a text block beside a `toolUse` is kept as the content (Nova's

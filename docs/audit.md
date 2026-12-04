@@ -135,12 +135,19 @@ field the line's kind has always present, `null` when it has nothing:
 - **"No answer recorded".** A request line without an answer line means the pod stopped mid-call (or the call has not
   ended). The AIsolate UI shows **No answer recorded** on such a request, and Monitoring lists the call as one row with
   the outcome `no_answer`: it is a reader's word, never a stored outcome.
+- **"No request recorded".** With `platform.audit.failClosed` off, a request line the buffer did not keep is dropped
+  and the call goes ahead, so its answer line can be stored alone. A reader takes that line for the answer it is: the
+  trace page shows it as the answer, with **No request recorded** on the request's side.
 - **The size.** A line can pass a megabyte: it holds the whole request or answer, sealed (base64, so a third larger).
+  A request whose canonical form, the sealed part, passes `maxRequestBytes` is refused (`size`) before its request
+  line, since a number written as a decimal can be longer than it came (`1e-6` is `0.000001`); so no request line is
+  longer than the backend takes.
   The backend's ingest takes a line up to `max(1048576, 4 × ⌈(max(maxRequestBytes, maxAnswerBytes) + 16) / 3⌉ + 65536)`
   bytes (1,463,660 at the defaults): base64 of the largest part with its tag, plus room for the readable part. It
   follows the gateway's two limits, which the chart gives the backend as well (`AISOLATE_GATEWAY_MAX_REQUEST_BYTES`,
   `AISOLATE_GATEWAY_MAX_ANSWER_BYTES`, [Configuration](configuration.md#backend)). A larger line is refused with 400 and
-  the pod drops it, as any refused line (step 3 above).
+  the pod drops it, as any refused line (step 3 above). So is a gateway's line whose seal is not of its kind: a request
+  line without its `request` part, or either line with a part that is not its own.
 - **The stdout copy** of a gateway line is the sealed line with each part's `n` and `c` replaced by `{"sha256": <hex>}`,
   the SHA-256 of the part's `c` as stored: a megabyte of ciphertext does not survive a log pipeline, and the digest
   ties a SIEM entry to the stored line and, unlike a hash of the plain text, confirms no guess. The backend holds the
@@ -150,9 +157,9 @@ field the line's kind has always present, `null` when it has nothing:
 never trusted). It reaches no model, and holds the token's own `user`, `client` and key, never an asserted identity, and
 no `asserted_by`, so no key is made for a subject whose request was refused. The reasons of a gateway are a closed
 set: `role` and `client` (403, as for an airlock), `on_behalf_of_unlisted` (403), `on_behalf_of_person` (400),
-`on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8), `field` (400),
-`unsupported`
-(400: a field the model's provider cannot honour), `model` (404) and `size` (413). A 401 writes no line, and nor does a
+`on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8, nested deeper than 128
+levels), `field` (400), `unsupported` (400: a field the model's provider cannot honour), `model` (404) and `size` (413:
+the body, or its canonical form, past `maxRequestBytes`). A 401 writes no line, and nor does a
 503 `audit unavailable` or a request to a version that is no gateway of the pod (404). `GET …/models` writes no line
 when it is admitted, and its `refusal` line when it is refused at admission.
 
@@ -340,13 +347,18 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 A gateway's lines are in the JSON export as stored (sealed, with `request` or `answer` among the parts) and **not in
 the PDF or the XBRL report**: the report's tables and the taxonomy are made for exchanges and refusals, and a request
 in OpenAI's format has no Question, no tool calls of its own and no verifiers. A gateway's refusal is the existing
-event, so it is in all three. An export of one gateway line (`GET /v1/audit/events/{id}/export`) is offered as JSON
-alone, and a PDF or XBRL export within an opening records reads only of the lines its file holds, so the opening's
+event, so it is in all three. The opening's page says so beside its PDF and XBRL. An export of one gateway line
+(`GET /v1/audit/events/{id}/export`) is JSON alone (a PDF or XBRL of it is 400), and a PDF or XBRL export within an
+opening records reads only of the lines its file holds, so the opening's
 record names no gateway line that the file leaves out. A line the opening does not cover is as in the first table, and
 without an opening no format holds sealed text in clear. The report
 of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
 holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
 audit trail does.
+
+The JSON export is built in memory, so it is refused (400) when the lines it would hold are stored in more than 128
+MiB: narrow its period, space or airlock ([API](api.md#get-v1auditexportformatqfromtospaceairlockkey_idopening)). The
+PDF and the XBRL report read no gateway line at all.
 
 ## Validating the report
 

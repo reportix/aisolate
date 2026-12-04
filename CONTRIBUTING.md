@@ -104,12 +104,12 @@ The gateway has two opt-in proofs of its own, neither run in CI:
   model's text.
 - `scripts/e2e-gateway.py` drives a running install over its API with OpenAI's Python client: a space and an airlock
   with one model of each provider, a gateway, the model list, a plain, a streamed and a tool round trip for each
-  provider, a request asked on behalf of a person by the machine client `reporting`, one request past
-  `maxRequestBytes`, and, as the auditor, every line of the run (two lines a request, sealed, one key, no marker text in
-  a readable part). It prints one `PASS` or `FAIL` line a step, leaves its space behind and says so in its last line;
-  its header names the options and the people it signs in as (`E2E_ADMIN_*`, `E2E_DEVELOPER_*`, `E2E_AUDITOR_*`,
-  `E2E_ASKER_*`, `E2E_REPORTING_SECRET`), and it runs with `uv run --no-project --with openai==3.57.0 --with
-  httpx==0.28.1 scripts/e2e-gateway.py`.
+  provider, a request asked on behalf of a person by the machine client `reporting`, one request past `maxRequestBytes`,
+  and, as the auditor, every line of the run (two lines a request, sealed under the key the asker's own 413 refusal
+  names, no marker text in a readable part). It prints one `PASS` or `FAIL` line a step, leaves its space behind and
+  says so in its last line; its header names the options and the people it signs in as (`E2E_ADMIN_*`,
+  `E2E_DEVELOPER_*`, `E2E_AUDITOR_*`, `E2E_ASKER_*`, `E2E_REPORTING_SECRET`), and it runs with `uv run --no-project
+  --with openai==3.57.0 --with httpx==0.28.1 scripts/e2e-gateway.py`.
 
 ## Conventions
 

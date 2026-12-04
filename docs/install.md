@@ -361,7 +361,11 @@ builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's
 `running_since`) and the table `version_events`, the record of building
 ([Security](security.md#the-record-of-building)); every version that exists keeps what it was. For conversations they
 add the tables `conversations`, `conversation_exchanges` and `conversation_events`
-([Security](security.md#conversations)), after builders' own.
+([Security](security.md#conversations)), after builders' own. For gateways they add the column `model_id` to the audit
+table and replace its checks on `event` and `outcome` in one statement, which holds the audit table and each of its
+partitions under an exclusive lock while PostgreSQL checks every stored line against the new checks: until that scan
+ends the backend does not start, and no line is written or read (the pods keep theirs in their buffers). On a large
+trail, upgrade at a quiet hour.
 
 **On an install upgraded from a release without builders, apply the CRDs before you name the first builder.** Helm
 installs a chart's `crds/` on the first install only and never changes them afterwards, so an upgraded cluster still

@@ -79,6 +79,8 @@ install's settings holds back the whole space. So removing a role from a `Space`
 even while another is broken. The problems:
 
 - a problem the loader finds ([Validation](documents.md#validation));
+- a gateway in an install without the backend (`a gateway needs AIsolate's backend, which keeps its audit lines whole;
+  this install has none`): a gateway's lines are kept whole by the backend alone, its stdout copy holding digests;
 - a data source a version resolves without its URL or its `secretRef`;
 - a host, of an LLM URL or of a data source URL a version, its airlock or its space defines, neither mapped in
   `platform.egress.hosts` nor proxied. Such a host of a global entry is a problem on the `Global`'s status

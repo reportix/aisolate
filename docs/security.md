@@ -392,12 +392,15 @@ so this section says what it promises and, as the design does, what it does not.
   `access` decides the same way: roles, callers, machine clients ([Identity](#identity)). The 401 on a gateway's paths,
   the bare base URL included, is in OpenAI's error format with the `WWW-Authenticate` header kept, so OpenAI's own
   client shows it.
-- **Every request that reaches a model is recorded first.** The `gateway_request` line is in the pod's buffer before the
-  model is called, and with `platform.audit.failClosed` on a request whose line the buffer did not keep is refused with
-  503 `audit unavailable`; a full buffer, or a person's key that cannot be had, is refused the same way, with no line
-  and no model reached. An answer line follows when the call ends. A request line without one means the pod stopped
+- **Every request that reaches a model is recorded first** (with `platform.audit.failClosed` on; off, the call goes
+  ahead and the drop is counted in `aisolate.audit.dropped`). The `gateway_request` line is in the pod's buffer before
+  the model is called, and with `platform.audit.failClosed` on a request whose line the buffer did not keep is refused
+  with 503 `audit unavailable`; a full buffer, or a person's key that cannot be had, is refused the same way, with no
+  line and no model reached. An answer line follows when the call ends. A request line without one means the pod stopped
   mid-call, and readers say **No answer recorded**.
-- **Every refusal is recorded.** A request the gateway refuses (401 apart) writes one `refusal` line, the readable
+- **Every refusal is recorded** (with `platform.audit.failClosed` on; off, a refusal whose line cannot be had or kept
+  is still refused, and the drop is counted in `aisolate.audit.dropped`). A request the gateway refuses (401 apart)
+  writes one `refusal` line, the readable
   facts and the reason and no text, and reaches no model. Its `user`, `client` and key are the token's own, never an
   asserted identity: no key is made for a subject whose request was refused.
 - **The text is sealed.** The request, as the caller sent it, and the answer, as delivered, are sealed with the person's
@@ -699,8 +702,8 @@ line already names the version that answered, and a draft's refusal is one more 
   protects the line the pod writes, not the exchange. No developer's code runs in a gateway pod, so only AIsolate's own
   code sees it.
 - **A stolen token** lets its holder ask a gateway's models as that person until it expires, as it lets them ask an
-  airlock, and a stolen fixed key of a listed client lets its holder ask as any person, with `asserted_by` naming the
-  client.
+  airlock, and a listed client's stolen secret, or a token it got with it, lets its holder ask as any person, with
+  `asserted_by` naming the client.
 - **Tool results in a gateway's requests** can hold data from the caller's systems. They are sealed in the request line
   and an opening shows them to the requester; the gateway cannot tell what a caller's tool returned.
 - **Growth.** A conversation of ten requests stores its history ten times, since a gateway keeps no conversation and
@@ -717,7 +720,8 @@ line already names the version that answered, and a draft's refusal is one more 
   version, as for any version: URLs and Secret names, no credential. It holds the whole catalogue's entries, though the
   pod is given the credentials of the models it offers alone.
 - **A gateway pod's buffer is large.** Its audit buffer is `platform.gateway.auditBufferBytes`, 256 MiB, on an
-  `emptyDir` sized at half as much again, which counts toward the pod's ephemeral-storage limit.
+  `emptyDir` sized at the buffer and, beyond it, half as much again or eight of the largest lines, whichever is more
+  ([A gateway pod](configuration.md#a-gateway-pod)), which counts toward the pod's ephemeral-storage limit.
 - **A version may change kind.** A version without code may become a gateway through its form, and back; the old
   endpoint's callers then get 404. Every line carries the revision, so the trail stays unambiguous. A version with
   code cannot become a gateway.
