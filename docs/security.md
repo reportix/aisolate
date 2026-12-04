@@ -373,8 +373,10 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 - **The developer's code shares the pod.** The pod holds the version's ingest token and the tokens of the people
   asking, so hostile code there could open the conversations of the people who ask that airlock, add questions to
   them, and fetch the history of the people whose tokens the pod holds, answers included. It already sees every
-  question and answer the pod serves. A version built in the AIsolate UI runs the code of the version
-  it follows, in a pod of its own with its own ingest token, so that code is there too.
+  question and answer the pod serves. A token of a person the airlock no longer admits reaches the pod too, before
+  admission refuses it, so hostile code there could use that token at the backend, which does not judge admission,
+  and read or delete that person's conversations of the airlock. A version built in the AIsolate UI runs the code of
+  the version it follows, in a pod of its own with its own ingest token, so that code is there too.
 - **A question and an answer are unsealed between the pod and the backend.** The append carries them in clear, and a history
   request's answer carries them back, and the backend seals
   them; the network policies protect them there, not the sealing. The audit line crosses already sealed.
