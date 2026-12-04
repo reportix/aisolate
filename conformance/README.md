@@ -634,7 +634,10 @@ any other (`200`): a number of more than 1,000 digits under any key (`open-numbe
 answer's own object counted (`open-nested-…`); a name of more than 50,000 UTF-16 units, escapes decoded
 (`open-name-of-…`: units here, where a request's names count UTF-8 bytes, since Jackson reads the answer as text) or
 holding a lone surrogate (`open-name-with-a-lone-surrogate`); a string of more than 100,000,000 units; and a byte-order
-mark at its start (`open-byte-order-mark`: Java keeps it in the decoded text and its reader refuses it). These cases
+mark at its start (`open-byte-order-mark`: Java keeps it in the decoded text and its reader refuses it). Within the
+digits, a number is taken whatever its value: `open-number-with-a-huge-exponent` holds `1e9999999999999999999` under a
+key the pod does not know, which Jackson takes and Python's `Decimal` refuses (`InvalidOperation`), so the Python
+runtime keeps every number of the answer as its source text, as its reader of the request does. These cases
 send the answer as a string, so that each runner's own reader can still read this file. What no case can say, since a
 case's body is always sent as valid UTF-8: the answer is decoded as Java decodes it, a malformed sequence replaced by
 U+FFFD and never refused, an encoded surrogate (`ED` then `A0` to `BF`) one sequence where Python's `replace` would take

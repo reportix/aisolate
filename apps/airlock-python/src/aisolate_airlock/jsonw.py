@@ -114,10 +114,24 @@ def read_request(body: bytes):
     return value
 
 
+class Number:
+    """A number of the open's answer, as its source text: never a ``str``, so that it is never mistaken for one, and
+    never converted, since Jackson's reader takes a value that neither a ``Decimal`` nor a float holds
+    (``1e9999999999999999999``), and a conversion would refuse the answer for it."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        return f"Number({self.text})"
+
+
 def read_answer(content: bytes):
     """The open's answer as ``BackendConversations`` reads it: decoded from UTF-8 with what Java replaces replaced,
-    ValueError for an answer Jackson refuses, numbers as ``Decimal``, so a number is never mistaken for a string."""
-    value = _parse(java_text(content), lambda text: decimal.Decimal(_digits(text)))
+    ValueError for an answer Jackson refuses, every number as its source text, a :class:`Number`."""
+    value = _parse(java_text(content), lambda text: Number(_digits(text)))
     _walk(value, _utf16_length, strings=True)
     return value
 

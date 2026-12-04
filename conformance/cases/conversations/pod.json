@@ -892,6 +892,22 @@
       }
     },
     {
+      "id": "open-number-with-a-huge-exponent",
+      "description": "A key the pod does not know holds 1e9999999999999999999, a number of 20 digits whose value no double and no decimal of Python's holds: Jackson's reader takes it, so the answer is usable. A reader keeps its source text and never converts it, as the request's reader does.",
+      "keep": true,
+      "backend": true,
+      "requested": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
+      "open": {"status": 200, "body": "{\"conversation\":\"9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10\",\"questions\":[{\"text\":\"What is my notice period?\",\"at\":\"2026-12-03T10:15:30.123Z\"}],\"ticket\":\"eyJpZCI6IjVmM2EifQ.c2lnbmVkLWJ5LXRoZS1iYWNrZW5k\",\"position\":1e9999999999999999999}"},
+      "record": null,
+      "expect": {
+        "open_request": {"path": "/v1/conversations/open", "headers": {"authorization": "Bearer ingest-token-v1", "aisolate-user-token": "person.token.value", "content-type": "application/json"}, "body": {"space": "hr-space", "airlock": "hr-contracts", "version": "v1", "conversation": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"}},
+        "view": {"id": "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", "questions": [{"text": "What is my notice period?", "at": "2026-12-03T10:15:30.123Z"}]},
+        "append_requests": [],
+        "metrics": [{"name": "aisolate.conversation.opens", "labels": {"airlock": "hr-contracts", "version": "v1", "result": "opened"}}],
+        "log": [{"level": "INFO", "message": "conversation_opened airlock=hr-space/hr-contracts questions=1"}]
+      }
+    },
+    {
       "id": "open-nested-500",
       "description": "500 levels of nesting, the answer's own object counted, are read.",
       "keep": true,
