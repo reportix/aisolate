@@ -5,9 +5,7 @@ import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.INVALI
 import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.MODEL;
 import static com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal.UNSUPPORTED;
 
-import com.reportix.aisolate.airlock.domain.chat.audit.AuditSeal;
 import com.reportix.aisolate.config.AirlockVersionDocument;
-import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -33,13 +31,14 @@ import tools.jackson.databind.node.ObjectNode;
  * checked, sealed as the request line's {@code request} and sent to the model's server.
  *
  * <p>{@link #parse} refuses the first fault in this order: a body that is not one JSON object in
- * UTF-8 with each key once, or nested deeper than {@value #MAX_DEPTH} ({@code invalid}); one whose
- * canonical form, which its request line seals, is past the limit ({@code size}, 413); a field the
- * gateway does not admit or a shape it does not take ({@code field}); a model it does not offer
- * ({@code model}, 404); a field the model's provider cannot honour ({@code unsupported}). Nothing
- * is dropped: what the gateway does not take is refused. A field set to null counts as absent, so a
- * required one set to null is refused and an optional one passes every rule; a field the gateway
- * does not admit is refused whatever its value.
+ * UTF-8 with each key once, nested deeper than {@value #MAX_DEPTH}, or holding a number longer than
+ * {@value WrittenInFull#MAX_NUMBER_LENGTH} characters written in full ({@code invalid}); one whose
+ * canonical form, which its request line seals, is past the limit with each decimal written in full
+ * ({@code size}, 413); a field the gateway does not admit or a shape it does not take ({@code
+ * field}); a model it does not offer ({@code model}, 404); a field the model's provider cannot
+ * honour ({@code unsupported}). Nothing is dropped: what the gateway does not take is refused. A
+ * field set to null counts as absent, so a required one set to null is refused and an optional one
+ * passes every rule; a field the gateway does not admit is refused whatever its value.
  *
  * @param body the request as received, never changed: {@link #upstreamBody} copies it
  * @param modelId the gateway's id of the model asked for, one of its models
@@ -68,22 +67,6 @@ public record GatewayRequest(
    * need.
    */
   public static final int MAX_DEPTH = 128;
-
-  /**
-   * The longest a number may be once written in full, without an exponent: Jackson's own bound on a
-   * number's written length, which every reader of the trail parses under. A decimal is kept as it
-   * came, so {@code 1e-1200} is a few characters here, but a reader that writes it in full ({@code
-   * 0.000…1}, as the backend stores a line in clear) would write 1,202 characters that no reader
-   * could read back, and {@code 1e9999} ten thousand.
-   */
-  public static final int MAX_NUMBER_LENGTH = StreamReadConstraints.DEFAULT_MAX_NUM_LEN;
-
-  /**
-   * Jackson writes no decimal in full whose scale passes this either way ({@code
-   * GeneratorBase.MAX_BIG_DECIMAL_SCALE}), a zero among them, which it would otherwise write as
-   * {@code 0}.
-   */
-  private static final int MAX_PLAIN_SCALE = 9999;
 
   /**
    * A duplicate key refused, since it could be read one way here and another way by the model's
@@ -165,11 +148,13 @@ public record GatewayRequest(
    * Parses and checks what a caller sent.
    *
    * @param received the body as it came, within {@code maxBytes}
-   * @param maxBytes {@code platform.gateway.maxRequestBytes}, which also bounds the canonical form
-   *     the request line seals: written as a decimal, a number can be longer than it came ({@code
-   *     1e-6} is {@code 0.000001}), and {@code parameters} and {@code schema} take any JSON, so a
-   *     body within the limit could make a line the backend refuses for good, after its model was
-   *     called
+   * @param maxBytes {@code platform.gateway.maxRequestBytes}, which also bounds the request as the
+   *     trail keeps it: its canonical form, which the request line seals, with each decimal written
+   *     in full, as the backend stores a line in clear ({@link WrittenInFull}). A number can be
+   *     longer than it came ({@code 1e-6} is {@code 0.000001}, {@code 1e999} a thousand
+   *     characters), and {@code parameters} and {@code schema} take any JSON, so a body within the
+   *     limit could make a line the backend refuses for good, after its model was called, or one it
+   *     stores a hundred times its size
    * @param gatewayModels the gateway's models by id, the only ones a caller may name
    * @param providerOf the catalogue's provider of each of the gateway's models
    * @throws GatewayRefusal for the first fault, in the order above
@@ -180,7 +165,7 @@ public record GatewayRequest(
       List<String> gatewayModels,
       UnaryOperator<String> providerOf) {
     ObjectNode body = jsonObject(received);
-    if (AuditSeal.canonical(body).length > maxBytes) {
+    if (WrittenInFull.length(body) > maxBytes) {
       throw GatewayRefusal.tooLarge();
     }
     checkShapes(body);
@@ -260,45 +245,15 @@ public record GatewayRequest(
       // sent could not be what was read
       throw new GatewayRefusal(INVALID, null, "the body holds a string that is not Unicode");
     }
-    if (!readableInFull(parsed)) {
+    if (!WrittenInFull.readable(parsed)) {
       throw new GatewayRefusal(
           INVALID,
           null,
           "the body holds a number longer than "
-              + MAX_NUMBER_LENGTH
+              + WrittenInFull.MAX_NUMBER_LENGTH
               + " characters written in full");
     }
     return (ObjectNode) parsed;
-  }
-
-  /** Whether every number of the value, written in full, is within {@link #MAX_NUMBER_LENGTH}. */
-  private static boolean readableInFull(JsonNode node) {
-    if (node.isBigDecimal()) {
-      BigDecimal value = node.decimalValue();
-      return Math.abs((long) value.scale()) <= MAX_PLAIN_SCALE
-          && plainLength(value) <= MAX_NUMBER_LENGTH;
-    }
-    for (JsonNode child : node) {
-      if (!readableInFull(child)) return false;
-    }
-    return true;
-  }
-
-  /**
-   * The length of {@link BigDecimal#toPlainString}, counted rather than written: {@code
-   * 1e-999999999} would be a gigabyte of zeros. The parser's own bound keeps an integer, which has
-   * no exponent, within it already.
-   */
-  private static long plainLength(BigDecimal value) {
-    long sign = value.signum() < 0 ? 1 : 0;
-    long digits = value.precision();
-    long scale = value.scale();
-    if (scale <= 0) {
-      // The digits and as many zeros as the scale is below zero; a zero is "0" whatever its scale
-      return value.signum() == 0 ? 1 : sign + digits - scale;
-    }
-    // A point among the digits, or "0." and the zeros before them
-    return digits > scale ? sign + digits + 1 : sign + 2 + scale;
   }
 
   private static boolean unicode(JsonNode node) {

@@ -156,7 +156,10 @@ field the line's kind has always present, `null` when it has nothing:
   delivered and is absent when nothing was (an `upstream_error`, or a plain answer past the limit, which is 502
   `answer_too_large` with the outcome `cut`).
   `answer_bytes` and `maxAnswerBytes` measure the part: the UTF-8 length of the canonical JSON of the assistant
-  message as delivered.
+  message as delivered, each decimal counted written in full, as the backend stores a line in clear (`1e999` counts
+  a thousand characters). A plain answer holding a number longer than 1,000 characters written in full, which no reader
+  could read back from a line in clear, is the server's failure: 502 `upstream_error`, nothing of it relayed and no
+  `answer` on the line.
 - **The order.** The answer line's `ts` is when the call ended, and at least one millisecond after the request line's.
   The two lines share the trace id and the person's key, so with one `ts` a part's additional authenticated data
   ([Security, Sealed text](security.md#sealed-text)) would be the same on both, and a part copied from one line to the
@@ -169,9 +172,10 @@ field the line's kind has always present, `null` when it has nothing:
   and the call goes ahead, so its answer line can be stored alone. A reader takes that line for the answer it is: the
   trace page shows it as the answer, with **No request recorded** on the request's side.
 - **The size.** A line can pass a megabyte: it holds the whole request or answer, sealed (base64, so a third larger).
-  A request whose canonical form, the sealed part, passes `maxRequestBytes` is refused (`size`) before its request
-  line, since a number written as a decimal can be longer than it came (`1e-6` is `0.000001`); so no request line is
-  longer than the backend takes.
+  A request whose canonical form, the sealed part, passes `maxRequestBytes` with each decimal counted written in full,
+  as the backend stores a line in clear, is refused (`size`) before its request line, since a number written in full
+  can be longer than it came (`1e-6` is `0.000001`, `1e999` a thousand characters); so no request line is longer than
+  the backend takes, and no line in clear is stored longer than its limit allows.
   The backend's ingest takes a line up to `max(1048576, 4 × ⌈(max(maxRequestBytes, maxAnswerBytes) + 16) / 3⌉ + 65536)`
   bytes (1,463,660 at the defaults): base64 of the largest part with its tag, plus room for the readable part. It
   follows the gateway's two limits, which the chart gives the backend as well (`AISOLATE_GATEWAY_MAX_REQUEST_BYTES`,
@@ -194,7 +198,7 @@ no `asserted_by`, so no key is made for a subject whose request was refused. The
 set: `role` and `client` (403, as for an airlock), `on_behalf_of_unlisted` (403), `on_behalf_of_person` (400),
 `on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8, nested deeper than 128
 levels, a number longer than 1,000 characters written in full), `field` (400), `unsupported` (400: a field the model's provider cannot honour), `model` (404) and `size` (413:
-the body, or its canonical form, past `maxRequestBytes`). A 401 writes no line, and nor does a
+the body, or its canonical form with each decimal written in full, past `maxRequestBytes`). A 401 writes no line, and nor does a
 503 `audit unavailable` or a request to a version that is no gateway of the pod (404). `GET …/models` writes no line
 when it is admitted, and its `refusal` line when it is refused at admission.
 

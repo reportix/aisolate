@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -27,6 +28,10 @@ class AnswerAssemblyTest {
   private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** As the model's server is read: decimals kept as written. */
+  private static final JsonMapper EXACT =
+      JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
   /** Escapes JSON writes: a quote, a backslash, a line break, a tab, a control character. */
   private static final String ESCAPES = "He said \"no\"\\\nthen\tleft\u0001 / done";
@@ -66,6 +71,22 @@ class AnswerAssemblyTest {
     // Assert
     assertThat(assembly.message()).isEqualTo(message);
     assertThat(assembly.size()).isEqualTo(canonicalLength(message));
+  }
+
+  @Test
+  void givenAPlainAnswersMessageWithADecimal_whenSet_thenItsSizeCountsTheDecimalWrittenInFull() {
+    // Arrange: as the model's server is read, decimals kept as written; 1E+999 canonically, a
+    // thousand characters as the backend stores a line in clear
+    ObjectNode message =
+        (ObjectNode)
+            EXACT.readTree("{\"role\":\"assistant\",\"content\":\"Kestrel.\",\"x\":1e999}");
+    AnswerAssembly assembly = new AnswerAssembly();
+
+    // Act
+    assembly.set(message);
+
+    // Assert
+    assertThat(assembly.size()).isEqualTo(canonicalLength(message) - "1E+999".length() + 1000);
   }
 
   static Stream<Arguments> streams() {

@@ -2,11 +2,13 @@ package com.reportix.aisolate.airlock.domain.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditSeal;
 import com.reportix.aisolate.airlock.domain.chat.audit.GatewayLine.Outcome;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -18,6 +20,10 @@ import tools.jackson.databind.node.ObjectNode;
 class RelayedAnswerTest {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** As the model's server is read: decimals kept as written. */
+  private static final JsonMapper EXACT =
+      JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
   private static final String CHUNK =
       "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\","
@@ -110,6 +116,63 @@ class RelayedAnswerTest {
     // Assert: what was delivered stays recorded
     assertThat(ending).isEqualTo(new Ending(Outcome.ABORTED, 200));
     assertThat(relay.delivered().message().path("content").asString()).isEqualTo("Kestrel");
+  }
+
+  /** A plain completion whose message holds {@code extra}, as the model's server is read. */
+  private static ObjectNode completion(String extra) {
+    return (ObjectNode)
+        EXACT.readTree(
+            "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,"
+                + "\"message\":{\"role\":\"assistant\",\"content\":\"Kestrel.\""
+                + extra
+                + "},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":7}}");
+  }
+
+  /** What the message weighs once each decimal is written in full, as the backend stores it. */
+  private static long inFull(ObjectNode completion, int decimals) {
+    return AuditSeal.canonical(completion.path("choices").path(0).path("message")).length
+        + (long) decimals * (1000 - "1E+999".length());
+  }
+
+  @Test
+  void givenAPlainAnswerAtTheLimitWrittenInFull_whenAnswered_thenRelayedAndOneByteLessCut() {
+    // Arrange: a message whose one decimal is six characters canonically and a thousand in full
+    ObjectNode completion = completion(",\"x\":1e999");
+    long limit = inFull(completion, 1);
+    RelayedAnswer atTheLimit = new RelayedAnswer(caller, limit, false, JSON);
+    Caller other = new Caller();
+    RelayedAnswer pastIt = new RelayedAnswer(other, limit - 1, false, JSON);
+
+    // Act
+    atTheLimit.answer(completion, JSON.writeValueAsBytes(completion));
+    pastIt.answer(completion, JSON.writeValueAsBytes(completion));
+
+    // Assert: past it, the existing answer too large, and no answer on the line
+    assertThat(caller.statuses).containsExactly(200);
+    assertThat(atTheLimit.delivered().size()).isEqualTo(limit);
+    assertThat(other.statuses).containsExactly(502);
+    assertThat(code(other.bodies.getFirst())).isEqualTo("answer_too_large");
+    assertThat(pastIt.ending(new Ending(Outcome.ANSWERED, 200)))
+        .isEqualTo(new Ending(Outcome.CUT, 502));
+    assertThat(pastIt.delivered().message()).isNull();
+  }
+
+  @Test
+  void givenAPlainAnswerHoldingANumberNoReaderReadsBackInFull_whenAnswered_then502UpstreamError() {
+    // Arrange: 1e-10000 is eight characters as sent; no writer of the trail writes it in full
+    ObjectNode completion = completion(",\"x\":1e-10000");
+
+    // Act
+    relay.answer(completion, JSON.writeValueAsBytes(completion));
+    Ending ending = relay.ending(new Ending(Outcome.ANSWERED, 200));
+
+    // Assert: not relayed, no answer on the line, the server's counts kept
+    assertThat(caller.statuses).containsExactly(502);
+    assertThat(code(caller.bodies.getFirst())).isEqualTo("upstream_error");
+    assertThat(ending).isEqualTo(new Ending(Outcome.UPSTREAM_ERROR, 502));
+    assertThat(relay.delivered().message()).isNull();
+    assertThat(relay.delivered().outputTokens()).isEqualTo(7);
   }
 
   private static ObjectNode chunk() {

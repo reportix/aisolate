@@ -188,7 +188,7 @@ public sealed interface GatewayLine permits GatewayLine.Request, GatewayLine.Ans
    *     sent
    * @param toolCallCount how many tool calls the model asked for
    * @param answerBytes the size of the {@code answer} part: the UTF-8 length of the canonical JSON
-   *     of the assistant's message as delivered
+   *     of the assistant's message as delivered, each decimal counted written in full
    * @param durationMs how long the request took
    * @param answer the assistant's message as delivered, its text and tool calls: sealed; null when
    *     none was delivered

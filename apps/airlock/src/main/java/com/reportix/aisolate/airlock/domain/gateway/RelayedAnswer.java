@@ -31,9 +31,12 @@ final class RelayedAnswer implements AnswerRelay {
   private boolean cut;
   private boolean gone;
 
+  /** A plain answer held a number no reader of the trail reads back once written in full. */
+  private boolean unreadable;
+
   /**
    * @param maxAnswerBytes {@code platform.gateway.maxAnswerBytes}: the largest message relayed,
-   *     measured as the answer line's {@code answer_bytes}
+   *     measured as the answer line's {@code answer_bytes}, each decimal written in full
    * @param usageAsked whether the caller asked for a stream's token counts, which the model's
    *     server is always asked for
    */
@@ -46,14 +49,27 @@ final class RelayedAnswer implements AnswerRelay {
   }
 
   /**
-   * The answer's body as it came, unless its message passes the limit: then the caller gets 502
-   * {@code answer_too_large} and nothing of it, which the line says by holding no answer. The
-   * server's counts are kept either way: the model spent the tokens.
+   * The answer's body as it came, unless its message passes the limit, each decimal counted written
+   * in full: then the caller gets 502 {@code answer_too_large} and nothing of it, which the line
+   * says by holding no answer. A message holding a number longer than {@value
+   * WrittenInFull#MAX_NUMBER_LENGTH} characters written in full, which no reader of the trail would
+   * read back from a line in clear, is the server's failure: 502 {@code upstream_error}, nothing of
+   * it relayed, and no answer on the line. The server's counts are kept either way: the model spent
+   * the tokens.
    */
   @Override
   public void answer(ObjectNode completion, byte[] body) {
     delivered.usage(completion.get("usage"));
     JsonNode message = completion.path("choices").path(0).path("message");
+    if (message instanceof ObjectNode object && !WrittenInFull.readable(object)) {
+      unreadable = true;
+      send(
+          502,
+          bytes(
+              AnswerRelay.upstreamError(
+                  "the model's answer holds a number no audit line could keep")));
+      return;
+    }
     delivered.set(message instanceof ObjectNode object ? object : null);
     if (delivered.size() > maxAnswerBytes) {
       delivered.set(null);
@@ -141,6 +157,7 @@ final class RelayedAnswer implements AnswerRelay {
       return new Ending(Outcome.UPSTREAM_ERROR, 502);
     }
     if (cut) return new Ending(Outcome.CUT, sent);
+    if (unreadable) return new Ending(Outcome.UPSTREAM_ERROR, sent);
     if (reported == null) {
       if (streaming && !ended && !gone) end(unrelayed());
       return new Ending(Outcome.UPSTREAM_ERROR, sent);

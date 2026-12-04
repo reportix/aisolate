@@ -931,6 +931,61 @@ class GatewayRequestTest {
     assertThat(((GatewayRefusal) refused).reason()).isEqualTo("size");
   }
 
+  /**
+   * An enum of {@code 1e999}, each six bytes as sent and {@code 1E+999} in the canonical form, but
+   * a thousand characters as the backend stores a line in clear: within the limit as the request
+   * line seals it, some 140 times the limit as it would be stored.
+   */
+  @Test
+  void givenDecimalsWithinTheLimitCanonicallyButPastItWrittenInFull_whenParsed_thenRefusedAsSize() {
+    // Arrange
+    int count = 149_000;
+    byte[] received =
+        request(
+                "gpt",
+                HELLO
+                    + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+                    + "{'enum':["
+                    + ",1e999".repeat(count).substring(1)
+                    + "]}}}]")
+            .getBytes(UTF_8);
+    assertThat((long) AuditSeal.canonical(EXACT.readTree(received)).length)
+        .isLessThanOrEqualTo(LIMIT);
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> GatewayRequest.parse(received, LIMIT, MODELS, PROVIDER_OF::get));
+
+    // Assert: refused as any request past the limit, before its request line
+    assertThat(thrown).isInstanceOf(GatewayRefusal.class);
+    GatewayRefusal refusal = (GatewayRefusal) thrown;
+    assertThat(refusal.status()).isEqualTo(413);
+    assertThat(refusal.reason()).isEqualTo("size");
+  }
+
+  @Test
+  void givenADecimalWrittenInFullToExactlyTheLimit_whenParsed_thenAdmittedAndOneByteLessRefused() {
+    // Arrange: 1e999 is six characters canonically, a thousand written in full
+    byte[] received =
+        request(
+                "gpt",
+                HELLO
+                    + ",'tools':[{'type':'function','function':{'name':'f','parameters':"
+                    + "{'maximum':1e999}}}]")
+            .getBytes(UTF_8);
+    int inFull = AuditSeal.canonical(EXACT.readTree(received)).length - "1E+999".length() + 1000;
+
+    // Act
+    GatewayRequest admitted = GatewayRequest.parse(received, inFull, MODELS, PROVIDER_OF::get);
+    Throwable refused =
+        catchThrowable(() -> GatewayRequest.parse(received, inFull - 1, MODELS, PROVIDER_OF::get));
+
+    // Assert
+    assertThat(admitted.toolCount()).isEqualTo(1);
+    assertThat(refused).isInstanceOf(GatewayRefusal.class);
+    assertThat(((GatewayRefusal) refused).reason()).isEqualTo("size");
+  }
+
   @Test
   void givenACanonicalFormPastTheLimitBesideAFieldNotAdmitted_whenParsed_thenRefusedAsSize() {
     // Arrange: the size before what the body holds, as the received size is

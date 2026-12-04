@@ -522,11 +522,12 @@ read that is
 admitted writes no audit line, and one refused at admission (403, or 400 for the header) writes its `refusal` line.
 
 **Limits.** A body past `platform.gateway.maxRequestBytes` (1,048,576) is 413 `request_too_large`, and so is one whose
-canonical form, which its request line seals, passes it: its keys sorted, nothing between them, and each number as a
-decimal writes it, so `1e-6` counts as `0.000001`. No model is reached, and no request line is longer than the backend
-takes. The gateway's Ingress admits bodies up to twice that limit, so up to it the pod refuses with its refusal line;
+canonical form, which its request line seals, passes it: its keys sorted, nothing between them, and each number
+written in full, as the backend stores a line in clear, so `1e-6` counts as `0.000001` and `1e999` as a thousand
+characters. No model is reached, no request line is longer than the backend takes, and no line in clear is stored longer
+than its limit allows. The gateway's Ingress admits bodies up to twice that limit, so up to it the pod refuses with its refusal line;
 beyond it the ingress answers 413 itself, with no line and no model reached. An answer past
-`platform.gateway.maxAnswerBytes` (1,048,576) is cut, and the line holds what was delivered, with the outcome `cut`; the
+`platform.gateway.maxAnswerBytes` (1,048,576), measured the same way, is cut, and the line holds what was delivered, with the outcome `cut`; the
 model read timeout (`AISOLATE_MODEL_READ_TIMEOUT`) and the exchange's maximum duration
 (`AISOLATE_EXCHANGE_MAX_DURATION`) apply as for a chat, and a call that passes either is 504 `timeout`. A plain answer
 comes whole once the model is done, so it must arrive within the model read timeout (90 s by default): a long generation

@@ -19,9 +19,11 @@ import tools.jackson.databind.node.ObjectNode;
  * the refusal, and each tool call by its index, its name and arguments joined from their pieces.
  *
  * <p>{@link #size()} is what {@code answer_bytes} records and {@code maxAnswerBytes} bounds: the
- * UTF-8 length of the canonical JSON of the message ({@link AuditSeal#canonical}). A stream's is
- * kept as it grows, each piece of text measured once, so a stream of many small chunks costs what
- * its text does; {@link #sizeWith} says what it will be with one more chunk, before it is sent.
+ * UTF-8 length of the canonical JSON of the message ({@link AuditSeal#canonical}), each decimal
+ * counted written in full, as the backend stores a line in clear ({@link WrittenInFull}); a
+ * stream's message is built of strings alone, which have no other form. A stream's is kept as it
+ * grows, each piece of text measured once, so a stream of many small chunks costs what its text
+ * does; {@link #sizeWith} says what it will be with one more chunk, before it is sent.
  */
 public final class AnswerAssembly {
 
@@ -65,7 +67,7 @@ public final class AnswerAssembly {
    */
   public void set(ObjectNode message) {
     whole = message;
-    wholeSize = message == null ? 0 : AuditSeal.canonical(message).length;
+    wholeSize = message == null ? 0 : WrittenInFull.length(message);
   }
 
   /**
