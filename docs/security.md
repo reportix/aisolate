@@ -275,7 +275,8 @@ memory keys it lets the backend's role open at any time, since a conversation is
 
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
-never handed out, and AIsolate opens a sealed line for nobody yet. The memory key seals an airlock's conversations
+never handed out: the backend unwraps it itself, for one person's lines within an approved, recorded opening and
+for nothing else ([Openings](#openings)). The memory key seals an airlock's conversations
 ([Conversations](#conversations)); the backend alone unwraps it, and no pod is ever handed it.
 
 ## Conversations
@@ -549,10 +550,36 @@ which tools ran, without what was said.
   whose `sealed` is no seal. It checks no more than that: the readable fields are stored as the pod wrote them. Lines stored before sealing existed stay as they are, `clear`, and are shown as before.
 - **The chain covers the line as stored,** the ciphertext and the wrapped key included, so a changed sealed part
   breaks the chain as any changed line does.
-- **AIsolate opens a sealed line for nobody yet.** Only the person's private key opens it, and neither the pod nor
-  any endpoint of the backend hands it out: the text cannot be read in AIsolate until openings exist. The private
+- **A sealed line opens within an opening, and nowhere else.** Only the person's private key opens it, and neither
+  the pod nor any endpoint of the backend hands it out: the backend uses it inside an opening ([Openings](#openings))
+  and returns the text of the lines the opening covers, never the key. The private
   half is wrapped under the master key, so whoever can unwrap a person's keys can open every line sealed for that
   person ([Residual risks](#residual-risks)).
+
+### Openings
+
+An **opening** is a request by an auditor to read one person's lines for a period and a scope, decided by an approver
+([Audit, Openings](audit.md#openings)). Its layers:
+
+- **Two people.** The request is the auditor's (`aisolate-auditor`); an approver (`aisolate-audit-approver`), never
+  the requester by the token's `sub`, approves or denies it. The approver reads no audit line, and the admin reads
+  what the auditor reads but requests nothing. An install that sets `platform.audit.openings.approvals` to `1`
+  approves a request as it is made, and its record says so.
+- **Bounded.** An opening has a period of at most `platform.audit.openings.maxDays` days and optionally a space or an
+  airlock; it stays open for `platform.audit.openings.hours` after its approval, and a request undecided after
+  `platform.audit.openings.lapseDays` lapses. A read names its opening and is refused unless the opening is the
+  caller's, approved and not ended.
+- **Held briefly.** The backend unwraps the person's key on the first read and keeps it in memory for at most five
+  minutes at a time, only after the `key_unwrapped` event has committed; it never writes it anywhere. The ending of an
+  opening, and a restart, drop it.
+- **Recorded before it is served.** Every step, every unwrap, every read that serves text and every line or key a read answers `unreadable` is an event of the record of openings,
+  `audit_opening_events`: append-only (a role that may only INSERT and SELECT, and a trigger that refuses UPDATE,
+  DELETE and TRUNCATE) and chained in one hash chain for the install, `GET /v1/audit/openings/verify`. An unwrap whose
+  read the opening's end refused is recorded alone. Only a record that cannot be written leaves one out: the read is
+  refused, no text is served without its record, the key is not kept, and nothing of that read is recorded, its
+  unwrap included. Each event is printed to stdout as one JSON line for a SIEM. No event holds a question, an
+  answer, a tool argument, a grounding or a key, and neither does a log line or a refusal.
+- **Whole or not at all.** A line opens whole or is `unreadable`; never part of its text.
 
 ### What the trail proves, and what it does not
 
@@ -617,8 +644,13 @@ line already names the version that answered, and a draft's refusal is one more 
   user and the client, the conversation's id, the time and the trace id, the outcome and its reason, the tools'
   names, data sources, row counts and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
-  used, how it was judged and what it cost, not its words.
-- Until openings exist, AIsolate shows sealed text to nobody: not the person who asked, an auditor or an admin.
+  used, how it was judged and what it cost, not its words, which only an opening reads.
+- While an opening is read, the backend holds one person's private key in memory, for at most five minutes at a time:
+  whoever can read the backend's memory in that time reads it.
+- A person's key opens all their lines. The period and the scope of an opening are the backend's to enforce, not
+  the key's: a request for one day does not make the key open that day alone.
+- With the `secret` provider the backend itself unwraps keys under the master key, so a compromised backend can unwrap
+  any person's key, with or without an opening.
   Whoever can unwrap a person's keys (with `secret`, the `audit-key` Secret with the database; with `aws-kms`, the
   backend's AWS role, as far as the key policy lets it; or Java code a deploy runs in the backend, below) can open
   every line sealed for that person. Lines stored before sealing are in clear in the table

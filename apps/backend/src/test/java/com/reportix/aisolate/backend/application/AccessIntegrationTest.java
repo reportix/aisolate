@@ -35,9 +35,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Who may call what, GitLab's group model: andrew is the admin; in roles-lab jasmine is a
  * developer; in roles-other jasmine is only a user; the auditor reads the audit and develops none;
- * guest has no role, develops none and is a builder of roles-lab, which opens the building
- * endpoints to them and nothing else. Bodies are empty, so an allowed call fails its own checks
- * (400, 404) and changes nothing: only the guard's 403 counts.
+ * the approver decides requests to read a person's audit text and reads no audit line;
+ * auditor-approver holds both of those roles; guest has no role, develops none and is a builder of
+ * roles-lab, which opens the building endpoints to them and nothing else. Bodies are empty, so an
+ * allowed call fails its own checks (400, 404) and changes nothing: only the guard's 403 counts.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -160,6 +161,57 @@ class AccessIntegrationTest {
     "auditor,    GET,    /v1/spaces/roles-lab/build/events,   true",
     "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v/counts, false",
     "jasmine,    GET,    /v1/spaces/roles-other/build/events, false",
+    // Openings of a person's audit text: the auditor alone requests; the auditor, the approver
+    // and the admin read the openings and their record; a developer and a builder neither
+    "auditor,    POST,   /v1/audit/openings,                  true",
+    "approver,   POST,   /v1/audit/openings,                  false",
+    "andrew,     POST,   /v1/audit/openings,                  false",
+    "jasmine,    POST,   /v1/audit/openings,                  false",
+    "guest,      POST,   /v1/audit/openings,                  false",
+    "auditor,    GET,    /v1/audit/openings,                  true",
+    "approver,   GET,    /v1/audit/openings,                  true",
+    "andrew,     GET,    /v1/audit/openings,                  true",
+    "jasmine,    GET,    /v1/audit/openings,                  false",
+    "guest,      GET,    /v1/audit/openings,                  false",
+    "auditor,    GET,    /v1/audit/openings/999999999,        true",
+    "approver,   GET,    /v1/audit/openings/999999999,        true",
+    "andrew,     GET,    /v1/audit/openings/999999999,        true",
+    "jasmine,    GET,    /v1/audit/openings/999999999,        false",
+    "guest,      GET,    /v1/audit/openings/999999999,        false",
+    "auditor,    GET,    /v1/audit/openings/events,           true",
+    "approver,   GET,    /v1/audit/openings/events,           true",
+    "andrew,     GET,    /v1/audit/openings/events,           true",
+    "jasmine,    GET,    /v1/audit/openings/events,           false",
+    "guest,      GET,    /v1/audit/openings/events,           false",
+    "auditor,    GET,    /v1/audit/openings/verify,           true",
+    "approver,   GET,    /v1/audit/openings/verify,           true",
+    "andrew,     GET,    /v1/audit/openings/verify,           true",
+    "jasmine,    GET,    /v1/audit/openings/verify,           false",
+    "guest,      GET,    /v1/audit/openings/verify,           false",
+    // Deciding a request is the approver's, whoever else they are, and never the admin's;
+    // withdrawing and closing are the auditor's, who requests
+    "approver,   POST,   /v1/audit/openings/999999999/approve,  true",
+    "auditor-approver, POST, /v1/audit/openings/999999999/approve, true",
+    "auditor,    POST,   /v1/audit/openings/999999999/approve,  false",
+    "andrew,     POST,   /v1/audit/openings/999999999/approve,  false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/approve,  false",
+    "guest,      POST,   /v1/audit/openings/999999999/approve,  false",
+    "approver,   POST,   /v1/audit/openings/999999999/deny,     true",
+    "auditor-approver, POST, /v1/audit/openings/999999999/deny, true",
+    "auditor,    POST,   /v1/audit/openings/999999999/deny,     false",
+    "andrew,     POST,   /v1/audit/openings/999999999/deny,     false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/deny,     false",
+    "guest,      POST,   /v1/audit/openings/999999999/deny,     false",
+    "auditor,    POST,   /v1/audit/openings/999999999/withdraw, true",
+    "approver,   POST,   /v1/audit/openings/999999999/withdraw, false",
+    "andrew,     POST,   /v1/audit/openings/999999999/withdraw, false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/withdraw, false",
+    "guest,      POST,   /v1/audit/openings/999999999/withdraw, false",
+    "auditor,    POST,   /v1/audit/openings/999999999/close,    true",
+    "approver,   POST,   /v1/audit/openings/999999999/close,    false",
+    "andrew,     POST,   /v1/audit/openings/999999999/close,    false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/close,    false",
+    "guest,      POST,   /v1/audit/openings/999999999/close,    false",
     // A person's conversations erased: the admin's alone, so neither a developer, a builder nor
     // the auditor. A blank subject, which the admin's call is then refused for (400)
     "andrew,     DELETE, /v1/conversations?subject=%20,       true",

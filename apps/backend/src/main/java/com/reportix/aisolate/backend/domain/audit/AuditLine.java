@@ -42,10 +42,17 @@ public record AuditLine(String body, String digest, Columns columns) {
   /** The line's parts a pod seals, besides each tool call's arguments. */
   private static final List<String> PARTS = List.of("question", "answer", "grounding");
 
-  /** A person's key, as the key directory names it. */
-  private static final Pattern KEY_ID = Pattern.compile("pk_[0-9a-f]{16}");
+  /**
+   * A person's key, as the key directory names it: the list's key_id filter takes this form too.
+   */
+  static final Pattern KEY_ID = Pattern.compile("pk_[0-9a-f]{16}");
 
-  private static final JsonMapper CANONICAL =
+  /**
+   * What a chained body is written and read with: keys sorted at every depth, compact, decimals as
+   * written, a key given twice refused. The record of openings writes its bodies with it too, so
+   * both chains hash one canonical form.
+   */
+  public static final JsonMapper CANONICAL =
       JsonMapper.builder()
           .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
           .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
