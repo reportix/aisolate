@@ -213,6 +213,32 @@ class ConversationErasureIntegrationTest {
   }
 
   @ParameterizedTest
+  @MethodSource("subjectsNoKeyCanBeFor")
+  void givenASubjectNoKeyCanBeFor_whenErased_then400NamingTheSubjectAndNoRecord(String subject) {
+    // Arrange
+    store(eric, space, first, "conversation-1", 1);
+
+    // Act
+    HttpResponse<String> response = erase("subject=" + subject);
+
+    // Assert: refused as a person whose conversations cannot exist, before anything is removed
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()).path("detail").asString()).isEqualTo("subject");
+    assertThat(events()).isEmpty();
+    assertThat(conversationsOf(eric)).isEqualTo(1);
+  }
+
+  /**
+   * The query's text, percent-encoded. No lone surrogate: no UTF-8 holds one, and Tomcat refuses
+   * the bytes that would ({@code %ED%A0%80}) and drops the parameter, which is then missing.
+   */
+  static Stream<Arguments> subjectsNoKeyCanBeFor() {
+    return Stream.of(
+        arguments(named("1,025 bytes", encoded("é".repeat(512) + "a"))),
+        arguments(named("U+0000", "a%00b")));
+  }
+
+  @ParameterizedTest
   @MethodSource("placesThatCannotBe")
   void givenAPlaceNoSpaceOrAirlockCanHave_whenErased_then400AndNoRecord(
       String parameter, String value) {

@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.application;
 
 import static com.reportix.aisolate.backend.application.ConversationPod.JSON;
+import static com.reportix.aisolate.backend.application.ConversationPod.appendBody;
 import static com.reportix.aisolate.backend.application.ConversationPod.ingestToken;
 import static com.reportix.aisolate.backend.application.ConversationPod.openBody;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,11 +17,21 @@ import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository;
+import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Slot;
+import com.reportix.aisolate.backend.domain.personkey.PersonKeyRepository;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal.Address;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal.Part;
+import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
+import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
+import com.reportix.aisolate.backend.infrastructure.keys.SecretKeyService;
 import com.reportix.aisolate.backend.infrastructure.security.UserTokens;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
@@ -31,6 +42,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -47,11 +60,13 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The open's check of a person's token (C2, check 5) against a users' identity provider served
  * here: keys that cannot be fetched are its absence, a 503, never a refusal; and a person whose
- * subject no key can be for is refused as a token is, before any key is made.
+ * subject no key can be for is refused as a token is, before any key is made. And, people being
+ * made here at will, a person whose memory key no longer opens (check 6, decision 2).
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -64,6 +79,12 @@ import org.springframework.test.context.ContextConfiguration;
       ConversationPersonTokenIntegrationTest.UsersProviderServedHere.class
     })
 class ConversationPersonTokenIntegrationTest {
+
+  private static final String CONVERSATION = "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10";
+  private static final Instant AT = Instant.parse("2026-12-03T10:15:30.123Z");
+
+  /** Another master key, the bytes 20 to 3f: what a Secret generated again holds. */
+  private static final String ANOTHER_MASTER_KEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 
   /** The provider's signing key, whose public half it serves. */
   private static final RSAKey SERVED = rsaKey("users");
@@ -96,6 +117,10 @@ class ConversationPersonTokenIntegrationTest {
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
+  @Autowired MeterRegistry meters;
+  @Autowired PersonKeyRepository personKeys;
+  @Autowired ConversationRepository conversations;
+  @Autowired TransactionOperations transactions;
 
   private final String admin = Tokens.forOperator("andrew", "password");
 
@@ -128,6 +153,8 @@ class ConversationPersonTokenIntegrationTest {
     String subject = "away-" + UUID.randomUUID();
     String token = signed(ROTATED, subject);
     AWAY.set(true);
+    // the other tests' people have keys, whichever ran first
+    long before = keys();
 
     // Act
     HttpResponse<String> response = open(token);
@@ -136,7 +163,7 @@ class ConversationPersonTokenIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(503);
     assertThat(JSON.readTree(response.body()).path("detail").asString())
         .isEqualTo("identity provider unavailable");
-    assertThat(keys()).isZero();
+    assertThat(keys()).isEqualTo(before);
   }
 
   static Stream<Arguments> subjects() {
@@ -168,11 +195,80 @@ class ConversationPersonTokenIntegrationTest {
     assertThat(keys()).isEqualTo(before + (status == 200 ? 1 : 0));
   }
 
+  @Test
+  void givenAPersonWhoseMemoryKeyNoLongerOpens_whenTheirConversationGoesOn_thenItStartsAfresh() {
+    // Arrange: what a backend on another master key kept for a person, their memory key and one
+    // exchange sealed under it; a person made here, so that no backend holds their key in memory
+    String subject = "stale-" + UUID.randomUUID();
+    String token = signed(SERVED, subject);
+    String staleKey = keptByAnotherMasterKey(subject, "What is my notice period?");
+    double replaced = counted("aisolate.conversations.keys.replaced");
+    double unreadable = counted("aisolate.conversations.unreadable");
+
+    // Act: the conversation goes on as a pod carries it on, an open, an append, an open
+    HttpResponse<String> opened = open(token);
+    HttpResponse<String> appended =
+        pod.append(
+            ingestToken(space, airlock, "v1"),
+            appendBody(
+                JSON.readTree(opened.body()).path("ticket").asString(), AT, "And for a manager?"));
+    HttpResponse<String> again = open(token);
+
+    // Assert: the earlier question skipped and counted at each open, the key replaced once, and
+    // the new question kept under the new key
+    assertThat(opened.statusCode()).as(opened.body()).isEqualTo(200);
+    assertThat(JSON.readTree(opened.body()).path("questions")).isEmpty();
+    assertThat(appended.statusCode()).as(appended.body()).isEqualTo(201);
+    assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+    assertThat(JSON.readTree(again.body()).path("questions"))
+        .isEqualTo(
+            JSON.createArrayNode()
+                .add(
+                    JSON.createObjectNode()
+                        .put("text", "And for a manager?")
+                        .put("at", AT.toString())));
+    assertThat(counted("aisolate.conversations.keys.replaced")).isEqualTo(replaced + 1);
+    assertThat(counted("aisolate.conversations.unreadable")).isEqualTo(unreadable + 2);
+    assertThat(personKeys.find(subject, KeyPurpose.MEMORY).orElseThrow().keyId())
+        .isNotEqualTo(staleKey);
+  }
+
   private HttpResponse<String> open(String userToken) {
     return pod.open(
-        ingestToken(space, airlock, "v1"),
-        userToken,
-        openBody(space, airlock, "v1", "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10"));
+        ingestToken(space, airlock, "v1"), userToken, openBody(space, airlock, "v1", CONVERSATION));
+  }
+
+  /**
+   * The person's memory key as a backend on {@link #ANOTHER_MASTER_KEY} made it, which this one's
+   * key service says does not open, and their conversation's first exchange sealed under it, as
+   * that backend stored it; answers the key's id.
+   */
+  private String keptByAnotherMasterKey(String subject, String question) {
+    SecretKeyService elsewhere = new SecretKeyService(ANOTHER_MASTER_KEY, false);
+    CreatedKey made = elsewhere.createDataKey(subject, KeyPurpose.MEMORY);
+    String keyId = "pk_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    personKeys.insertIfAbsent(keyId, subject, KeyPurpose.MEMORY, made, SecretKeyService.PROVIDER);
+    SecretKey key =
+        new SecretKeySpec(
+            elsewhere.unwrap(subject, KeyPurpose.MEMORY, made.wrappedKey(), made.masterKeyRef()),
+            "AES");
+    transactions.executeWithoutResult(status -> {
+      Slot slot = conversations.take(space, airlock, subject, CONVERSATION, keyId);
+      Address address = new Address(space, airlock, CONVERSATION, slot.position(), subject);
+      conversations.insert(
+          slot,
+          AT.minusSeconds(60),
+          "v1",
+          null,
+          UUID.randomUUID().toString(),
+          ConversationSeal.seal(
+              key, address, Part.QUESTION, question.getBytes(StandardCharsets.UTF_8)));
+    });
+    return keyId;
+  }
+
+  private double counted(String counter) {
+    return meters.get(counter).counter().count();
   }
 
   private long keys() {
