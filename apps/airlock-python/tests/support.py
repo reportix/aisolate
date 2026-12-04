@@ -260,16 +260,18 @@ class Trickling:
 
 
 def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0, keys=None,
-            fail_closed=True, conversations=None):
-    """The airlock over ASGI and its stdout. Without ``sink`` a pod without an ingest; with one, ``keys`` go with it."""
-    out = io.StringIO()
-    audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out, keys=keys,
-                               fail_closed=fail_closed)
+            fail_closed=True, conversations=None, audit_log=None):
+    """The airlock over ASGI and its stdout. Without ``sink`` a pod without an ingest; with one, ``keys`` go with it.
+    ``audit_log``, a trail made as the pod's start makes it, takes the place of all three; its ``out`` is the stdout
+    returned."""
+    if audit_log is None:
+        audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=io.StringIO(), keys=keys,
+                                   fail_closed=fail_closed)
     agent = AgentLoop(model, tools or Tools(), list(handlers), audit_log, max_duration)
     app = create_app(airlock, agent, verifier or Verifier(), audit_log,
                      Settings("http://aisolate.localhost", "http://idp/realms/acme"), conversations=conversations)
     client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://airlock")
-    return client, out
+    return client, audit_log.out
 
 
 def lines(out) -> list[dict]:

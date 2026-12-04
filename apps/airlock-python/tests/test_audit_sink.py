@@ -448,19 +448,73 @@ def test_given_no_ingest_when_the_key_is_asked_then_none_and_the_backend_is_not_
     assert key is None
 
 
-@pytest.mark.parametrize("ingest", [True, False], ids=["an ingest without keys", "keys without an ingest"])
-def test_given_an_ingest_and_keys_not_in_step_when_the_log_is_made_then_refused(ingest, tmp_path):
-    # Arrange: a pod with an ingest seals, so it cannot be without its keys, nor keys without one
+def test_given_an_ingest_and_clear_text_when_recorded_then_the_clear_line_goes_everywhere_and_no_key_is_asked(
+        tmp_path):
+    # Arrange: a development install's pod. Its keys are none: asking them would raise, so a key asked is a failure
+    # here, not a quiet None
+    token, buffer = tmp_path / "token", tmp_path / "buffer"
+    token.write_text("the-ingest-token\n")
+    buffer.mkdir()
+    out = io.StringIO()
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(buffer), 1 << 20, True)
+    log = audit.AuditLog(sink, stdout=True, out=out, keys=None, fail_closed=True, text="clear")
+    dropped = audit.DROPPED._value.get()
+
+    # Act
+    key = log.sealing_key("acme", "hr", "v1", SUBJECT)
+    log.record(_exchange(), key)
+
+    # Assert: the one clear line, the same on stdout and in the buffer the backend is sent from
+    assert log.seals is False
+    assert key is None
+    [stdout] = out.getvalue().splitlines()
+    assert Pod(log, out, buffer).buffered() == [stdout]
+    line = json.loads(stdout)
+    assert line["text"] == "clear"
+    assert "sealed" not in line
+    assert line["question"] == QUESTION
+    assert line["tools"][0]["args"]["entity"] == ARGUMENT
+    assert audit.DROPPED._value.get() == dropped
+
+
+# A pod's ingest, its text and whether it is given keys, where the keys do not go with the mode.
+KEYS_THAT_DO_NOT_MATCH_THE_MODE = {
+    "an ingest, sealed, no keys": (True, "sealed", False),
+    "an ingest, clear, keys": (True, "clear", True),
+    "no ingest, sealed, keys": (False, "sealed", True),
+    "no ingest, clear, keys": (False, "clear", True),
+}
+
+
+@pytest.mark.parametrize("case", KEYS_THAT_DO_NOT_MATCH_THE_MODE)
+def test_given_keys_that_do_not_match_the_mode_when_the_log_is_made_then_refused(case, tmp_path):
+    # Arrange: keys go exactly with a pod that seals, an ingest and sealed text, so that a pod never asks for a key it
+    # will not seal with, nor goes without one it must seal with
+    ingest, text, with_keys = KEYS_THAT_DO_NOT_MATCH_THE_MODE[case]
     sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events" if ingest else None, None, str(tmp_path), 1 << 20,
                            True)
-    keys = None if ingest else AuditKeys("http://127.0.0.1:9/v1/audit/keys", None)
+    keys = AuditKeys("http://127.0.0.1:9/v1/audit/keys", None) if with_keys else None
 
     # Act
     with pytest.raises(ValueError) as refused:
-        audit.AuditLog(sink, keys=keys)
+        audit.AuditLog(sink, keys=keys, text=text)
 
     # Assert
-    assert str(refused.value) == "a pod with an ingest seals: its keys go with it"
+    assert str(refused.value) == "keys go exactly with a pod that seals: an ingest and sealed text"
+
+
+@pytest.mark.parametrize("text", ["Clear", "CLEAR", " clear", "", None])
+def test_given_a_text_that_is_no_mode_when_the_log_is_made_then_refused(text, tmp_path):
+    # Arrange: the log takes a mode, not a setting, which audit.text_mode has already read. Java's enum cannot be
+    # anything else; a string can, and an ingest without keys must never take a near miss for clear
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", None, str(tmp_path), 1 << 20, True)
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        audit.AuditLog(sink, keys=None, text=text)
+
+    # Assert
+    assert str(refused.value) == f"a pod's audit text is sealed or clear, not {text!r}"
 
 
 def _strict_stdout() -> tuple[io.BytesIO, io.TextIOWrapper]:
