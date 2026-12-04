@@ -6,11 +6,16 @@ import java.util.Map;
 /**
  * What a governed query returns and a tool hands back to the model: the rows, their columns, and
  * the evidence of how they were obtained (the rule version, the rules that matched, a hash of the
- * SQL shape) and what its columns mean (the labels). {@code rows} reach the model only; AIsolate
- * strips them before anything reaches the client.
+ * SQL shape, the fingerprint of the restrictions applied) and what its columns mean (the labels).
+ * {@code rows} reach the model only; AIsolate strips them before anything reaches the client.
  *
  * @param labels what the columns mean, from the entity; null for a result a tool built itself,
  *     whose figures are then shown without a subject, a period or a unit
+ * @param obligationsHash the fingerprint of the restrictions the governed query applied, for the
+ *     audit line: the SHA-256 of the rule version, the row filter with its bound values, the hidden
+ *     and masked columns and the minimum group size. Two calls with the same fingerprint read under
+ *     the same restrictions. {@code ""} for a denied query, and for a result a tool built itself
+ *     unless it copies one from a governed query's result, as it can its {@code rules}
  */
 public record Result(
     String entity,
@@ -20,7 +25,21 @@ public record Result(
     String ruleVersion,
     List<String> rules,
     String sqlHash,
-    Labels labels) {
+    Labels labels,
+    String obligationsHash) {
+
+  /** A result without the fingerprint: the constructor before it, so older plugin code compiles. */
+  public Result(
+      String entity,
+      int rowCount,
+      List<String> columns,
+      List<Map<String, Object>> rows,
+      String ruleVersion,
+      List<String> rules,
+      String sqlHash,
+      Labels labels) {
+    this(entity, rowCount, columns, rows, ruleVersion, rules, sqlHash, labels, "");
+  }
 
   /** A result without labels. */
   public Result(
@@ -31,7 +50,7 @@ public record Result(
       String ruleVersion,
       List<String> rules,
       String sqlHash) {
-    this(entity, rowCount, columns, rows, ruleVersion, rules, sqlHash, null);
+    this(entity, rowCount, columns, rows, ruleVersion, rules, sqlHash, null, "");
   }
 
   /** A denied query: indistinguishable from "there is nothing to see". */

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.support.SealedLines;
+import com.reportix.aisolate.config.AuditText;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,14 +18,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpStatus;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * What the ingest takes for an audit line: a sealed one, whole, and nothing that says or carries
- * its text in clear; of each event, the outcomes it has. A line stored before sealing still reads,
- * as clear.
+ * What the ingest takes for an audit line: in a sealing install a sealed one, whole, and nothing
+ * that says or carries its text in clear; in a development install a clear one too, when it says
+ * so; of each event, the outcomes it has. A line stored before sealing still reads, as clear.
  */
 class AuditLineTest {
 
@@ -41,7 +43,7 @@ class AuditLineTest {
     String line = SealedLines.sealed(caseId);
 
     // Act
-    AuditLine parsed = AuditLine.parse(line);
+    AuditLine parsed = AuditLine.parse(line, AuditText.SEALED);
 
     // Assert: and the stored body gives the same columns again, which verify relies on
     assertThat(parsed.columns().textMode()).isEqualTo("sealed");
@@ -79,9 +81,9 @@ class AuditLineTest {
 
   @ParameterizedTest
   @MethodSource("linesNotSealed")
-  void givenALineThatIsNotSealed_whenParsed_thenRefused(String line) {
+  void givenASealingInstallAndALineThatIsNotSealed_whenParsed_thenRefused(String line) {
     // Arrange / Act
-    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line, AuditText.SEALED));
 
     // Assert
     assertRefused(thrown, "text: sealed is required");
@@ -122,12 +124,13 @@ class AuditLineTest {
 
   @ParameterizedTest
   @MethodSource("textLeftOnASealedLine")
-  void givenASealedLineThatStillCarriesText_whenParsed_thenRefused(String line, String detail) {
-    // Arrange / Act
-    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
-
-    // Assert: the field is named, its value is not
-    assertRefused(thrown, detail);
+  void givenASealedLineThatStillCarriesText_whenParsed_thenRefusedInEitherInstall(
+      String line, String detail) {
+    // Act / Assert: a development install takes sealed lines too, with the same checks, so a line
+    // marked sealed never stores clear text under that mark. The field is named, its value is not
+    for (AuditText install : AuditText.values()) {
+      assertRefused(catchThrowable(() -> AuditLine.parse(line, install)), detail);
+    }
   }
 
   static Stream<Arguments> malformedSeals() {
@@ -215,12 +218,12 @@ class AuditLineTest {
 
   @ParameterizedTest
   @MethodSource("malformedSeals")
-  void givenASealedLineWhoseSealIsMalformed_whenParsed_thenRefused(String line, String detail) {
-    // Arrange / Act
-    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
-
-    // Assert
-    assertRefused(thrown, detail);
+  void givenASealedLineWhoseSealIsMalformed_whenParsed_thenRefusedInEitherInstall(
+      String line, String detail) {
+    // Act / Assert
+    for (AuditText install : AuditText.values()) {
+      assertRefused(catchThrowable(() -> AuditLine.parse(line, install)), detail);
+    }
   }
 
   static Stream<Arguments> linesOfTheFourEvents() {
@@ -342,7 +345,7 @@ class AuditLineTest {
     // Arrange / Act
     String verdict;
     try {
-      verdict = "taken, outcome " + AuditLine.parse(line).columns().outcome();
+      verdict = "taken, outcome " + AuditLine.parse(line, AuditText.SEALED).columns().outcome();
     } catch (AuditException refused) {
       verdict = refused.getStatus().value() + " " + refused.getMessage();
     }
@@ -357,15 +360,108 @@ class AuditLineTest {
     String line = sealed("refusal", l -> l.remove("tools"));
 
     // Act
-    AuditLine parsed = AuditLine.parse(line);
+    AuditLine parsed = AuditLine.parse(line, AuditText.SEALED);
 
     // Assert
     assertThat(JSON.readTree(parsed.body()).has("tools")).isFalse();
   }
 
+  /** What became of a line: taken, with its mode and the question its body holds, or refused. */
+  record Outcome(String textMode, String question, String refusal) {
+
+    static Outcome taken(String textMode, String question) {
+      return new Outcome(textMode, question, null);
+    }
+
+    static Outcome refused(String detail) {
+      return new Outcome(null, null, "400 " + detail);
+    }
+  }
+
+  static Stream<Arguments> installsAndLines() {
+    String question = JSON.readTree(SealedLines.clear("exchange")).path("question").asString();
+    String seal = JSON.readTree(SealedLines.sealed("exchange")).path("sealed").toString();
+    return Stream.of(
+        arguments(
+            AuditText.SEALED,
+            named("a sealed line", SealedLines.sealed("exchange")),
+            Outcome.taken("sealed", null)),
+        arguments(
+            AuditText.SEALED,
+            named("a clear line", clearLine(line -> {})),
+            Outcome.refused("text: sealed is required")),
+        arguments(
+            AuditText.CLEAR,
+            named("a clear line", clearLine(line -> {})),
+            Outcome.taken("clear", question)),
+        // Written before a switch to clear, by a pod that buffered it: kept
+        arguments(
+            AuditText.CLEAR,
+            named("a sealed line", SealedLines.sealed("exchange")),
+            Outcome.taken("sealed", null)),
+        arguments(
+            AuditText.CLEAR,
+            named(
+                "a clear line holding a seal",
+                clearLine(line -> line.set("sealed", JSON.readTree(seal)))),
+            Outcome.refused("sealed: not on a clear line")),
+        // A key alone, as on a sealed line: its value null included
+        arguments(
+            AuditText.CLEAR,
+            named("a clear line holding sealed null", clearLine(line -> line.putNull("sealed"))),
+            Outcome.refused("sealed: not on a clear line")),
+        // Sealed in everything but the word: clear lines carry no seal
+        arguments(
+            AuditText.CLEAR,
+            named(
+                "a sealed line saying clear",
+                SealedLines.sealed("exchange", Map.of("text", "clear"))),
+            Outcome.refused("sealed: not on a clear line")),
+        // A line that does not say which it is is neither: as a pod from before sealing wrote it
+        arguments(
+            AuditText.CLEAR,
+            named("a line without text", SealedLines.clear("exchange")),
+            Outcome.refused("text: sealed or clear is required")),
+        arguments(
+            AuditText.CLEAR,
+            named("a line saying Clear", clearLine(line -> line.put("text", "Clear"))),
+            Outcome.refused("text: sealed or clear is required")),
+        arguments(
+            AuditText.CLEAR,
+            named("a line whose text is null", clearLine(line -> line.putNull("text"))),
+            Outcome.refused("text: sealed or clear is required")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("installsAndLines")
+  void givenAnInstallAndALine_whenParsed_thenTakenOrRefused(
+      AuditText install, String line, Outcome expected) {
+    // Act
+    Outcome outcome;
+    try {
+      AuditLine parsed = AuditLine.parse(line, install);
+      JsonNode question = JSON.readTree(parsed.body()).path("question");
+      outcome =
+          Outcome.taken(
+              parsed.columns().textMode(), question.isString() ? question.asString() : null);
+    } catch (AuditException refused) {
+      outcome = new Outcome(null, null, refused.getStatus().value() + " " + refused.getMessage());
+    }
+
+    // Assert
+    assertThat(outcome).isEqualTo(expected);
+  }
+
   private static void assertRefused(Throwable thrown, String detail) {
     assertThat(thrown).isInstanceOf(AuditException.class).hasMessage(detail);
     assertThat(((AuditException) thrown).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+  }
+
+  /** The exchange as a pod of a development install writes it, after {@code change}. */
+  private static String clearLine(Consumer<ObjectNode> change) {
+    ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.clearMarked("exchange", Map.of()));
+    change.accept(line);
+    return JSON.writeValueAsString(line);
   }
 
   /** The case's sealed line after {@code change}. */

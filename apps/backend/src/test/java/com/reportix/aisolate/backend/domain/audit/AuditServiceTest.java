@@ -73,7 +73,7 @@ class AuditServiceTest {
     AuditService audit =
         new AuditService(
             null,
-            new AuditProperties("key", 8085, 84, null),
+            new AuditProperties("key", 8085, 84, null, ""),
             new AuditProperties.Gateway(1_048_576, 1_048_576),
             null);
 
@@ -163,7 +163,7 @@ class AuditServiceTest {
   private static AuditService service(AuditRepository repository) {
     return new AuditService(
         repository,
-        new AuditProperties("key", 8085, 84, null),
+        new AuditProperties("key", 8085, 84, null, ""),
         new AuditProperties.Gateway(1_048_576, 1_048_576),
         TransactionOperations.withoutTransaction());
   }

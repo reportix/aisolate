@@ -23,13 +23,25 @@ public final class AuditCapture implements BeforeEachCallback, AfterEachCallback
 
   @Override
   public void beforeEach(ExtensionContext context) {
+    attach();
+  }
+
+  @Override
+  public void afterEach(ExtensionContext context) {
+    detach();
+  }
+
+  /**
+   * For a test that starts its pod itself, after the start: a pod's start sets logging up afresh,
+   * which takes every listener off the logger.
+   */
+  public void attach() {
     appender.list.clear();
     appender.start();
     logger.addAppender(appender);
   }
 
-  @Override
-  public void afterEach(ExtensionContext context) {
+  public void detach() {
     logger.detachAppender(appender);
     appender.stop();
   }

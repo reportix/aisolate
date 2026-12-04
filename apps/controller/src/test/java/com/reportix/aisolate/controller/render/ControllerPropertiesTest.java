@@ -3,6 +3,7 @@ package com.reportix.aisolate.controller.render;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.BedrockModels;
 import java.io.IOException;
 import java.util.Map;
@@ -99,6 +100,57 @@ class ControllerPropertiesTest {
     assertThat(settings.auditEnabled()).isTrue();
     assertThat(settings.audit().ingestKey()).isEqualTo("the-key");
     assertThat(settings.audit().stdout()).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      nullValues = "UNSET",
+      value = {"UNSET, SEALED", "'', SEALED", "sealed, SEALED", "clear, CLEAR"})
+  void givenTheModeOrNone_whenRead_thenThatModeAndSealedWhenNone(String written, AuditText mode)
+      throws IOException {
+    // Arrange: the chart's platform.audit.text, or a settings.yaml from before it
+    String yaml =
+        written == null
+            ? """
+            aisolate:
+              controller:
+                audit: {url: "http://backend.aisolate.svc:8085/v1/audit/events"}
+            """
+            : """
+            aisolate:
+              controller:
+                audit: {url: "http://backend.aisolate.svc:8085/v1/audit/events", text: "%s"}
+            """
+                .formatted(written);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert: an absent setting never makes an install clear
+    assertThat(settings.audit().text()).isEqualTo(mode);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"plain", "CLEAR", "Clear", " clear"})
+  void givenAModeThatIsNone_whenRead_thenRefused(String written) {
+    // Arrange: written, so a near miss is not read as either mode
+    String yaml =
+        """
+        aisolate:
+          controller:
+            audit: {url: "http://backend.aisolate.svc:8085/v1/audit/events", text: "%s"}
+        """
+            .formatted(written);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start, so it renders no pod a mode it would have guessed
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("AISOLATE_AUDIT_TEXT must be sealed or clear, not \"%s\"".formatted(written));
   }
 
   @ParameterizedTest

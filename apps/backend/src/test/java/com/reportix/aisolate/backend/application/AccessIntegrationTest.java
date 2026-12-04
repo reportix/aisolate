@@ -175,22 +175,26 @@ class AccessIntegrationTest {
     "auditor,    GET,    /v1/spaces/roles-lab/build/events,   true",
     "auditor,    GET,    /v1/spaces/roles-lab/build/versions/a/v/counts, false",
     "jasmine,    GET,    /v1/spaces/roles-other/build/events, false",
-    // Openings of a person's audit text: the auditor alone requests; the auditor, the approver
-    // and the admin read the openings and their record; a developer and a builder neither
+    // Openings of a person's audit text: the auditor requests, and a space's developer, for
+    // that space (an empty body is refused 400 then); the auditor, the approver and the admin read
+    // every opening and the record; a developer her own alone, so every opening and the whole
+    // record are refused her, and an id that is none is 404 to her; a builder none of it
     "auditor,    POST,   /v1/audit/openings,                  true",
     "approver,   POST,   /v1/audit/openings,                  false",
     "andrew,     POST,   /v1/audit/openings,                  false",
-    "jasmine,    POST,   /v1/audit/openings,                  false",
+    "jasmine,    POST,   /v1/audit/openings,                  true",
     "guest,      POST,   /v1/audit/openings,                  false",
     "auditor,    GET,    /v1/audit/openings,                  true",
     "approver,   GET,    /v1/audit/openings,                  true",
     "andrew,     GET,    /v1/audit/openings,                  true",
     "jasmine,    GET,    /v1/audit/openings,                  false",
+    "jasmine,    GET,    /v1/audit/openings?view=mine,        true",
     "guest,      GET,    /v1/audit/openings,                  false",
+    "guest,      GET,    /v1/audit/openings?view=mine,        false",
     "auditor,    GET,    /v1/audit/openings/999999999,        true",
     "approver,   GET,    /v1/audit/openings/999999999,        true",
     "andrew,     GET,    /v1/audit/openings/999999999,        true",
-    "jasmine,    GET,    /v1/audit/openings/999999999,        false",
+    "jasmine,    GET,    /v1/audit/openings/999999999,        true",
     "guest,      GET,    /v1/audit/openings/999999999,        false",
     "auditor,    GET,    /v1/audit/openings/events,           true",
     "approver,   GET,    /v1/audit/openings/events,           true",
@@ -203,7 +207,8 @@ class AccessIntegrationTest {
     "jasmine,    GET,    /v1/audit/openings/verify,           false",
     "guest,      GET,    /v1/audit/openings/verify,           false",
     // Deciding a request is the approver's, whoever else they are, and never the admin's;
-    // withdrawing and closing are the auditor's, who requests
+    // withdrawing and closing are a requester's, the auditor's or a developer's (an id that is
+    // none is 404 to them)
     "approver,   POST,   /v1/audit/openings/999999999/approve,  true",
     "auditor-approver, POST, /v1/audit/openings/999999999/approve, true",
     "auditor,    POST,   /v1/audit/openings/999999999/approve,  false",
@@ -219,12 +224,12 @@ class AccessIntegrationTest {
     "auditor,    POST,   /v1/audit/openings/999999999/withdraw, true",
     "approver,   POST,   /v1/audit/openings/999999999/withdraw, false",
     "andrew,     POST,   /v1/audit/openings/999999999/withdraw, false",
-    "jasmine,    POST,   /v1/audit/openings/999999999/withdraw, false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/withdraw, true",
     "guest,      POST,   /v1/audit/openings/999999999/withdraw, false",
     "auditor,    POST,   /v1/audit/openings/999999999/close,    true",
     "approver,   POST,   /v1/audit/openings/999999999/close,    false",
     "andrew,     POST,   /v1/audit/openings/999999999/close,    false",
-    "jasmine,    POST,   /v1/audit/openings/999999999/close,    false",
+    "jasmine,    POST,   /v1/audit/openings/999999999/close,    true",
     "guest,      POST,   /v1/audit/openings/999999999/close,    false",
     // A person's conversations erased: the admin's alone, so neither a developer, a builder nor
     // the auditor. A blank subject, which the admin's call is then refused for (400)

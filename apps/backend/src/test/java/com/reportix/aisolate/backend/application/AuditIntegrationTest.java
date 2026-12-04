@@ -69,9 +69,10 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The audit trail end to end: the ingest takes a line only sealed and only with the ingest token of
- * the version it names, the table keeps what it took and no text, the chain shows what changed, and
- * the admin and the auditor read all of it, a developer only their spaces' events.
+ * The audit trail end to end, in a sealing install (the default): the ingest takes a line only
+ * sealed and only with the ingest token of the version it names, the table keeps what it took and
+ * no text, the chain shows what changed, and the admin and the auditor read all of it, a developer
+ * only their spaces' events. A development install is {@link AuditClearInstallIntegrationTest}.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -400,6 +401,30 @@ class AuditIntegrationTest {
     assertThat(verify(space, airlock, auditor()).path("events").asLong()).isZero();
   }
 
+  @Test
+  void givenASealingInstall_whenAClearLineIsIngested_then400AndNoRowHoldsItsQuestion()
+      throws SQLException {
+    // Arrange: the line a development install's pod writes, its question this test's alone, with
+    // the ingest token of the version it names, so only its text can refuse it
+    String marker = "marker-" + UUID.randomUUID();
+    String line =
+        SealedLines.clearMarked(
+            "exchange",
+            Map.of(
+                "space", space, "airlock", airlock, "question", "What does " + marker + " earn?"));
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+
+    // Act
+    HttpResponse<String> response = ingest(token, line);
+
+    // Assert: no stored line, this test's or another's, holds the question, nor does the refusal
+    assertThat(response.statusCode()).isEqualTo(400);
+    assertThat(JSON.readTree(response.body()).path("detail").asString())
+        .isEqualTo("text: sealed is required");
+    assertThat(response.body()).doesNotContain(marker);
+    assertThat(query("SELECT body FROM audit_events")).noneMatch(body -> body.contains(marker));
+  }
+
   /**
    * Each a pod's call, by its method and path ({@code SPACE} the space under test), and the bearer
    * sent for a line of that space.
@@ -468,6 +493,27 @@ class AuditIntegrationTest {
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(404);
+  }
+
+  // Which install this is
+
+  @Test
+  void givenASealingInstall_whenTheTextModeIsAsked_thenSealed() {
+    // Arrange: a person of no role, who reads no audit line: the mode is anyone's signed in
+    String guest = Tokens.forOperator("guest", "password");
+
+    // Act
+    HttpResponse<String> asGuest = send("/v1/audit/text", guest);
+    HttpResponse<String> unsigned =
+        Http.send(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/audit/text"))
+                .GET()
+                .build());
+
+    // Assert
+    assertThat(asGuest.statusCode()).as(asGuest.body()).isEqualTo(200);
+    assertThat(JSON.readTree(asGuest.body())).isEqualTo(JSON.readTree("{\"text\":\"sealed\"}"));
+    assertThat(unsigned.statusCode()).isEqualTo(401);
   }
 
   // Append-only, at the database

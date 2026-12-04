@@ -75,12 +75,14 @@ def _exchange() -> dict:
 
 def _ran(args: dict) -> dict:
     return {"name": "read_my_records", "args": args, "data_source": "hr", "rows": 1,
-            "rule_version": "v1.7b2280eab4b5", "sql_hash": "3f9a1c0d2b7e", "rows_hash": "5c1e9b0a4d7f", "error": None}
+            "rule_version": "v1.7b2280eab4b5", "rules": ["own-record"],
+            "obligations_hash": "faadcc93a2bd8092ca115b85c4bb74f868ea4f0bdfad2505431d364c6199d856",
+            "sql_hash": "3f9a1c0d2b7e", "rows_hash": "5c1e9b0a4d7f", "error": None}
 
 
 def _failed() -> dict:
     return {"name": "read_my_records", "args": None, "data_source": "hr", "rows": None, "rule_version": None,
-            "sql_hash": None, "rows_hash": None, "error": "login_refused"}
+            "rules": None, "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": "login_refused"}
 
 
 def _gateway_request() -> dict:
@@ -136,8 +138,8 @@ def test_given_a_line_when_sealed_then_its_keys_are_in_wire_order(key):
     assert list(written) == ["ts", "event", "trace_id", "space", "airlock", "version", "revision", "user", "client",
                              "conversation", "text", "outcome", "reason", "tools", "evidence", "verifiers", "figures",
                              "model", "duration_ms", "sealed"]
-    assert list(written["tools"][0]) == ["name", "data_source", "rows", "rule_version", "sql_hash", "rows_hash",
-                                         "error"]
+    assert list(written["tools"][0]) == ["name", "data_source", "rows", "rule_version", "rules", "obligations_hash",
+                                         "sql_hash", "rows_hash", "error"]
     # The shared vectors leave wrapped_key out of their lines, so its place is held here alone
     assert list(written["sealed"]) == ["v", "key_id", "wrapped_key", "parts"]
     assert list(written["sealed"]["parts"]) == ["question", "answer", "grounding", "tools"]

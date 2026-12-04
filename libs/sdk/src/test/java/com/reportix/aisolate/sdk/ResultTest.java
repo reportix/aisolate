@@ -1,12 +1,41 @@
 package com.reportix.aisolate.sdk;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ResultTest {
+
+  static Stream<Named<Result>> resultsWithoutAFingerprint() {
+    return Stream.of(
+        named(
+            "the constructor before the fingerprint",
+            new Result(
+                "e", 1, List.of("a"), List.of(Map.of("a", 1)), "rv", List.of("r"), "h", null)),
+        named(
+            "the constructor before labels",
+            new Result("e", 1, List.of("a"), List.of(Map.of("a", 1)), "rv", List.of("r"), "h")),
+        named("a denied query", Result.empty("e", "rv")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("resultsWithoutAFingerprint")
+  void givenAResultBuiltWithoutTheFingerprint_whenRead_thenItCarriesTheEmptyOne(Result result) {
+    // Arrange: plugin code compiled before the fingerprint, or a query that applied nothing
+
+    // Act
+    String fingerprint = result.obligationsHash();
+
+    // Assert: empty, never null, so the audit line tells "nothing applied" from "not sent"
+    assertThat(fingerprint).isEmpty();
+  }
 
   @Test
   void givenTheLabelsConstructorBeforeFacts_whenLabelsAreBuilt_thenTheyListNoFacts() {

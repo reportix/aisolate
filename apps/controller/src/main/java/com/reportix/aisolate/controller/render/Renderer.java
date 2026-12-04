@@ -901,12 +901,17 @@ public final class Renderer {
         .build();
   }
 
-  /** Without an ingest the pod prints its lines to stdout alone. */
+  /**
+   * Without an ingest the pod prints its lines to stdout alone, in clear, and is told no mode. With
+   * one, the install's mode beside it, sealed included, so a pod never falls back on a default of
+   * its own.
+   */
   private List<EnvVar> buildAuditEnv() {
     if (!settings.auditEnabled()) return List.of();
     ControllerProperties.Audit audit = settings.audit();
     return List.of(
         buildEnv("AISOLATE_AUDIT_URL", audit.url()),
+        buildEnv("AISOLATE_AUDIT_TEXT", audit.text().json()),
         buildEnv("AISOLATE_AUDIT_TOKEN_FILE", AUDIT_TOKEN_DIR + "/" + AuditIngestToken.KEY),
         buildEnv("AISOLATE_AUDIT_BUFFER_DIR", AUDIT_BUFFER_DIR),
         buildEnv("AISOLATE_AUDIT_FAIL_CLOSED", String.valueOf(audit.failClosed())),

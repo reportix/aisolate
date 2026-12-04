@@ -10,6 +10,7 @@ import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.domain.opening.Opened;
 import com.reportix.aisolate.backend.domain.opening.OpeningReader;
+import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -48,15 +49,17 @@ public class AuditController {
   private final AuditExport exports;
   private final OpeningReader reader;
   private final Access access;
+  private final AuditProperties properties;
 
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Figures(int sourced, int computed, int unsourced, int mismatch) {}
 
   /**
    * A line's readable part: never its text, which the line holds sealed, or in its body alone when
-   * stored before sealing.
+   * clear.
    *
-   * @param text {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param text {@code sealed}, or {@code clear} for a line stored before sealing or a development
+   *     install's
    * @param keyId the person's key the text is sealed with; null when clear
    * @param modelId the gateway's model id on a gateway's line; null on an exchange or a refusal
    * @param opened for a line the read's opening covers, its question; left out for any other
@@ -366,6 +369,21 @@ public class AuditController {
       @RequestParam(required = false) String version) {
     requireAudited(space);
     return new DataErrorDTO(audit.dataError(space, airlock, version).orElse(null));
+  }
+
+  /**
+   * @param text {@code sealed}, or {@code clear} in a development install
+   */
+  public record TextDTO(String text) {}
+
+  /**
+   * Whether this install seals its audit text: the AIsolate UI shows a development install's notice
+   * on every page, so anyone signed in may ask. It says nothing of any line.
+   */
+  @GetMapping("/text")
+  @PreAuthorize(Access.SIGNED_IN)
+  public TextDTO text() {
+    return new TextDTO(properties.textMode().json());
   }
 
   @GetMapping("/verify")

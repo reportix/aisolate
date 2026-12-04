@@ -94,14 +94,16 @@ import org.springframework.transaction.support.TransactionOperations;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Reading a person's lines within an opening: its requester alone reads them, the lines it covers
- * alone carry their text, only while it is open, and never without its record. The lines are the
- * shared vectors', ingested once, sealed with the vectors' key, whose row the key directory holds
- * for {@value #PERSON}, wrapped under the tests' master key; every test stores that row again
- * first.
+ * alone carry their text, only while it is open, and never without its record; a developer's within
+ * the spaces they develop as they read. The lines are the shared vectors', and the person's lines
+ * in jasmine's space and in another, sealed again for those spaces, ingested once, sealed with the
+ * vectors' key, whose row the key directory holds for {@value #PERSON}, wrapped under the tests'
+ * master key; every test stores that row again first.
  *
  * <p>The database is the class's own and its lines and record accumulate: each test reads under an
  * opening of its own and counts the events of that opening alone, and the lines a test adds sit on
@@ -166,6 +168,18 @@ class OpeningReadIntegrationTest {
   private static final String REASON = "A complaint of 2026-10-17 names this person's exchanges.";
   private static final Duration HOURS = Duration.ofHours(8);
 
+  /** jasmine develops it. */
+  private static final String LAB = "openings-lab";
+
+  /** A space nobody develops. */
+  private static final String OTHER = "openings-other";
+
+  /** The day of the person's lines in those two spaces, which no other test's opening covers. */
+  private static final String LAB_DAY = "2026-10-27";
+
+  /** The cases whose lines are in jasmine's space on that day. */
+  private static final List<String> IN_THE_LAB = List.of("exchange", "failed-call-between-two");
+
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
   @Autowired JdbcClient db;
@@ -192,14 +206,33 @@ class OpeningReadIntegrationTest {
   /** The vectors' lines by case. */
   private final Map<String, Long> lines = new HashMap<>();
 
+  /** The person's lines in jasmine's space, by case. */
+  private final Map<String, Long> inTheLab = new HashMap<>();
+
+  /** The person's exchange in the space nobody develops, on the same day. */
+  private long inTheOther;
+
   /** This test's callers, each with a token fetched once a test: a token lives five minutes. */
   private Backend backend;
 
   @BeforeAll
-  void theVectorsLines() {
+  void theVectorsLinesAndTwoSpaces() {
     for (String id : SealedLines.cases()) {
       lines.put(id, ingested(SealedLines.sealed(id)));
     }
+    int minute = 0;
+    for (String id : IN_THE_LAB) {
+      inTheLab.put(id, ingested(SealedLines.resealed(id, onTheDay(LAB, minute++))));
+    }
+    inTheOther = ingested(SealedLines.resealed("exchange", onTheDay(OTHER, minute)));
+    Backend setup = new Backend(port);
+    assertThat(
+            setup
+                .send("andrew", "POST", "/v1/spaces", space(LAB, "jasmine@example.com"))
+                .statusCode())
+        .isEqualTo(201);
+    assertThat(setup.send("andrew", "POST", "/v1/spaces", space(OTHER)).statusCode())
+        .isEqualTo(201);
   }
 
   @BeforeEach
@@ -411,6 +444,76 @@ class OpeningReadIntegrationTest {
       assertThat(refused.body()).doesNotContain(TEXT);
     }
     assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+  }
+
+  // Decision 9: the audit endpoints hold a developer to the spaces they develop, and the opening
+  // serves its scope alone
+  @Test
+  void givenADevelopersApprovedOpening_whenTheyRead_thenTheLinesOfTheirSpaceOpen() {
+    // Arrange: jasmine's request for her space on the day, approved
+    long opening = developersOpening(LAB, LAB_DAY);
+    String day = EVENTS + "?limit=200&key_id=" + KEY + "&from=" + LAB_DAY + "&to=" + LAB_DAY;
+
+    // Act
+    JsonNode page = backend.get("jasmine", day + "&opening=" + opening);
+    HttpResponse<String> other = readLine("jasmine", inTheOther, opening);
+
+    // Assert: her space's lines, each with its question; the other space's, which the auditor
+    // lists, neither listed nor read
+    Map<Long, JsonNode> listed = byId(page);
+    assertThat(listed.keySet()).containsExactlyInAnyOrderElementsOf(inTheLab.values());
+    inTheLab.forEach((id, line) -> {
+      JsonNode opened = listed.get(line).path("opened");
+      assertThat(opened.path("status").asString()).as(id).isEqualTo("opened");
+      assertThat(opened.path("question")).as(id).isEqualTo(clear(id).path("question"));
+    });
+    assertThat(byId(backend.get("auditor", day)).keySet()).contains(inTheOther);
+    assertThat(other.statusCode()).as(other.body()).isEqualTo(403);
+    assertThat(other.body()).doesNotContain(TEXT);
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded)).containsExactly("read", "key_unwrapped", "approved", "requested");
+    JsonNode read = only(recorded, "read");
+    assertThat(read.path("actor").asString()).isEqualTo("jasmine@example.com");
+    assertThat(read.path("lines").asInt()).isEqualTo(IN_THE_LAB.size());
+  }
+
+  // Decision 9: a developer reads within the spaces they develop as of the read, whatever their
+  // opening covers. She still develops her lab, so the list answers, without the opening's line.
+  @Test
+  void givenADeveloperTakenOffTheSpace_whenReadingWithinTheirOpening_thenNothingIsServed() {
+    // Arrange: a space of this test's own with the person's line, jasmine's opening of it
+    // approved, then the admin takes her off its list
+    String leaving = "openings-leaving";
+    String day = "2026-10-28";
+    assertThat(
+            backend
+                .send("andrew", "POST", "/v1/spaces", space(leaving, "jasmine@example.com"))
+                .statusCode())
+        .isEqualTo(201);
+    long line =
+        ingested(
+            SealedLines.resealed(
+                "exchange", Map.of("space", leaving, "airlock", "lab", "ts", day + "T09:00:00Z")));
+    long opening = developersOpening(leaving, day);
+    HttpResponse<String> takenOff =
+        backend.send("andrew", "PUT", "/v1/spaces/" + leaving, space(leaving));
+    assertThat(takenOff.statusCode()).as(takenOff.body()).isEqualTo(200);
+    String onTheDay = EVENTS + "?limit=200&key_id=" + KEY + "&from=" + day + "&to=" + day;
+
+    // Act
+    HttpResponse<String> listed =
+        backend.send("jasmine", "GET", onTheDay + "&opening=" + opening, "");
+    HttpResponse<String> single = readLine("jasmine", line, opening);
+
+    // Assert
+    assertThat(listed.statusCode()).as(listed.body()).isEqualTo(200);
+    assertThat(byId(JSON.readTree(listed.body())).keySet()).doesNotContain(line);
+    assertThat(single.statusCode()).as(single.body()).isEqualTo(403);
+    for (HttpResponse<String> answer : List.of(listed, single)) {
+      assertThat(answer.body()).doesNotContain(TEXT, "\"opened\"");
+    }
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+    verify(directory, never()).unwrap(any());
   }
 
   static Stream<Arguments> readsWithoutASub() {
@@ -1184,6 +1287,36 @@ class OpeningReadIntegrationTest {
     HttpResponse<String> response = step("approver", id, "approve", "");
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return id;
+  }
+
+  /** jasmine's request for the space on the day, approved by the approver; its id. */
+  private long developersOpening(String space, String day) {
+    HttpResponse<String> response =
+        backend.send("jasmine", "POST", OPENINGS, form(day, day, space, null));
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    long id = JSON.readTree(response.body()).path("id").asLong();
+    HttpResponse<String> approved = step("approver", id, "approve", "");
+    assertThat(approved.statusCode()).as(approved.body()).isEqualTo(200);
+    return id;
+  }
+
+  /** A space's form: these its developers. */
+  private static String space(String id, String... developers) {
+    ObjectNode form = JSON.createObjectNode();
+    form.put("id", id);
+    form.put("name", id);
+    ArrayNode listed = form.putArray("developers");
+    for (String developer : developers) {
+      listed.add(developer);
+    }
+    form.putArray("roles").add("employee");
+    return JSON.writeValueAsString(form);
+  }
+
+  /** A line's readable fields in the space on {@link #LAB_DAY}, at 09:00 and the minutes given. */
+  private static Map<String, Object> onTheDay(String space, int minute) {
+    return Map.of(
+        "space", space, "airlock", "lab", "ts", String.format("%sT09:%02d:00Z", LAB_DAY, minute));
   }
 
   /** An opening of the auditor's on the 16th in acme, in the state named as of now. */

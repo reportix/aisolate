@@ -59,6 +59,8 @@ export const detail: AirlockDetail = {
         rule_version: "1.7b2280eab4b5",
         sql_hash: "3f9a1c0d2b7e",
         rows_hash: "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+        rules: ["own_records", "hide_salary_band"],
+        obligations_hash: "a41f0c7e2b9d8365f1e0a7c4b2d9e8f61357a0c4e2b9d8f7615a3c0e9b8d7f2a",
       },
     ],
     evidence: ["ev-1"],

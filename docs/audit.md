@@ -9,7 +9,7 @@ audit report, an XBRL report built from those lines, of one exchange or of every
 who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
 key of the person who asked, and AIsolate shows it only within an approved, recorded opening
-([Openings](#openings)). An
+([Openings](#openings)); a development install keeps it in clear ([A development install](#a-development-install)). An
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
@@ -17,7 +17,8 @@ and through the API. The conversations an airlock keeps are another table, and r
 ([Conversations](#conversations)). Nothing depends on a log pipeline: tracing and monitoring are optional views
 ([Observability](observability.md)); the audit trail is not. An install without the AIsolate UI (`headless`) has
 no backend, so there the stdout line is the only copy, and its text is in clear: such a pod has no key to seal
-with, and its lines say `"text": "clear"`.
+with, and its lines say `"text": "clear"`. A development install keeps its text in clear too
+([A development install](#a-development-install)).
 
 ### How a line reaches the backend
 
@@ -25,19 +26,20 @@ with, and its lines say `"text": "clear"`.
    the backend for the asker's key: `POST /v1/audit/keys` on the same port 8085, with the airlock's **ingest
    token**, for the token's `sub` ([API](api.md#post-v1auditkeys)). The pod keeps at most 10,000 keys, each for one
    hour, in memory, so a person who asked within the hour costs no request. It holds public keys only. A request
-   the airlock refuses with a 403 is sealed with the key too. While the key endpoint does not answer, a person whose
+   the airlock refuses with a 403 is sealed with the key too. A pod of a development install asks for no key
+   ([A development install](#a-development-install)). While the key endpoint does not answer, a person whose
    key the pod holds is not held up, in either runtime. In the Python runtime at most 16 askers without a key wait on
    the backend at once, on threads of the key client's own; the others queue behind them.
-2. The airlock pod seals the line and writes it to its buffer: one file per line on an `emptyDir` of the pod
-   (`/var/lib/aisolate/audit`, at most 64 MB of lines; a gateway's pod keeps `platform.gateway.auditBufferBytes`,
-   268435456 by default, since a line of its holds a whole request or answer), so a restarted container keeps what was
-   not sent. The sealed
-   line is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
+2. The airlock pod seals the line (a development install's writes it in clear) and writes it to its buffer: one file
+   per line on an `emptyDir` of the pod (`/var/lib/aisolate/audit`, at most 64 MB of lines; a gateway's pod keeps
+   `platform.gateway.auditBufferBytes`, 268435456 by default, since a line of its holds a whole request or answer), so a
+   restarted container keeps what was not sent. The sealed line (the clear one, on a development install) is also what
+   goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
    asks for it again.
 3. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
    with the airlock's **ingest token**, and deletes it once the backend took it.
-   While the backend is away it retries, in order: no line overtakes another. The backend takes sealed lines only:
-   a line that is not sealed is refused with 400. A line refused with 400 is never sent again, since it would hold
+   While the backend is away it retries, in order: no line overtakes another. A sealing install's backend takes
+   sealed lines only: a line that is not sealed is refused with 400. A line refused with 400 is never sent again, since it would hold
    back every line after it: the pod logs it, deletes it and counts it in `aisolate.audit.dropped`. The backend and
    the airlock images of one version go together: the chart pins them together. A pod of an earlier version writes
    clear lines, which this backend refuses, so they are dropped; such a pod logs each one but does not count it,
@@ -59,8 +61,8 @@ The table `audit_events` in the backend's PostgreSQL: the line itself (`body`, i
 read from it, the columns the filters use (time, space, airlock, version, revision, event, trace id, user,
 client, outcome, reason, key id, text mode, figure counts, tokens, duration), and its link in the chain. No column
 holds a question or an answer: `body` holds the sealed line, and `key_id` is the key it is sealed with. `text_mode`
-is `sealed`, or `clear` for a line stored before sealing existed, which keeps its text in its body and its chain
-unchanged.
+is `sealed`, or `clear` for a line stored before sealing existed or in a development install, which keeps its text in
+its body and its chain unchanged.
 
 - **Append-only.** The backend writes and reads it as the database role `aisolate_audit_writer`, which may INSERT
   and SELECT and nothing else; a trigger refuses UPDATE, DELETE and TRUNCATE whoever asks, the table's owner
@@ -89,7 +91,7 @@ A line's `conversation` is the id the chat request named, `null` when it named n
 the backend keeps no column for it and no filter on it. Removing a conversation removes
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
 (`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
-question, sealed or, on a line stored before sealing, in clear. A person's reading and deleting of their own history
+question, sealed or, on a line stored before sealing or a development install's, in clear. A person's reading and deleting of their own history
 ([API](api.md#the-persons-conversations)) writes no line either: a history request is admitted as a question is, by the
 airlock's roles, callers, clients and a draft's testers, but it is no exchange, so it asks for no audit key and does not wait
 on the audit buffer, and nothing in the trail records that a person read or deleted a conversation. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
@@ -181,15 +183,15 @@ opening records the gateway lines it covers while showing their `status` only. R
 | `aisolate-auditor` (realm role) | The **Audit** page of the AIsolate UI and the audit endpoints, every space's, and the **Openings** page: the auditor requests to read a person's text ([Openings](#openings)) |
 | `aisolate-audit-approver` (realm role) | The **Openings** page and the openings' endpoints, to approve or deny the requests; no audit line, so no **Audit** page and no audit endpoint |
 | `aisolate-admin` (realm role) | The audit as the auditor reads it, and the openings and their record, beside everything else the admin may do; the admin requests no opening, so reads no sealed text |
-| A developer of a space | The same audit for the spaces they develop: the list holds only their events, another space's event or chain is 403; no opening |
+| A developer of a space | The same audit for the spaces they develop: the list holds only their events, another space's event or chain is 403; the **Openings** page, to request an opening for their space and follow their own requests, never another's ([Openings](#openings)) |
 
 The **Audit** page lists the lines newest first (time, space, airlock, version, user, client, outcome, figures by
 provenance, tokens), with filters; its search looks in the space, airlock, version, user, client and trace id, not in
 the text. One opens the exchange: for a sealed line a note that its question, answer and tool arguments are sealed
-with the asker's key, and for an auditor `Request opening` (the form is filled from the line: its key id, its day,
-its space and its airlock; [Openings](#openings)), the tools by name with their data sources and row counts, the verdicts, the tokens, the key's id,
+with the asker's key, and for an auditor or for a developer of the line's space `Request opening` (the form is filled from the line: its key id, its day,
+its space and its airlock; [Openings](#openings)), the tools by name with their data sources and row counts, the rules each call matched (**Rules**) and the fingerprint of the restrictions each applied (**Obligations hashes**; [Security, Audit trail](security.md#audit-trail)), the verdicts, the tokens, the key's id,
 its trace (Monitoring's trace page when the install has a trace store, else a configured trace viewer), and whether
-its airlock's chain is intact. A line stored before sealing is shown as it was: the question, the answer with each
+its airlock's chain is intact. A line in clear (stored before sealing, or a development install's) is shown as it was: the question, the answer with each
 figure's provenance and the tools with their arguments. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings
@@ -199,14 +201,20 @@ key it is (`key_id`). An **opening** is how AIsolate reads that text for somebod
 and a window in which the person's lines of one period can be read, with every step on a record that cannot be
 changed.
 
-**Who requests.** An auditor (realm role `aisolate-auditor`), for any space's lines. The admin reads what the
-auditor reads but requests nothing, and a space's developer requests nothing yet. A request names the `key_id` of a
+**Who requests.** An auditor (realm role `aisolate-auditor`), for any space's lines, and a space's developer, for
+that space's alone, by the space's developer list. The admin reads what the auditor reads but requests nothing, even
+for a space whose list names them: the AIsolate UI shows the admin as `admin` in every space. A person who holds the
+auditor's role requests as an auditor, with an auditor's scope, whichever spaces they develop (`requester_role`
+`auditor`; a developer's is `developer`). A developer's request must name a space they develop, and the line it
+names the `key_id` of must be one in that space (and in the airlock when it names one): a developer learns nothing of
+the person's lines elsewhere. A request names the `key_id` of a
 line, a period of whole UTC days (`from` and `to`, both included, at most
-`platform.audit.openings.maxDays` days, default 31), optionally a space, or an airlock of that space, and a written
-reason of at most 2,000 characters. The auditor makes it with `Request opening` on a sealed audit event, which fills
-the form from the line, or through the API. The request keeps the `user` and the `client` of the newest line under
-the key, who the opening concerns; the opening's page also shows the person's `subject` from the key directory,
-which a grant of their key names.
+`platform.audit.openings.maxDays` days, default 31), a space, or an airlock of that space (optional to an auditor,
+required of a developer), and a written
+reason of at most 2,000 characters. The requester makes it with `Request opening` on a sealed audit event, which fills
+the form from the line (a developer's form offers their own spaces, never every space), or through the API. The request keeps the `user` and the `client` of the newest line under
+the key (for a developer, the newest within the request's space, and airlock when it names one), who the opening concerns; the opening's page also shows the person's `subject` from the key directory,
+which a grant of their key names, to a developer for their own opening as to an auditor.
 
 **Who approves.** A person who holds the realm role `aisolate-audit-approver`, never for their own request (403): the
 requester and the approver are told apart by the token's `sub`, so a person who holds both roles approves other
@@ -237,6 +245,14 @@ opening's page (**Lines**) and on an event's page (`?opening=<n>`). The backend 
 caller's, approved and not ended, then serves the text of the lines that carry its key id and fall within its
 period and scope. Every other line comes back sealed, as without an opening. Nobody else reads under an opening: not
 another auditor, not the admin, not the approver.
+
+**What a developer reads of openings.** Their own requests, each by its id, and the events of their own openings
+alone: never another's (403 `not your opening`), nor the waiting requests, every request, the record as a whole or
+its verification. They withdraw and close their own, as an auditor does, and read the text of the lines their
+opening covers, which the audit endpoints already limit to the spaces they develop **as of the read**. The openings'
+endpoints are guarded by the space lists as of each call too: a developer taken off every space's list can no
+longer read their own requests' record or close an approved opening, and reads no line either, within an opening
+or without one. The records of their requests stay, unchanged.
 
 **What it serves, and what comes back sealed.** A line the opening covers has `opened` beside the line: its
 question, its answer, its grounding and each tool call's arguments, as the person's key opens them. The stored
@@ -278,13 +294,52 @@ The ten events:
 `actor` is who acted, named as the record of building names a person (the e-mail as sent, else the username); the job
 that ends an opening names none. An event never holds a question, an answer, a tool argument, a grounding or a key.
 Each event is also printed to stdout as one JSON line, its body, after its commit, on the logger
-`aisolate.audit.openings`, for a SIEM. The auditors, the approvers and the admin read the record. `DELETE /v1/spaces`
+`aisolate.audit.openings`, for a SIEM. The auditors, the approvers and the admin read the record, and a developer the
+events of their own openings. `DELETE /v1/spaces`
 leaves the openings and their record as they are.
 
-**The Openings page.** **My requests** for an auditor, **Waiting for my approval** for an approver, and **History**
-and the record, with its chain's state, for every reader. An opening's page shows the request and the decision; the
+**The Openings page.** **My requests** for an auditor and for a developer of a space, **Waiting for my approval** for
+an approver, and **History** and the record, with its chain's state, for every reader (a developer is none of
+them: their page holds their own requests). An opening's page shows the request and the decision; the
 requester withdraws a request or closes an approved opening there, an approver approves or denies there, and the
 requester reads the opening's **Lines** there, which they can export.
+
+## A development install
+
+`platform.audit.text` is `sealed`, the default, or `clear`. It is the install's, whole: no space, airlock or version
+changes it, and a value that is neither exactly `sealed` nor `clear` (`Clear`, `CLEAR`, ` clear`, `plain`) stops the
+chart's render, with `platform.audit.text must be sealed or clear` (a blank value too, and an unset one is `sealed`),
+and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT must be sealed or clear, not
+"<value>"`, to which an unset or blank variable is `sealed`; so an absent setting never makes an install clear. With
+`clear`:
+
+- **The lines carry their text in clear**, with `"text": "clear"`: the question, the answer, the grounding and each
+  tool call's `args`, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
+  reader of the audit sees them as they saw those lines: the admin, the auditors and each space's developers, for the
+  spaces they develop, in the **Audit** page, the API and every export. The stdout copy holds the text too.
+- **The AIsolate UI shows a warning above every page that cannot be dismissed**: *This install does not seal audit
+  text. Every question, answer and tool argument is kept in clear, and the admin, the auditors and each space's
+  developers read it. Use it for development only.* It asks `GET /v1/audit/text` once per sign-in
+  ([API](api.md#get-v1audittext)); a failed ask shows nothing. The backend logs one WARN at its start, and Helm's
+  notes say the same.
+- **The key directory and the openings are unused.** A pod asks for no key, and no clear line names one. Nothing is
+  switched off: the key endpoint and the openings answer as in a sealing install, and sealed lines stored earlier stay
+  readable through an opening.
+- **Switching does not rewrite what was written.** A line is as it was written, and the table is append-only. The
+  backend takes a sealed line in either install, so a line sealed before a switch to `clear` is kept, and stays
+  sealed. A sealing install takes no clear line: one a pod still holds after a switch back to `sealed` is refused with
+  400 `text: sealed is required`, which drops it ([How a line reaches the backend](#how-a-line-reaches-the-backend),
+  step 3). A clear line must say `"text": "clear"` and hold no `sealed`: one without `text` is 400 `text: sealed or
+  clear is required`.
+- **A pod without an ingest** (`headless`) writes clear lines whatever the setting: it has no backend, so no key
+  directory.
+
+A sealing install never writes a clear line, in the table, the buffer or stdout, once every airlock pod runs with
+`sealed`. After a switch from `clear`, a pod started while the install was clear writes clear lines to its stdout and its
+buffer until the controller renders it again: the backend refuses those lines, but a SIEM that collects stdout keeps
+their text, and clear lines written before the switch stay readable ([Install, A development
+install](install.md#a-development-install)). Use `clear` for development only: never on an install that answers real
+people.
 
 ## The taxonomy
 
@@ -308,7 +363,7 @@ Each exchange is a context of its own: the typed dimension `aisolate:ExchangeAxi
 (`aisolate:ToolCallAxis`, `aisolate:VerifierAxis`, from 1). The facts in those contexts are the concepts:
 `aisolate:User`, `aisolate:Question`, `aisolate:Answer`, `aisolate:Outcome` and the rest. Everything
 else the audit trail holds (the client, the conversation's id, the refusal reason, the evidence, the figure counts, a
-tool call's hashes, and the sealed text) stays in the trail, read in the **Audit** page and through the API; the
+tool call's rules, fingerprint and hashes, and the sealed text) stays in the trail, read in the **Audit** page and through the API; the
 report has no fact
 for it.
 
@@ -331,9 +386,9 @@ The report's entity is `AISOLATE_AUDIT_ENTITY`, an LEI or `<scheme>:<id>`, the i
 ([Configuration](configuration.md)). Its period is whole UTC days: from `from`'s day (the oldest line's without
 one) to `to`'s (today without one).
 
-What each format holds of a line depends on whether it is sealed:
+What each format holds of a line depends on whether it is sealed. A development install's lines are all in clear ([A development install](#a-development-install)):
 
-| Format | A sealed line | A line stored before sealing |
+| Format | A sealed line | A line in clear (stored before sealing, or a development install's) |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
 | PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
@@ -355,7 +410,7 @@ event, so it is in all three. The opening's page says so beside its PDF and XBRL
 opening records reads only of the lines its file holds, so the opening's
 record names no gateway line that the file leaves out. A line the opening does not cover is as in the first table, and
 without an opening no format holds sealed text in clear. The report
-of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
+of lines in clear holds the question and the answer as they were asked and given: a hospital's report
 holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
 audit trail does.
 

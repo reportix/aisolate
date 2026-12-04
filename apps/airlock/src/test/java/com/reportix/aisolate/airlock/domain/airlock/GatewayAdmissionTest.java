@@ -10,6 +10,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.Documents;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -93,7 +94,8 @@ class GatewayAdmissionTest {
             sink,
             true,
             new AuditKeys(backend.keysUrl(), token(), InstantSource.system()),
-            true);
+            true,
+            AuditText.SEALED);
     return new GatewayAdmission(
         new DocumentsAirlockCatalog(Documents.parseWith(GATEWAY), null, null),
         new IdentityProperties("https://aisolate.example", Principal.DEFAULT_ROLES_CLAIM, null),

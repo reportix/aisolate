@@ -71,6 +71,12 @@ public record AuditEvent(
    *     revision; null when the call failed, since an argument it refused (a filter on a hidden or
    *     masked column among them) is never recorded
    * @param ruleVersion the rule version the tool server applied
+   * @param rules the names of the rules that matched, {@code []} when none did; null when the call
+   *     failed. Readable on a sealed line, as every field but {@code args}
+   * @param obligationsHash the fingerprint of the restrictions the tool server applied: its rule
+   *     version, row filter with the values it bound, hidden and masked columns and minimum group
+   *     size; {@code ""} for a denied call or a result the tool built itself; null when the call
+   *     failed or the tool server sent none. Readable on a sealed line
    * @param sqlHash the shape of the statement it ran
    * @param rowsHash sha256 of the rows it returned, canonical: a re-run of the same query at the
    *     same revision gives the same hash, unless the data changed
@@ -84,6 +90,8 @@ public record AuditEvent(
       String dataSource,
       Integer rows,
       String ruleVersion,
+      List<String> rules,
+      String obligationsHash,
       String sqlHash,
       String rowsHash,
       String error) {}

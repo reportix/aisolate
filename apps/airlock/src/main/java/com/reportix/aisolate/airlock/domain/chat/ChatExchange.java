@@ -352,6 +352,7 @@ final class ChatExchange implements Exchange {
             List.of(),
             "",
             null,
+            null,
             null);
     browserEvidence.add(forBrowser);
     retained.put(evidenceId, new Evidence(evidenceId, source, contentJson));
@@ -635,6 +636,7 @@ final class ChatExchange implements Exchange {
               returned.rules(),
               returned.sqlHash(),
               returned.dataSource(),
+              returned.obligationsHash(),
               rowsHash(returned.rows()));
       browserEvidence.add(forBrowser);
       eventSink.accept(forBrowser);

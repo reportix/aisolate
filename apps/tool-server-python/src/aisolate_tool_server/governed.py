@@ -234,7 +234,8 @@ class _Bound:
                 lambda: self.owner.database.rows(self.data_source, query.sql, query.params, query.columns)
             )
         return Result(entity.name, len(found), query.columns, found, self.policy.rule_version,
-                      obligations.matched_rules, query.sql_hash, query.labels)
+                      obligations.matched_rules, query.sql_hash, query.labels,
+                      rules.obligations_hash(self.policy.rule_version, obligations))
 
 
 def _args(entity: Entity, obligations: rules.Obligations) -> sql.ToolArgs:
@@ -265,6 +266,7 @@ def result_json(result: Result, data_source: str | None) -> str:
             # Only when a fact column is readable, so a result without one is written as before.
             **({"facts": list(labels.facts)} if labels.facts else {}),
         },
+        "obligations_hash": result.obligations_hash,
         "data_source": data_source,
     }
     return _json(document)

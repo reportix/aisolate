@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.domain.audit;
 
+import com.reportix.aisolate.config.AuditText;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -55,10 +56,13 @@ public record AuditLine(String body, String digest, Columns columns) {
   static final List<String> OUTCOMES =
       Stream.concat(AIRLOCK_OUTCOMES.stream(), ANSWER_OUTCOMES.stream()).distinct().toList();
 
-  /** The text modes: a pod seals a line's text; a line stored before sealing has it in clear. */
-  static final String SEALED = "sealed";
+  /**
+   * The text modes: a pod seals a line's text; a development install's pod, and a line stored
+   * before sealing, have it in clear.
+   */
+  static final String SEALED = AuditText.SEALED.json();
 
-  static final String CLEAR = "clear";
+  static final String CLEAR = AuditText.CLEAR.json();
 
   /**
    * The line's parts a pod seals, besides each tool call's arguments: an exchange's question,
@@ -89,8 +93,9 @@ public record AuditLine(String body, String digest, Columns columns) {
    * of the line, none of its text.
    *
    * @param outcome null on a gateway's request line, written before the model is called
-   * @param keyId the person's key the text is sealed with; null on a line stored before sealing
-   * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param keyId the person's key the text is sealed with; null on a clear line
+   * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing or a
+   *     development install's
    * @param modelId the gateway's model id on a gateway's line, its {@code model.id}; null on an
    *     exchange or a refusal, whose model has none
    */
@@ -118,12 +123,13 @@ public record AuditLine(String body, String digest, Columns columns) {
       String modelId) {}
 
   /**
+   * @param install whether the install seals its lines' text: what decides if a clear line is taken
    * @throws AuditException 400 when {@code json} is no audit line: no object, or no {@code ts},
    *     {@code event}, {@code space}, {@code airlock} or {@code version} of the kinds the pods
-   *     write, or not the outcome its event has ({@link #requireOutcome}); and when it is no sealed
-   *     line ({@link #requireSealed})
+   *     write, or not the outcome its event has ({@link #requireOutcome}); and when its text is not
+   *     as the install takes it ({@link #requireText})
    */
-  public static AuditLine parse(String json) {
+  public static AuditLine parse(String json, AuditText install) {
     Map<String, Object> line;
     try {
       line = read(json);
@@ -137,7 +143,7 @@ public record AuditLine(String body, String digest, Columns columns) {
     required("space", columns.space());
     required("airlock", columns.airlock());
     required("version", columns.version());
-    requireSealed(line);
+    requireText(line, install);
     String body = CANONICAL.writeValueAsString(line);
     return new AuditLine(body, sha256(body), columns);
   }
@@ -183,13 +189,31 @@ public record AuditLine(String body, String digest, Columns columns) {
   }
 
   /**
-   * The table takes no question, answer, grounding, request or tool arguments in clear: the line
-   * says it is sealed, carries none of the parts a pod seals and carries the seal they went into,
-   * and a gateway's line the parts of its kind. No more is checked: the readable fields are stored
-   * as the pod wrote them. A refusal names a field, never its value.
+   * A sealed line is taken in either install, checked alike: a pod of an install switched to clear
+   * may still hold lines it sealed before. A clear line only in a development install, and only
+   * when it says it is clear and holds no seal, so no line is ever stored as both. A sealing
+   * install's table takes no question, answer, grounding, request or tool arguments in clear.
+   */
+  private static void requireText(Map<String, Object> line, AuditText install) {
+    Object text = line.get("text");
+    if (SEALED.equals(text)) {
+      requireSealed(line);
+    } else if (install != AuditText.CLEAR) {
+      throw AuditException.invalid("text: sealed is required");
+    } else if (!CLEAR.equals(text)) {
+      throw AuditException.invalid("text: sealed or clear is required");
+    } else if (line.containsKey("sealed")) {
+      // A key alone, its value null included, as on a sealed line
+      throw AuditException.invalid("sealed: not on a clear line");
+    }
+  }
+
+  /**
+   * A sealed line: it carries none of the parts a pod seals and carries the seal they went into. No
+   * more is checked: the readable fields are stored as the pod wrote them. A refusal names a field,
+   * never its value.
    */
   private static void requireSealed(Map<String, Object> line) {
-    if (!SEALED.equals(line.get("text"))) throw AuditException.invalid("text: sealed is required");
     // A key alone, its value null included: a sealed line has none of them
     for (String part : PARTS) {
       if (line.containsKey(part)) throw AuditException.invalid(part + ": not on a sealed line");

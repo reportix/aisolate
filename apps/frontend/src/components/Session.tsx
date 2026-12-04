@@ -8,11 +8,14 @@ import { isAdmin, mayApprove, mayAudit, mayRequestOpenings } from "@/lib/roles";
 
 /**
  * `admin` creates spaces; what one may do inside a space is the space's `caller_role`. `approver`
- * decides the requests of openings; `requester` makes them, holding the auditor role itself.
+ * decides the requests of openings; `requester` is the auditor role itself, which requests for any
+ * space. A space's developer requests for that space too, which no role tells: mayRequestFor over
+ * `roles` and the space.
  */
 type Session = {
   name: string;
   email: string | null;
+  roles: readonly string[];
   admin: boolean;
   auditor: boolean;
   approver: boolean;
@@ -26,6 +29,7 @@ function sessionOf(user: User): Session {
   return {
     name: displayName(user),
     email: user.profile.email ?? null,
+    roles,
     admin: isAdmin(roles),
     auditor: mayAudit(roles),
     approver: mayApprove(roles),

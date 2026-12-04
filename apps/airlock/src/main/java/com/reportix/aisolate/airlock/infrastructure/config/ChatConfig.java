@@ -10,6 +10,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.ObservationFilter;
 import io.micrometer.observation.ObservationRegistry;
@@ -59,13 +60,24 @@ public class ChatConfig {
   }
 
   /**
-   * The asker's audit keys, on the ingest's port with its token: exactly when there is an ingest,
-   * since a pod with one seals. The system's clock; a test's replaces it.
+   * The install's {@code platform.audit.text}, read once, as the pod starts: a value that is
+   * neither mode stops the start, so a near miss is never taken for one, and none is sealed.
    */
   @Bean
-  AuditKeys auditKeys(AirlockProperties properties, ObjectProvider<InstantSource> clock) {
+  AuditText auditText(AirlockProperties properties) {
+    return AuditText.of(properties.audit().text());
+  }
+
+  /**
+   * The asker's audit keys, on the ingest's port with its token: exactly when the pod seals, an
+   * ingest and sealed text, so a development install's pod never asks for one. The system's clock;
+   * a test's replaces it.
+   */
+  @Bean
+  AuditKeys auditKeys(
+      AirlockProperties properties, AuditText text, ObjectProvider<InstantSource> clock) {
     AirlockProperties.Audit audit = properties.audit();
-    if (!hasIngest(audit)) {
+    if (!hasIngest(audit) || text != AuditText.SEALED) {
       return AuditKeys.OFF;
     }
     return new AuditKeys(
@@ -80,6 +92,7 @@ public class ChatConfig {
       MeterRegistry meters,
       AuditSink sink,
       AuditKeys keys,
+      AuditText text,
       AirlockProperties properties) {
     return new AuditLog(
         jsonMapper,
@@ -87,7 +100,8 @@ public class ChatConfig {
         sink,
         properties.audit().stdout(),
         keys,
-        properties.audit().failClosed());
+        properties.audit().failClosed(),
+        text);
   }
 
   private static boolean hasIngest(AirlockProperties.Audit audit) {

@@ -105,6 +105,16 @@ export type AuditTool = {
   rule_version: string | null;
   sql_hash: string | null;
   rows_hash: string | null;
+  /**
+   * The names of the rules that matched, none for `[]`; null when the call failed, and absent on a
+   * line written before the airlocks recorded them.
+   */
+  rules?: string[] | null;
+  /**
+   * The fingerprint of what the rules applied, in lowercase hex; "" when nothing was applied; null
+   * when the call failed or its tool server sent none, and absent on a line written before it.
+   */
+  obligations_hash?: string | null;
   /** Why a call read nothing; null or absent when it read its data. */
   error?: "login_refused" | "unreachable" | "failed" | null;
 };

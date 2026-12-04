@@ -16,6 +16,7 @@ import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
@@ -184,7 +185,8 @@ class GatewayServiceTest {
     AuditKeys keys =
         new AuditKeys(
             URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system());
-    AuditLog auditLog = new AuditLog(JSON, meters, refusing, false, keys, failClosed);
+    AuditLog auditLog =
+        new AuditLog(JSON, meters, refusing, false, keys, failClosed, AuditText.SEALED);
     ModelRoute granite =
         (call, relay) -> {
           calls.add(call);

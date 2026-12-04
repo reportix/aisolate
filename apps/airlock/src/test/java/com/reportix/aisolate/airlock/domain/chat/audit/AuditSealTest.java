@@ -177,7 +177,15 @@ class AuditSealTest {
             "sealed");
     assertThat(names(sealed.get("tools").get(0)))
         .containsExactly(
-            "name", "data_source", "rows", "rule_version", "sql_hash", "rows_hash", "error");
+            "name",
+            "data_source",
+            "rows",
+            "rule_version",
+            "rules",
+            "obligations_hash",
+            "sql_hash",
+            "rows_hash",
+            "error");
     assertThat(names(sealed.get("sealed"))).containsExactly("v", "key_id", "wrapped_key", "parts");
     assertThat(names(sealed.get("sealed").get("parts")))
         .containsExactly("question", "answer", "grounding", "tools");
@@ -832,12 +840,21 @@ class AuditSealTest {
 
   private static AuditEvent.Tool ran(Map<String, Object> args) {
     return new AuditEvent.Tool(
-        "read_my_records", args, "hr", 1, "v1.7b2280eab4b5", "3f9a1c0d2b7e", "5c1e9b0a4d7f", null);
+        "read_my_records",
+        args,
+        "hr",
+        1,
+        "v1.7b2280eab4b5",
+        List.of("own-record"),
+        "faadcc93a2bd8092ca115b85c4bb74f868ea4f0bdfad2505431d364c6199d856",
+        "3f9a1c0d2b7e",
+        "5c1e9b0a4d7f",
+        null);
   }
 
   private static AuditEvent.Tool failed() {
     return new AuditEvent.Tool(
-        "read_my_records", null, "hr", null, null, null, null, "login_refused");
+        "read_my_records", null, "hr", null, null, null, null, null, null, "login_refused");
   }
 
   private static List<String> names(JsonNode object) {

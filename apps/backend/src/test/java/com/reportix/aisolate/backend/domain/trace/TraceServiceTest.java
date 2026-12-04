@@ -42,7 +42,7 @@ class TraceServiceTest {
     AuditService audit =
         new AuditService(
             null,
-            new AuditProperties("key", 8085, 84, null),
+            new AuditProperties("key", 8085, 84, null, ""),
             new AuditProperties.Gateway(1_048_576, 1_048_576),
             null) {
           @Override

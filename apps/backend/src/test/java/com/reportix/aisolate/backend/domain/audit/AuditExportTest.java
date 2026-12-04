@@ -42,7 +42,7 @@ class AuditExportTest {
       JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
 
   private final AuditExport export =
-      new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32"));
+      new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32", ""));
 
   @ParameterizedTest
   @CsvSource({

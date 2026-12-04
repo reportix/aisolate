@@ -707,6 +707,7 @@ const form = (over: Partial<ComponentProps<typeof OpeningRequestForm>> = {}) =>
     renderToStaticMarkup(
       createElement(OpeningRequestForm, {
         initial: requestFromAddress(""),
+        spaces: null,
         errors: [],
         busy: false,
         onSubmit: noop,
@@ -790,6 +791,94 @@ describe("the request form starts from the line it came from", () => {
     // Assert
     expect(html).toContain("2001 / 2000");
   });
+});
+
+/** The address an audit event's Request opening names for a line of acme/hr. */
+const LINE_ADDRESS =
+  "?key_id=pk_00000000000000a1&space=acme&airlock=hr&from=2026-10-18&to=2026-10-18";
+
+describe("a developer's request form offers their line's space and airlock, never every space", () => {
+  it.each<[string, string, string[], [string, boolean][]]>([
+    // The narrowest the line names is chosen, as on an auditor's form.
+    [
+      "ALineOfTheirSpace",
+      LINE_ADDRESS,
+      ["acme", "finance"],
+      [
+        ["Space acme", false],
+        ["Airlock acme/hr", true],
+      ],
+    ],
+    // An address typed by hand: another space's line names no scope they may ask for.
+    [
+      "ALineOfAnotherSpace",
+      "?key_id=pk_00000000000000a1&space=other&airlock=hr",
+      ["acme", "finance"],
+      [
+        ["Space acme", true],
+        ["Space finance", false],
+      ],
+    ],
+    [
+      "NoLine",
+      "",
+      ["acme", "finance"],
+      [
+        ["Space acme", true],
+        ["Space finance", false],
+      ],
+    ],
+    // Taken off every space's list: the backend refuses whatever they send.
+    ["NoSpaceOfTheirs", LINE_ADDRESS, [], []],
+  ])(
+    "givenAnAddressWith_%s_whenADevelopersFormStarts_thenTheirOwnScopesAlone",
+    (_, address, spaces, offered) => {
+      // Arrange
+      const initial = requestFromAddress(address);
+
+      // Act
+      const html = form({ initial, spaces });
+
+      // Assert
+      expect(choices(html)).toEqual(offered);
+    },
+  );
+
+  it("givenNoLineAndTwoSpaces_whenADevelopersFormStarts_thenEachChoiceHasAnIdOfItsOwn", () => {
+    // Arrange / Act
+    const html = form({ initial: requestFromAddress(""), spaces: ["acme", "finance"] });
+
+    // Assert: the first answers a refused space, as the line's space does
+    const ids = [...html.matchAll(/ id="([^"]+)"[^>]*type="radio"/g)].map(([, id]) => id);
+    expect(ids).toEqual(["field-space", "field-space-finance"]);
+  });
+});
+
+describe("an auditor's form still offers every space", () => {
+  it.each<[string, string, [string, boolean][]]>([
+    [
+      "ALine",
+      LINE_ADDRESS,
+      [
+        ["Every space", false],
+        ["Space acme", false],
+        ["Airlock acme/hr", true],
+      ],
+    ],
+    ["NoLine", "", [["Every space", true]]],
+  ])(
+    "givenAnAddressWith_%s_whenAnAuditorsFormStarts_thenEverySpaceFirst",
+    (_, address, offered) => {
+      // Arrange
+      const initial = requestFromAddress(address);
+
+      // Act
+      const html = form({ initial, spaces: null });
+
+      // Assert
+      expect(choices(html)).toEqual(offered);
+    },
+  );
 });
 
 describe("the request form shows the backend's problems under their fields", () => {

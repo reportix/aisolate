@@ -1,9 +1,11 @@
 package com.reportix.aisolate.airlock.domain.chat.audit;
 
+import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.IntFunction;
 import lombok.extern.slf4j.Slf4j;
@@ -20,11 +22,14 @@ import tools.jackson.databind.node.ObjectNode;
  * for a SIEM to collect. Without an ingest (a headless install) stdout is the only copy, so it is
  * always written.
  *
- * <p>A pod with an ingest seals: every line it writes, wherever it goes, has its text sealed with
+ * <p>A pod with an ingest seals, unless its install is a development one ({@code
+ * platform.audit.text: clear}): every line it writes, wherever it goes, has its text sealed with
  * the asker's key ({@link AuditSeal}), which admission took through {@link #sealingKey}. Without
  * that key it writes nothing and counts the drop: a sealing pod never writes a clear line. A pod
- * without an ingest has no backend to have a key from, so its lines say {@code "text":"clear"}.
- * Which of the two it is comes from its own configuration alone, never from a caller.
+ * that does not seal writes its lines with {@code "text":"clear"}, and asks for no key: a pod
+ * without an ingest, which has no backend to have a key from, whatever the setting says, and a
+ * development install's pod with one, to stdout, its buffer and the backend alike. Which of these
+ * it is comes from its own configuration alone, never from a caller.
  *
  * <p>A gateway's lines ({@link GatewayLine}) are sealed or not written at all: a pod that does not
  * seal drops them and counts the drop. Their stdout copy is {@link AuditSeal#digested}, the sealed
@@ -68,17 +73,20 @@ public class AuditLog {
   private final boolean stdout;
   private final AuditKeys keys;
   private final boolean failClosed;
+  private final boolean seals;
 
-  /** stdout only: no ingest, so no keys, and clear lines. */
+  /** stdout only: no ingest, so no keys, and clear lines whatever the install's setting. */
   public AuditLog(JsonMapper jsonMapper, MeterRegistry meters) {
-    this(jsonMapper, meters, AuditSink.OFF, true, AuditKeys.OFF, true);
+    this(jsonMapper, meters, AuditSink.OFF, true, AuditKeys.OFF, true, AuditText.SEALED);
   }
 
   /**
-   * @param keys the asker's keys, enabled exactly when the sink is: a pod with an ingest seals
+   * @param keys the asker's keys, enabled exactly when the pod {@link #seals}
    * @param failClosed {@code platform.audit.failClosed}: when the key cannot be had, refuse the
    *     request (true) or answer it and drop its line (false)
-   * @throws IllegalArgumentException an ingest without keys, or keys without an ingest
+   * @param text the install's {@code platform.audit.text}: with an ingest, SEALED seals every line
+   *     and CLEAR writes it in clear; without one, every line is clear whatever it says
+   * @throws IllegalArgumentException keys where the pod does not seal, or none where it does
    */
   public AuditLog(
       JsonMapper jsonMapper,
@@ -86,9 +94,15 @@ public class AuditLog {
       AuditSink sink,
       boolean stdout,
       AuditKeys keys,
-      boolean failClosed) {
-    if (sink.enabled() != keys.enabled()) {
-      throw new IllegalArgumentException("a pod with an ingest seals: its keys go with it");
+      boolean failClosed,
+      AuditText text) {
+    Objects.requireNonNull(text, "text");
+    this.seals = sink.enabled() && text == AuditText.SEALED;
+    // A pod with keys it will not seal with would ask the backend for them all the same, and one
+    // that seals without them would drop every line
+    if (keys.enabled() != seals) {
+      throw new IllegalArgumentException(
+          "keys go exactly with a pod that seals: an ingest and sealed text");
     }
     this.jsonMapper = jsonMapper;
     this.meters = meters;
@@ -100,11 +114,11 @@ public class AuditLog {
   }
 
   /**
-   * Whether this pod seals its lines: it has an ingest, and so a backend to have keys from. A pod
-   * that does not seal writes no gateway line.
+   * Whether every line is sealed: an ingest, and the install's text sealed. A pod that does not
+   * seal writes no gateway line.
    */
   public boolean seals() {
-    return sink.enabled();
+    return seals;
   }
 
   /** Whether a new question may be admitted: false while the sink fails closed on a full buffer. */
@@ -113,13 +127,13 @@ public class AuditLog {
   }
 
   /**
-   * Null when this pod does not seal, and when the key cannot be had and the pod does not fail
-   * closed. AuditKeyUnavailableException when it does.
+   * Null when this pod does not seal, without asking the backend, and when the key cannot be had
+   * and the pod does not fail closed. AuditKeyUnavailableException when it does.
    *
    * @param subject the token's {@code sub}: the person the line is sealed for
    */
   public SealingKey sealingKey(String space, String airlock, String version, String subject) {
-    if (!sink.enabled()) return null;
+    if (!seals) return null;
     try {
       return keys.keyOf(space, airlock, version, subject);
     } catch (AuditKeyUnavailableException unavailable) {
@@ -148,13 +162,12 @@ public class AuditLog {
    */
   public void record(AuditEvent event, SealingKey key) {
     try {
-      if (sink.enabled() && key == null) {
+      if (seals && key == null) {
         drop(event, "no audit key for its asker");
       } else {
         ObjectNode built = jsonMapper.valueToTree(event);
         stripRowValues(built.path("grounding"));
-        ObjectNode line =
-            sink.enabled() ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
+        ObjectNode line = seals ? AuditSeal.seal(built, key, FRESH) : AuditSeal.clear(built);
         String text = jsonMapper.writeValueAsString(line);
         if (stdout) TRAIL.info(text);
         if (!sink.offer(text)) drop(event, "the buffer is full");
@@ -209,7 +222,7 @@ public class AuditLog {
   /** The two gateway lines' one way into the trail; true when the buffer kept the line. */
   private boolean write(GatewayLine line, SealingKey key, boolean printWhenNotKept) {
     try {
-      if (!sink.enabled()) {
+      if (!seals) {
         drop(line.space(), line.airlock(), "a gateway's line is never written in clear");
         return false;
       }

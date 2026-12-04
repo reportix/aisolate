@@ -8,6 +8,7 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.reportix.aisolate.airlock.support.AuditCapture;
+import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.URI;
@@ -212,7 +213,8 @@ class GatewayLineConformanceTest {
         true,
         new AuditKeys(
             URI.create("http://127.0.0.1:9/v1/audit/keys"), token, InstantSource.system()),
-        true);
+        true,
+        AuditText.SEALED);
   }
 
   private List<String> buffered() throws IOException {

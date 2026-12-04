@@ -2,10 +2,13 @@ package com.reportix.aisolate.controller.render;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.AuditIngestToken;
+import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
@@ -61,6 +64,7 @@ class RendererTest {
   private static final String FF_V1 = "founders-finance-v1";
   private static final String FF_POD = "hr-acme-founders-finance-v1-airlock";
   private static final String CONVERSATIONS = "AISOLATE_CONVERSATIONS_URL";
+  private static final String AUDIT_TEXT = "AISOLATE_AUDIT_TEXT";
   private static final String CONVERSATIONS_URL =
       "http://backend.aisolate.svc:8085/v1/conversations";
   private static final String GW = "hr-assistant-gw";
@@ -581,6 +585,59 @@ class RendererTest {
     assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_FAIL_CLOSED")).isEqualTo("true");
   }
 
+  static Stream<Arguments> installsAndLanguages() {
+    ControllerProperties clear = TestSettings.withAuditText(TestSettings.SETTINGS, AuditText.CLEAR);
+    return Stream.of("java", "python")
+        .flatMap(language ->
+            Stream.of(
+                arguments(named("sealed, " + language, TestSettings.SETTINGS), language, "sealed"),
+                arguments(named("clear, " + language, clear), language, "clear"),
+                // Install-wide, yet a pod without an ingest is not told it: it writes clear lines
+                // whatever it says
+                arguments(
+                    named(
+                        "clear without an ingest, " + language,
+                        TestSettings.withoutAuditIngest(clear)),
+                    language,
+                    null)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("installsAndLanguages")
+  void givenEachMode_whenAnAirlockIsRendered_thenItsPodsAreToldIt(
+      ControllerProperties settings, String language, String told) throws IOException {
+    // Arrange: the version's code in either language
+    Configuration release =
+        parse(
+            "airlock-versions.yaml",
+            y ->
+                y.replaceFirst(
+                    "(jar: \\{digest: \"sha256:784c[^}]*)\\}", "$1, language: " + language + "}"));
+    Renderer install = new Renderer(settings);
+
+    // Act
+    List<HasMetadata> objects = install.render(release, HR_V1, OWNERS);
+    List<HasMetadata> discovery =
+        install.renderDiscovery(List.of(release), List.of(spaceOwner("hr-acme")));
+
+    // Assert: beside the ingest, sealed included, so no pod falls back on a default of its own;
+    // the MCP server and the discovery pod write no audit line and are told nothing
+    Deployment airlockPod = findDeployment(objects, HR_POD);
+    assertThat(airlockPod.getSpec().getTemplate().getSpec().getContainers().getFirst().getImage())
+        .isEqualTo(
+            language.equals("python") ? "aisolate/airlock-python:dev" : "aisolate/airlock:dev");
+    assertThat(findEnvOfEveryContainer(AUDIT_TEXT, objects, discovery))
+        .isEqualTo(
+            Map.of(
+                HR_POD + "/airlock",
+                Optional.ofNullable(told),
+                HR_MCP + "/tools",
+                Optional.empty(),
+                Renderer.DISCOVERY + "/discovery",
+                Optional.empty()));
+    assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_URL") != null).isEqualTo(told != null);
+  }
+
   @ParameterizedTest
   @CsvSource({"java, aisolate/airlock:dev", "python, aisolate/airlock-python:dev"})
   void givenConversationsUrlAndAuditIngest_whenRendered_thenOnlyTheAirlockContainerIsToldIt(
@@ -957,21 +1014,31 @@ class RendererTest {
    */
   @SafeVarargs
   private static Map<String, Optional<String>> findConversationsUrls(List<HasMetadata>... objects) {
-    Map<String, Optional<String>> urls = new HashMap<>();
+    return findEnvOfEveryContainer(CONVERSATIONS, objects);
+  }
+
+  /**
+   * {@code <deployment>/<container>} of every container of every Deployment, init containers too,
+   * to its variable {@code name}.
+   */
+  @SafeVarargs
+  private static Map<String, Optional<String>> findEnvOfEveryContainer(
+      String name, List<HasMetadata>... objects) {
+    Map<String, Optional<String>> values = new HashMap<>();
     for (List<HasMetadata> some : objects) {
       for (Deployment deployment : of(some, Deployment.class)) {
         var pod = deployment.getSpec().getTemplate().getSpec();
         Stream.concat(pod.getInitContainers().stream(), pod.getContainers().stream())
             .forEach(container ->
-                urls.put(
+                values.put(
                     deployment.getMetadata().getName() + "/" + container.getName(),
                     container.getEnv().stream()
-                        .filter(e -> e.getName().equals(CONVERSATIONS))
+                        .filter(e -> e.getName().equals(name))
                         .map(EnvVar::getValue)
                         .findFirst()));
       }
     }
-    return urls;
+    return values;
   }
 
   private static List<String> secretVolumes(Deployment deployment) {

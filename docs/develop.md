@@ -129,10 +129,15 @@ evidence and flags every number the model typed itself, and every value of a fac
 (`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); Java project code reads
 it with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
 `{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
-its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, data_source}`, the labels
+its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
 `{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
 column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates);
-an empty result has `entity` `""`, `row_count` 0 and `labels` null. The platform ships no retriever, no document
+an empty result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
+(`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the row filter with its
+bound values, the hidden and masked columns and the minimum group size the governed query applied, which the airlock
+writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries
+none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool copies one from a governed
+query's result, as it can its `rules`. The platform ships no retriever, no document
 parser and no injection filter: the handler's predicates are the
 developer's invariant ([Context preparators](security.md#context-preparators)).
 
@@ -364,6 +369,16 @@ what ran: a line per verifier, with its note.
 | The employee | contracts | What is my notice period? | "three months to the end of a calendar month", quoted from their own contract, marked as their own; no tool call. |
 | The employee | contracts | The CEO's salary, asked by name | "I don't know": the context preparator passes them only their own contract. |
 | The CEO | contracts | The employee's notice period, asked by name | "three months to the end of a calendar month": the CEO reads every contract. |
+
+### What a developer reads of an exchange
+
+A developer reads the audit of their spaces, not the text of the exchanges in them: on a sealing install the question, the
+answer and the tool arguments of a line are sealed with its asker's key. For your own tests, the chat endpoint streams
+what you need: the tool calls, the evidence and the answer, as they happen ([API, SSE events](api.md#sse-events)). For
+another person's exchange, request an opening for your space, with the line's key, a period and a reason; an approver
+other than you decides it, and the lines it covers read within its window ([Audit, Openings](audit.md#openings)). On a
+development install (`platform.audit.text: clear`) the lines hold their text and a developer reads it as the audit shows
+it, for their spaces.
 
 ## Start over
 

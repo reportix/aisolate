@@ -33,13 +33,15 @@ import org.springframework.web.context.request.RequestContextHolder;
  * {@link #visible} shows them no space.
  *
  * <p>The openings of a person's audit text ask for roles of their own, which the admin's does not
- * answer for: the auditor requests ({@link #OPENING_REQUESTER}), the approver decides ({@link
- * #APPROVER}) and reads no audit line, and those two and the admin read the openings and their
- * record ({@link #OPENINGS_READER}).
+ * answer for: the auditor requests for any space and a space's developer for that space ({@link
+ * #OPENING_REQUESTER}), the approver decides ({@link #APPROVER}) and reads no audit line, those two
+ * and the admin read every opening and the record ({@link #OPENINGS_READER}), and a requester who
+ * is none of them reads their own and the events of their own ({@link #OWN_OPENINGS_READER}).
  *
  * <p>The checks that read every space ({@link #developerAnywhere}, {@link #developedSpaces}, so the
- * audit, trace and metrics reads) list them once per request: a handler runs one such check in its
- * {@code @PreAuthorize} and again in its body.
+ * audit, trace and metrics reads, and {@link #openingRequester}, so the openings' endpoints) list
+ * them once per request: a handler runs one such check in its {@code @PreAuthorize} and again in
+ * its body.
  */
 @Component("access")
 @RequiredArgsConstructor
@@ -69,7 +71,7 @@ public class Access {
   /** The record of the versions of the space {@code spaceId}: those, and the auditor. */
   public static final String RECORD_READER = "@access.recordReader(#spaceId)";
 
-  /** Requests an opening: the auditor (plan G adds a space's developers). */
+  /** Requests an opening: the auditor, for any space; a space's developer, for that space. */
   public static final String OPENING_REQUESTER = "@access.openingRequester()";
 
   /** Decides a request: realm role aisolate-audit-approver. */
@@ -77,6 +79,13 @@ public class Access {
 
   /** Reads openings and their record: the admin, the auditor, the approver. */
   public static final String OPENINGS_READER = "@access.openingsReader()";
+
+  /**
+   * Reads openings: those {@link #OPENINGS_READER} admits, every one; a requester who is none of
+   * them, their own and the events of their own, which the service tells.
+   */
+  public static final String OWN_OPENINGS_READER =
+      "@access.openingsReader() or @access.openingRequester()";
 
   /** Anyone signed in; the answer holds only what they may see. */
   public static final String SIGNED_IN = "isAuthenticated()";
@@ -112,11 +121,21 @@ public class Access {
   }
 
   /**
-   * Who may request an opening: the auditor's role itself. The admin's does not answer for it, so
-   * the admin, who reads what the auditor reads, still requests nothing.
+   * Who may request an opening: the auditor's role itself, and a developer of a space by its list
+   * ({@link #requestsFor}). The admin's role answers for neither, so the admin, who reads what the
+   * auditor reads and every space's audit, requests nothing, even where a space's list names them:
+   * the AIsolate UI shows the admin as admin in every space.
    */
   public boolean openingRequester() {
-    return auditor();
+    return auditor() || (!admin() && listed().stream().anyMatch(this::develops));
+  }
+
+  /**
+   * Whether the caller requests for the space {@code spaceId} as a developer of it: its list names
+   * them and they are not the admin. A space that does not exist names nobody.
+   */
+  public boolean requestsFor(String spaceId) {
+    return !admin() && find(spaceId).map(this::develops).orElse(false);
   }
 
   /** Who reads the openings and their record: the admin, the auditor and the approver. */
