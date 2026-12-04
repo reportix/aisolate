@@ -8,7 +8,8 @@ import java.util.Map;
 /**
  * An installation's settings as the chart writes them, for every controller test: the model on the
  * model host, the HR database and the trace collector mapped to peers, a hosted model and Bedrock
- * in one Region behind the egress proxy, and Bedrock held to model ids and geography profiles.
+ * in one Region behind the egress proxy, and Bedrock held to model ids and geography profiles. No
+ * {@code platform.gateway}, as the chart writes none yet: its defaults apply.
  */
 public final class TestSettings {
 
@@ -74,7 +75,8 @@ public final class TestSettings {
               "http://backend.aisolate.svc:8085/v1/conversations"),
           new ControllerProperties.Scheduling(Map.of(), List.of()),
           new ControllerProperties.Llms(
-              new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)));
+              new ControllerProperties.Bedrock(BedrockModels.CrossRegion.GEOGRAPHY)),
+          null);
 
   /** The same installation with the egress proxy on or off. */
   public static ControllerProperties withProxy(ControllerProperties s, boolean enabled) {
@@ -97,7 +99,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.gateway());
   }
 
   /** The same installation sending its traces to {@code endpoint}; blank for nowhere. */
@@ -116,7 +119,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.gateway());
   }
 
   /** The same installation with every pod the controller renders under {@code runtimeClass}. */
@@ -135,7 +139,8 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.gateway());
   }
 
   /**
@@ -157,7 +162,8 @@ public final class TestSettings {
         new ControllerProperties.Code(""),
         new ControllerProperties.Conversations(""),
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.gateway());
   }
 
   /**
@@ -180,7 +186,8 @@ public final class TestSettings {
         s.code(),
         conversations,
         s.scheduling(),
-        s.llms());
+        s.llms(),
+        s.gateway());
   }
 
   /**
@@ -202,7 +209,29 @@ public final class TestSettings {
         s.code(),
         s.conversations(),
         scheduling,
-        s.llms());
+        s.llms(),
+        s.gateway());
+  }
+
+  /** The same installation with {@code gateway} as its {@code platform.gateway}. */
+  public static ControllerProperties withGateway(
+      ControllerProperties s, ControllerProperties.Gateway gateway) {
+    return new ControllerProperties(
+        s.namespace(),
+        s.ingress(),
+        s.images(),
+        s.identity(),
+        s.egress(),
+        s.airlockPods(),
+        s.corsAllowedOrigins(),
+        s.observability(),
+        s.resources(),
+        s.audit(),
+        s.code(),
+        s.conversations(),
+        s.scheduling(),
+        s.llms(),
+        gateway);
   }
 
   private TestSettings() {}

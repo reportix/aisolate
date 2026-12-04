@@ -29,6 +29,8 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  *     every pod rendered; none: the scheduler's choice
  * @param llms the chart's {@code platform.llms}, by provider: the Bedrock models a version may see,
  *     whether defined on the Global, a space, an airlock or the version
+ * @param gateway the chart's {@code platform.gateway}, the limits of every gateway's pod; absent:
+ *     the defaults
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -45,11 +47,13 @@ public record ControllerProperties(
     Code code,
     Conversations conversations,
     Scheduling scheduling,
-    Llms llms) {
+    Llms llms,
+    Gateway gateway) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
     llms = llms == null ? new Llms(null) : llms;
+    gateway = gateway == null ? new Gateway(null, null, null) : gateway;
   }
 
   /**
@@ -244,6 +248,54 @@ public record ControllerProperties(
     @ConstructorBinding
     public Bedrock(String crossRegion) {
       this(crossRegion == null ? null : BedrockModels.CrossRegion.of(crossRegion));
+    }
+  }
+
+  /**
+   * What a gateway's pod is held to, in bytes: the chart's {@code platform.gateway}. A value the
+   * settings leave out takes its default, so an install whose settings predate gateways keeps
+   * working.
+   *
+   * @param maxRequestBytes the largest request body a gateway takes
+   * @param maxAnswerBytes the largest answer it relays
+   * @param auditBufferBytes its pod's buffer of unsent audit lines: a line holds a whole request or
+   *     answer, so it is larger than an airlock's 64 MB
+   */
+  public record Gateway(long maxRequestBytes, long maxAnswerBytes, long auditBufferBytes) {
+
+    public static final long DEFAULT_MAX_REQUEST_BYTES = 1_048_576;
+    public static final long DEFAULT_MAX_ANSWER_BYTES = 1_048_576;
+    public static final long DEFAULT_AUDIT_BUFFER_BYTES = 268_435_456;
+
+    public Gateway {
+      atLeastOne("maxRequestBytes", maxRequestBytes);
+      atLeastOne("maxAnswerBytes", maxAnswerBytes);
+      atLeastOne("auditBufferBytes", auditBufferBytes);
+    }
+
+    /** As the settings bind it: each value left out takes its default. */
+    @ConstructorBinding
+    public Gateway(Long maxRequestBytes, Long maxAnswerBytes, Long auditBufferBytes) {
+      this(
+          maxRequestBytes == null ? DEFAULT_MAX_REQUEST_BYTES : maxRequestBytes,
+          maxAnswerBytes == null ? DEFAULT_MAX_ANSWER_BYTES : maxAnswerBytes,
+          auditBufferBytes == null ? DEFAULT_AUDIT_BUFFER_BYTES : auditBufferBytes);
+    }
+
+    /**
+     * The size limit of the emptyDir the buffer is kept in, in bytes: half again the buffer's
+     * bound, as an airlock's 96Mi is to its 64 MB, so an admitted request's line still fits.
+     */
+    public long auditBufferSizeLimit() {
+      return auditBufferBytes * 3 / 2;
+    }
+
+    // Below one byte a gateway would refuse every request, cut every answer or keep no line.
+    private static void atLeastOne(String key, long value) {
+      if (value < 1) {
+        throw new IllegalArgumentException(
+            "platform.gateway." + key + " must be at least 1, not " + value);
+      }
     }
   }
 

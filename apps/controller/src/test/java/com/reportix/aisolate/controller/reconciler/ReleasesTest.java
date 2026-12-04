@@ -2,7 +2,10 @@ package com.reportix.aisolate.controller.reconciler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.reportix.aisolate.controller.release.Release;
+import com.reportix.aisolate.controller.render.ControllerProperties;
 import com.reportix.aisolate.controller.render.Renderer;
+import com.reportix.aisolate.controller.support.TestResources;
 import com.reportix.aisolate.controller.support.TestSettings;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
@@ -15,6 +18,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Ready means the new pods serve, not that some pod of the old template still does; a prune lists
@@ -117,6 +121,39 @@ class ReleasesTest {
             kept.isEmpty()
                 ? new String[] {"not-the-controllers"}
                 : new String[] {kept, "not-the-controllers"});
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void givenAGatewayInTheCluster_whenItsSpaceLoaded_thenItServesOnlyInAnInstallWithTheBackend(
+      boolean backend) {
+    // Arrange: the fixtures and a gateway of hr-assistant, in an install with or without the
+    // backend's audit ingest
+    TestResources.applyFixtures(client);
+    client
+        .resource(
+            TestResources.version(
+                "hr-assistant-gw", TestResources.gateway("hr-assistant", "gw", List.of("qwen"))))
+        .create();
+    ControllerProperties settings =
+        backend ? TestSettings.SETTINGS : TestSettings.withoutAuditIngest(TestSettings.SETTINGS);
+    Releases releases =
+        new Releases(client, new Renderer(settings), "aisolate", Releases.BY_UPDATE, settings);
+
+    // Act
+    Release release = releases.load(releases.read(), "hr-acme");
+
+    // Assert: the install's own setting decides, and the chat versions serve either way
+    assertThat(release.serves("AirlockVersion", "hr-assistant-gw")).isEqualTo(backend);
+    assertThat(release.problemsOf("AirlockVersion", "hr-assistant-gw"))
+        .isEqualTo(
+            backend
+                ? List.of()
+                : List.of(
+                    "AirlockVersion hr-assistant-gw: a gateway needs AIsolate's backend, which"
+                        + " keeps its audit lines whole; this install has none"));
+    assertThat(release.serves("AirlockVersion", "hr-assistant-v1")).isTrue();
+    assertThat(release.serves("AirlockVersion", "founders-finance-v1")).isTrue();
   }
 
   private static ConfigMap ownedConfigMap(String name, Map<String, String> labels) {

@@ -241,6 +241,67 @@ class ControllerPropertiesTest {
                 .formatted(written));
   }
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "absent, as a chart from before gateways writes it|''|1048576|1048576|268435456",
+        "every value|gateway: {maxRequestBytes: 2048, maxAnswerBytes: 4096, auditBufferBytes: 1000}"
+            + "|2048|4096|1000",
+        "one value, the others absent|gateway: {maxAnswerBytes: 4096}|1048576|4096|268435456"
+      })
+  void givenGatewaySettings_whenBound_thenEachValueBindsOrTakesItsDefault(
+      String written,
+      String block,
+      long maxRequestBytes,
+      long maxAnswerBytes,
+      long auditBufferBytes)
+      throws IOException {
+    // Arrange: the chart's platform.gateway, under the controller's settings
+    String yaml =
+        """
+        aisolate:
+          controller:
+            namespace: aisolate
+            %s
+        """
+            .formatted(block);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert: an install whose settings lack the block keeps working
+    assertThat(settings.gateway())
+        .isEqualTo(
+            new ControllerProperties.Gateway(maxRequestBytes, maxAnswerBytes, auditBufferBytes));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "maxRequestBytes, 0",
+    "maxAnswerBytes, -1",
+    "auditBufferBytes, 0",
+  })
+  void givenAGatewayValueBelowOne_whenBound_thenTheBindingFailsNamingIt(String key, long value) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            gateway: {%s: %d}
+        """
+            .formatted(key, value);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start on a limit no pod could keep
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage("platform.gateway.%s must be at least 1, not %d".formatted(key, value));
+  }
+
   @ParameterizedTest
   @CsvSource({"false, true", "true, false"})
   void givenATagOnlyImage_whenImagesBuilt_thenRefusedNamingItUnlessTagsAreAllowed(

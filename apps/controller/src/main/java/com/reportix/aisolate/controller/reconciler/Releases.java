@@ -135,7 +135,8 @@ public class Releases {
         snapshot.versions(),
         settings.egress(),
         settings.llms().bedrock().crossRegion(),
-        settings.otlpEndpoint());
+        settings.otlpEndpoint(),
+        settings.auditEnabled());
   }
 
   /** What discovery lists to a chat client, every space whose release loads, and its pods. */
