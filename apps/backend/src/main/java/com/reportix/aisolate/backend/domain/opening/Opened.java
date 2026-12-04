@@ -17,9 +17,9 @@ import tools.jackson.databind.node.ObjectNode;
  * unreadable line is {@code {"status": "unreadable"}} and never carries partial text.
  *
  * @param status {@code opened} or {@code unreadable}
- * @param question the question; null when unreadable
- * @param answer the answer; null when unreadable or when the line has none. A gateway answer line's
- *     is the assistant message, written as JSON
+ * @param question the question; null when unreadable and on a gateway's lines
+ * @param answer the answer as the line has it in clear: an airlock's text, a gateway answer line's
+ *     assistant message; null when unreadable or when the line has none
  * @param grounding the grounding; null when unreadable or when the line has none
  * @param request a gateway request line's request, as its caller sent it; null when unreadable and
  *     on any other line
@@ -33,7 +33,7 @@ import tools.jackson.databind.node.ObjectNode;
 public record Opened(
     String status,
     String question,
-    String answer,
+    JsonNode answer,
     JsonNode grounding,
     JsonNode request,
     List<JsonNode> tools,
@@ -59,7 +59,7 @@ public record Opened(
     return new Opened(
         OPENED,
         text(parts.get("question")),
-        text(parts.get("answer")),
+        parts.get("answer"),
         parts.get("grounding"),
         parts.get("request"),
         List.copyOf(tools),
@@ -81,10 +81,7 @@ public record Opened(
     return "Opened[status=" + status + "]";
   }
 
-  /**
-   * A part's text: an airlock's pod seals the question and the answer as strings, or null for none;
-   * a gateway's answer is the assistant message, an object.
-   */
+  /** A part's text: an airlock's pod seals the question as a string, or null for none. */
   private static String text(JsonNode part) {
     if (part == null || part.isNull()) return null;
     // anything else a pod sealed is still its value, written as JSON rather than dropped

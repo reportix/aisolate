@@ -189,7 +189,7 @@ public class AuditExport {
 
   /**
    * The lines the PDF and the XBRL report hold: all but a gateway's. An export within an opening
-   * reads these alone for either, so its record names no line the file leaves out.
+   * reads these alone for either, so its record names no gateway line the file leaves out.
    */
   public static List<AuditRepository.Row> reported(List<AuditRepository.Row> rows) {
     return rows.stream().filter(row -> !AuditLine.isGateway(row.columns().event())).toList();

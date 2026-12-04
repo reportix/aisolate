@@ -267,6 +267,8 @@ class OpeningReadIntegrationTest {
         .containsExactly("status", "question", "answer", "grounding", "tools");
     assertThat(opened.path("status").asString()).isEqualTo("opened");
     assertThat(opened.path("question")).isEqualTo(clear.path("question"));
+    // an airlock's answer is still a JSON string on the wire
+    assertThat(opened.path("answer").isString()).isTrue();
     assertThat(opened.path("answer")).isEqualTo(clear.path("answer"));
     assertThat(opened.path("grounding")).isEqualTo(clear.path("grounding"));
     assertThat(opened.path("tools")).hasSize(1);
@@ -302,9 +304,9 @@ class OpeningReadIntegrationTest {
     JsonNode openedAnswer = JSON.readTree(answerRead.body()).path("opened");
     assertThat(openedAnswer.propertyNames()).containsExactly("status", "answer", "tools");
     assertThat(openedAnswer.path("status").asString()).isEqualTo("opened");
-    // the assistant message, written as JSON, as any answer that is not a string
-    assertThat(JSON.readTree(openedAnswer.path("answer").asString()))
-        .isEqualTo(clear("gateway-answer").path("answer"));
+    // the assistant message, the object the line holds in clear
+    assertThat(openedAnswer.path("answer").isObject()).isTrue();
+    assertThat(openedAnswer.path("answer")).isEqualTo(clear("gateway-answer").path("answer"));
     assertThat(openedAnswer.path("tools")).isEmpty();
     // each read on the record, of its line alone
     assertThat(

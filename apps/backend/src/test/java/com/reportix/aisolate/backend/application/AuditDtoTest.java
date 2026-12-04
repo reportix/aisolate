@@ -36,7 +36,14 @@ class AuditDtoTest {
     ObjectNode request = JSON.createObjectNode().put("content", REQUEST);
     ObjectNode clearLine = JSON.createObjectNode().put("question", QUESTION).put("answer", ANSWER);
     Opened opened =
-        new Opened("opened", QUESTION, ANSWER, grounding, request, List.of(arguments), clearLine);
+        new Opened(
+            "opened",
+            QUESTION,
+            JSON.getNodeFactory().stringNode(ANSWER),
+            grounding,
+            request,
+            List.of(arguments),
+            clearLine);
     AuditRepository.Row row =
         new AuditRepository.Row(
             3,

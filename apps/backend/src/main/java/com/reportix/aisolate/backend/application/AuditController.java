@@ -283,9 +283,9 @@ public class AuditController {
   /**
    * What the opening opened of the lines the file holds, by id, in one read for them all, recorded
    * before any file is built; empty without an opening. The PDF and the XBRL report leave a
-   * gateway's lines out, so their read leaves them out too: the record names no line the file does
-   * not hold. With none left, the read still refuses an opening that is not the caller's or not
-   * open, and records nothing.
+   * gateway's lines out, so their read leaves them out too: the record names no gateway line the
+   * file leaves out. With none left, the read still refuses an opening that is not the caller's or
+   * not open, and records nothing.
    */
   private Map<Long, Opened> opened(Long openingId, String format, List<AuditRepository.Row> rows) {
     if (openingId == null) return Map.of();
