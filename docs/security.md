@@ -418,6 +418,7 @@ except through the ingress.
 | backend (with the AIsolate UI) | the peer of `platform.identity.operators.egress` and, when it differs, the peer of `platform.identity.egress`, each on its port alone; HTTPS to a public address, once for both, whenever either provider has no egress peer | the operators' identity provider's keys, for the API's tokens, and the users' identity provider's discovery document and keys, to check a person's token when a pod opens their conversation ([Conversations](#conversations)) |
 | backend (with the AIsolate UI) | the peer and port of `platform.metrics.egress`, when `platform.metrics.queryUrl` is set | Prometheus's HTTP API, the backend's fixed queries for Monitoring's charts, scoped by the series' `space` label |
 | backend (with the AIsolate UI) | the peer and port of `platform.tracing.egress`, when `platform.tracing.queryUrl` is set | the trace store's query API, `GET /api/traces/{id}` for Monitoring's trace page; the browser never calls it ([Observability](observability.md#in-the-aisolate-ui)) |
+| backend (with the AIsolate UI), with the `aws-kms` provider | the peer and port of `platform.audit.keys.awsKms.egress` or, when it names none, HTTPS on 443 to any public address; and the peer and port of `platform.audit.keys.awsKms.credentialsEgress`, when set | KMS, which makes and opens every person's keys ([Person keys](#person-keys)); the AWS credentials, from STS for IAM roles for service accounts or from EKS Pod Identity's agent at `169.254.170.23` port 80. The public rule excepts private and link-local addresses, and opens 443 to every public address from a process that also runs a Java deploy's code ([Residual risks](#residual-risks)): in production name KMS's VPC endpoint as the peer, and STS's in `credentialsEgress` ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms)) |
 | anything else | airlock pods, MCP servers, discovery pods | denied |
 
 With the AIsolate UI installed, its pods share the namespace with their own policies inside the default-deny.
@@ -653,8 +654,11 @@ line already names the version that answered, and a draft's refusal is one more 
 - With the `aws-kms` provider, whoever acts as the backend's AWS role (the pod's credentials, or Java code a deploy
   runs in the backend) can have KMS open what the key policy lets that role decrypt: every memory key, and with them
   every person's conversations, and every audit key unless the policy leaves audit keys to per-opening grants, in
-  which case only those with a live grant. KMS logs each call with the person's subject. Lose the KMS key, or let its
-  deletion complete, and no person's key opens again, and no conversation.
+  which case only those with a live grant. Any other principal the key policy or a grant lets decrypt, or re-encrypt
+  from, the key can do the same with the wrapped keys from the database (none on a key made for AIsolate alone, with
+  only the statements [The master key in AWS KMS](install.md#the-master-key-in-aws-kms) gives), and so can the key's
+  administrators, who can rewrite the policy. KMS logs each call with the person's subject, and each change to the
+  policy. Lose the KMS key, or let its deletion complete, and no person's key opens again, and no conversation.
 - An airlock that keeps conversations has the limits [Conversations](#conversations) lists: the backend can open
   anyone's conversations, the developer's code shares the pod that holds the ingest token and the people's tokens,
   a question is unsealed between the pod and the backend, a memory key that no longer opens is replaced (for each

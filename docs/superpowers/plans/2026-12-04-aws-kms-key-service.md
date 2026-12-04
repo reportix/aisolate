@@ -147,8 +147,10 @@ differently; where the two differ, the code and this list are right.
   `AISOLATE_AUDIT_KEYS_AWS_KMS_*` variables by itself, so the start test does not depend on their lines in
   `application.properties`, which are kept.
 - **Task 3:** `testcontainers` was already locked; the directory test uses one KMS key for its class.
-- **Task 4:** the section closes `## Install the chart`. The AIsolate statements are merged into the customer's own
-  key policy, and the account's default statement is removed from it; with static keys the IAM user's ARN takes the
+- **Task 4:** the section closes `## Install the chart`. The key is made for AIsolate alone, its policy exactly the
+  given statements with the customer's administrators' role, nothing else allowing `kms:Decrypt`, `kms:ReEncrypt*` or
+  `kms:CreateGrant` and no grant but the approvers'; the page warns that changing the provider after the first
+  install is not supported and loses every conversation; with static keys the IAM user's ARN takes the
   role's place; the page warns that KMS checks a new policy against whoever applies it; a retired grant can keep
   working five minutes too; the passages that fit `secret` alone name it; openings and the realm role
   `aisolate-audit-approver` are planned; a cancelled deletion leaves the key disabled until it is enabled. On top of

@@ -127,9 +127,9 @@ refuse a larger artifact before storing it. Size the PersistentVolumeClaim for t
 ### The master key in AWS KMS
 
 `platform.audit.keys.provider: aws-kms` keeps the master key in a KMS key of the customer's, and has KMS wrap and open
-every person's keys ([Person keys](security.md#person-keys)); no `audit-key` Secret is rendered then. The key is a
-symmetric encryption key (`SYMMETRIC_DEFAULT`, usage `ENCRYPT_DECRYPT`) in KMS's own key store, not a CloudHSM or an
-external one, named by its key ARN in `platform.audit.keys.awsKms.keyId`:
+every person's keys ([Person keys](security.md#person-keys)); no `audit-key` Secret is rendered then. The key, made
+for AIsolate alone, is a symmetric encryption key (`SYMMETRIC_DEFAULT`, usage `ENCRYPT_DECRYPT`) in KMS's own key
+store, not a CloudHSM or an external one, named by its key ARN in `platform.audit.keys.awsKms.keyId`:
 `arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab`. An alias or a bare key id stops the
 backend at start. Set `.region` only to state the ARN's Region, and `.endpoint` only for an emulator
 ([Configuration](configuration.md#backend)).
@@ -139,6 +139,12 @@ wrapped under the former one do not open under the new one. As with a new master
 start, and replaces each person's memory key at their next conversation, their earlier conversations lost with it
 ([Security, Conversations](security.md#conversations)).
 
+Choose the provider at the first install: changing it later, from `secret` to `aws-kms` or back, is not supported,
+since neither opens a key the other wrapped. Each person's memory key is replaced at their next conversation, every
+conversation lost with it, and a person who already had an audit key keeps it, so every line sealed for them, after
+the change as well, stays sealed under a key the new provider does not open; changing back does the same to the keys
+made in between.
+
 - **Credentials**, the backend's AWS role, through the AWS SDK's default chain: IAM roles for service accounts
   (`platform.audit.keys.awsKms.serviceAccountAnnotations: {eks.amazonaws.com/role-arn: <role ARN>}`); or EKS Pod
   Identity (an association for the ServiceAccount `backend`, and
@@ -147,11 +153,14 @@ start, and replaces each person's memory key at their next conversation, their e
   user's, not a role's: the user's ARN (`arn:aws:iam::<account>:user/<name>`) then takes the place of
   `role/aisolate-backend` in the key policy's AIsolate statements and as the grant's grantee (`kms:GranteePrincipal`,
   `--grantee-principal`). The role, or that user, needs no IAM policy for this key: the key policy below grants it
-  what it needs, and without the account's default statement an IAM policy has no effect on the key. With that
-  statement, an IAM policy that allowed `kms:Decrypt` on the key would get around the split by purpose.
-- **Egress**: empty, `platform.audit.keys.awsKms.egress` is public HTTPS, which also reaches STS for IAM roles for
-  service accounts. With KMS's VPC endpoint, name its subnets as the peer (`cidr`, `port: 443`), and give STS its own
-  endpoint through `credentialsEgress`; `.endpoint` stays empty, since with private DNS the Region's name resolves to
+  what it needs, and without the account's default statement no IAM policy can allow anything on the key (one that
+  denies still applies). With that statement, an IAM policy that allowed `kms:Decrypt` on the key would get around
+  the split by purpose.
+- **Egress**: empty, `platform.audit.keys.awsKms.egress` is HTTPS to a public address, which also reaches STS's public
+  endpoint for IAM roles for service accounts. That rule excepts private addresses, so it reaches no VPC endpoint:
+  with KMS's, name its subnets as the peer (`cidr`, `port: 443`); with STS's, name its subnets in `credentialsEgress`
+  (`cidr`, `port: 443`), whether KMS has a peer or not. With a KMS peer the chart renders no public rule for KMS, so
+  STS then needs its own VPC endpoint. `.endpoint` stays empty, since with private DNS the Region's name resolves to
   the VPC endpoint.
 - **Quotas**: a new person costs one `GenerateDataKeyPairWithoutPlaintext` (RSA_3072), limited by default to 4 a
   second per account and Region (0.5 in the China Regions) and shared with the account's other callers. Beyond that,
@@ -166,16 +175,25 @@ start, and replaces each person's memory key at their next conversation, their e
   without their conversation and not kept; openings will wait for the key service. Cancel it within the period, then
   enable the key, which a cancelled deletion leaves disabled. A deleted key takes every sealed audit text and every
   conversation with it.
-- **The key policy**, by purpose, as below: merge the AIsolate statements into the customer's own policy, and remove
-  the account's default statement (`arn:aws:iam::<account>:root` with `kms:*`) from it. That statement would let any
-  IAM policy of the account, `AdministratorAccess` among them, allow `kms:Decrypt` or `kms:CreateGrant` on the key,
-  around the split by purpose and the approvers' grants. The administrators' statement holds no cryptographic
-  operation and no `kms:CreateGrant`; an administrator can still change the policy, and KMS logs that too.
+- **The key policy**, by purpose, as below, on a key made for AIsolate alone: its policy is exactly these statements
+  (with the approvers' statements further down in place of `AIsolateOpensAuditKeys`, when KMS is to enforce two-person
+  approval), the customer's own administrators' role in place of `kms-key-administrators`, and nothing else. A key
+  made with a default policy holds more, each statement a way around the split by purpose and the approvers' grants:
+  the account's default statement (`arn:aws:iam::<account>:root` with `kms:*`), which lets any IAM policy of the
+  account, `AdministratorAccess` among them, allow anything on the key; and, when the console wrote the policy, "Allow
+  use of the key", whose key users may `kms:Decrypt` and `kms:ReEncrypt*`; the key administrators' `kms:Create*`,
+  which covers `kms:CreateGrant`; and "Allow attachment of persistent resources", with `kms:CreateGrant` too. A grant
+  already on the key does the same. Re-encrypting is as good as decrypting: `kms:ReEncryptFrom`, given a wrapped key
+  from the database and its person's subject, wraps an audit key again under a KMS key the caller holds, which then
+  opens it. So check that no statement but the AIsolate statements allows `kms:Decrypt`, `kms:ReEncrypt*`,
+  `kms:CreateGrant` or a wildcard that covers one of them (`*`, `kms:*`, `kms:Create*`, `kms:Re*`), that the
+  administrators' statement holds no cryptographic operation and no `kms:CreateGrant`, and that `aws kms list-grants`
+  on the key shows no grant but those the approvers issue. An administrator can still change the policy, and KMS logs
+  that too.
 
 KMS checks a new key policy against whoever applies it, and refuses one that would leave them unable to change it
-again: apply this one as the administrators' role it names (`kms-key-administrators` here). Without the account's
-statement, that role alone changes the policy: keep it, since a key whose administrators' role is lost is left to AWS
-Support.
+again: apply this one as the administrators' role it names. Without the account's statement, that role alone changes
+the policy: keep it, since a key whose administrators' role is lost is left to AWS Support.
 
 ```json
 {
