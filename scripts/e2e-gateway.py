@@ -69,6 +69,11 @@ Preconditions:
   - uv, and an install with the backend, sealed audit lines and the gateway's settings at their defaults, or
     --max-request-bytes as the install has it. Its Ingress must take a request that large to the pod: the 413
     must be the pod's, in OpenAI's error format.
+  - Each model's host mapped in the install's platform.egress.hosts, or let through its egress proxy: otherwise
+    the controller holds the gateway back as Invalid, runs no pod for it, and discovery never lists it. The API
+    does not show a version's state in the cluster, so a step 4 that fails says which of the two it found: the
+    asker's token without the airlock's role, or a version the controller must have held back
+    (kubectl describe airlockversions names the host).
   - Models that call tools: each tool round trip fails, saying so, when its model calls no tool. Every request
     is asked once and never again, but for the pod's 503 "audit unavailable" (the person's audit key not to be
     had, and no line written), asked again 10 s later, three times in all; OpenAI's client retries nothing.
@@ -470,6 +475,7 @@ def step4(run: Run) -> None:
     listed, last = None, "nothing yet"
     deadline = time.monotonic() + 180
     while True:
+        answer = None
         try:
             answer = run.call("GET", f"{run.args.airlocks}/v1/airlocks", "asker")
             airlocks = answer.json() if answer.status_code == 200 else None
@@ -483,35 +489,90 @@ def step4(run: Run) -> None:
         except Fail as e:
             last = str(e)
         except ValueError:
-            last = f"HTTP {answer.status_code} with a body that is no JSON: {answer.text[:200]}"
+            # The token endpoint's 200 that is no JSON fails before discovery is asked
+            last = (
+                "the token endpoint answered with a body that is no JSON"
+                if answer is None
+                else f"HTTP {answer.status_code} with a body that is no JSON: {answer.text[:200]}"
+            )
         if listed or time.monotonic() >= deadline:
             break
         time.sleep(3)
     if not listed:
-        run.fail(f"after 180 s discovery answers the asker: {last}; does their token carry {run.role}?")
+        run.fail(f"after 180 s discovery answers the asker: {last}; {unlisted_because(run)}")
     want = {"kind": "gateway", "endpoint": run.endpoint, "models": list(PROVIDERS)}
     got = {key: listed.get(key) for key in want}
     if got != want:
         run.fail(f"discovery lists {VERSION} as {got}, not {want}")
-    # Its pod: one answering without a token (401) names its revision, three times in a row.
+    # Its pod: the model list, asked with the asker's token, answers 200 with its revision, three times in a row.
+    # The list writes no line. A 401 names no revision: Spring Security answers it before the pod's filter that
+    # sets the header runs.
     streak, last, revision = 0, "", None
     for _ in range(100):
+        probe = None
         try:
-            probe = httpx.get(f"{run.endpoint}/models", timeout=30)
+            probe = httpx.get(
+                f"{run.endpoint}/models", headers={"Authorization": f"Bearer {run.token('asker')}"}, timeout=30
+            )
             revision = probe.headers.get("x-aisolate-revision")
             last = f"{probe.status_code}, revision {revision or '(none)'}"
-            streak = streak + 1 if probe.status_code == 401 and revision else 0
+            streak = streak + 1 if probe.status_code == 200 and revision else 0
+        except Fail as e:
+            last, streak = str(e), 0
+        except ValueError:
+            last, streak = "the token endpoint answered with a body that is no JSON", 0
         except httpx.HTTPError as e:
             last, streak = f"{type(e).__name__}: {e}", 0
         if streak >= 3:
             break
         time.sleep(3)
-    run.log(f"GET {run.endpoint}/models without a token: {last}")
+    run.log(f"GET {run.endpoint}/models as the asker: {last}")
     if streak < 3:
-        run.fail(f"after 300 s the gateway's endpoint answers {last}")
+        run.fail(f"after 300 s the gateway's model list answers the asker {last}")
     run.detail = (
         f"kind gateway at its base URL with the models {list(PROVIDERS)}; its pod answers at revision {revision}"
     )
+
+
+def unlisted_because(run: Run) -> str:
+    """
+    Why discovery may not list the version, from what can be read: the asker's token and the version as the API
+    has it. The API does not show the version's state in the cluster, so a token that carries the airlock's role
+    points at the controller, which holds back a version whose model's host is neither mapped nor proxied.
+    """
+    try:
+        carries = run.role in roles_of(claims_of(run.token("asker")))
+    except (Fail, ValueError):
+        return "the asker could not sign in again to read their token's roles"
+    if not carries:
+        return f"the asker's token does not carry the role {run.role}, which the airlock admits"
+    url = f"{run.args.api}/v1/spaces/{run.space}/airlocks/{run.airlock}/versions/{VERSION}"
+    try:
+        version = run.call("GET", url, "developer")
+        models = version.json().get("gateway_models") if version.status_code == 200 else None
+    except (Fail, ValueError):
+        models = None
+    hosts = sorted({re.sub(r"^\w+://([^/:]+).*$", r"\1", m.get("url") or "") for m in models or []})
+    return (
+        f"the asker's token carries {run.role}, so the controller must have held {VERSION} back as Invalid: is each"
+        f" model's host ({', '.join(hosts) or 'unread'}) in platform.egress.hosts or proxied? kubectl describe"
+        " airlockversions says"
+    )
+
+
+def roles_of(claims) -> set[str]:
+    """Every string in a list among the token's claims: roles live under several claims, by identity provider."""
+    found: set[str] = set()
+    if isinstance(claims, dict):
+        for value in claims.values():
+            found |= roles_of(value)
+    elif isinstance(claims, list):
+        for value in claims:
+            if isinstance(value, str):
+                found.add(value)
+            else:
+                found |= roles_of(value)
+    return found
 
 
 def provider_step(provider: str):
@@ -691,6 +752,11 @@ def step10(run: Run) -> None:
     if len(keys) != 1 or not KEY_ID.fullmatch(next(iter(keys)) or ""):
         run.fail(f"the gateway lines are sealed under the keys {sorted(map(str, keys))}, not one person's")
     key = next(iter(keys))
+    # Whose key: a refusal is sealed with its token's own key (Decision 4), and the 413 was the asker's, so the
+    # lines are under the asker's key, the one reporting's lines for the asker's subject are sealed with too.
+    refused = {line["key_id"] for line in run.lines if line["event"] == "refusal"}
+    if refused != {key}:
+        run.fail(f"the gateway lines are sealed under {key}, the asker's 413 refusal under {sorted(map(str, refused))}")
     traces: dict[str, list[dict]] = collections.defaultdict(list)
     for line in run.lines:
         if line["airlock"] != run.airlock:
@@ -733,7 +799,7 @@ def step10(run: Run) -> None:
         run.fail(f"the request lines say {sorted(seen)}; the run asked {sorted(run.asked)}")
     run.detail = (
         f"{want} requests, {want} pairs of lines, each under one trace id, its request line first, all sealed under "
-        f"{key}; no line holds the marker"
+        f"the asker's key {key}, which their refusal names; no line holds the marker"
     )
 
 
