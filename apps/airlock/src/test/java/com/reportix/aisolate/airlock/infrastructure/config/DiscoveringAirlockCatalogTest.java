@@ -43,16 +43,17 @@ class DiscoveringAirlockCatalogTest {
 
   /**
    * The fixture's two airlocks, which name no tool caller, as the controller projected them before
-   * tool callers existed: the bytes the discovery ConfigMap of a running install holds.
+   * tool callers existed: the bytes the discovery ConfigMap of a running install holds. That
+   * release already wrote whether each keeps conversations.
    */
   private static final String BEFORE_TOOL_CALLERS =
       "[{\"id\":\"hr-assistant\",\"space\":\"hr-acme\",\"name\":\"Acme HR assistant\","
           + "\"description\":\"Answers people, pay and HR document questions.\","
-          + "\"roles\":[\"ceo\",\"employee\"],\"callers\":[\"*\"],"
+          + "\"conversations\":false,\"roles\":[\"ceo\",\"employee\"],\"callers\":[\"*\"],"
           + "\"versions\":[{\"version\":\"v1\",\"description\":\"First version of the HR"
           + " assistant.\",\"tools\":[\"read_records\",\"aggregate_records\"]}]},"
           + "{\"id\":\"founders-finance\",\"space\":\"hr-acme\",\"name\":\"Founders finance\","
-          + "\"description\":\"\",\"roles\":[\"ceo\"],\"callers\":[\"*\"],"
+          + "\"description\":\"\",\"conversations\":false,\"roles\":[\"ceo\"],\"callers\":[\"*\"],"
           + "\"versions\":[{\"version\":\"v1\",\"description\":\"\","
           + "\"tools\":[\"aggregate_records\"]}]}]";
 
