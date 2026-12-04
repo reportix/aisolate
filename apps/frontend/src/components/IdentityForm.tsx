@@ -253,7 +253,7 @@ export function IdentityForm({
           <Field
             {...problems.field("conversations.keep")}
             label="Keep conversations"
-            help="Each person's questions are kept sealed, per conversation, and handed to this airlock's memory handlers."
+            help="Each person's questions and answers are kept sealed, per conversation: the questions go to this airlock's memory handlers, the answers to no one but the person, in their history."
           >
             <input
               {...problems.control("conversations.keep")}
