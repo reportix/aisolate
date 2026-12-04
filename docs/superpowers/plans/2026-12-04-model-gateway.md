@@ -953,13 +953,75 @@ only `system` is collated (`template.go:361`), kept on truncation (`server/promp
 `messages[i].role`), admitted for `openai` and `bedrock`. For `bedrock` (ruling T8-f), a request whose messages hold
 tool calls or tool results while `tools` is absent, null or empty is refused (400 `unsupported`, param `tools`):
 Converse refuses `toolUse` and `toolResult` blocks without a `toolConfig`, and the gateway invents none. `tools: []`
-without tool calls or results stays admitted (Task 12 maps it to no `toolConfig`). Ollama's `openai.ToolCall` writes
+without tool calls or results stays admitted (Task 12's translation sends no `toolConfig` for it, pinned by
+`ConverseTranslationTest`). Ollama's `openai.ToolCall` writes
 `index` on each tool call of an answer (no `omitempty`), and OpenAI's Java client's `toParam()` writes it back (measured
 with openai-java 4.101.0), as it writes back an answer's `refusal`, `audio` and `function_call` when they are null.
 Decision 12 as built therefore also admits, on an assistant message, `index` (an integer) on each tool call and `audio`
 and `function_call` as null only, like `refusal`: a tool round trip through OpenAI's own client works with every
 provider (Review Focus 1). `index` goes on as received to `openai` and `ollama`. For `bedrock`, Task 12's translation
-must confirm that `index` has no place in Converse and that the `toolUse` blocks keep the order of `tool_calls`, so that
-dropping `index` there loses nothing. `GatewayRequestTest` pins the client's own output: answers as Ollama, OpenAI and a
+gives `index`, and the null `refusal`, `audio` and `function_call`, no place in Converse, and keeps the `toolUse` blocks
+in the order of `tool_calls`, so dropping `index` there loses nothing (`ConverseTranslationTest`). `GatewayRequestTest` pins the client's own output: answers as Ollama, OpenAI and a
 server writing those nulls send them, read by the client, written back with `toParam()` and serialised as the client
 sends a request, are admitted for each provider.
+
+**Task 12, Bedrock through a gateway** (2026-12-04).
+- *The jar.* Lifting the `netty-nio-client` exclusion took `apps/airlock/build/libs/airlock.jar` from 161,421,802 bytes
+  (208 libraries) to 161,770,043 bytes (212): 348,241 bytes more, 0.22 %. The four new libraries are
+  `netty-nio-client` 2.55.14 and Netty 4.2.20's `netty-codec`, `netty-codec-marshalling` and `netty-codec-protobuf`,
+  the last two pulled in by the first through `netty-codec`. `eventstream` 1.0.1 was already there.
+- *ConverseStream over HTTP/1.1 needs `ProtocolNegotiation.ASSUME_PROTOCOL`.* The service's client defaults are HTTP/2
+  negotiated by ALPN, for its bidirectional stream. `BedrockClient.runtimeAsync` pins HTTP/1.1, and the SDK cannot
+  negotiate HTTP/1.1 by ALPN. Left to the default negotiation, every TLS connection closed before its request: measured
+  live against `bedrock-runtime.eu-central-1.amazonaws.com` on 2026-12-04 (`StacklessClosedChannelException`), and
+  reproduced against a local TLS server. A plain-HTTP stub cannot show it. With `ASSUME_PROTOCOL`, a second live run
+  streamed `eu.amazon.nova-micro-v1:0` through `runtimeAsync`: `messageStart`, four `contentBlockDelta`,
+  `contentBlockStop`, `messageStop`, `metadata`, with no `contentBlockStart` for text. `BedrockClientTest` pins the
+  setting with an HTTPS endpoint on 127.0.0.1, whose certificate keytool makes at test time.
+- *What Converse refuses* (the same live run): `toolUse` and `toolResult` blocks without a `toolConfig` give 400
+  `ValidationException`, "The toolConfig field must be defined when using toolUse and toolResult content blocks". This
+  confirms ruling T8-f.
+- *A dropped connection reads as the stream's end.* The SDK's Netty client completes the event stream normally when
+  the connection drops mid-stream. So `BedrockRoute` relays `[DONE]` only after a `messageStop` event. A stream that
+  ends without one is an error chunk `upstream_error` and the line's `upstream_error`. The test that drops the
+  connection fails without this check.
+- *Checked before any line* (`GatewayRequest.checkBedrock`, rows in `GatewayRequestTest`):
+  - ruling T8-g: `tool_choice` `required` or a named function while `tools` is absent or empty gives 400 `unsupported`,
+    param `tool_choice`; `auto` without tools stays admitted, with no `toolConfig`;
+  - a tool call's `arguments` that are no JSON object (with each key once) give 400 `field`, param
+    `messages[i].tool_calls[j].function.arguments`. This is Decision 14's refusal, made here so that the request is
+    turned away with a refusal line rather than after its request line;
+  - a `max_tokens` or `max_completion_tokens` past 32 bits gives 400 `unsupported`, since Converse's `maxTokens` is an
+    integer of 32 bits.
+
+  Nothing else of Decision 13 reaches the translation.
+- *The translation's own choices* (`ConverseTranslation`, `ConverseTranslationTest`):
+  - a message's text parts are joined into one text block; a blank text is no block, in every role, since Converse
+    refuses blank text blocks;
+  - a tool without `parameters` takes `{"type":"object","properties":{}}`;
+  - a `json_schema` keeps its `name` and `description` beside `closedSchema`'s bytes;
+  - a `reasoningContent` block is dropped, and a text block beside a `toolUse` is kept as the content (Nova's
+    `<thinking>` text included), as the Bedrock provider keeps it;
+  - the stop reasons Decision 14 does not name: `model_context_window_exceeded` is `length`; `malformed_model_output`,
+    `malformed_tool_use` and any other are `stop`;
+  - `prompt_tokens` adds the cache's read and written tokens, as the Bedrock provider counts input;
+  - `created` is the second the answer was made.
+- *The errors* (`BedrockRoute`, `GatewayBedrockIntegrationTest`):
+  - a credentials code, `AccessDeniedException`, 401 or 403 gives 502 `credentials_refused`;
+  - `ValidationException` gives 400 with the service's message, type `invalid_request_error` and a null code;
+  - `ThrottlingException` gives 429 with the service's message, type `requests` and code `rate_limit_exceeded`, as
+    OpenAI writes a 429.
+
+  The message is read from `AwsErrorDetails.errorMessage()`, where the client's interceptor leaves it, and the log
+  holds the status and the error code alone. In a stream, the service names its exceptions with a lower-case first
+  letter (`modelStreamErrorException`, logged with HTTP 424), and a failure after the stream opened is its last chunk.
+- *The answer's id.* `GatewayCall` carries the trace id, so a Bedrock answer's id is `chatcmpl-<trace id>`. Without a
+  trace, the id is random.
+- *The events reach the request's thread through a queue.* The events are requested without limit, so a slow caller
+  never makes Bedrock's connection wait. The answer is as large as the model writes it, and the relay cuts it at
+  `maxAnswerBytes`. When the caller leaves, the answer is cut or a limit passes, both the subscription and the future
+  are cancelled. Either alone closes the connection, as the stub sees. A plain answer is read whole by the SDK: there
+  is no `maxAnswerBytes` + 65536 cap on what is read, as there is for a forwarded answer.
+- *The test JVM resolves `.test` hosts to 127.0.0.1* (`AT/support/TestHosts`, an `InetAddressResolverProvider`
+  registered in the test resources). A Bedrock catalogue URL must name its Region in its host, so the stub is reached
+  at `bedrock-runtime.us-east-1.amazonaws.test`. Every other name resolves as it would.

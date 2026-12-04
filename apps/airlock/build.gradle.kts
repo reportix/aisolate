@@ -22,13 +22,12 @@ dependencies {
         // The OpenAI SDK's swagger annotations: nothing here reads them
         exclude(group = "io.swagger.core.v3", module = "swagger-annotations")
     }
-    // Bedrock: the Converse model alone, called synchronously over the Apache client with static keys.
-    // The SDK's Netty client serves only the async client, which the airlock never streams through
-    // (BedrockClient's stand-in), and STS only roles and web identity, which the catalogue's keys do
-    // not use. BedrockClient builds the Apache 4 client, so the SDK's Apache 5 one would ship unused;
-    // moving to it is deferred.
+    // Bedrock: the Converse model over the Apache client with static keys, and a gateway's ConverseStream,
+    // which needs the async client and so the SDK's Netty client (Netty itself is already here through
+    // Reactor Netty). STS serves only roles and web identity, which the catalogue's keys do not use.
+    // BedrockClient builds the Apache 4 client, so the SDK's Apache 5 one would ship unused; moving to it
+    // is deferred.
     implementation("org.springframework.ai:spring-ai-bedrock-converse") {
-        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
         exclude(group = "software.amazon.awssdk", module = "sts")
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
     }

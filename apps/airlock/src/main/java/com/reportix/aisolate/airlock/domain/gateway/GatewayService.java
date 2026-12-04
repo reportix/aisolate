@@ -127,7 +127,11 @@ public class GatewayService {
         new RelayedAnswer(caller, maxAnswerBytes, request.usageAsked(), jsonMapper);
     GatewayCall call =
         new GatewayCall(
-            request, route.model().name(), admission.began().plus(maxDuration), readTimeout);
+            request,
+            route.model().name(),
+            admission.began().plus(maxDuration),
+            readTimeout,
+            traceId);
     Ending reported = null;
     try {
       reported = route.route().call(call, relay);

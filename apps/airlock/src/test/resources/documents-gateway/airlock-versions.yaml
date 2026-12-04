@@ -25,3 +25,12 @@ spec:
   # One model per provider a gateway forwards to, and one whose server is not listening; reporting
   # may name the person.
   gateway: {models: [gpt, granite, phi], onBehalfOf: [reporting]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: bedrock-models-v1}
+spec:
+  airlock: bedrock-models
+  version: v1
+  # A Bedrock model, and one whose endpoint is not listening.
+  gateway: {models: [nova, nova-down]}

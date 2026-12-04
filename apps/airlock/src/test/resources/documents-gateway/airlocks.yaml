@@ -24,3 +24,12 @@ spec:
   displayName: Forward models
   # Its space's roles through any client.
   access: {roles: [], callers: ["*"]}
+---
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata: {name: bedrock-models}
+spec:
+  space: hr-acme
+  displayName: Bedrock models
+  # Its space's roles through any client.
+  access: {roles: [], callers: ["*"]}

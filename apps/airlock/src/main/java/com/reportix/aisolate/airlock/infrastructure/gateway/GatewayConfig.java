@@ -5,16 +5,16 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.GatewayLine;
-import com.reportix.aisolate.airlock.domain.gateway.AnswerRelay;
-import com.reportix.aisolate.airlock.domain.gateway.Ending;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayService;
 import com.reportix.aisolate.airlock.domain.gateway.ModelRoute;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
+import com.reportix.aisolate.airlock.infrastructure.config.BedrockClient;
 import com.reportix.aisolate.airlock.infrastructure.config.ChatConfig;
 import com.reportix.aisolate.airlock.infrastructure.config.LlmCatalog;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import io.micrometer.observation.ObservationRegistry;
 import java.net.ProxySelector;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.HashMap;
@@ -28,6 +28,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -37,19 +41,6 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Configuration
 public class GatewayConfig {
-
-  /** A Bedrock model's route until the gateway translates to Converse: OpenAI's 501. */
-  private static final ModelRoute BEDROCK_NOT_YET =
-      (call, relay) -> {
-        relay.reject(
-            501,
-            AnswerRelay.error(
-                "this gateway does not reach Bedrock models yet",
-                "server_error",
-                null,
-                "not_implemented"));
-        return new Ending(GatewayLine.Outcome.UPSTREAM_ERROR, 501);
-      };
 
   @Bean
   GatewayService gatewayService(
@@ -61,6 +52,7 @@ public class GatewayConfig {
       JsonMapper jsonMapper,
       ObjectProvider<ObservationRegistry> observations) {
     long maxAnswerBytes = properties.gateway().maxAnswerBytes();
+    Duration readTimeout = ChatConfig.modelReadTimeout(env);
     Map<String, GatewayService.Route> routes =
         properties.config().discoveryOnly()
             ? Map.of()
@@ -68,7 +60,8 @@ public class GatewayConfig {
                 airlocks.served(),
                 env::getProperty,
                 new ModelObservation(observations.getIfAvailable(() -> ObservationRegistry.NOOP)),
-                maxAnswerBytes);
+                maxAnswerBytes,
+                readTimeout);
     return new GatewayService(
         routes,
         auditLog,
@@ -77,7 +70,7 @@ public class GatewayConfig {
         properties.audit().failClosed(),
         maxAnswerBytes,
         properties.exchange().maxDuration(),
-        ChatConfig.modelReadTimeout(env));
+        readTimeout);
   }
 
   /**
@@ -89,7 +82,8 @@ public class GatewayConfig {
       List<AirlockDefinition> served,
       UnaryOperator<String> env,
       ModelObservation spans,
-      long maxAnswerBytes) {
+      long maxAnswerBytes,
+      Duration readTimeout) {
     Set<String> models =
         served.stream()
             .map(AirlockDefinition::gateway)
@@ -117,22 +111,42 @@ public class GatewayConfig {
             entry.id(),
             new GatewayService.Route(
                 new GatewayLine.Model(entry.id(), entry.model(), entry.provider()),
-                route(entry, http, spans, maxAnswerBytes)));
+                route(entry, http, spans, maxAnswerBytes, readTimeout)));
       }
     }
     return routes;
   }
 
-  /** {@code <url>/chat/completions} for OpenAI's API, whose URL holds its version; Ollama's own. */
+  /**
+   * {@code <url>/chat/completions} for OpenAI's API, whose URL holds its version; Ollama's own; a
+   * Bedrock model's clients at its URL, signing for the Region it names with the catalogue's keys.
+   */
   private static ModelRoute route(
-      LlmCatalog.Entry entry, HttpClient http, ModelObservation spans, long maxAnswerBytes) {
+      LlmCatalog.Entry entry,
+      HttpClient http,
+      ModelObservation spans,
+      long maxAnswerBytes,
+      Duration readTimeout) {
     String url = entry.url().replaceAll("/+$", "");
     return switch (entry.provider()) {
       case AirlockVersionDocument.OPENAI ->
           new OpenAiForward(entry, url + "/chat/completions", http, spans, maxAnswerBytes);
       case AirlockVersionDocument.OLLAMA ->
           new OpenAiForward(entry, url + "/v1/chat/completions", http, spans, maxAnswerBytes);
-      default -> BEDROCK_NOT_YET;
+      case AirlockVersionDocument.BEDROCK -> {
+        URI endpoint = URI.create(entry.url());
+        Region region = Region.of(entry.region());
+        AwsCredentialsProvider keys =
+            StaticCredentialsProvider.create(
+                AwsBasicCredentials.create(entry.accessKeyId(), entry.secretAccessKey()));
+        ProxySelector proxies = ProxySelector.getDefault();
+        yield new BedrockRoute(
+            entry,
+            BedrockClient.runtime(endpoint, region, keys, readTimeout, proxies),
+            BedrockClient.runtimeAsync(endpoint, region, keys, readTimeout, proxies),
+            spans);
+      }
+      default -> throw new IllegalStateException("no route for the provider " + entry.provider());
     };
   }
 }

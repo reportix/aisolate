@@ -471,10 +471,13 @@ public record GatewayRequest(
 
   /**
    * Converse has no seed and no penalties, no way to forbid the tools but to offer none, no JSON
-   * mode without a schema, no strict tool, no name on a message, one token limit, its system blocks
-   * before every message, and refuses an assistant message without content, a blank text block
-   * among it, and tool calls or tool results without the tools offered, which the gateway does not
-   * invent.
+   * mode without a schema, no strict tool, no name on a message, one token limit of 32 bits, its
+   * system blocks before every message, and refuses an assistant message without content, a blank
+   * text block among it, and tool calls or tool results without the tools offered, which the
+   * gateway does not invent. Its tool choice lives beside the tools, so one that asks for a tool
+   * needs them. A tool use's input is a JSON object: arguments that are none have no form in it,
+   * and are refused as a shape ({@code field}, Decision 14) among the provider's rules, after the
+   * model, since an OpenAI or Ollama server judges them itself.
    */
   private static void checkBedrock(At body) {
     body.get("seed").unhonoured();
@@ -496,8 +499,19 @@ public record GatewayRequest(
       throw body.get("max_tokens")
           .unsupported("this model takes max_tokens or max_completion_tokens, not both");
     }
+    for (String limit : List.of("max_tokens", "max_completion_tokens")) {
+      At tokens = body.get(limit);
+      if (tokens.given() && !tokens.value().canConvertToInt()) {
+        throw tokens.unsupported("this model takes a token limit of at most 2147483647");
+      }
+    }
     At messages = body.get("messages");
-    if (!body.get("tools").given() || body.get("tools").value().isEmpty()) {
+    boolean noTools = !body.get("tools").given() || body.get("tools").value().isEmpty();
+    // none is refused above: what is left asks for a tool, or for any
+    if (choice.given() && !"auto".equals(choice.value().stringValue(null)) && noTools) {
+      throw choice.unsupported("this model needs the tools offered beside this tool choice");
+    }
+    if (noTools) {
       for (int i = 0; i < messages.value().size(); i++) {
         JsonNode message = messages.value().get(i);
         if (TOOL.equals(message.get("role").stringValue())
@@ -527,6 +541,25 @@ public record GatewayRequest(
             .get("content")
             .unsupported("this model needs text or tool calls in an assistant message");
       }
+      if (hasToolCalls(message.value().get("tool_calls"))) {
+        At calls = message.get("tool_calls");
+        for (int j = 0; j < calls.value().size(); j++) {
+          At arguments = calls.get(j).get("function").get("arguments");
+          if (!jsonObject(arguments.value().stringValue())) {
+            throw arguments.refuse("must hold a JSON object for this model");
+          }
+        }
+      }
+    }
+  }
+
+  /** Whether {@code text} is one JSON object, each key once, as the body is read. */
+  private static boolean jsonObject(String text) {
+    try {
+      return JSON.readTree(text).isObject();
+    } catch (JacksonException notJson) {
+      // Its message may quote the arguments: none of it goes on
+      return false;
     }
   }
 

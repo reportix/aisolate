@@ -855,6 +855,24 @@ class GatewayRequestTest {
                   + "],'tool_choice':{'type':'function','function':{'name':'find_rooms'}}",
               Map.of(OLLAMA, "tool_choice")),
           new Unhonoured(
+              "tool_choice required with no tools",
+              HELLO + ",'tool_choice':'required'",
+              Map.of(OLLAMA, "tool_choice", BEDROCK, "tool_choice")),
+          new Unhonoured(
+              "tool_choice required beside an empty tool list",
+              HELLO + ",'tools':[],'tool_choice':'required'",
+              Map.of(OLLAMA, "tool_choice", BEDROCK, "tool_choice")),
+          new Unhonoured(
+              "tool_choice a named function with no tools",
+              HELLO + ",'tool_choice':{'type':'function','function':{'name':'find_rooms'}}",
+              Map.of(OLLAMA, "tool_choice", BEDROCK, "tool_choice")),
+          new Unhonoured(
+              "tool_choice a named function beside tools null",
+              HELLO
+                  + ",'tools':null,'tool_choice':{'type':'function','function':"
+                  + "{'name':'find_rooms'}}",
+              Map.of(OLLAMA, "tool_choice", BEDROCK, "tool_choice")),
+          new Unhonoured(
               "a name on a system message",
               "'messages':[{'role':'system','content':'Be brief.','name':'house'},"
                   + "{'role':'user','content':'Hello'}]",
@@ -937,6 +955,14 @@ class GatewayRequestTest {
               "max_tokens beside max_completion_tokens",
               HELLO + ",'max_tokens':64,'max_completion_tokens':64",
               Map.of(OLLAMA, "max_completion_tokens", BEDROCK, "max_tokens")),
+          new Unhonoured(
+              "max_tokens past 32 bits",
+              HELLO + ",'max_tokens':2147483648",
+              Map.of(BEDROCK, "max_tokens")),
+          new Unhonoured(
+              "max_completion_tokens past 32 bits",
+              HELLO + ",'max_completion_tokens':2147483648",
+              Map.of(OLLAMA, "max_completion_tokens", BEDROCK, "max_completion_tokens")),
           new Unhonoured(
               "a system message after a user message",
               "'messages':[{'role':'user','content':'Hello'},"
@@ -1021,6 +1047,9 @@ class GatewayRequestTest {
           HELLO + ",'tools':[{'type':'function','function':{'name':'f','strict':null}}]",
           HELLO + ",'tools':[" + PLAIN_TOOL + "],'tool_choice':'auto'",
           HELLO + ",'tools':[" + PLAIN_TOOL + "],'tool_choice':null",
+          // Converse takes no tool choice without a tool, and auto is its default
+          HELLO + ",'tool_choice':'auto'",
+          HELLO + ",'tools':[],'tool_choice':'auto'",
           "'messages':[{'role':'system','content':'Be brief.','name':null},"
               + "{'role':'system','content':'In English.','name':null},"
               + "{'role':'user','content':'Hello','name':null},"
@@ -1034,6 +1063,7 @@ class GatewayRequestTest {
               + PLAIN_TOOL
               + "]",
           HELLO + ",'max_tokens':64",
+          HELLO + ",'max_tokens':2147483647",
           HELLO + ",'max_tokens':64,'max_completion_tokens':null",
           HELLO + ",'seed':null,'frequency_penalty':null,'presence_penalty':null",
           HELLO + ",'response_format':null",
@@ -1063,6 +1093,66 @@ class GatewayRequestTest {
 
     // Assert
     assertThat(request.modelId()).isEqualTo(model);
+  }
+
+  /**
+   * A tool call's arguments that are no JSON object: Converse takes a tool use's input as an object
+   * alone (Decision 14), while an OpenAI or Ollama server judges what it is sent.
+   */
+  static Stream<Arguments> argumentsNoObject() {
+    return Stream.of(
+        arguments("no JSON", "{\"wing\":"),
+        arguments("an array", "[\"north\"]"),
+        arguments("a string", "\"north\""),
+        arguments("a number", "42"),
+        arguments("empty", ""),
+        arguments("a key twice", "{\"wing\":\"north\",\"wing\":\"south\"}"),
+        arguments("two values", "{} {}"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("argumentsNoObject")
+  void givenToolCallArgumentsThatAreNoJsonObject_whenParsedForBedrock_thenRefusedAsField(
+      String name, String arguments) {
+    // Act
+    GatewayRefusal refusal = refusal(withSecondCall(MODEL_ON.get(BEDROCK), arguments));
+
+    // Assert: the path names the call, the message none of its text
+    assertThat(refusal.reason()).isEqualTo("field");
+    assertThat(refusal.param()).isEqualTo("messages[1].tool_calls[1].function.arguments");
+    assertThat(refusal.getMessage()).doesNotContain("north");
+    assertThat(refusal.getCause()).isNull();
+  }
+
+  static Stream<Arguments> argumentsNoObjectElsewhere() {
+    return argumentsNoObject()
+        .flatMap(row ->
+            Stream.of(OPENAI, OLLAMA)
+                .map(provider ->
+                    arguments(named(row.get()[0] + " for " + provider, provider), row.get()[1])));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("argumentsNoObjectElsewhere")
+  void givenToolCallArgumentsThatAreNoJsonObject_whenParsedForAnotherProvider_thenAdmitted(
+      String provider, String arguments) {
+    // Act
+    GatewayRequest request = parse(withSecondCall(MODEL_ON.get(provider), arguments));
+
+    // Assert
+    assertThat(request.body().at("/messages/1/tool_calls/1/function/arguments").stringValue())
+        .isEqualTo(arguments);
+  }
+
+  /** {@link #ROUND_TRIP} with the tools offered and a second call of these arguments. */
+  private static String withSecondCall(String model, String arguments) {
+    ObjectNode body = JSON.readValue(request(model, ROUND_TRIP), ObjectNode.class);
+    ObjectNode call =
+        ((ObjectNode) body.get("messages").get(1)).withArray("tool_calls").addObject();
+    call.put("id", "call_2").put("type", "function");
+    call.putObject("function").put("name", "find_rooms").put("arguments", arguments);
+    body.putArray("tools").add(JSON.readTree(json(PLAIN_TOOL)));
+    return JSON.writeValueAsString(body);
   }
 
   /**
