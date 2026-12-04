@@ -54,7 +54,7 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_BUILDER_MAX_PROMPT_CHARS` | `8000` | The longest prompt a builder may write, in characters (`platform.builder.maxPromptChars`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_IDLE_INTERVAL` | `PT1H` | How often the backend looks for idle drafts, at start and then at this interval, an ISO-8601 duration. The chart sets no value for it |
 
-A value of any of the four `AISOLATE_CONVERSATIONS_` bounds below 1, and a `MAX_ANSWER_BYTES` above 16,777,216, stops the backend at start. A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
+A value of any of the five `AISOLATE_CONVERSATIONS_` bounds below 1, and a `MAX_ANSWER_BYTES` above 16,777,216, stops the backend at start. A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
 
 ## Airlock pod
 

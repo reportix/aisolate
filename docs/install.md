@@ -124,8 +124,8 @@ their history, which until then shows those conversations unreadable
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
 memory key ([Conversations](security.md#conversations)), and each answer kept beside its question, for the person to read
 back. The chart's `platform.conversations.retentionDays` (30),
-`.maxRetentionDays` (90), `.maxExchanges` (200), `.maxPerPerson` (500) and `.maxAnswerBytes` (262144, from 1 to 16777216), each a whole number
-or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647,
+and `.maxAnswerBytes` (262144), a whole number from 1 to 16777216, or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
 airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps, the
 conversations a person keeps in one airlock and the largest answer document kept, in bytes ([Configuration](configuration.md#backend)). A removed conversation can
 survive, sealed, in a database backup, beside its wrapped key, its answers sealed as its questions are; how long backups live is the operator's decision.
