@@ -245,9 +245,10 @@ that refuse UPDATE, DELETE and TRUNCATE, and no value is ever in a row, a log li
 The backend keeps a key directory, the table `person_keys`: for each person, the token's `sub` (at most 1,024 bytes
 of UTF-8), one key per purpose.
 The key of purpose `audit-text` is an RSA-3072 pair, whose public half is stored and whose private half is wrapped.
-The key of purpose `memory` is 32 random bytes, wrapped. A key is made the first time it is asked for. Replicas
-that ask together each make one: the first one stored is the person's key, every caller is answered that one,
-and the others are dropped.
+The key of purpose `memory` is 32 random bytes, wrapped. The audit key is made the first time it is asked for, a
+memory key at the person's first question, and reading their history never makes one. Replicas that ask together
+each make one: the first one stored is the person's key, every caller is answered that one, and the others are
+dropped.
 
 A key service wraps and unwraps them. With the `secret` provider the backend does it itself, with AES-256-GCM under
 the master key `AISOLATE_AUDIT_KEY`. That key is a Secret of its own, apart from the credentials key, so the two can
