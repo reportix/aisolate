@@ -18,7 +18,7 @@ pulls `requests`, a licence check in the Python image build, and no dependency f
 
 ## Two identity domains: operators and application users
 
-**Decision.** The pods (airlock, MCP server, discovery) trust `platform.identity`, the organisation's identity provider, where the application users are, and so does the backend's conversation open, which checks the person's token a pod hands it there. The backend, and through it the UI and the CLI, trust `platform.identity.operators`, which defaults to the same provider, so a one-realm install is unchanged. The release host's discovery document is the pods', the application users'; the backend host's is the operators'. In UI mode the release host's `/.well-known/` answers 503 until the first space exists: the `Space`s own the discovery pods.
+**Decision.** The pods (airlock, MCP server, discovery) trust `platform.identity`, the organisation's identity provider, where the application users are, and so do the backend's conversation open and its history requests, which check the person's token a pod hands them there. The backend, and through it the UI and the CLI, trust `platform.identity.operators`, which defaults to the same provider, so a one-realm install is unchanged. The release host's discovery document is the pods', the application users'; the backend host's is the operators'. In UI mode the release host's `/.well-known/` answers 503 until the first space exists: the `Space`s own the discovery pods.
 
 ## Read next
 
