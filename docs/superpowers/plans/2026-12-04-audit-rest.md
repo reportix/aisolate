@@ -726,3 +726,45 @@ within a live opening.
   and Task 13's steps. Each is named once and used under that name.
 - **Settled at approval (2026-12-04):** decisions 4 and 6 as written, and subagent-driven execution. Still open:
   the install of decision 15, asked when Task 14 reaches it.
+
+## As built
+
+What execution settled or changed against the tasks above. The merge request's description holds every ruling with
+its cost, and every item left for later.
+
+**Beyond the tasks, found by a review of this work or by the merge with main**
+
+- **A byte value in the fingerprint is its lower-case hex**, in both runtimes: Java wrote a `byte[]` bound value as
+  `[B@<identity hash>`, a new fingerprint on every call, and Python as `b'…'`. A float is written whatever rounding the
+  thread's decimal context holds. The conformance README lists both among the values no JSON case carries, and both
+  runtimes pin them; a shared `lone-surrogate` case pins the replacement `?` in both runners.
+- **"A sealing install never writes a clear line" holds once every airlock pod runs with `sealed`.** Pods started
+  while an install was `clear` write clear lines to their stdout and buffer until the controller renders them again,
+  and the backend refuses those lines (Review Focus 2's window). `docs/audit.md`, `security.md` and `install.md` say so,
+  and that clear lines already stored stay readable until the spaces are deleted.
+- **Pages outside Task 12's table promised sealed text with a backend** (`compliance.md`, `observability.md`, older
+  sentences of `security.md`, `configuration.md`, `api.md`, `verification.md`): each is qualified for a development
+  install.
+- **The chart refuses a bad `platform.audit.text` in the controller's settings**, which render headless too, so a
+  headless install refuses it as well; render invariants pin `clear` end to end in place of a third golden.
+- **The shared `Banner`** (`libs/ui`) gained a warning kind for the notice.
+- **`scripts/e2e-audit.sh`** requires its stdout search to find the line before it trusts "no marker" (`--no-stdout`
+  for an install with `platform.audit.stdout: false`), fails when a searched pod restarted, checks the line's hash
+  before using it, and polls three minutes for the `expired` event, which the minute job writes.
+- **A race in `ChatStreamingIntegrationTest`**: the test read the audit capture at the `done` frame, before the
+  line's `finally` wrote it; it now drains the stream first.
+
+**Decisions as they ended**
+
+- Decision 6: as written. An auditor who develops a space and names it requests as an auditor (tested); the admin
+  requests nothing, even when a space's list names them.
+- Decision 8: a developer's own opening shows the person's `subject`, as an auditor's does. A developer taken off
+  every space's list loses both `OWN_OPENINGS_READER` and `OPENING_REQUESTER`: they no longer read their requests'
+  record nor close an approved opening, and read no line either.
+- Decision 12, in the AIsolate UI: the event page's **Rules** row lists `<tool>: none` for `[]` and nothing for a failed
+  call; **Obligations hashes** lists non-empty fingerprints only, as **Rows hashes** does.
+- Decision 15: the end-to-end path ran on a disposable local kind cluster (Federico Cavalieri, 2026-12-04), built from
+  this branch's images and the chart's branch, with the chart's Keycloak demo cast and a stub model, removed after the
+  run. Its results are in the merge request.
+- Decision 17: main's conversation history merged into this branch; it does not touch the audit line, so this branch's
+  `rules`, `obligations_hash` and text mode stand as they were.
