@@ -1,12 +1,20 @@
 package com.reportix.aisolate.backend.support;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -23,6 +31,9 @@ public final class SealedLines {
   /** Exact decimals, as every runner reads the cases. */
   public static final JsonMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+  /** A resealed part's nonces. */
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   /** The file as first read; null until then. */
   private static JsonNode cached;
@@ -77,6 +88,74 @@ public final class SealedLines {
       line.set(field, value == null ? JSON.nullNode() : JSON.valueToTree(value));
     });
     return JSON.writeValueAsString(line);
+  }
+
+  /**
+   * The case's sealed line with these readable fields replaced, and each part sealed again for them
+   * under the vectors' line key, with a nonce of its own: a line of a test's own space, airlock,
+   * version, time or trace id that still opens with the vectors' key, which one of {@link
+   * #sealed(String, Map)} does not.
+   */
+  public static String resealed(String caseId, Map<String, Object> readable) {
+    JsonNode before = JSON.readTree(sealed(caseId));
+    ObjectNode after = (ObjectNode) JSON.readTree(sealed(caseId, readable));
+    SecretKeySpec lineKey =
+        new SecretKeySpec(Base64.getDecoder().decode(file().path("line_key").asString()), "AES");
+    ObjectNode parts = (ObjectNode) after.path("sealed").path("parts");
+    for (String name : List.of("question", "answer", "grounding")) {
+      if (parts.get(name) instanceof ObjectNode part) {
+        parts.set(name, reseal(part, lineKey, aad(before, name), aad(after, name)));
+      }
+    }
+    ArrayNode tools = (ArrayNode) parts.path("tools");
+    for (int call = 0; call < tools.size(); call++) {
+      // a call that recorded no arguments has no part
+      if (tools.get(call) instanceof ObjectNode part) {
+        String name = "tools[" + call + "].args";
+        tools.set(call, reseal(part, lineKey, aad(before, name), aad(after, name)));
+      }
+    }
+    return JSON.writeValueAsString(after);
+  }
+
+  /** What the part {@code name} of the line is bound to, as the backend's opener reads it. */
+  private static String aad(JsonNode line, String name) {
+    JsonNode traceId = line.path("trace_id");
+    return String.join(
+        "|",
+        "aisolate-audit-seal/v1",
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("ts").asString(),
+        traceId.isString() ? traceId.asString() : "",
+        line.path("sealed").path("key_id").asString(),
+        name);
+  }
+
+  /** The part opened as it was bound, and sealed again as it is now. */
+  private static ObjectNode reseal(JsonNode part, SecretKeySpec lineKey, String was, String now) {
+    try {
+      Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
+      aes.init(
+          Cipher.DECRYPT_MODE, lineKey, gcm(Base64.getDecoder().decode(part.path("n").asString())));
+      aes.updateAAD(was.getBytes(StandardCharsets.UTF_8));
+      byte[] plain = aes.doFinal(Base64.getDecoder().decode(part.path("c").asString()));
+      byte[] nonce = new byte[12];
+      RANDOM.nextBytes(nonce);
+      aes.init(Cipher.ENCRYPT_MODE, lineKey, gcm(nonce));
+      aes.updateAAD(now.getBytes(StandardCharsets.UTF_8));
+      ObjectNode sealed = JSON.createObjectNode();
+      sealed.put("n", Base64.getEncoder().encodeToString(nonce));
+      sealed.put("c", Base64.getEncoder().encodeToString(aes.doFinal(plain)));
+      return sealed;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException("a part of the vectors does not open with their line key", e);
+    }
+  }
+
+  private static GCMParameterSpec gcm(byte[] nonce) {
+    return new GCMParameterSpec(128, nonce);
   }
 
   /** The case's line before sealing, as a pod that seals nothing writes it. */

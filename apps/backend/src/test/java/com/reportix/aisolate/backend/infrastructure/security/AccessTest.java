@@ -27,6 +27,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authorization.AuthorizationDeniedException;
@@ -476,8 +477,15 @@ class AccessTest {
   static Stream<Arguments> openingRoles() {
     return Stream.of(
         arguments(named("no role", Caller.of("nora@example.com")), false, false, false),
+        arguments(named("a space's developer", Caller.of(DEVELOPER)), true, false, false),
+        arguments(named("a space's builder", Caller.of(BUILDER)), false, false, false),
         arguments(
             named("the admin", Caller.of("admin@example.com", ADMIN_AUTHORITY)),
+            false,
+            false,
+            true),
+        arguments(
+            named("the admin on a space's list", Caller.of(DEVELOPER, ADMIN_AUTHORITY)),
             false,
             false,
             true),
@@ -500,14 +508,17 @@ class AccessTest {
             true));
   }
 
-  // The admin requests nothing: the auditor's role itself answers for a request, as for auditor(),
-  // and the approver's role adds no request either. None of the three checks reads a space.
+  // The admin requests nothing, even on a space's list (decision 6): the auditor's role itself
+  // answers for a request, as for auditor(), and a space's list for its developers; a builder, who
+  // develops nothing, and the approver request nothing. A developer reads no opening but their own,
+  // which the service tells.
   @ParameterizedTest(name = "{0}")
   @MethodSource("openingRoles")
   void givenRoles_whenOpeningsAreAsked_thenWhoMay(
       Caller caller, boolean requester, boolean approver, boolean reader) {
     // Arrange
     caller.signIn();
+    when(spaces.list()).thenReturn(List.of(hr, legal));
 
     // Act
     boolean mayRequest = access.openingRequester();
@@ -518,7 +529,30 @@ class AccessTest {
     assertThat(mayRequest).isEqualTo(requester);
     assertThat(mayDecide).isEqualTo(approver);
     assertThat(mayRead).isEqualTo(reader);
-    verifyNoInteractions(spaces);
+  }
+
+  // The space a developer's request names: one whose list names them, and never for the admin
+  @ParameterizedTest(name = "{0} for {1}, admin {2}: {3}")
+  @CsvSource({
+    "dora@example.com,      hr-acme,    false, true",
+    "dora@example.com,      legal-acme, false, false",
+    "dora@example.com,      no-space,   false, false",
+    "dora@example.com,      hr-acme,    true,  false",
+    "guest@example.com,     hr-acme,    false, false",
+    "someone@example.com,   legal-acme, false, true"
+  })
+  void givenACaller_whenAskedWhetherTheyRequestForASpace_thenItsDevelopersAloneButTheAdmin(
+      String email, String spaceId, boolean admin, boolean expected) {
+    // Arrange
+    signIn(email, admin ? new String[] {ADMIN_AUTHORITY} : new String[0]);
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(hr));
+    when(spaces.find("legal-acme")).thenReturn(Optional.of(legal));
+
+    // Act
+    boolean requests = access.requestsFor(spaceId);
+
+    // Assert
+    assertThat(requests).isEqualTo(expected);
   }
 
   // The approver decides who reads a person's text and reads none of it: their role opens no audit

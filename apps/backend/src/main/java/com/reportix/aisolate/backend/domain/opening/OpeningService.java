@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,6 +53,11 @@ import org.springframework.transaction.support.TransactionOperations;
  * requester by it: a request, a step and a list of the caller's own or of what waits for them
  * refuse a token without one (403 {@code forbidden}, {@link Access#requiredSubject}) before
  * anything is written.
+ *
+ * <p>The auditor requests for any space, a space's developer for that space alone (decisions 6 and
+ * 7). The openings' readers ({@link Access#openingsReader}) read every opening and the whole
+ * record; a requester who is none of them reads their own requests and the events of their own
+ * alone (decision 8).
  */
 @Service
 @RequiredArgsConstructor
@@ -69,8 +75,17 @@ public class OpeningService {
   private static final String OWN_REQUEST = "an approver never decides their own request";
   private static final String NOT_YOURS = "not your opening";
 
-  /** Who requests in this release: the auditor (plan G adds a space's developers). */
-  private static final String AUDITOR = "auditor";
+  /** The roles a request is made as, as {@code requester_role} stores them (decision 6). */
+  private static final String AS_AUDITOR = "auditor";
+
+  private static final String AS_DEVELOPER = "developer";
+
+  /** A developer's request without a space (decision 7). */
+  private static final String SPACE_REQUIRED =
+      "space: required: a developer requests for one of their spaces";
+
+  /** A developer's request for a space they do not develop (decision 7). */
+  private static final String NOT_THEIR_SPACE = "not a developer of this space";
 
   private static final char NUL = '\u0000';
 
@@ -94,15 +109,20 @@ public class OpeningService {
   private final Clock clock;
 
   /**
-   * A request of the caller's, the person told by the newest line sealed with the key. Its checks,
-   * in decision 17's order: the key id's form (400), a line that carries it (404), then the scope,
-   * the period and the reason, every problem among them in one 400. With {@code approvals} 1 it is
-   * approved as it is made, both events in its one transaction (decision 6).
+   * A request of the caller's, the person told by the newest line sealed with the key. It is made
+   * as the auditor when the caller holds the auditor's role, else as a developer (decision 6). Its
+   * checks, in order: the key id's form (400); a developer's space, named (400) and one they
+   * develop (403); a line that carries the key (404), any line for the auditor, one within the
+   * request's space, and its airlock when named, for a developer, so a developer learns nothing of
+   * the person's lines elsewhere (decision 7); then the scope, the period and the reason, every
+   * problem among them in one 400. Nothing is written for a refused request. With {@code approvals}
+   * 1 it is approved as it is made, both events in its one transaction (decision 6).
    *
-   * @throws org.springframework.security.authorization.AuthorizationDeniedException 403, a token
-   *     without a {@code sub} ({@link Access#requiredSubject}), before the form is read
+   * @throws AuthorizationDeniedException 403, a token without a {@code sub} ({@link
+   *     Access#requiredSubject}), before the form is read
    * @throws InvalidFormException 400, each problem naming its field
-   * @throws AuditException 404 {@code no audit line carries this key}
+   * @throws AuditException 403 {@code not a developer of this space}; 404 {@code no audit line
+   *     carries this key}
    */
   public OpeningDTO request(OpeningRequestDTO form) {
     String requester = access.requiredSubject();
@@ -111,10 +131,24 @@ public class OpeningService {
       throw new InvalidFormException(
           List.of("key_id: pk_ and 16 hex digits, as a sealed line names the person's key"));
     }
+    // The auditor's role decides: an auditor who also develops a space asks with an auditor's scope
+    boolean asAuditor = access.auditor();
+    Optional<AuditLine.Columns> found;
+    if (asAuditor) {
+      found = newestUnder(keyId, null, null);
+    } else {
+      String space = blankToNull(form.space());
+      if (space == null) {
+        throw new InvalidFormException(List.of(SPACE_REQUIRED));
+      }
+      if (!access.requestsFor(space)) {
+        throw new AuditException(HttpStatus.FORBIDDEN, NOT_THEIR_SPACE);
+      }
+      found = newestUnder(keyId, space, blankToNull(form.airlock()));
+    }
     AuditLine.Columns newest =
-        newestUnder(keyId)
-            .orElseThrow(
-                () -> new AuditException(HttpStatus.NOT_FOUND, "no audit line carries this key"));
+        found.orElseThrow(
+            () -> new AuditException(HttpStatus.NOT_FOUND, "no audit line carries this key"));
     Checked checked = check(form);
     Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
     Opening asked =
@@ -130,7 +164,7 @@ public class OpeningService {
             checked.reason(),
             requester,
             access.actor(),
-            AUDITOR,
+            asAuditor ? AS_AUDITOR : AS_DEVELOPER,
             Opening.State.REQUESTED,
             now,
             null,
@@ -410,11 +444,16 @@ public class OpeningService {
    * @param cursor a page's {@code next_cursor}; null for the first page
    * @param limit 1 to {@value #MAX_PAGE}, as sent: read here, after the endpoint's role
    * @throws AuditException 400 naming the parameter that is none of its words
-   * @throws org.springframework.security.authorization.AuthorizationDeniedException 403 for {@code
-   *     mine} and {@code waiting}, a token without a {@code sub} ({@link Access#requiredSubject})
+   * @throws AuthorizationDeniedException 403 for {@code mine} and {@code waiting}, a token without
+   *     a {@code sub} ({@link Access#requiredSubject}); for {@code waiting} and {@code all}, a
+   *     caller who reads no opening but their own (decision 8)
    */
   public OpeningsPage list(String view, String state, String cursor, String limit) {
     View shown = view(view);
+    if (shown != View.MINE && !access.openingsReader()) {
+      throw new AuthorizationDeniedException(
+          "a requester who reads no opening but their own lists their own alone");
+    }
     // Whose requests are the caller's, and which are not, is told by the sub alone
     String caller = shown == View.ALL ? access.callerSubject() : access.requiredSubject();
     Opening.State asked = blankToNull(state) == null ? null : state(state);
@@ -446,10 +485,11 @@ public class OpeningService {
   }
 
   /**
-   * @throws AuditException 404 {@code unknown opening}
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening} to a caller
+   *     who reads no opening but their own
    */
   public OpeningDTO get(long id) {
-    return dto(find(id), clock.instant(), new HashMap<>());
+    return dto(readable(id), clock.instant(), new HashMap<>());
   }
 
   /**
@@ -464,13 +504,18 @@ public class OpeningService {
    *
    * @param opening its id; null for every opening's
    * @param before an id: only the events before it; null for the newest
-   * @throws AuditException 400 for a parameter that is no id, 404 {@code unknown opening}
+   * @throws AuditException 400 for a parameter that is no id, 404 {@code unknown opening}, 403
+   *     {@code not your opening} to a caller who reads no opening but their own
+   * @throws AuthorizationDeniedException 403 for every opening's, to that caller
    */
   public EventsPage events(String opening, String before) {
     Long id = number("opening", opening, "an opening's id");
     Long older = number("before", before, "not one this API gave");
     if (id != null) {
-      find(id);
+      readable(id);
+    } else if (!access.openingsReader()) {
+      throw new AuthorizationDeniedException(
+          "a requester who reads no opening but their own reads the events of their own alone");
     }
     List<OpeningRecord.Entry> entries = record.list(id, older);
     // A full page may have more behind it; the next one says whether it had
@@ -571,12 +616,18 @@ public class OpeningService {
     return date;
   }
 
-  /** The newest line under the key, read as the audit trail's writer as every read of it is. */
-  private Optional<AuditLine.Columns> newestUnder(String keyId) {
+  /**
+   * The newest line under the key within the scope, read as the audit trail's writer as every read
+   * of it is.
+   *
+   * @param space null for every space
+   * @param airlock null for every airlock of the space
+   */
+  private Optional<AuditLine.Columns> newestUnder(String keyId, String space, String airlock) {
     return transactions
         .execute(status -> {
           lines.becomeWriter();
-          return lines.newestUnderKey(keyId);
+          return lines.newestUnderKey(keyId, space, airlock);
         })
         .map(AuditRepository.Row::columns);
   }
@@ -607,6 +658,21 @@ public class OpeningService {
     return openings
         .find(id)
         .orElseThrow(() -> new AuditException(HttpStatus.NOT_FOUND, "unknown opening"));
+  }
+
+  /**
+   * The opening, which the caller reads: any, for the openings' readers; their own, by the token's
+   * {@code sub}, for a requester who is none of them (decision 8). An id that is none is told as
+   * the read within an opening and a step tell it.
+   *
+   * @throws AuditException 404 {@code unknown opening}; 403 {@code not your opening}
+   */
+  private Opening readable(long id) {
+    Opening opening = find(id);
+    if (!access.openingsReader() && !opening.requesterSub().equals(access.requiredSubject())) {
+      throw new AuditException(HttpStatus.FORBIDDEN, NOT_YOURS);
+    }
+    return opening;
   }
 
   /**
