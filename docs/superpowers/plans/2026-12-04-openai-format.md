@@ -326,10 +326,11 @@ suite before going on. If plan I has not merged when Task 4 is done, run Task 9,
   with `public static CompletionRequest parse(byte[] body, String airlockId)` (throws `CompletionRefusal`),
   `public OpenConversation conversation()` and `public RequestFormat format()`.
 - Produces: `public final class CompletionRefusal extends RuntimeException` with `int status()`, `String type()`,
-  `String code()`, `String param()` (null when none) and the message as the caller's; factories
+  `String code()`, `String param()` (null when none) and `String callerMessage()`, the caller's sentence; factories
   `invalid(String param, String message)`, `field(String path)`, `unsupported(String path, String why)`,
-  `modelNotFound()`, `notFound()`, `forbidden()`, `auditUnavailable()`, `exchangeFailed(String sentence)`. Its
-  message never holds a value or a key from the body but the path, and no cause is chained.
+  `modelNotFound()`, `notFound()`, `forbidden()`, `auditUnavailable()`, `exchangeFailed(String sentence)`. The
+  exception's own message is `<code> (<status>)` and nothing else, so a log line that prints it carries no key the
+  caller chose; `callerMessage()` and `param()` reach the answer's body alone. No cause is chained.
 - Produces: `static OpenConversation OpenConversation.carried(List<String> earlierQuestions)`: `requested()` null,
   `view()` `Conversation.of(null, …)` with each question's `at` null (the last 20 kept by `Conversation.of`),
   `record(…)` does nothing; its `toString` prints no question.
@@ -389,8 +390,8 @@ suite before going on. If plan I has not merged when Task 4 is done, run Task 9,
 - Produces: `completions.CompletionRequest` (frozen dataclass `question: str`, `earlier_questions: tuple[str, ...]`,
   `caller_system_text: bool`, `stream: bool`; methods `conversation() -> OpenConversation`,
   `request_format() -> audit.RequestFormat`); `completions.parse_request(body: bytes, airlock_id: str) -> CompletionRequest`;
-  `completions.CompletionRefused(Exception)` with `status`, `type`, `code`, `param` and the message, and the same
-  factories as Task 3 (`invalid`, `field`, `unsupported`, `model_not_found`, `not_found`, `forbidden`,
+  `completions.CompletionRefused(Exception)` with `status`, `type`, `code`, `param` and `caller_message` (the
+  caller's sentence; `str(refused)` is `<code> (<status>)` alone), and the same factories as Task 3 (`invalid`, `field`, `unsupported`, `model_not_found`, `not_found`, `forbidden`,
   `audit_unavailable`, `exchange_failed`).
 - Produces: `conversations.carried(earlier: Sequence[str]) -> OpenConversation`: `requested` None, `view`
   `Conversation(DEFAULT_ID, …)` with `at` None, `record` a no-op; its `repr` holds no question.
@@ -433,7 +434,8 @@ suite before going on. If plan I has not merged when Task 4 is done, run Task 9,
   - `String contentChunk(Header header, String content)`;
   - `String lastChunk(Header header, Integer promptTokens, Integer completionTokens, byte[] document)`;
   - `public static final String DONE = "[DONE]"`;
-  - `ObjectNode error(CompletionRefusal refusal)`, through `AnswerRelay.error`;
+  - `ObjectNode error(CompletionRefusal refusal)`, through `AnswerRelay.error` with `refusal.callerMessage()`, never
+    `getMessage()`;
   - `ObjectNode modelList(List<String> ids)`, plan I's format.
   `document` is the chat endpoint's answer document as `jsonMapper.writeValueAsBytes(ChatAnswer)` writes it, and
   goes into `aisolate` as raw bytes, never read and written again. Key order: `id`, `object`, `created`, `model`,
@@ -545,7 +547,8 @@ suite before going on. If plan I has not merged when Task 4 is done, run Task 9,
 - Produces: in `completions.py`, `Header(id, created, model)` and `header(trace_id, arrived, model)`,
   `completion(header, content, prompt_tokens, completion_tokens, document: bytes) -> bytes`,
   `content_chunk(header, content) -> str`, `last_chunk(header, prompt_tokens, completion_tokens, document) -> str`,
-  `DONE`, `error_body(refused) -> bytes`, `model_list(ids) -> bytes`, written with `jsonw` so they match Java's
+  `DONE`, `error_body(refused) -> bytes` (from `refused.caller_message`), `model_list(ids) -> bytes`, written with
+  `jsonw` so they match Java's
   bytes.
 - Produces: in `app.py`, `OPENAI_COMPLETIONS_ROUTE` and `OPENAI_MODELS_ROUTE`, declared before the catch-all; the
   401 on any path under `…/versions/*/openai/v1`, the base itself and the catch-all's included, carries OpenAI's body
