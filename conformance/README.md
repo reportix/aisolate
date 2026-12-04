@@ -34,6 +34,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call) and the field the refusal names, and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `GlobalExceptionHandler`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer, when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
+| `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -724,6 +725,24 @@ escapes.
 
 Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
 Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
+
+## documents/tool-callers.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `airlock`, the name of the `Airlock`'s
+file, whose text ends inside its `spec`. A case: `access`, the text of the airlock's access block as it stands in that
+document, its indentation included, and `expect`. The runner appends the block to the airlock's text, writes every
+file and loads the directory. `expect` is one of two: `tool_callers`, the list the loader gives for `Airlock hr`
+(Java `Configuration.accessOf("hr").toolCallers()`, Python the `access` of version `hr/v1`), with `clients` beside it
+when the case pins the machine clients too; or `error`, the loader's one problem, exactly.
+
+Pinned: absent or empty, no client may call the tools, so every Airlock written before the field reads as one whose
+door is closed; a list is kept as written and in its order, never sorted. Client ids are matched exactly against a
+token's `azp`, so the list is refused as `clients` is (`Names.clientProblems`, Python `_client_problems`), under
+`spec.access.toolCallers`: a blank id (`must not contain a blank client id`), one with a space (`"<id>" has a space in
+it`), one listed twice (`lists <id> twice`), and `*` (`* is no wildcard: list each client id`), which would open the
+tools to clients nobody named. A client among the machine clients and the tool callers at once is kept in both: each
+list is read on its own. The field is left out of a rendered document when empty (`@JsonInclude(NON_EMPTY)`), so an
+airlock without it renders, and hashes to a revision, as before: the controller's `RendererTest` holds that.
 
 ## Grounding
 

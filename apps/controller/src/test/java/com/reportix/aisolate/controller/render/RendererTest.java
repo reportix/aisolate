@@ -801,6 +801,33 @@ class RendererTest {
   }
 
   @Test
+  void givenAirlockWithToolCallers_whenRendered_thenItsVersionsServedDocumentCarriesThem()
+      throws IOException {
+    // Arrange: hr-assistant names two tool callers; founders-finance names none
+    Configuration release =
+        parse(
+            "airlocks.yaml",
+            y ->
+                y.replaceFirst(
+                    "callers: \\[\"\\*\"\\]",
+                    "callers: [\"*\"]\n    toolCallers: [agents, reporting]"));
+
+    // Act
+    Map<String, String> served =
+        of(renderer.render(release, HR_V1, OWNERS), ConfigMap.class).getFirst().getData();
+    Map<String, String> sibling =
+        of(renderer.render(release, FF_V1, OWNERS), ConfigMap.class).getFirst().getData();
+
+    // Assert: the document its pods mount, where the door's admission reads the list; an airlock
+    // without one is written without the key, so the golden release keeps its revisions
+    assertThat(served.get("Airlock-hr-assistant.yaml"))
+        .contains("    callers:\n    - '*'\n    toolCallers:\n    - agents\n    - reporting\n");
+    assertThat(ConfigurationLoader.parse(served).accessOf("hr-assistant").toolCallers())
+        .containsExactly("agents", "reporting");
+    assertThat(sibling.get("Airlock-founders-finance.yaml")).doesNotContain("toolCallers");
+  }
+
+  @Test
   void givenDraftVersion_whenDiscoveryRendered_thenItsEntryCarriesTheTesters() throws IOException {
     // Arrange
     Configuration release = parseWithDraft("[eric@example.com, nora@example.com]");

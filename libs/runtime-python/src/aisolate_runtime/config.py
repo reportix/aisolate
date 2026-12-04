@@ -32,7 +32,8 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
         "displayName": str, "description": str, "access": {"roles": [str]}, "llms": _LLMS,
         "dataSources": _DATA_SOURCES}},
     "Airlock": {"metadata": {"name": str}, "spec": {
-        "space": str, "displayName": str, "description": str, "access": {"roles": [str], "callers": [str], "clients": [str]},
+        "space": str, "displayName": str, "description": str, "access": {
+            "roles": [str], "callers": [str], "clients": [str], "toolCallers": [str]},
         "llms": _LLMS, "dataSources": _DATA_SOURCES, "conversations": {"keep": bool, "retentionDays": int}}},
     # No dataSources: a data source needs a login, and a version holds no credential.
     "AirlockVersion": {"metadata": {"name": str}, "spec": {
@@ -83,11 +84,13 @@ class DataSource:
 @dataclass(frozen=True, slots=True)
 class Access:
     """Who may ask: the space's roles then the airlock's own (distinct, in order), the airlock's callers,
-    and the airlock's machine clients (none when absent)."""
+    and the airlock's machine clients (none when absent); and the airlock's tool callers, the clients that
+    may call its tools (none when absent)."""
 
     roles: tuple[str, ...]
     callers: tuple[str, ...]
     clients: tuple[str, ...] = ()
+    tool_callers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +382,8 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
             problems.append(f"{where}: spec.access.callers needs at least one caller")
         problems += [f"{where}: spec.access.roles {p}" for p in _role_problems(_get(spec, "access", "roles"))]
         problems += [f"{where}: spec.access.clients {p}" for p in _client_problems(_get(spec, "access", "clients"))]
+        problems += [f"{where}: spec.access.toolCallers {p}"
+                     for p in _client_problems(_get(spec, "access", "toolCallers"))]
         days = _get(spec, "conversations", "retentionDays")
         if days is not None and days < 1:
             problems.append(f"{where}: spec.conversations.retentionDays must be at least 1")
@@ -432,7 +437,8 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
                         for level in levels[:3] for ds in level.get("dataSources") or () if ds}
         roles = list(_get(space, "spec", "access", "roles") or ()) + list(_get(airlock_spec, "access", "roles") or ())
         access = Access(tuple(dict.fromkeys(roles)), tuple(_get(airlock_spec, "access", "callers") or ()),
-                        tuple(_get(airlock_spec, "access", "clients") or ()))
+                        tuple(_get(airlock_spec, "access", "clients") or ()),
+                        tuple(_get(airlock_spec, "access", "toolCallers") or ()))
         versions[name] = Version(
             name, space_id, airlock_id, label, spec.get("description"), prompt or "", tools, handlers, llm or "",
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
