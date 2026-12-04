@@ -152,15 +152,15 @@ public class GatewayAdmission {
   }
 
   /**
-   * The refusal's line, then the refusal thrown again for its caller to answer: the readable facts
-   * and the reason, of the caller's own identity and sealed with its key, no question, no {@code
-   * asserted_by}, and nothing of what the caller sent, its {@link GatewayRefusal#param()} included.
+   * The refusal's line: the readable facts and the reason, of the caller's own identity and sealed
+   * with its key, no question, no {@code asserted_by}, and nothing of what the caller sent, its
+   * {@link GatewayRefusal#param()} included.
    *
-   * @throws GatewayRefusal always, {@code refusal} itself
+   * @return {@code refusal} itself, for its caller to throw: {@code throw admission.refuse(…)}
    */
-  public void refuse(Admission admission, GatewayRefusal refusal) {
+  public GatewayRefusal refuse(Admission admission, GatewayRefusal refusal) {
     record(admission, refusal);
-    throw refusal;
+    return refusal;
   }
 
   private void record(Admission admission, GatewayRefusal refusal) {

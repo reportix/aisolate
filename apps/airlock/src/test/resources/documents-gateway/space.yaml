@@ -3,9 +3,11 @@ kind: Space
 metadata: {name: hr-acme}
 spec:
   displayName: HR Acme
-  # Inherited by both airlocks: eric (employee) is admitted, ivy (intern) is not.
+  # Inherited by every airlock: eric (employee) is admitted, ivy (intern) is not.
   access:
     roles: [employee, ceo]
   llms:
     - {id: granite, provider: ollama, url: http://localhost:11434, model: granite4.1:8b}
     - {id: qwen, provider: ollama, url: http://localhost:11434, model: qwen3:8b}
+    - {id: gpt, provider: openai, url: https://api.openai.com/v1, model: gpt-4.1-mini}
+    - {id: phi, provider: ollama, url: http://localhost:11434, model: phi4-mini}

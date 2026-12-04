@@ -15,3 +15,12 @@ spec:
   displayName: Report models
   # The reporting system asks it as itself.
   access: {roles: [], callers: ["*"], clients: [reporting]}
+---
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata: {name: forward-models}
+spec:
+  space: hr-acme
+  displayName: Forward models
+  # Its space's roles through any client.
+  access: {roles: [], callers: ["*"]}

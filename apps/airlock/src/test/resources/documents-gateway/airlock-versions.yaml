@@ -15,3 +15,13 @@ spec:
   version: v1
   # No client may name the person here.
   gateway: {models: [qwen]}
+---
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: forward-models-v1}
+spec:
+  airlock: forward-models
+  version: v1
+  # One model per provider a gateway forwards to, and one whose server is not listening; reporting
+  # may name the person.
+  gateway: {models: [gpt, granite, phi], onBehalfOf: [reporting]}

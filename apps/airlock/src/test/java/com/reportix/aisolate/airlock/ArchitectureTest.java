@@ -60,6 +60,20 @@ class ArchitectureTest {
               .resideInAnyPackage(
                   "org.springframework.security..", "com.reportix.aisolate.identity..");
 
+  /**
+   * A gateway's service and its routes to the models never see Spring Security's types, the token
+   * among them, so the caller's token cannot reach a model's server: admission, which reads the
+   * token, hands them who asks, never the token itself.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenTheCallersTokenCannotReachAModelRoute =
+      noClasses()
+          .that()
+          .resideInAnyPackage("..airlock.domain.gateway..", "..airlock.infrastructure.gateway..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("org.springframework.security..");
+
   /** The security context is read in exactly one package; controllers get the Jwt injected. */
   @ArchTest
   static final ArchRule givenCodebase_whenAnalyzed_thenOnlyInfrastructureReadsTheSecurityContext =

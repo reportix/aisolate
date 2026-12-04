@@ -120,8 +120,16 @@ public class ChatConfig {
         http,
         observations.getIfAvailable(() -> ObservationRegistry.NOOP),
         retry,
-        env.getProperty(
-            "spring.http.client.settings.read-timeout", Duration.class, Duration.ofSeconds(90)));
+        modelReadTimeout(env));
+  }
+
+  /**
+   * The model read timeout, which Boot's HTTP clients carry and the model clients that are not
+   * Boot's are given: a catalogue LLM's, and a gateway's routes.
+   */
+  public static Duration modelReadTimeout(Environment env) {
+    return env.getProperty(
+        "spring.http.client.settings.read-timeout", Duration.class, Duration.ofSeconds(90));
   }
 
   /**

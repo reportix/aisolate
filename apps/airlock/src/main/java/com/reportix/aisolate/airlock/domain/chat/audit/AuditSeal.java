@@ -245,10 +245,13 @@ public final class AuditSeal {
   }
 
   /**
-   * Written as text and then encoded, by the generator AuditLog writes the line with: Jackson's
+   * A part's plain text, which is sealed: the UTF-8 of {@code value}'s JSON with the keys sorted at
+   * every depth. A gateway's answer line measures its {@code answer} part by it.
+   *
+   * <p>Written as text and then encoded, by the generator AuditLog writes the line with: Jackson's
    * generator to bytes has a setting of its own for a character outside the basic plane.
    */
-  private static byte[] canonical(JsonNode value) {
+  public static byte[] canonical(JsonNode value) {
     return CANONICAL
         .writeValueAsString(CANONICAL.treeToValue(value, Object.class))
         .getBytes(StandardCharsets.UTF_8);

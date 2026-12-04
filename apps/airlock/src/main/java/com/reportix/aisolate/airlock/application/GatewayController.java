@@ -7,8 +7,10 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockNotFoundException;
 import com.reportix.aisolate.airlock.domain.airlock.AuditUnavailableException;
 import com.reportix.aisolate.airlock.domain.airlock.GatewayAdmission;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
+import com.reportix.aisolate.airlock.domain.gateway.AnswerRelay;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRequest;
+import com.reportix.aisolate.airlock.domain.gateway.GatewayService;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import com.reportix.aisolate.airlock.infrastructure.config.Llms;
 import com.reportix.aisolate.identity.SecurityConfig;
@@ -19,7 +21,6 @@ import java.util.Collections;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,6 +49,7 @@ public class GatewayController {
 
   private final AirlockCatalog airlocks;
   private final GatewayAdmission admission;
+  private final GatewayService service;
   private final ExchangeTracing tracing;
   private final Llms llms;
   private final AirlockProperties properties;
@@ -56,7 +58,10 @@ public class GatewayController {
   /** A status and the JSON the caller is answered with. */
   private record Answer(int status, ObjectNode body) {}
 
-  /** What one path does once it may answer; a refusal it throws is answered in OpenAI's format. */
+  /**
+   * What one path does once it may answer: the answer, or null once it answered the caller itself.
+   * A refusal it throws is answered in OpenAI's format.
+   */
   @FunctionalInterface
   private interface Handling {
     Answer handle() throws IOException;
@@ -93,8 +98,10 @@ public class GatewayController {
 
   /**
    * After admission, the body: its size (413), then what it holds (400, or 404 for a model the
-   * gateway does not offer), each refusal with its line; then the person's key (503). The body is
-   * read from the request's stream, to the limit and one byte more.
+   * gateway does not offer), each refusal with its line; then the person's key (503); then the call
+   * between its two lines, which answers the caller ({@link GatewayService#complete}), or 503 when
+   * its request line was not kept and the pod fails closed. The body is read from the request's
+   * stream, to the limit and one byte more.
    */
   @PostMapping(BASE + "/chat/completions")
   public void completions(
@@ -118,15 +125,23 @@ public class GatewayController {
                 }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
+                GatewayRequest parsed;
                 try {
-                  GatewayRequest.parse(
-                      bounded(request), admitted.gateway().gateway().models(), llms::providerOf);
+                  parsed =
+                      GatewayRequest.parse(
+                          bounded(request),
+                          admitted.gateway().gateway().models(),
+                          llms::providerOf);
                 } catch (GatewayRefusal refused) {
                   // Its line, then the refusal again, which respond() answers
-                  admission.refuse(admitted, refused);
+                  throw admission.refuse(admitted, refused);
                 }
-                admission.personKey(admitted);
-                return error(501, "not implemented", "server_error", null, "not_implemented");
+                service.complete(
+                    admitted,
+                    admission.personKey(admitted),
+                    parsed,
+                    new ServletCallerChannel(response));
+                return null;
               });
           return null;
         });
@@ -175,13 +190,17 @@ public class GatewayController {
   }
 
   /**
-   * Answers what {@code handling} returns, or its refusal: OpenAI's error object, sent at once,
-   * since a refused body may still be arriving and the caller is not kept waiting on it.
+   * Answers what {@code handling} returns, unless it answered itself, or its refusal: OpenAI's
+   * error object, sent at once, since a refused body may still be arriving and the caller is not
+   * kept waiting on it.
    */
   private void respond(HttpServletResponse response, Handling handling) throws IOException {
     Answer answer;
     try {
       answer = handling.handle();
+      if (answer == null) {
+        return;
+      }
     } catch (GatewayRefusal refused) {
       // The reason, a closed set, and never the param, which may hold a key the caller chose;
       // the line says which gateway and who
@@ -198,12 +217,8 @@ public class GatewayController {
     } catch (AirlockNotFoundException unknown) {
       answer = notFound();
     }
-    byte[] body = jsonMapper.writeValueAsBytes(answer.body());
-    response.setStatus(answer.status());
-    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-    response.setContentLength(body.length);
-    response.getOutputStream().write(body);
-    response.flushBuffer();
+    new ServletCallerChannel(response)
+        .json(answer.status(), jsonMapper.writeValueAsBytes(answer.body()));
   }
 
   private Answer notFound() {
@@ -212,14 +227,8 @@ public class GatewayController {
   }
 
   /** OpenAI's error object: {@code {"error": {"message", "type", "param", "code"}}}. */
-  private Answer error(int status, String message, String type, String param, String code) {
-    ObjectNode body = jsonMapper.createObjectNode();
-    ObjectNode error = body.putObject("error");
-    error.put("message", message);
-    error.put("type", type);
-    error.put("param", param);
-    error.put("code", code);
-    return new Answer(status, body);
+  private static Answer error(int status, String message, String type, String param, String code) {
+    return new Answer(status, AnswerRelay.error(message, type, param, code));
   }
 
   /** OpenAI's model list: each model by the gateway's id, owned by AIsolate, created at 0. */
