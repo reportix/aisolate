@@ -211,6 +211,13 @@ class BackendConversations:
                 if not again or pause is None:
                     break
                 await anyio.sleep(pause)
+        except anyio.get_cancelled_exc_class() as cancelled:
+            # The pod stopping: counted and logged as the Java pod counts and logs an interrupted append, and the
+            # cancellation goes on, as its interrupt does.
+            _count(APPENDS, airlock, "failed")
+            log.warning("conversation exchange not stored for %s/%s: %s", airlock.space, airlock.id,
+                        type(cancelled).__name__)
+            raise
         except Exception as failed:  # noqa: BLE001 - the person has the answer whatever happens here
             failure = type(failed).__name__
         _count(APPENDS, airlock, "failed")

@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -14,7 +16,7 @@ from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend
 
 from aisolate_airlock import audit, prompts
 from aisolate_airlock.audit_keys import AuditKeys
-from aisolate_airlock.conversations import Conversations
+from aisolate_airlock.conversations import APPENDS, Conversations
 from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE
 from conftest import SPANS, conformance_dir
 
@@ -771,6 +773,32 @@ async def test_given_a_backend_whose_answer_never_ends_when_asked_then_the_answe
     assert "asked before: [" not in prompt(model, 0)
     assert [r.getMessage() for r in caplog.records if "conversation not opened" in r.getMessage()] == [
         "conversation not opened for memory-lab/keeper: TimeoutError"]
+
+
+async def test_given_an_append_cancelled_at_shutdown_when_it_stops_then_counted_failed_logged_and_cancelled_still(
+        conversation_backend, ingest_token_file, caplog):
+    # Arrange: an append the backend holds, as one still running when the pod stops and cancels what runs
+    held = threading.Event()
+    conversation_backend.at_append = lambda: held.wait(10)
+    conversation = await Conversations(conversation_backend.url, ingest_token_file).open_for(
+        KEEPER, "u-eric", ERIC, "conversation-0035")
+    failed = APPENDS.labels(airlock="keeper", result="failed", version="v1")._value.get()
+    recording = asyncio.ensure_future(conversation.record(datetime.now(UTC), None, "What is my notice period?"))
+    while [path for path, _, _ in conversation_backend.requests] != [OPENED, APPENDED]:
+        await asyncio.sleep(0.01)
+
+    # Act
+    recording.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await recording
+    finally:
+        held.set()
+
+    # Assert: counted and logged by its class, as the Java pod counts and logs an interrupted append
+    assert APPENDS.labels(airlock="keeper", result="failed", version="v1")._value.get() == failed + 1
+    assert [r.getMessage() for r in caplog.records if "not stored" in r.getMessage()] == [
+        "conversation exchange not stored for memory-lab/keeper: CancelledError"]
 
 
 async def test_given_an_exchange_when_it_ran_then_the_persons_token_went_to_the_open_alone(

@@ -206,13 +206,16 @@ class ConversationBackend:
 
     @staticmethod
     def _send(request: BaseHTTPRequestHandler, status: int, data: bytes) -> None:
-        request.send_response(status)
-        request.send_header("Content-Type", "application/json")
-        # Never a connection kept open: one would outlive a stop.
-        request.send_header("Connection", "close")
-        request.send_header("Content-Length", str(len(data)))
-        request.end_headers()
-        request.wfile.write(data)
+        try:
+            request.send_response(status)
+            request.send_header("Content-Type", "application/json")
+            # Never a connection kept open: one would outlive a stop.
+            request.send_header("Connection", "close")
+            request.send_header("Content-Length", str(len(data)))
+            request.end_headers()
+            request.wfile.write(data)
+        except OSError:
+            pass  # the pod gave up and closed the connection, as an append cancelled while held
 
 
 class Trickling:
