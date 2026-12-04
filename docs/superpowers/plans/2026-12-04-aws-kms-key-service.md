@@ -133,6 +133,42 @@ Where the designs are silent, this plan decides:
     (plan C); the memory key's five-minute cache (plan D); a probe of KMS at start; moving an install from one provider
     to the other, and rotating keys (design section 16).
 
+## As built
+
+The tasks below are the plan as it was approved. Execution settled these points, which the tasks leave open or state
+differently; where the two differ, the code and this list are right.
+
+- **Task 1:** the client sets the SDK's standard retry mode itself: unset, 2.55.14 takes the legacy mode, 4 attempts.
+  A refusal from KMS keeps only the first line of AWS's message, at most 400 characters, and the request id, and
+  carries no cause: AWS's text for a signature mismatch can quote the canonical request, with the session token. A
+  failure to reach KMS keeps the SDK's exception as its cause.
+- **Task 2:** the Region's refusal shows the value only when it has a Region's form; `KeyServiceProperties.AwsKms.toString`
+  shows only which values are set; the log test also checks the SDK's request signer. Spring binds the
+  `AISOLATE_AUDIT_KEYS_AWS_KMS_*` variables by itself, so the start test does not depend on their lines in
+  `application.properties`, which are kept.
+- **Task 3:** `testcontainers` was already locked; the directory test uses one KMS key for its class.
+- **Task 4:** the section closes `## Install the chart`. The AIsolate statements are merged into the customer's own
+  key policy, and the account's default statement is removed from it; with static keys the IAM user's ARN takes the
+  role's place; the page warns that KMS checks a new policy against whoever applies it; a retired grant can keep
+  working five minutes too; the passages that fit `secret` alone name it; openings and the realm role
+  `aisolate-audit-approver` are planned; a cancelled deletion leaves the key disabled until it is enabled. On top of
+  plan D's conversations the pages say that with `aws-kms` a memory key opens with one logged `Decrypt` per person per
+  five minutes of activity, which the key policy lets the backend's role do at any time; that a person's first
+  conversation costs one `GenerateDataKeyWithoutPlaintext`; that another KMS key replaces each memory key at its
+  person's next conversation, and a refusal from KMS replaces none; that a scheduled deletion stops a person's
+  conversations once their memory key has left the backend's memory, and a deleted key takes every conversation; and
+  that whoever acts as the backend's AWS role, with the database, opens every conversation, as the `audit-key` Secret
+  does with `secret`.
+- **Task 5:** no `enum` in `values.schema.json`, which the generator writes: the template refuses another provider.
+  The chart's version is 0.2.15, after plan D's 0.2.14.
+- **Task 6:** run on Opus, since the rebase onto plan D was not mechanical. A KMS outage also touches a conversation
+  whose memory key has left the backend's memory, which is answered without its earlier questions and not kept. The
+  pod waits 3 s for a conversation's open, less than a KMS call's 9 s (decision 6 is about the audit key's 10 s): a
+  slow KMS leaves that exchange without its conversation, and the key the backend then unwraps serves the next. With
+  plan D's test contexts and the directory test of Task 3, the backend's suite holds 30 pools of 10 connections, and
+  the test database's 300 refused the next: it admits 400 (`Containers`). The merge requests are opened after the
+  final review.
+
 ## Review Focus
 
 1. **A key id written the wrong way**: an alias, an alias ARN, a bare key id, or a key ARN of another Region than
