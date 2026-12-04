@@ -32,14 +32,23 @@ A space and an airlock list the roles they admit, and the provider must put the 
 | OIDC discovery and JWKS | both | AIsolate validates tokens with the published keys and calls the provider for nothing else. |
 | The audience `aisolate` | both | Every token AIsolate accepts carries `aud: aisolate`. In Keycloak: an audience mapper that every client gets as a realm default, registered ones too. |
 | `email` | both | Every token carries it, and the provider issues only verified addresses: an application user's feeds the row filters and the audit line, and the identity join matches it to the organisation's records; an operator's is how a space names its developers and its builders, and the e-mail of a person who asks an airlock is how a draft names its testers. With two providers a builder, named by the e-mail of their operators' sign-in, needs an account at the provider of the people who ask airlocks with the same e-mail, and a role the airlock lists, to try their own draft. AIsolate does not check `email_verified`. |
-| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail alone, and neither asks an airlock. |
+| A roles claim | both | `realm_access.roles` by default; the chart's `platform.identity.rolesClaim` names another dot path (`roles` for Microsoft Entra ID app roles, `groups` for Okta), which the airlock pods and the MCP servers then read as `AISOLATE_ROLES_CLAIM`, and the backend too unless `platform.identity.operators.rolesClaim` names the operators' own. `aisolate-admin` opens the AIsolate UI and CLI, `aisolate-auditor` reads the audit trail and requests to read a person's audit text, `aisolate-audit-approver` decides those requests and reads no audit line, and none of them asks an airlock. |
+| `sub` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default). An opening is its requester's by it, and an approver is told from the requester by it: a token without it, or with a blank one, is refused 403 `forbidden` on a request for an opening, on each of its steps, on the lists of the caller's openings and of those waiting for them, and on a read within an opening ([API](api.md#the-openings-endpoints)). |
 | `auth_time` | operators' | Every access token carries it (Keycloak: the client scope `basic`, a realm default), so a reveal of a stored credential can tell a login from five minutes ago from one from last week. Without it a reveal is refused, `the identity provider sends no auth_time claim`, and nothing else changes. A direct grant carries none even then: only a browser login does. |
 | Public PKCE clients | operators' | `aisolate-ui` for the AIsolate UI; `aisolate-cli` with the redirect `http://127.0.0.1/*`; the CLI asks for `openid profile email` and its session lasts as long as the provider's sign-in session. |
 | The chat's client | application users' | Dynamic client registration (RFC 7591) with the chat's host trusted, or a registered public PKCE client. An airlock admits it by its client id in `access.callers`, or with `*`. |
 
+**The approver's role.** Create the realm role `aisolate-audit-approver` in the organisation's identity provider, beside
+`aisolate-admin` and `aisolate-auditor`, and give it to the people who decide a request to read a person's audit text
+([Audit, Openings](audit.md#openings)). A request needs one approver, never its requester, so by default two people
+take part: an auditor and a different person with this role. An install that has one person for both sets
+`platform.audit.openings.approvals` to `1`, and then every request is approved as it is made and the record says so;
+the other settings are in [Configuration](configuration.md). On the chart's own Keycloak, an operators' realm that was
+imported before this role existed does not gain it: create it in the admin console.
+
 A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`) admits everyone who holds a token: never list one in `access.roles`.
 
-The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
+The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the people who ask the airlocks, with the chat's clients. Both are complete examples. Its demo users include `auditor`, `approver` (the approver's role alone) and `auditor-approver` (both roles, which approves other people's requests only).
 
 Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no egress peer. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
@@ -264,18 +273,24 @@ the policy: keep it, since a key whose administrators' role is lost is left to A
 }
 ```
 
-AIsolate opens no audit key yet. Planned: openings, approved under a two-person rule by holders of the realm role
-`aisolate-audit-approver`. The key policy chosen at install decides how KMS takes part in them.
+AIsolate opens a person's audit key only to read that person's lines within an opening
+([Audit, Openings](audit.md#openings)): an auditor's request, which a holder of the realm role
+`aisolate-audit-approver` other than the requester approves (by default; with `platform.audit.openings.approvals: 1`
+each request is approved as it is made, and its record says so). The key policy chosen at install decides how KMS
+takes part in them.
 
-- **By default** (the policy above), the backend's role may open audit keys at any time; the openings AIsolate plans,
-  which a second person with the realm role `aisolate-audit-approver` will approve, will decide when it does, and KMS
-  logs every opening.
+- **By default** (the policy above), the backend's role may decrypt audit keys at any time, and the openings decide
+  when it does: the backend unwraps the person's key on the first read within an approved opening, records the unwrap
+  on the opening's record (`key_unwrapped`), and keeps the key in memory for at most five minutes. KMS logs every
+  `Decrypt`.
 - **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
   statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
-  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
-  will wait for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
-  audit line of that person for as long as it lives: the period and the scope are AIsolate's to enforce, so retire it
-  promptly. The approvers' AWS role belongs to the people who will hold the realm role `aisolate-audit-approver`.
+  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), a read within
+  the opening is 503 `waiting for the key service`, and a retired grant can also keep working for up to five
+  minutes. A grant opens every audit line of that person for as long as it lives: the period and the scope are
+  AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the people who hold the realm role
+  `aisolate-audit-approver`. With `platform.audit.openings.approvals: 1` AIsolate asks no second person, and the
+  grant is then the only one.
 
 ```json
     {
@@ -319,7 +334,8 @@ aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12
   --grant-id <the grant id create-grant answered>
 ```
 
-`<subject>` is the person's `sub`, exactly. This grant is what each opening will need.
+`<subject>` is the person's `sub`, exactly: the opening's page in the AIsolate UI shows it as **Subject**. This grant
+is what each opening needs.
 
 ## Builders
 

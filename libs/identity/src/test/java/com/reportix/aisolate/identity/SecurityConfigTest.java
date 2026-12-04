@@ -47,8 +47,21 @@ class SecurityConfigTest {
         .containsExactlyInAnyOrder("ROLE_AISOLATE_ADMIN", "ROLE_AISOLATE_AUDITOR");
   }
 
+  @Test
+  void givenTheApproverRole_whenConverted_thenItsAuthority() {
+    // Arrange / Act: a person may hold the approver's role beside the other two
+    List<String> authorities =
+        authoritiesOf("aisolate-admin", "aisolate-auditor", "aisolate-audit-approver");
+
+    // Assert
+    assertThat(authorities)
+        .containsExactlyInAnyOrder(
+            "ROLE_AISOLATE_ADMIN", "ROLE_AISOLATE_AUDITOR", "ROLE_AISOLATE_AUDIT_APPROVER");
+  }
+
   @ParameterizedTest
-  @ValueSource(strings = {"AIsolate-Admin", "aisolate_auditor", "AISOLATE_ADMIN"})
+  @ValueSource(
+      strings = {"AIsolate-Admin", "aisolate_auditor", "AISOLATE_ADMIN", "aisolate_audit_approver"})
   void givenARoleThatOnlyNormalisesToAnAIsolateRole_whenConverted_thenNoAuthority(String role) {
     // Arrange / Act
     List<String> authorities = authoritiesOf(role);

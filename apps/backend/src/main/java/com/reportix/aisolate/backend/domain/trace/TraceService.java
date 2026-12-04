@@ -112,7 +112,7 @@ public class TraceService {
     // A pod gives each request a trace of its own: two lines at most, a gateway call's.
     List<AuditRepository.Row> lines =
         audit
-            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, 2)
+            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, null, 2)
             .events();
     if (lines.isEmpty()) throw unknown();
     AuditRepository.Row listed =

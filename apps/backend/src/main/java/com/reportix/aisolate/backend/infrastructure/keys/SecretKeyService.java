@@ -134,8 +134,12 @@ public final class SecretKeyService implements KeyService {
     }
   }
 
-  /** The nonce, then the ciphertext with its tag: the table has one column for a wrapped key. */
-  private byte[] wrap(byte[] aad, byte[] key) {
+  /**
+   * The nonce, then the ciphertext with its tag: the table has one column for a wrapped key.
+   * Package-private, not private, for the tests' VectorKey alone: it stores the shared vectors' key
+   * pair as this service would have wrapped it, so the backend opens the vectors' lines.
+   */
+  byte[] wrap(byte[] aad, byte[] key) {
     byte[] nonce = new byte[NONCE_BYTES];
     RANDOM.nextBytes(nonce);
     try {
@@ -152,9 +156,10 @@ public final class SecretKeyService implements KeyService {
   /**
    * What binds a wrapped key to its purpose and its subject. The subject is judged here, where it
    * is bound: {@code getBytes} writes a lone surrogate as {@code ?}, so two subjects would share
-   * these bytes and the wrapped key of one would open for the other.
+   * these bytes and the wrapped key of one would open for the other. Package-private, as {@link
+   * #wrap}, for the tests' VectorKey.
    */
-  private static byte[] aad(String subject, KeyPurpose purpose) {
+  static byte[] aad(String subject, KeyPurpose purpose) {
     KeySubject.require(subject);
     // the subject last: it may hold a | of its own, which no purpose's wire name does
     // (KeyPurposeTest holds that)

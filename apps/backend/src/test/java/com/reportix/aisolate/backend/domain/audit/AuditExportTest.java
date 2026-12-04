@@ -2,26 +2,36 @@ package com.reportix.aisolate.backend.domain.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.reportix.aisolate.backend.domain.opening.Opened;
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
+import com.reportix.aisolate.backend.infrastructure.crypto.AuditTextOpener;
 import com.reportix.aisolate.backend.support.SealedLines;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The PDF names who asked, a person by e-mail and a machine client by its client id, and prints the
- * text of a line stored before sealing from its body. The PDF and the XBRL report are an airlock's:
- * a gateway's lines are in the JSON export alone.
+ * text of a line stored before sealing from its body. A sealed line's text is printed and reported
+ * only when the export's opening opened it. The PDF and the XBRL report are an airlock's: a
+ * gateway's lines are in the JSON export alone, with an opening or without.
  */
 class AuditExportTest {
 
@@ -30,6 +40,9 @@ class AuditExportTest {
   /** The person the vectors' gateway lines are about, a subject an identity was asserted for. */
   private static final String GATEWAY_USER =
       JSON.readTree(SealedLines.sealed("gateway-request")).path("user").asString();
+
+  private final AuditExport export =
+      new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32"));
 
   @ParameterizedTest
   @CsvSource({
@@ -46,19 +59,12 @@ class AuditExportTest {
             + "\"outcome\":\"error\",\"duration_ms\":5}";
     AuditRepository.Row row =
         new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
-    AuditExport export =
-        new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32"));
 
     // Act
-    byte[] pdf =
-        export.pdf(
-            List.of(row),
-            new AuditExport.Heading("aldermoor", null, null, null, Instant.now(), "eric"));
+    byte[] pdf = export.pdf(List.of(row), Map.of(), heading("aldermoor", null));
 
     // Assert
-    try (PDDocument document = Loader.loadPDF(pdf)) {
-      assertThat(new PDFTextStripper().getText(document)).contains("User " + user);
-    }
+    assertThat(text(pdf)).contains("User " + user);
   }
 
   @Test
@@ -70,24 +76,80 @@ class AuditExportTest {
             + "\"airlock\":\"cardiology\",\"user\":\"eric@example.com\","
             + "\"question\":\"What is my gross salary?\","
             + "\"answer\":\"Your gross salary is 78,000 EUR.\","
+            + "\"tools\":[{\"name\":\"read_my_records\",\"args\":{\"entity\":\"hr.compensation\"},"
+            + "\"rows\":1}],"
             + "\"outcome\":\"answered\",\"duration_ms\":5}";
     AuditRepository.Row row =
         new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
-    AuditExport export =
-        new AuditExport(new AuditProperties(null, 8085, 84, "529900ALDERMOORHSP32"));
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(), heading("aldermoor", null));
+
+    // Assert
+    // and its calls as they always were: no opening opened it, so no arguments
+    assertThat(text(pdf))
+        .contains(
+            "Question What is my gross salary?",
+            "Answer Your gross salary is 78,000 EUR.",
+            "Tools read_my_records (1 row)")
+        .doesNotContain("Text sealed", "hr.compensation");
+  }
+
+  @Test
+  void givenAnOpenedLine_whenPrinted_thenItsQuestionAnswerAndArguments() throws Exception {
+    // Arrange: a call with arguments, one that recorded none, one with empty arguments; and a line
+    // the opening does not cover
+    AuditRepository.Row covered = row(1, "failed-call-between-two");
+    AuditRepository.Row other = row(2, "exchange");
 
     // Act
     byte[] pdf =
         export.pdf(
-            List.of(row),
-            new AuditExport.Heading("aldermoor", null, null, null, Instant.now(), "eric"));
+            List.of(covered, other),
+            Map.of(1L, opened("failed-call-between-two")),
+            heading("acme", 7L));
 
     // Assert
-    try (PDDocument document = Loader.loadPDF(pdf)) {
-      assertThat(new PDFTextStripper().getText(document))
-          .contains("Question What is my gross salary?", "Answer Your gross salary is 78,000 EUR.")
-          .doesNotContain("Text sealed");
-    }
+    assertThat(text(pdf))
+        .contains(
+            "Opening 7",
+            "Question What is my gross salary, and what does the policy say about it?",
+            "Answer Your gross salary is 78,000 EUR. I couldn't reach the rest of the data.",
+            "Tools read_my_records {\"entity\":\"hr.compensation\"} (1 row),"
+                + " read_records (login_refused), read_policy {} (0 rows)",
+            // the line it does not cover, as without an opening
+            "Text sealed",
+            "Tools read_my_records (1 row)");
+  }
+
+  @Test
+  void givenAnUnreadableLine_whenPrinted_thenCannotBeOpened() throws IOException {
+    // Arrange
+    AuditRepository.Row row = row(1, "exchange");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(1L, Opened.UNREADABLE), heading("acme", 7L));
+
+    // Assert: nothing of its text, its arguments included
+    assertThat(text(pdf))
+        .contains("Text cannot be opened", "Tools read_my_records (1 row)")
+        .doesNotContain("Question", "Answer", "Text sealed", "hr.compensation", "gross salary");
+  }
+
+  @Test
+  void givenAnOpenedLine_whenReported_thenItsQuestionAndAnswerFacts() throws Exception {
+    // Arrange: one line opened, one the opening does not cover, one that did not open
+    List<AuditRepository.Row> rows =
+        List.of(row(1, "exchange"), row(2, "failed-call-between-two"), row(3, "awkward-text"));
+    Map<Long, Opened> opened = Map.of(1L, opened("exchange"), 3L, Opened.UNREADABLE);
+
+    // Act
+    byte[] xbrl = export.xbrl(rows, opened, "2026-10-16", "2026-10-16");
+
+    // Assert: every line reported, the opened one alone with its question and answer
+    assertThat(facts(xbrl, "Outcome")).hasSize(3);
+    assertThat(facts(xbrl, "Question")).containsExactly("What is my gross salary?");
+    assertThat(facts(xbrl, "Answer")).containsExactly("Your gross salary is 78,000 EUR.");
   }
 
   @Test
@@ -95,28 +157,24 @@ class AuditExportTest {
       throws IOException {
     // Arrange: newest first, as the export reads them
     List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
-    AuditExport export = new AuditExport(new AuditProperties(null, 8085, 84, "aisolate:acme"));
 
     // Act
-    byte[] pdf =
-        export.pdf(rows, new AuditExport.Heading("acme", null, null, null, Instant.now(), "eric"));
+    byte[] pdf = export.pdf(rows, Map.of(), heading("acme", null));
 
     // Assert: the exchange's block alone; a gateway's lines name the person by subject
-    try (PDDocument document = Loader.loadPDF(pdf)) {
-      assertThat(new PDFTextStripper().getText(document))
-          .contains("Events 1", "acme / hr / v1", "User eric@example.com")
-          .doesNotContain("/ models /", GATEWAY_USER);
-    }
+    assertThat(text(pdf))
+        .contains("Events 1", "acme / hr / v1", "User eric@example.com")
+        .doesNotContain("/ models /", GATEWAY_USER);
   }
 
   @Test
   void givenAPeriodHoldingAGatewaysTwoLines_whenXbrlExported_thenTheReportHoldsTheExchangeAlone() {
     // Arrange
     List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
-    AuditExport export = new AuditExport(new AuditProperties(null, 8085, 84, "aisolate:acme"));
 
     // Act
-    String xbrl = new String(export.xbrl(rows, "2026-10-01", "2026-12-31"), StandardCharsets.UTF_8);
+    String xbrl =
+        new String(export.xbrl(rows, Map.of(), "2026-10-01", "2026-12-31"), StandardCharsets.UTF_8);
 
     // Assert: the gateway's lines share a trace id and a person no exchange has
     JsonNode exchange = JSON.readTree(SealedLines.sealed("exchange"));
@@ -126,15 +184,93 @@ class AuditExportTest {
         .doesNotContain(gateway.path("trace_id").asString(), GATEWAY_USER);
   }
 
-  /** The cases' sealed lines as stored rows, in this order. */
+  @Test
+  void givenAGatewaysTwoLinesOpenedByTheExportsOpening_whenPdfExported_thenStillLeftOut()
+      throws Exception {
+    // Arrange: the opening opened all three lines, as a read within it serves them
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+    Map<Long, Opened> opened =
+        Map.of(1L, opened("gateway-answer"), 2L, opened("gateway-request"), 3L, opened("exchange"));
+
+    // Act
+    byte[] pdf = export.pdf(rows, opened, heading("acme", 7L));
+
+    // Assert: the exchange opened, and nothing of the gateway's lines, their request and answer
+    // included
+    assertThat(text(pdf))
+        .contains("Opening 7", "Events 1", "Question What is my gross salary?")
+        .doesNotContain("/ models /", GATEWAY_USER, "room");
+  }
+
+  @Test
+  void givenAGatewaysTwoLinesOpenedByTheExportsOpening_whenXbrlExported_thenTheExchangeAlone()
+      throws Exception {
+    // Arrange
+    List<AuditRepository.Row> rows = rows("gateway-answer", "gateway-request", "exchange");
+    Map<Long, Opened> opened =
+        Map.of(1L, opened("gateway-answer"), 2L, opened("gateway-request"), 3L, opened("exchange"));
+
+    // Act
+    byte[] xbrl = export.xbrl(rows, opened, "2026-10-01", "2026-12-31");
+
+    // Assert: one line reported, the exchange, with its question; none of a gateway's text
+    assertThat(facts(xbrl, "Outcome")).hasSize(1);
+    assertThat(facts(xbrl, "Question")).containsExactly("What is my gross salary?");
+    assertThat(new String(xbrl, StandardCharsets.UTF_8))
+        .doesNotContain(
+            JSON.readTree(SealedLines.sealed("gateway-request")).path("trace_id").asString(),
+            GATEWAY_USER,
+            "room");
+  }
+
+  // Helpers
+
+  private static AuditExport.Heading heading(String space, Long opening) {
+    return new AuditExport.Heading(space, null, null, null, Instant.now(), "eric", opening);
+  }
+
+  /** The case's sealed line, as a pod sends it. */
+  private static AuditRepository.Row row(long id, String caseId) {
+    String body = SealedLines.sealed(caseId);
+    return new AuditRepository.Row(id, Instant.now(), AuditLine.columnsOf(body), null, null, body);
+  }
+
+  /**
+   * The case's line as a read within an opening serves it, opened with the vectors' key. Its text
+   * fields are left empty: the exports report from the line before sealing alone.
+   */
+  private static Opened opened(String caseId) throws GeneralSecurityException {
+    JsonNode line = AuditLine.CANONICAL.readTree(SealedLines.sealed(caseId));
+    byte[] pkcs8 =
+        Base64.getDecoder()
+            .decode(SealedLines.vectors().path("key").path("private_key").asString());
+    Map<String, JsonNode> parts = AuditTextOpener.open(line, AuditTextOpener.privateKey(pkcs8));
+    return new Opened("opened", null, null, null, null, AuditTextOpener.clear(line, parts));
+  }
+
+  /** The PDF's text, its whitespace one space: a value the PDF wraps reads as one line. */
+  private static String text(byte[] pdf) throws IOException {
+    try (PDDocument document = Loader.loadPDF(pdf)) {
+      return new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
+    }
+  }
+
+  /** The cases' sealed lines as stored rows, in this order, their ids from 1. */
   private static List<AuditRepository.Row> rows(String... caseIds) {
     List<AuditRepository.Row> rows = new ArrayList<>();
-    for (String caseId : caseIds) {
-      String body = SealedLines.sealed(caseId);
-      rows.add(
-          new AuditRepository.Row(
-              rows.size() + 1, Instant.now(), AuditLine.columnsOf(body), null, null, body));
-    }
+    for (String caseId : caseIds) rows.add(row(rows.size() + 1, caseId));
     return rows;
+  }
+
+  /** The texts of the report's facts of that concept, in document order. */
+  private static List<String> facts(byte[] xml, String concept) throws Exception {
+    NodeList nodes =
+        DocumentBuilderFactory.newNSInstance()
+            .newDocumentBuilder()
+            .parse(new ByteArrayInputStream(xml))
+            .getElementsByTagNameNS("*", concept);
+    return IntStream.range(0, nodes.getLength())
+        .mapToObj(i -> nodes.item(i).getTextContent())
+        .toList();
   }
 }

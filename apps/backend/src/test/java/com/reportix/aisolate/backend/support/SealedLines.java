@@ -23,25 +23,35 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class SealedLines {
 
-  /** Whose wrap of the vectors' line key completes a line: the backend opens neither runtime's. */
+  /** Whose wrap of the vectors' line key completes a line: the backend opens either runtime's. */
   private static final String RUNTIME = "java";
 
-  // exact decimals, as every runner reads the cases
-  private static final JsonMapper JSON =
+  /** Exact decimals, as every runner reads the cases. */
+  public static final JsonMapper JSON =
       JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
 
+  /** The file as first read; null until then. */
+  private static JsonNode cached;
+
   private SealedLines() {}
+
+  /**
+   * The whole file: keys, wraps and cases. A copy each time, so no test changes what another reads.
+   */
+  public static JsonNode vectors() {
+    return file().deepCopy();
+  }
 
   /** The ids of the vectors' cases, in the file's order. */
   public static List<String> cases() {
     List<String> ids = new ArrayList<>();
-    for (JsonNode c : vectors().path("cases")) ids.add(c.path("id").asString());
+    for (JsonNode c : file().path("cases")) ids.add(c.path("id").asString());
     return ids;
   }
 
   /** The id of the key every case is sealed with. */
   public static String keyId() {
-    return vectors().path("key").path("key_id").asString();
+    return file().path("key").path("key_id").asString();
   }
 
   /** The case's sealed line as a pod sends it. */
@@ -55,7 +65,7 @@ public final class SealedLines {
    * a line no longer opens, which the backend never tries.
    */
   public static String sealed(String caseId, Map<String, Object> readable) {
-    JsonNode vectors = vectors();
+    JsonNode vectors = file();
     ObjectNode line = (ObjectNode) caseOf(vectors, caseId).path("expect").path("line").deepCopy();
     JsonNode seal = line.path("sealed");
     // The file leaves the wrap out, RSA-OAEP being randomised: here at its place on the wire
@@ -101,8 +111,7 @@ public final class SealedLines {
       Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
       gcm.init(
           Cipher.ENCRYPT_MODE,
-          new SecretKeySpec(
-              Base64.getDecoder().decode(vectors().path("line_key").asString()), "AES"),
+          new SecretKeySpec(Base64.getDecoder().decode(file().path("line_key").asString()), "AES"),
           new GCMParameterSpec(128, nonce));
       gcm.updateAAD(aad.getBytes(StandardCharsets.UTF_8));
       byte[] sealed = gcm.doFinal(request.getBytes(StandardCharsets.UTF_8));
@@ -118,7 +127,7 @@ public final class SealedLines {
 
   /** The case's line before sealing, as a pod that seals nothing writes it. */
   public static String clear(String caseId) {
-    return JSON.writeValueAsString(caseOf(vectors(), caseId).path("line"));
+    return JSON.writeValueAsString(caseOf(file(), caseId).path("line"));
   }
 
   private static JsonNode caseOf(JsonNode vectors, String id) {
@@ -128,11 +137,15 @@ public final class SealedLines {
     throw new IllegalArgumentException("sealing.json has no case " + id);
   }
 
-  private static JsonNode vectors() {
-    String cases = System.getProperty("aisolate.conformance.dir");
-    if (cases == null) {
-      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+  /** Read once; never changed here, so it is never handed out but as a copy. */
+  private static synchronized JsonNode file() {
+    if (cached == null) {
+      String cases = System.getProperty("aisolate.conformance.dir");
+      if (cases == null) {
+        throw new IllegalStateException("the build passes aisolate.conformance.dir");
+      }
+      cached = JSON.readTree(Path.of(cases, "audit", "sealing.json").toFile());
     }
-    return JSON.readTree(Path.of(cases, "audit", "sealing.json").toFile());
+    return cached;
   }
 }
