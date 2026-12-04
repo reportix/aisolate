@@ -1065,6 +1065,23 @@ class RendererTest {
   }
 
   @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenRendered_thenItsPodIsToldNoDoor()
+      throws IOException {
+    // Arrange: hr-assistant names tool callers; its gateway runs no tool and no MCP server
+    Configuration release = withGateway(parseWithToolCallers(), List.of("qwen"));
+    Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
+
+    // Act
+    List<HasMetadata> gateway = limited.render(release, GW, OWNERS);
+    List<HasMetadata> chat = limited.render(release, HR_V1, OWNERS);
+
+    // Assert: the chat version's pod is told the door's limit, the gateway's nothing of it
+    assertThat(findToolsEnv(gateway)).containsEntry(GW_POD + "/airlock", List.of());
+    assertThat(findToolsEnv(chat).get(HR_POD + "/airlock"))
+        .containsExactly("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3");
+  }
+
+  @Test
   void givenAirlockWithoutToolCallers_whenTheLimitAndTheReplicasChange_thenItsPodTemplatesStay() {
     // Arrange: the airlock Deployments are Recreate, so a template change stops every pod of the
     // version before its replacements start

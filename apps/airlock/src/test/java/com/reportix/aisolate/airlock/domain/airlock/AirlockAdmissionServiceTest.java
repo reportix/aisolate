@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -948,6 +949,88 @@ class AirlockAdmissionServiceTest {
         prompt: You answer the testers.
         draft: {testers: [eric@example.com]}
       """;
+
+  /** A gateway of tools desk, an airlock that names tool callers. */
+  private static final String TOOLS_DESK_GATEWAY =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: tools-desk-models}
+      spec:
+        airlock: tools-desk
+        version: models
+        gateway: {models: [qwen]}
+      """;
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenAToolCallerKnocks_thenNotFoundAndNoKeyNorLine()
+      throws Exception {
+    // Arrange: eric holds tools desk's role and comes through agents, one of its tool callers; the
+    // version he names is a gateway, which runs no tool and no MCP server
+    AirlockAdmissionService service =
+        service(sealing(sink(1024, true), true), TOOLS_DESK, TOOLS_DESK_GATEWAY);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> service.admitToTools("hr-acme", "tools-desk", "models", eric, TOOLS_LIST));
+
+    // Assert: unknown here, as a version without a door is: no key asked, no line
+    assertThat(thrown)
+        .isInstanceOf(AirlockNotFoundException.class)
+        .hasMessage("no airlock hr-acme/tools-desk/models");
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenATokenTheDoorAloneAdmitsLists_thenNotListed() {
+    // Arrange: agents is a tool caller of tools desk and none of its callers, so its door admits
+    // eric through agents and its chat does not; a gateway has no door
+    AirlockAdmissionService admission = service(TOOLS_DESK, TOOLS_DESK_GATEWAY);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(person("agents", "eric@example.com", "employee"));
+
+    // Assert: tools desk's chat versions with their door, and no gateway
+    assertThat(airlocks)
+        .filteredOn(airlock -> airlock.id().equals("tools-desk"))
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .asInstanceOf(InstanceOfAssertFactories.list(AirlockSummaryDTO.Version.class))
+        .extracting(AirlockSummaryDTO.Version::version)
+        .doesNotContain("models")
+        .contains("v1");
+  }
+
+  @Test
+  void givenAGatewayOfAnAirlockWithToolCallers_whenATokenItsChatAdmitsLists_thenListedWithNoDoor() {
+    // Arrange: studio is both a caller and a tool caller of tools desk
+    AirlockAdmissionService admission = service(TOOLS_DESK, TOOLS_DESK_GATEWAY);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks =
+        admission.listAdmittedAirlocks(person("studio", "eric@example.com", "employee"));
+
+    // Assert: the gateway with its OpenAI base URL and no door's endpoint; the chat version's door
+    // named beside it
+    List<AirlockSummaryDTO.Version> versions =
+        airlocks.stream()
+            .filter(airlock -> airlock.id().equals("tools-desk"))
+            .findFirst()
+            .orElseThrow()
+            .versions();
+    AirlockSummaryDTO.Version gateway =
+        versions.stream().filter(v -> v.version().equals("models")).findFirst().orElseThrow();
+    assertThat(gateway.kind()).isEqualTo(AirlockSummaryDTO.Version.GATEWAY);
+    assertThat(gateway.toolsEndpoint()).isNull();
+    assertThat(versions.stream().filter(v -> v.version().equals("v1")).findFirst().orElseThrow())
+        .extracting(AirlockSummaryDTO.Version::toolsEndpoint)
+        .isNotNull();
+  }
 
   private static final DoorRequest TOOLS_LIST =
       new DoorRequest(1, "tools/list", null, null, false, null);

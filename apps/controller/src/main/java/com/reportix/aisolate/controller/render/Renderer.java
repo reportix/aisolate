@@ -366,9 +366,12 @@ public final class Renderer {
       return version.hasCode() && !version.tools().isEmpty();
     }
 
-    /** A door to the version's tools: its airlock names tool callers, as its pods read them. */
+    /**
+     * A door to the version's tools: its airlock names tool callers, as its pods read them, and it
+     * is no gateway, which runs no tool.
+     */
     boolean opensDoor() {
-      return !served.accessOf(airlock.name()).toolCallers().isEmpty();
+      return !gateway() && !served.accessOf(airlock.name()).toolCallers().isEmpty();
     }
   }
 

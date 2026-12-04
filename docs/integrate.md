@@ -227,7 +227,7 @@ The door is closed until the airlock opens it. Name the agent's OAuth client in 
 (the **Tool callers** list on the airlock's page in the AIsolate UI, or [`toolCallers`](documents.md#the-project-file)
 in the project file): its `azp`, exactly, with no `*`. An airlock that names none has no door, and a request to it is
 404. A version is its own door: it answers for its own tools, so every version of an airlock that names tool callers
-has one.
+has one, but a gateway, which runs no tool.
 
 The endpoint is the version's, beside its chat:
 
