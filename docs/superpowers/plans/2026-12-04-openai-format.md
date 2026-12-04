@@ -172,7 +172,8 @@ silent, or the code decides, this plan decides:
     new `CHANGELOG.md` names the AIsolate release each goes with: 0.1.21 and later, the first whose chat endpoints
     name the version (`docs/releases/0.1.21.md` promises it).
 
-**Open at approval:** the install of Task 11, and how this plan is executed.
+**Agreed at approval (2026-12-04):** subagent-driven execution, implementers on Opus 5.5 (Sonnet 5.5 for Task 8),
+every reviewer on Opus 5.5; the end-to-end install of Task 11 (below).
 
 ## The gate
 
@@ -675,6 +676,8 @@ endpoint as the value) and no newest default; the workflows, the KNIME workflow 
      `/openai/v1`;
   2. `models.list()` holds the airlock's id alone;
   3. a plain question with a system message: `content` not empty, `aisolate.evidence` not empty, `usage` present;
+     asked again, at most three times in all, while `aisolate.evidence` is empty (a small model does not always
+     call a tool at once), each attempt printed, the check itself never weakened;
   4. a streamed question: content arrives, the last chunk holds `usage` and `aisolate`, the stream ends;
   5. a conversation: an earlier user and assistant message, then the question: answered;
   6. the refusals through the client: `tools` (400), another model (404), the outsider (403), a forged token (401);
@@ -709,8 +712,13 @@ airlock of each runtime, that nothing is stored, and that the line names the for
   audit line's two fields, the refusals), decisions 1, 2, 3 and 14 (no chart change), and what the release notes
   must say (handoff H46 writes them): the two paths, the two audit fields, the integrations' release. Then the
   integrations' merge request (Task 9), after looking at that repository's pipelines.
-- [ ] **Step 3: The end-to-end path** against the install agreed at approval, built from this branch, once for a
-  version built from a Java template and once for one built from a Python template → eight `PASS` lines each. Then
+- [ ] **Step 3: The end-to-end path** against the install agreed at approval: a throwaway kind cluster, as plans D
+  and E used, from an empty database, with images built from this branch, deleted afterwards. Its model is this
+  machine's Ollama `granite4.1:8b`, which calls tools, so the answer is grounded (plan E's stub model called none).
+  Two airlocks from the company-hr templates, `hr-java/v1` and `hr-python/v1`, each with `conversations.keep: true`
+  and admitting the acme realm's `n8n` machine client; `eric` asks, a person without the airlock's role is the
+  outsider, `auditor` reads the lines. The script retries the grounded step a bounded number of times, since an 8B
+  model does not always call a tool at once, and never weakens its check. Run it once for each airlock → eight `PASS` lines each. Then
   the integrations against the same install, with a machine client the airlock admits: the n8n client's
   `versionChoices` and `ask` (newest, and a pinned version) and the KNIME client's `choices` and `ask`, each posting
   to a version's endpoint and printing the status and the answer's first line. Paste all outputs into the merge
@@ -735,4 +743,4 @@ airlock of each runtime, that nothing is stored, and that the line names the for
   `AirlockOpenAi.models`/`completions` (Task 6); the Python `RequestFormat`, `parse_request`, `CompletionRefused`,
   `carried`, `Header` and writers (Tasks 2, 4, 7); `versionChoices`, `versionEndpoint`, `choices`, `endpoint_of`
   (Task 9): each named once and used under that name.
-- **Open at approval:** the install of Task 11; how this plan is executed.
+- **Agreed at approval:** subagent-driven execution; a throwaway kind cluster with the local Ollama for Task 11.
