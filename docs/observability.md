@@ -141,12 +141,15 @@ A tool call that fails other than on its arguments leaves one ERROR record in th
 several lines, in both runtimes: `tool <name> on <data source> failed: <error>`, the data source the tool's plugin
 reads and the error the airlock gets (`login_refused`, `unreachable` or `failed`), with `(SQLSTATE <code>, …)` for
 the database errors the failure is or wraps, then the type and the frames of each exception, the outermost first
-and each cause after `Caused by: `. A failure inside the governed query is also counted `error` above; in Java, one
-outside it (a call without the user's token in its security context, a result that cannot be written) is in the log
-alone. The SQLSTATE says which error the database raised, the frames where the call failed. The messages are left
-out: they can quote a value the database refused, the statement or whatever the tool plugin's code wrote; the
+and each cause after `Caused by: `. A failure inside the governed query is also counted `error` above. In Java, a
+call without the user's token in its security context fails before the governed query and is in the log alone, and
+a result that cannot be written fails after it, once the call is counted with its outcome (`rows`, `empty` or
+`denied`). The SQLSTATE says which error the database raised, the frames where the call failed. The messages are
+left out: they can quote a value the database refused, the statement or whatever the tool plugin's code wrote; the
 database's own log has the database's text. A JVM error in Java (out of memory, an internal error) is not the
-call's failure: the MCP library logs it whole. In Python, an exit or a cancellation is not caught either.
+call's failure: AIsolate writes no line for it, Reactor logs it at WARN and the servlet container at ERROR, both
+with its message and its trace, and the airlock gets HTTP 500 without the message. In Python, an exit or a
+cancellation is not caught either.
 
 The airlock pod counts from its audit lines, so the metrics and the trail agree. Every label comes from a
 closed set: the names the documents give, the tools a version lists, the outcomes and reasons above. Spring AI's
