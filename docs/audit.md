@@ -79,11 +79,12 @@ oldest month kept anchors the chain: verify starts at its first line.
 ### Conversations
 
 A line's `conversation` is the id the chat request named, `null` when it named none, whatever the airlock keeps
-([Security, Audit trail](security.md#audit-trail)). It is in the stored line, so in the `event` of `GET
-/v1/audit/events/{id}`, and the backend keeps no column for it and no filter on it. Removing a conversation removes
+([Security, Audit trail](security.md#audit-trail)). It is readable on a sealed line as on a clear one, right after
+`client`, and no part of the seal. It is in the stored line, so in the `event` of `GET /v1/audit/events/{id}`, and
+the backend keeps no column for it and no filter on it. Removing a conversation removes
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
-(`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, with every line's
-`question`. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
+(`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
+question, sealed or, on a line stored before sealing, in clear. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
 
 ### Reading it
 

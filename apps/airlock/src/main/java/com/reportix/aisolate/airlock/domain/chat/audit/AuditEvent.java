@@ -16,8 +16,9 @@ import tools.jackson.databind.annotation.JsonNaming;
  * Every field is described once, in docs/security.md, Audit trail.
  *
  * @param conversation the conversation the chat request named, whether or not its airlock keeps
- *     conversations; null when it named none. The client's own id, which holds no text; no log
- *     line, span or metric of the pod carries it
+ *     conversations; null when it named none. The client's own id, up to 64 letters, digits, - and
+ *     _, which may spell words; readable on a sealed line as on a clear one, it is no part of the
+ *     seal. No log line, span or metric of the pod carries it
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AuditEvent(
