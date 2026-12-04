@@ -14,13 +14,17 @@
 #
 # Steps 4 and 5 read the audit endpoint as the auditor, filtered by the version and by the run's start (the lines'
 # ts), so a line of an earlier run never counts; each count is taken once the list has stopped growing, not at first
-# sight. The lines are sealed: what the step compares stays readable (the event, the tool's name, its rows, the user,
-# the client, the reason), and the arguments must be absent from the line's tool entry, kept only in sealed.parts.
+# sight. The start is this machine's clock and ts the pods': the window assumes the two agree within a few seconds,
+# as on a kind cluster on this machine; against a remote cluster, check its nodes' clocks first. The lines are sealed:
+# what the step compares stays readable (the event, the tool's name, its rows, the user, the client, the reason), and
+# the arguments must be absent from the line's tool entry, kept only in sealed.parts as a part with a nonce and a
+# ciphertext.
 #
 # The run creates nothing. It leaves behind, per version, one tool_call line and one refusal line in the audit trail,
-# the person's audit key when they had none (made at their first sealed line), and two calls counted against the
-# person's limit at that version's door for a minute (platform.tools.callsPerMinute, 30 by default); helm test deletes
-# its pod when it passes. Its last line says so.
+# the person's audit key when they had none (made at their first sealed line), and one call counted against the
+# person's limit at that version's door for a minute (platform.tools.callsPerMinute, 30 by default: the limit counts
+# admitted calls alone, and step 5's is refused before it); helm test deletes its pod when it passes. Its last line
+# says so.
 #
 #   uv run scripts/e2e-door.py --api https://api.aisolate.example.com --airlocks https://aisolate.example.com \
 #     --operators-token-url https://id.example.com/realms/aisolate/protocol/openid-connect/token \
@@ -34,8 +38,9 @@
 #                                each of the two clients (the same URL with one provider)
 #   --java <space>/<airlock>/<version>, --python <space>/<airlock>/<version>
 #                                the two versions, one with Java code and one with Python code, each of an airlock
-#                                whose access.toolCallers and access.clients name the tool caller, whose access.callers
-#                                admit the caller ("*" does), and whose roles admit the person
+#                                whose access.toolCallers names the tool caller, whose access.callers admit the caller
+#                                ("*" does), and whose roles admit the person. access.clients plays no part: the door
+#                                consults it only for a machine client's token, one without an e-mail
 #   --tool <name>                the tool called, one each version lists that reads the person's own rows when called
 #                                with --arguments; default fetch_salary (the company-hr template's)
 #   --arguments <json>           its arguments, a JSON object; default {}: the asking person's own row
@@ -51,17 +56,26 @@
 #                                            hr.contract_terms row), so that the call returns rows
 #   E2E_TOOL_CALLER_CLIENT_ID                the client the person signs in through to use the tools; default agents
 #   E2E_CALLER_CLIENT_ID                     a client the airlocks admit as a caller of their chat and that is no tool
-#                                            caller; default aisolate-chat (the chart's Keycloak; acme-chat in
-#                                            docker/keycloak's realm acme)
+#                                            caller; default aisolate-chat, the chart's Keycloak's
 #   E2E_AUDITOR_USER, E2E_AUDITOR_PASSWORD   the auditor (aisolate-auditor), at the operators' provider
 #   E2E_OPERATORS_CLIENT_ID                  the client the auditor signs in through; default aisolate-ui
 # Both clients of the person, and the auditor's, must allow direct grants. The passwords stay in this process: no
 # command line carries them, nor any token.
 #
+# Where they are. The compose stack (docker/compose.yaml): realm acme has agents, the pair is the defaults with
+# E2E_CALLER_CLIENT_ID=acme-chat, and eric (employee, a row of its database) is the person. The chart's Keycloak with
+# demoUsers: its users' realm has aisolate-chat but no agents, so the run stops at its first sign-in ("could not sign
+# in through agents: HTTP 401"); create agents there (its admin console, or its admin API as the master realm's admin)
+# as docker/keycloak/realm-acme.json defines it: a public client, direct access grants on, the standard flow off, and
+# the aisolate client scope among its default scopes, which puts the audience aisolate in its tokens. Its demo cast
+# (jane, john) matches no row of the company-hr template's database either: create a user whose e-mail is one, such
+# as eric@example.com (Eric Lindholm), with the role employee.
+#
 # Preconditions: uv (which brings Python 3.13 and the two pinned packages), helm and kubectl, the versions running and
 # listed, and a person, two clients and an auditor as above. A version's pod makes the person's audit key at their
 # first door request when they have none: a 503 "audit unavailable" there is a step's FAIL, not retried.
 # Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
+# Checked with uvx ruff@0.17.6 check scripts/e2e-door.py.
 import argparse
 import asyncio
 import base64
@@ -100,7 +114,7 @@ class Version:
     space: str
     airlock: str
     name: str
-    # What later steps take from earlier ones
+    # Set by a step for those after it: each later step uses what discovery and the call gave, not a guess of them
     tools_endpoint: str = ""
     tools: list[str] = field(default_factory=list)
     rows: int = -1
@@ -114,7 +128,7 @@ class Version:
         return f"{self.space}-{self.airlock}-{self.name}-mcp-server"
 
 
-# The step's own log, shown only when it fails
+# Printed only when its step fails: a PASS stays one line, a FAIL shows how it got there
 LOG: list[str] = []
 
 
@@ -142,8 +156,7 @@ class Run:
     start: str = ""
     email: str = ""
 
-    # ── tokens: fresh for each use, since a token lives minutes and the run may last longer ──
-
+    # Fresh for each use: a token lives minutes, and the run may last longer.
     async def token(self, http: httpx2.AsyncClient, who: str) -> str:
         if who == "auditor":
             url, client, user, password, scope = (self.args.operators_token_url, self.operators_client, self.auditor,
@@ -166,8 +179,6 @@ class Run:
     async def bearer(self, http: httpx2.AsyncClient, who: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {await self.token(http, who)}"}
 
-    # ── discovery ──
-
     async def listed(self, http: httpx2.AsyncClient, who: str, version: Version) -> dict | None:
         """The version as discovery lists it to the person through that client; None when it lists no such version.
         A read that failed is never an answer: it fails the step."""
@@ -181,8 +192,6 @@ class Run:
                     if listed.get("version") == version.name:
                         return listed
         return None
-
-    # ── the audit trail, as the auditor reads it ──
 
     async def lines(self, http: httpx2.AsyncClient, version: Version, event: str) -> list[dict]:
         """The summaries of the version's lines of that event since the run's start, every page."""
@@ -242,17 +251,19 @@ class Run:
             raise Failed(f"the tool entry names {tools[0].get('name')!r}, not {tool}")
         if "args" in tools[0]:
             raise Failed(f"the tool entry holds its arguments in clear: {short(tools[0])}")
+        # One part per tool entry is the seal's shape whatever the call was: only a part with a nonce and a
+        # ciphertext holds arguments, where a null one means none were recorded.
         parts = (line.get("sealed") or {}).get("parts") or {}
-        if not isinstance(parts.get("tools"), list) or len(parts["tools"]) != 1:
-            raise Failed(f"sealed.parts.tools holds {short(parts.get('tools'))}, not the one call's arguments")
+        sealed = parts.get("tools")
+        if (not isinstance(sealed, list) or len(sealed) != 1 or not isinstance(sealed[0], dict)
+                or not all(isinstance(sealed[0].get(k), str) and sealed[0][k] for k in ("c", "n"))):
+            raise Failed(f"sealed.parts.tools holds {short(sealed)}, not the one call's arguments sealed (c and n)")
         return key
 
     def same_person(self, summary: dict, client: str) -> None:
         if (summary.get("user") or "").lower() != self.email.lower() or summary.get("client") != client:
             raise Failed(f"the line names user {summary.get('user')!r} through {summary.get('client')!r}, not "
                          f"{self.email} through {client}")
-
-    # ── the steps, per version ──
 
     async def discovery(self, version: Version) -> str:
         wanted = (f"{self.args.airlocks}/v1/spaces/{version.space}/airlocks/{version.airlock}/versions/"
@@ -354,9 +365,14 @@ class Run:
 
     async def refused(self, version: Version) -> str:
         async with httpx2.AsyncClient(timeout=60) as http:
-            # A token learns of a door only when it may open it: listed for its chat, the version has no tools_endpoint.
+            # The client must be one the chat admits: the door refuses every client that is no tool caller with reason
+            # client, so one the airlock admits nowhere would pass this step without telling the two lists apart. And
+            # a token learns of a door only when it may open it: listed, the version has no tools_endpoint.
             listed = await self.listed(http, self.caller, version)
-            if listed and "tools_endpoint" in listed:
+            if listed is None:
+                raise Failed(f"discovery lists no {version.path} to {self.person} through {self.caller}: that client "
+                             "is no caller of the airlock's chat (E2E_CALLER_CLIENT_ID, see the header)")
+            if "tools_endpoint" in listed:
                 raise Failed(f"discovery gives {self.caller} the tools_endpoint {listed['tools_endpoint']}")
             body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                     "params": {"name": self.args.tool, "arguments": self.arguments}}
@@ -377,11 +393,9 @@ class Run:
                              "for its client")
             line = await self.line(http, summary)
         key = self.sealed_call(line, summary, self.args.tool)
-        shown = "listed without a tools_endpoint" if listed else "not listed"
-        return (f"403 forbidden; to {self.caller} discovery shows {version.name} {shown}; audit line {summary['id']}: "
+        return (f"403 forbidden; to {self.caller}, a caller of the chat, discovery lists {version.name} without a "
+                f"tools_endpoint; audit line {summary['id']}: "
                 f"refusal, reason client, the call to {self.args.tool} named and its arguments sealed with key {key}")
-
-    # ── once ──
 
     async def helm_test(self) -> str:
         command = ["helm", "test", self.args.release, "-n", self.args.namespace, "--logs", "--timeout", "5m",
@@ -403,8 +417,7 @@ class Run:
     def kube(self, flag: str) -> list[str]:
         return [flag, self.args.kube_context] if self.args.kube_context else []
 
-    # ── what the cluster held when a step failed ──
-
+    # The door's own reasons for a failure are in its pods' logs, not in what it answered: a FAIL shows them.
     def diagnose(self, version: Version | None) -> None:
         def kubectl(*words: str) -> str:
             done = subprocess.run(["kubectl", *self.kube("--context"), "-n", self.args.namespace, *words],
@@ -481,7 +494,10 @@ async def prepare(args: argparse.Namespace) -> Run:
             try:
                 token = await run.token(http, who)
             except (Failed, httpx2.HTTPError) as refused:
-                raise Precondition(str(refused)) from None
+                # The chart's demo realm has no agents: say what to create rather than leave a bare 401.
+                hint = (f" (is there a client {who} in the users' realm? the header says how to create it)"
+                        if who == run.tool_caller else "")
+                raise Precondition(f"{refused}{hint}") from None
             emails.append(email_of(token))
     if not emails[0] or emails[0].lower() != emails[1].lower():
         raise Precondition(f"the person's tokens through {run.tool_caller} and {run.caller} carry the e-mails "
@@ -536,7 +552,7 @@ async def main() -> None:
                    lambda v=v: run.refused(v), v)
     await step(run, "6. helm test: both MCP servers unreachable but from their own airlock pods", run.helm_test)
     print(f"PASS the door end to end ({time.monotonic() - began:.0f}s); left behind: per version one tool_call and one "
-          "refusal line, and two calls against the person's limit for a minute")
+          "refusal line, and one call against the person's limit at its door for a minute")
 
 
 if __name__ == "__main__":
