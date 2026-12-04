@@ -11,7 +11,10 @@
 #   1. the install seals: GET /v1/audit/text answers sealed;
 #   2. the person asks; their line (the version's newest whose user is theirs, after the ask began) is sealed with a
 #      key_id and holds no question; the backend's database, copied whole, and the version's airlock pods' stdout hold
-#      the question's marker in no form;
+#      the question's marker in no form. Each search is trusted once it finds what it must: the copy holds the line's
+#      hash and its question's ciphertext; one pod's stdout holds that ciphertext, and no container of the pods
+#      restarted, and no pod came or went, between the ask and the search, since a container's stdout goes with it
+#      (--no-stdout leaves the pods' stdout out, and says so);
 #   3. the auditor requests an opening of that key over the line's day, today, for the airlock; the approver, another
 #      person, approves it, open for an hour;
 #   4. read within it, the line's opened.question holds the marker; the opening's record holds requested, approved,
@@ -21,7 +24,7 @@
 #   6. the auditor closes theirs; a read within it is 409 "the opening is closed", and its answer holds no marker;
 #   7. the developer's is waited for until its expires_at and 90 seconds (the job that records an expiry runs once a
 #      minute): it is expired, a read within it is 409 "the opening is expired" without the marker, and its record
-#      holds expired.
+#      holds expired, looked for during three more minutes: that job alone writes it, a read does not.
 # One line per step; the first FAIL prints the step's output with the version's pods and their logs, and exits 1.
 #
 # The question carries a marker made for the run. The output never shows the question, its answer, a token or a
@@ -54,6 +57,9 @@
 #   --developer <user>           a developer of the space, at the operators' identity provider
 #   --users-client <id>          the client the person signs in with; default aisolate-chat
 #   --operators-client <id>      the client the other three sign in with; default aisolate-ui
+#   --no-stdout                  for an install with platform.audit.stdout: false, whose pods print no audit line:
+#                                step 2 searches no pod's stdout, as it says, since one that prints no line holds no
+#                                ciphertext to trust the search by
 # The passwords come from the environment, never the command line: E2E_PERSON_PASSWORD, E2E_AUDITOR_PASSWORD,
 # E2E_APPROVER_PASSWORD and E2E_DEVELOPER_PASSWORD.
 set -euo pipefail
@@ -61,8 +67,8 @@ set -euo pipefail
 usage() {
   echo "usage: $0 --api-host <url> --airlock-host <url> [--connect-to <addr>:<port>] --context <ctx>" \
     "--namespace <ns> --space <id> --airlock <id> --version <name> --person <user> --auditor <user>" \
-    "--approver <user> --developer <user> [--users-client <id>] [--operators-client <id>]; passwords in" \
-    "E2E_PERSON_PASSWORD, E2E_AUDITOR_PASSWORD, E2E_APPROVER_PASSWORD, E2E_DEVELOPER_PASSWORD" >&2
+    "--approver <user> --developer <user> [--users-client <id>] [--operators-client <id>] [--no-stdout];" \
+    "passwords in E2E_PERSON_PASSWORD, E2E_AUDITOR_PASSWORD, E2E_APPROVER_PASSWORD, E2E_DEVELOPER_PASSWORD" >&2
   echo "WARNING: it leaves an audit line and two openings behind and copies the whole database to a temporary file" \
     "here; it lasts a little over an hour, on an install with platform.audit.openings.hours: 1: run it on a test" \
     "install" >&2
@@ -70,7 +76,7 @@ usage() {
 }
 api="" release="" connect="" ctx="" ns="" space="" airlock="" version=""
 person="" auditor="" approver="" developer=""
-users_client=aisolate-chat operators_client=aisolate-ui
+users_client=aisolate-chat operators_client=aisolate-ui stdout=true
 while [ $# -gt 0 ]; do
   case $1 in
     --api-host) api=${2:?$1 needs a value}; shift 2 ;;
@@ -87,6 +93,7 @@ while [ $# -gt 0 ]; do
     --developer) developer=${2:?$1 needs a value}; shift 2 ;;
     --users-client) users_client=${2:?$1 needs a value}; shift 2 ;;
     --operators-client) operators_client=${2:?$1 needs a value}; shift 2 ;;
+    --no-stdout) stdout=false; shift ;;
     *) usage ;;
   esac
 done
@@ -123,6 +130,13 @@ k() { kubectl --context "$ctx" -n "$ns" "$@"; }
 http() { curl -q -sS --max-time 60 ${connect:+--connect-to "::$connect"} "$@"; }
 pods() {
   k get pods -l "$selector" -o json | jq -r '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name'
+}
+# The version's pods, one a line, sorted, each with its containers' restarts: "<pod> <container>=<restarts>,...". Taken
+# before the ask and after the search: a restart between them takes the stdout of the ask with the container.
+restarts() {
+  k get pods -l "$selector" -o json | jq -r '.items[] | select(.metadata.deletionTimestamp == null)
+    | .metadata.name + " " + ([.status.containerStatuses[]? | .name + "=" + (.restartCount | tostring)] | sort
+      | join(","))' | sort
 }
 
 # <who>: a fresh token (they last minutes, a run more than an hour), its header in a file, so no token is on a
@@ -317,12 +331,14 @@ ask() {
 # The line is told by its id, which the backend gives in the order it receives lines, above the newest before the ask:
 # no clock of this machine is compared with the install's. When the answer names its trace, the line must name it too.
 # Then the line, the database and the pods' stdout, each searched for the marker; the copy of the database is trusted
-# once it holds two things of this very line: its hash and its question's ciphertext.
+# once it holds two things of this very line: its hash and its question's ciphertext; the pods' stdout once one of them
+# holds that ciphertext, and none restarted or came or went since the ask.
 step_ask() {
-  local before id trace line_user hits pod list printed="" bytes
+  local before id trace line_user hits pod list printed="" bytes searched="" unsearched=""
   trap 'rm -f "$tmp/dump.sql"' EXIT   # this step's subshell: the copy of the database goes however it ends
   forms | grep -v '^$' >"$tmp/forms"
   self_test
+  if [ "$stdout" = true ]; then restarts >"$tmp/restarts-before"; fi
   before=$(newest_line)
   echo "the person's newest line of the version before the ask: $before (0: none)"
   ask
@@ -366,18 +382,38 @@ step_ask() {
   echo "the line as served, lines holding a form of the marker: ${hits:-none}"
   [ -z "$hits" ]
   jq -r .hash "$tmp/event.json" >"$tmp/hash"
+  # A hash read as null would be found in any dump, and the dump's control below would hold without checking anything.
+  grep -Eqx '[0-9a-f]{64}' "$tmp/hash" \
+    || { echo "the line as served has no hash: $(head -c 80 "$tmp/hash")"; return 1; }
   jq -r .event.sealed.parts.question.c "$tmp/event.json" >"$tmp/cipher"
 
-  list=$(pods)
-  [ -n "$list" ] || { echo "no airlock pod for $selector"; return 1; }
-  for pod in $list; do
-    k logs "$pod" --all-containers >"$tmp/log"
-    hits=$(find_marker "$tmp/log" | tr '\n' ' ')
-    echo "stdout of $pod ($(wc -l <"$tmp/log" | tr -d ' ') lines), lines holding a form of the marker: ${hits:-none}"
-    [ -z "$hits" ]
-    if grep -qF "$(cat "$tmp/cipher")" "$tmp/log"; then printed="$printed $pod"; fi
-  done
-  echo "pods whose stdout holds the line, sealed:${printed:- none (the pods do not print their audit lines)}"
+  if [ "$stdout" = true ]; then
+    list=$(cut -d' ' -f1 "$tmp/restarts-before")
+    [ -n "$list" ] || { echo "no airlock pod for $selector at the ask"; return 1; }
+    for pod in $list; do
+      k logs "$pod" --all-containers >"$tmp/log" || { echo "no stdout of $pod, a pod of the ask"; return 1; }
+      hits=$(find_marker "$tmp/log" | tr '\n' ' ')
+      echo "stdout of $pod ($(wc -l <"$tmp/log" | tr -d ' ') lines), lines holding a form of the marker: ${hits:-none}"
+      [ -z "$hits" ]
+      if grep -qF "$(cat "$tmp/cipher")" "$tmp/log"; then printed="$printed $pod"; fi
+    done
+    restarts >"$tmp/restarts-after"
+    if [ "$(cat "$tmp/restarts-before")" != "$(cat "$tmp/restarts-after")" ]; then
+      echo "the version's pods and their containers' restarts at the ask:"
+      cat "$tmp/restarts-before"
+      echo "and after the search:"
+      cat "$tmp/restarts-after"
+      echo "a container restarted, or a pod came or went: the stdout of the ask may be gone, never searched"
+      return 1
+    fi
+    echo "control: pods whose stdout holds the line's ciphertext:${printed:- none}"
+    [ -n "$printed" ] || { echo "no pod's stdout holds the line, so the search is not trusted (an install with" \
+      "platform.audit.stdout: false takes --no-stdout)"; return 1; }
+    searched="and the stdout of $(echo "$list" | wc -w | tr -d ' ') pods, whose control held, "
+  else
+    echo "the pods' stdout: not searched (--no-stdout)"
+    unsearched="; the pods' stdout not searched (--no-stdout)"
+  fi
 
   k exec deployment/db -c postgres -- pg_dump -U aisolate -d aisolate --data-only >"$tmp/dump.sql"
   bytes=$(wc -c <"$tmp/dump.sql" | tr -d ' ')
@@ -390,8 +426,7 @@ step_ask() {
   echo "dump: $bytes bytes; lines holding a form of the marker: ${hits:-none}"
   [ -z "$hits" ]
   echo "line $id sealed with $(cat "$tmp/key-id"), no question; a dump of the whole database ($bytes bytes), whose" \
-    "controls held, and the stdout of $(echo "$list" | wc -w | tr -d ' ') pods, as text, hex and base64: no marker" \
-    >"$tmp/note"
+    "controls held, ${searched}as text, hex and base64: no marker$unsearched" >"$tmp/note"
 }
 
 # <who>: a request for the line's key over the line's day, as that person; the auditor names the airlock, a developer
@@ -494,7 +529,7 @@ step_close() {
 # Waited for until its expires_at and 90 seconds, the job's minute and some, by this machine's clock as approve() kept
 # it. A progress line every five minutes, so the hour is seen going.
 step_expire() {
-  local code opening deadline now left
+  local code opening deadline now left look
   opening=$(cat "$tmp/developer-opening")
   deadline=$(($(cat "$tmp/developer-expires-here") + 90))
   while now=$(date +%s); [ "$now" -lt "$deadline" ]; do
@@ -510,10 +545,17 @@ step_expire() {
   [ "$code" = 200 ]
   [ "$(jq -r .state "$tmp/answer.json")" = expired ]
   expect_refused "$(read_within developer "$opening")" "the opening is expired"
-  code=$(backend developer GET "/v1/audit/openings/events?opening=$opening")
-  echo "its record: $code $(jq -c '[.events[].event.event]' "$tmp/answer.json" 2>/dev/null || said)"
-  [ "$code" = 200 ]
-  jq -e 'any(.events[]; .event.event == "expired")' "$tmp/answer.json" >/dev/null
+  # The job of the minute writes expired, and a read does not: one late or failed once is looked for three more
+  # minutes, every 15 s, before the event is missing.
+  for look in $(seq 1 13); do
+    [ "$look" = 1 ] || sleep 15
+    code=$(backend developer GET "/v1/audit/openings/events?opening=$opening")
+    echo "its record, look $look: $code $(jq -c '[.events[].event.event]' "$tmp/answer.json" 2>/dev/null || said)"
+    [ "$code" = 200 ]
+    if jq -e 'any(.events[]; .event.event == "expired")' "$tmp/answer.json" >/dev/null; then return 0; fi
+  done
+  echo "its record holds no expired 3 minutes on"
+  return 1
 }
 
 # As step(): in an if or under a ||, the subshell's errexit would be ignored.
@@ -530,7 +572,11 @@ fi
 echo "run $run: $space/$airlock/$version at $(cat "$tmp/endpoint"); step 7 waits about an hour for an opening to expire"
 step "1. the install seals its audit text: GET /v1/audit/text is sealed" step_text
 title="2. $person asks: their line is sealed, with a key_id and no question;"
-step "$title the database and the version's pods' stdout hold no marker" step_ask
+if [ "$stdout" = true ]; then
+  step "$title the database and the version's pods' stdout hold no marker" step_ask
+else
+  step "$title the database holds no marker; the pods' stdout not searched (--no-stdout)" step_ask
+fi
 step "3. $auditor requests an opening of that key for $space/$airlock, today; $approver approves it" \
   step_auditor_opening
 title="4. within it the line's opened.question holds the marker;"
