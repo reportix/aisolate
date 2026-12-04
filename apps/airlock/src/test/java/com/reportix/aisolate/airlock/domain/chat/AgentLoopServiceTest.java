@@ -371,7 +371,7 @@ class AgentLoopServiceTest {
                   MANAGER,
                   CLIENT,
                   null,
-                  NO_CONVERSATION,
+                  OpenConversation.none("conversation-traced"),
                   events::add);
           return null;
         });
@@ -426,6 +426,18 @@ class AgentLoopServiceTest {
                 || value.contains("78,000")
                 || value.contains("Lindholm")
                 || value.contains("eric@"));
+    // nor the conversation's id, which the audit line carries and no span does, in its name, a tag
+    // or an event
+    assertThat(audit.events().getFirst().path("conversation").asString())
+        .isEqualTo("conversation-traced");
+    assertThat(spans)
+        .flatExtracting(span -> {
+          List<String> said = new ArrayList<>(List.of(span.getName()));
+          span.getTags().forEach((key, value) -> said.add(key + "=" + value));
+          span.getEvents().forEach(event -> said.add(event.getValue()));
+          return said;
+        })
+        .noneMatch(said -> said.contains("conversation-traced"));
   }
 
   private static SimpleSpan spanNamed(List<SimpleSpan> spans, String name) {
