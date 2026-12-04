@@ -1042,22 +1042,27 @@ sends a request, are admitted for each provider.
 - *A number too long to read back* (ruling T18-e): a number whose plain written form would pass 1,000 characters,
   `1e1000` or `1e-1200`, is 400 `invalid` with its refusal line. Main's backend writer stores such a number in plain
   form, and its reader refuses it back.
-- *Each decimal counted in full* (review finding I-1): the backend stores a line in clear with each decimal written in
-  full, so `1e999`, six characters as sent, is a thousand there, and a request within `maxRequestBytes` canonically
-  could be stored some 140 times past it. A gateway now measures its 413 (`size`, with its refusal line as before) and
-  a plain answer's `answer_bytes` with each decimal written in full (`WrittenInFull`), so the line stored stays within
-  the size its limits give it. A plain answer holding a number no reader would read back written in full is the
-  server's failure (finding M-2): 502 `upstream_error`, nothing of it relayed and no answer on the line.
+- *The longer of two forms* (review findings I-1 and N-1): the pod's canonical form, which the sealed part holds and a
+  line in clear is sent in, writes a decimal as `BigDecimal.toString` does, and the backend stores a line in clear with
+  each decimal written in full. `1e999`, six characters canonically, is a thousand in full, so a request within
+  `maxRequestBytes` canonically could be stored some 140 times past it (I-1); `12e1`, `1.2E+2` canonically, is `120`
+  in full, so measuring the form in full alone let a request past the limit canonically through, its request line
+  refused by the backend after the model was called (N-1). A gateway measures its 413 (`size`, with its refusal line
+  as before) and a plain answer's `answer_bytes` by the longer of the two whole forms (`WrittenInFull.length`). Every
+  writer writes all the decimals of a value one way, so that bounds each of them, where each decimal at its longer
+  would refuse values no writer writes past the limit. A plain answer holding a number no reader would read back
+  written in full is the server's failure (finding M-2): 502 `upstream_error`, nothing of it relayed and no answer on
+  the line.
 - *Live, on x570e* (`GatewayLiveTest`, on the merge of plan G): Ollama could not load `granite4.1:8b` on the GPU, which
   another workload held, so `ollama` and `openai` (through Ollama's `/v1`) ran `granite4.1-cpu:8b`, the same model with
   `num_gpu 0`. Both passed plain, tools and stream. Bedrock ran `openai.gpt-oss-20b-1:0` in eu-central-1: plain and
   tools passed; stream failed, since Bedrock sent the whole answer as one delta, and is recorded as failed (ruling
-  T18-c). Task 15's run with `amazon.nova-micro-v1:0` passed all three. The token limits are 512, since a reasoning
-  model spends 64 on its reasoning (ruling T18-a).
+  T18-c). Task 15's run with the inference profile `eu.amazon.nova-micro-v1:0` passed all three. The token limits are
+  512, since a reasoning model spends 64 on its reasoning (ruling T18-a).
 - *End to end* (`scripts/e2e-gateway.py`, OpenAI's client 3.57.0, httpx 0.28.1) on a kind cluster, with the branch's
   CRDs applied server-side (the chart's predate the gateway) and the chart MR's demo client `reporting`, whose secret
   is the keycloak Secret's `reporting-secret`: 12 of 12 steps passed on d3b5956 and chart 4067e4f, as on 6b20699 twice
   before. The `openai` provider ran against Ollama's `/v1` with no key: the catalogue key's path is covered by
   `GatewayForwardIntegrationTest`.
 - *The merge requests*: https://gitlab.reportix.com/aisolate/aisolate/-/merge_requests/57 and
-  https://gitlab.reportix.com/aisolate/charts/aisolate/-/merge_requests/56, merged in that order.
+  https://gitlab.reportix.com/aisolate/charts/aisolate/-/merge_requests/56; the chart's merges after aisolate's.
