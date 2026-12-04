@@ -3,6 +3,9 @@ package com.reportix.aisolate.backend.domain.conversation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.Creator;
@@ -32,9 +35,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionOperations;
 
 /**
@@ -53,7 +59,10 @@ class ConversationRetentionIntegrationTest {
   private static final Creator ADMIN = new Creator("andrew", "Andrew");
 
   @Autowired ConversationRetention retention;
-  @Autowired ConversationRepository conversations;
+
+  /** The backend's own, whose removals a test can make fail. */
+  @MockitoSpyBean ConversationRepository conversations;
+
   @Autowired SpaceRepository spaces;
   @Autowired AirlockRepository airlocks;
   @Autowired AuditService audit;
@@ -175,6 +184,59 @@ class ConversationRetentionIntegrationTest {
         .doesNotContain(subject)
         .doesNotContain(conversationId)
         .doesNotContain(airlock);
+  }
+
+  // A removal that fails
+
+  @Test
+  void givenOnePlaceWhoseRemovalFails_whenRetentionRuns_thenTheOthersGoAndTheFailureIsCounted(
+      CapturedOutput output) {
+    // Arrange: two airlocks with an idle conversation each; the first one's removal times out,
+    // with a message that quotes what it met, as PostgreSQL's do
+    String failing = airlock("fails", new ConversationsFormDTO(true, null));
+    String other = airlock("goes", new ConversationsFormDTO(true, null));
+    long stays = idleFor(31, conversation(failing, 1));
+    long goes = idleFor(31, conversation(other, 2));
+    doThrow(new QueryTimeoutException("canceling statement: " + failing + " ZXQJ-7731"))
+        .when(conversations)
+        .deleteIdle(eq(space), eq(failing), any());
+
+    // Act
+    retention.run();
+
+    // Assert: the run went on past it, and says how many removals failed, by class alone
+    assertThat(exists(stays)).isTrue();
+    assertThat(exists(goes)).isFalse();
+    assertThat(output.getOut())
+        .contains("conversation retention: removed 1 conversations and 2 exchanges")
+        .containsPattern(
+            "conversation retention: 1 of \\d+ removals failed, tried again at the next run:"
+                + " QueryTimeoutException \\(1\\)")
+        .doesNotContain("ZXQJ-7731")
+        .doesNotContain(failing);
+  }
+
+  @Test
+  void givenTheRemovalOfPlacesThatKeepNoneFails_whenRetentionRuns_thenIdleConversationsGoAllTheSame(
+      CapturedOutput output) {
+    // Arrange: a deadlock in the first statement, which removes every place that keeps none
+    String airlock = airlock("idle", new ConversationsFormDTO(true, null));
+    long goes = idleFor(31, conversation(airlock, 3));
+    doThrow(new CannotAcquireLockException("deadlock detected ZXQJ-7731"))
+        .when(conversations)
+        .deleteOutside(any());
+
+    // Act
+    retention.run();
+
+    // Assert
+    assertThat(exists(goes)).isFalse();
+    assertThat(output.getOut())
+        .contains("conversation retention: removed 1 conversations and 3 exchanges")
+        .containsPattern(
+            "conversation retention: 1 of \\d+ removals failed, tried again at the next run:"
+                + " CannotAcquireLockException \\(1\\)")
+        .doesNotContain("ZXQJ-7731");
   }
 
   // Helpers
