@@ -25,9 +25,26 @@ import io.fabric8.kubernetes.model.annotation.Version;
     message =
         "spec.version must be 1 to 31 lowercase letters, digits or dashes, starting and ending with"
             + " a letter or a digit")
-// size(), not trim(): the API server's CEL cost budget; the loader still refuses a blank one.
-@ValidationRule(value = "size(self.spec.llm) > 0", message = "spec.llm is required")
-@ValidationRule(value = "size(self.spec.prompt) > 0", message = "spec.prompt is required")
+// size(), not trim(): the API server's CEL cost budget; the loader still refuses a blank one. A
+// gateway names neither: callers send it their own messages for the models it names.
+@ValidationRule(
+    value = "has(self.spec.gateway) || (has(self.spec.llm) && size(self.spec.llm) > 0)",
+    message = "spec.llm is required")
+@ValidationRule(
+    value = "has(self.spec.gateway) || (has(self.spec.prompt) && size(self.spec.prompt) > 0)",
+    message = "spec.prompt is required")
+@ValidationRule(
+    value =
+        "!has(self.spec.gateway) || (has(self.spec.gateway.models) &&"
+            + " size(self.spec.gateway.models) > 0)",
+    message = "spec.gateway.models needs at least one model")
+// A version is a chat version or a gateway. Tools and handler lists are left to the loader: the
+// backend writes them empty on every version, and an empty list is no field.
+@ValidationRule(
+    value =
+        "!has(self.spec.gateway) || (!has(self.spec.llm) && !has(self.spec.prompt) &&"
+            + " !has(self.spec.jar) && !has(self.spec.draft))",
+    message = "a gateway names no llm, prompt, code or draft")
 // A draft names its testers, an empty list included: without the list it would be refused by the
 // loader only after the API server had stored it.
 @ValidationRule(

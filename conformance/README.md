@@ -31,6 +31,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/llm/bedrock.json` | The Region, residency and admission rules | `BedrockModels` | `libs/config` `BedrockModelsConformanceTest` | `libs/runtime-python/tests/conformance/test_bedrock.py` (regions only: Python needs no residency); the AIsolate UI: `apps/frontend/src/lib/__tests__/bedrock.test.ts` (regions and residency) |
 | `cases/llm/converse.json` | The Converse request a `bedrock` model is sent, path and whole body, and what is read of its answer: text, tool calls, tokens | `BedrockLlm`, `BedrockChat` (Spring AI's `BedrockProxyChatModel`) | `apps/airlock` `ConverseConformanceTest` | `apps/airlock-python/tests/conformance/test_converse.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
+| `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` (plan I, next task) |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -488,6 +489,27 @@ escapes.
 
 Not a case here: a file that holds U+0085, U+2028 or U+2029 as itself. Java's YAML 1.2 reads the character; the
 Python loader, whose YAML 1.1 would end a line there and read another document, refuses the file.
+
+## documents/gateway.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
+`AirlockVersion`'s file, whose text ends inside its `spec` after `airlock` and `version`. A case: `fragment`, YAML as
+it stands in that document, its indentation included, and `expect`. The runner appends the fragment to the version's
+text, writes every file and loads the directory. `expect` is one of three: `gateway`, what the loader reads for
+`AirlockVersion llm-gateway-v1`, `{"models", "onBehalfOf"}` compared as JSON (`null` for a chat version); `problems`,
+the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and each
+language says so in its own parser's words (a `gateway` or a `models` of another shape, a null entry, an unknown or
+repeated key).
+
+Pinned: a version is a chat version or a gateway. Beside a `gateway` block, `llm`, `prompt` (present, even blank),
+`tools`, a handler list under `preLLM` or `postLLM`, and `jar` are each told as `spec.gateway with spec.<field>: a
+version is a chat version or a gateway`; an empty list is no field, since the backend writes `tools: []` and empty
+handler lists on every version. A gateway is never a draft. Its `models` are at least one, ids under the rule of model
+ids, from the catalogue its airlock sees (the global models, its space's, its airlock's and its own, as
+`llm/catalog.json` merges them), each told once when listed twice, and kept as written, in their order. `onBehalfOf`
+is an airlock's machine clients' rule: exact client ids, so `*` is refused, never read as any client; absent or with
+nothing under it, it is the empty list. The key makes the gateway, as it makes a draft: `gateway` with nothing under
+it, `{}`, or `models` with nothing under it is a gateway without its models, never a chat version.
 
 ## Grounding
 

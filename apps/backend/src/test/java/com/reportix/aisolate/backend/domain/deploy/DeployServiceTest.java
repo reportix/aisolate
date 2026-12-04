@@ -166,6 +166,7 @@ class DeployServiceTest {
                 null,
                 List.of(new Llm("qwen", "ollama", "http://ollama:11434", "qwen3.6:27b")),
                 null,
+                null,
                 null));
 
     // Act

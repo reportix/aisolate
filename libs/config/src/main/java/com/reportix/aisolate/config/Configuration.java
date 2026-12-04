@@ -83,6 +83,20 @@ public record Configuration(
   }
 
   /**
+   * The LLMs a gateway serves: the entries of {@link #llmsOf} its {@code gateway.models} names,
+   * sorted by id as there; none for a chat version. A gateway's pod is given these alone, no other
+   * model's credentials.
+   */
+  public List<Llm> gatewayLlmsOf(String versionName) {
+    AirlockVersionDocument version = require(airlockVersions, "AirlockVersion", versionName);
+    if (!version.isGateway()) {
+      return List.of();
+    }
+    List<String> models = version.spec().gateway().models();
+    return llmsOf(versionName).stream().filter(llm -> models.contains(llm.id())).toList();
+  }
+
+  /**
    * The data sources {@code versionName} reads, sorted by id, merged as {@link #llmsOf} over three
    * levels: a version defines none, a data source needs a login and a version holds no credential.
    */

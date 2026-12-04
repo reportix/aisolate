@@ -90,7 +90,8 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         jar,
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withTools(
@@ -106,7 +107,8 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         s.jar(),
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withVersionLlms(
@@ -122,7 +124,8 @@ public final class TestResources {
         s.postLLM(),
         llms,
         s.jar(),
-        s.draft());
+        s.draft(),
+        s.gateway());
   }
 
   public static AirlockVersionDocument.Spec withDraft(
@@ -138,7 +141,8 @@ public final class TestResources {
         s.postLLM(),
         s.llms(),
         s.jar(),
-        draft);
+        draft,
+        s.gateway());
   }
 
   public static AirlockDocument.Spec withLlms(AirlockDocument.Spec s, List<Llm> llms) {

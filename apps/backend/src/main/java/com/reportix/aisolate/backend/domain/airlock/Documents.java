@@ -99,7 +99,8 @@ public final class Documents {
                 ? null
                 : new AirlockVersionDocument.Jar(
                     jar.digest(), jar.toolNames(), documentLanguage(jar)),
-            toDraft(row.built())));
+            toDraft(row.built()),
+            null));
   }
 
   /**
