@@ -8,6 +8,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import com.reportix.aisolate.backend.application.AuditIngestController;
+import com.reportix.aisolate.backend.application.AuditKeyController;
 import com.reportix.aisolate.backend.application.CodeController;
 import com.reportix.aisolate.backend.application.ConversationIngestController;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
@@ -110,8 +111,8 @@ class ArchitectureTest {
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
    * audit's readers, or anyone signed in for a list filtered to what they may see. The audit
-   * ingest, the code fetch and a conversation's open and append are no user's ({@link
-   * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
+   * ingest, a person's audit key, the code fetch and a conversation's open and append are no user's
+   * ({@link #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
   static final ArchRule givenControllers_whenAnalyzed_thenEveryEndpointNamesItsUiRoles =
@@ -123,6 +124,8 @@ class ArchitectureTest {
           .resideInAPackage("..backend..")
           .and()
           .areNotDeclaredIn(AuditIngestController.class)
+          .and()
+          .areNotDeclaredIn(AuditKeyController.class)
           .and()
           .areNotDeclaredIn(CodeController.class)
           .and()
@@ -142,12 +145,13 @@ class ArchitectureTest {
                               .contains(a.get("value").orElse(null))));
 
   /**
-   * An airlock pod hands its audit lines over with its airlock's ingest token, and both pods fetch
-   * its code with its code token, not a user's; an airlock pod opens a person's conversation with
-   * its ingest token and the person's token, and appends to it with its ingest token and the ticket
-   * the open gave. The only endpoints without a role, each by its class and its name, so a second
-   * endpoint in those classes cannot slip past the rule above. AuditIntegrationTest,
-   * CodeIntegrationTest and ConversationIngestIntegrationTest pin what they check instead.
+   * An airlock pod hands its audit lines over and asks for a person's audit key with its airlock's
+   * ingest token, and both pods fetch its code with its code token, not a user's; an airlock pod
+   * opens a person's conversation with its ingest token and the person's token, and appends to it
+   * with its ingest token and the ticket the open gave. The only endpoints without a role, each by
+   * its class and its name, so a second endpoint in those classes cannot slip past the rule above.
+   * AuditIntegrationTest, AuditKeyIntegrationTest, CodeIntegrationTest and
+   * ConversationIngestIntegrationTest pin what they check instead.
    */
   @ArchTest
   static final ArchRule givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole =
@@ -157,14 +161,18 @@ class ArchitectureTest {
           .and()
           .areDeclaredInClassesThat()
           .belongToAnyOf(
-              AuditIngestController.class, CodeController.class, ConversationIngestController.class)
+              AuditIngestController.class,
+              AuditKeyController.class,
+              CodeController.class,
+              ConversationIngestController.class)
           .should(
               ArchConditions.have(
                   DescribedPredicate.<JavaMethod>describe(
-                      "a name its class allows: ingest, fetch, or open and append",
+                      "a name its class allows: ingest, keyFor, fetch, or open and append",
                       m ->
                           Map.of(
                                   AuditIngestController.class.getName(), List.of("ingest"),
+                                  AuditKeyController.class.getName(), List.of("keyFor"),
                                   CodeController.class.getName(), List.of("fetch"),
                                   ConversationIngestController.class.getName(),
                                       List.of("open", "append"))

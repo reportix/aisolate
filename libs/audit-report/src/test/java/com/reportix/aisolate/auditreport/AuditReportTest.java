@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
@@ -13,6 +14,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** A context per row, its keys as typed dimensions, and the row's facts in it. */
 class AuditReportTest {
@@ -149,6 +152,20 @@ class AuditReportTest {
     assertThat(xml).contains(fact);
   }
 
+  @Test
+  void givenASealedLine_whenReported_thenNoQuestionAndNoAnswerFact() {
+    // Arrange: the pod logged dont_know and sealed the answer that says so
+    AuditLine line = AuditLine.parse(sealed("awkward-text"));
+
+    // Act
+    String xml = xml(line);
+
+    // Assert: no text fact, and the outcome as logged, which no answer is left to read it from
+    assertThat(xml)
+        .doesNotContain("aisolate:Question", "aisolate:Answer")
+        .contains("<aisolate:Outcome contextRef=\"c-1\">dont_know</aisolate:Outcome>");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"space", "airlock"})
   void givenAuditLineWithoutAnIdentifier_whenParsed_thenRefused(String field) {
@@ -162,6 +179,25 @@ class AuditReportTest {
     assertThat(thrown)
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("no space or airlock");
+  }
+
+  /**
+   * A case's sealed line of {@code conformance/cases/audit/sealing.json}. The file leaves the wrap
+   * of the line's key out, which no report reads.
+   */
+  private static String sealed(String caseId) {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    JsonMapper json = JsonMapper.builder().build();
+    for (JsonNode c :
+        json.readTree(Path.of(cases, "audit", "sealing.json").toFile()).path("cases")) {
+      if (c.path("id").asString().equals(caseId)) {
+        return json.writeValueAsString(c.path("expect").path("line"));
+      }
+    }
+    throw new IllegalStateException("sealing.json has no case " + caseId);
   }
 
   private static String xml(AuditLine line) {

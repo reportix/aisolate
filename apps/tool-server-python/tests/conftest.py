@@ -7,9 +7,20 @@ from typing import Any
 
 import pytest
 
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
 from aisolate import Column, Entity, Result, ToolPlugin, arguments, tool
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+SPANS = InMemorySpanExporter()
+"""Every span the tool server ends in this test run, as the collector would get them."""
+_provider = TracerProvider()
+_provider.add_span_processor(SimpleSpanProcessor(SPANS))
+trace.set_tracer_provider(_provider)
 
 
 def cases_dir() -> Path:

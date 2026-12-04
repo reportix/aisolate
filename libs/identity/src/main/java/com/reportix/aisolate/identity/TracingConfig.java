@@ -33,7 +33,8 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
  *
  * <p>The span handlers are Boot's three, except that a span records an error by its type alone: an
  * exception's message may quote an e-mail (a refusal), a statement (a driver) or a value the model
- * sent (an argument check), and a span leaves the pod. The log keeps the message.
+ * sent (an argument check), and a span leaves the pod. Nor does the pod's log keep it for a failed
+ * tool call or an exchange that fails unexpectedly: those lines give the types and the frames.
  */
 @Configuration(proxyBeanMethods = false)
 public class TracingConfig {

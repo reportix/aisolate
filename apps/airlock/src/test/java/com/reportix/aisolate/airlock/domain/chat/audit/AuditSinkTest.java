@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -16,9 +17,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /** The pod's side of the audit trail: in order, kept while the backend is away, bounded. */
 class AuditSinkTest {
@@ -29,6 +33,7 @@ class AuditSinkTest {
   private final List<String> tokens = new CopyOnWriteArrayList<>();
   private final AtomicInteger failuresLeft = new AtomicInteger();
   private volatile int failWith = 503;
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
   private HttpServer backend;
   private AuditSink sink;
 
@@ -55,11 +60,14 @@ class AuditSinkTest {
     assertThat(received).containsExactly("a", "b", "c");
     assertThat(tokens).containsOnly("Bearer the-ingest-token");
     await().atMost(Duration.ofSeconds(5)).until(() -> sink.bufferedBytes() == 0);
+    // Retried, so kept: nothing was dropped
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isZero();
   }
 
   @Test
-  void givenTheBackendRefusesALineAsNoAuditLine_whenSent_thenItIsDroppedAndTheNextFollows()
-      throws IOException {
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenTheBackendRefusesALineAsNoAuditLine_whenSent_thenItIsDroppedCountedAndTheNextFollows(
+      CapturedOutput output) throws IOException {
     // Arrange
     startBackend();
     failuresLeft.set(1);
@@ -70,9 +78,12 @@ class AuditSinkTest {
     // Act
     List.of("bad", "good").forEach(sink::offer);
 
-    // Assert: a 400 is never retried, it would hold back every line behind it
+    // Assert: a 400 is never retried, it would hold back every line behind it; the line left the
+    // trail, so it counts as one the pod dropped, and the log still says which
     await().atMost(Duration.ofSeconds(10)).until(() -> received.contains("good"));
     assertThat(received).containsExactly("good");
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(output.getAll()).contains("refused by the backend");
   }
 
   @Test
@@ -112,6 +123,23 @@ class AuditSinkTest {
   }
 
   @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void givenABufferTheDiskRefuses_whenOffered_thenDroppedAndTheLogNamesTheFailuresTypeAlone(
+      CapturedOutput output) throws IOException {
+    // Arrange: never started, so the buffer's directory does not exist
+    sink = sink(1024 * 1024, true);
+
+    // Act
+    boolean kept = sink.offer("line");
+
+    // Assert: what is offered is on the path of an exchange, where a message is kept out of stdout
+    assertThat(kept).isFalse();
+    assertThat(output.getAll())
+        .contains("audit line 0 could not be buffered: NoSuchFileException")
+        .doesNotContain("0.tmp");
+  }
+
+  @Test
   void givenNoIngest_whenAsked_thenAlwaysAccepting() {
     // Arrange / Act / Assert
     assertThat(AuditSink.OFF.accepting()).isTrue();
@@ -129,7 +157,8 @@ class AuditSinkTest {
         maxBytes,
         failClosed,
         Duration.ofMillis(20),
-        Duration.ofMillis(100));
+        Duration.ofMillis(100),
+        meters);
   }
 
   private void startBackend() throws IOException {

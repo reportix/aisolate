@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 from datetime import datetime
@@ -6,7 +7,8 @@ from types import SimpleNamespace
 import jsonschema
 import pytest
 
-from aisolate_airlock import audit, jsonw
+from aisolate_airlock import audit, jsonw, seal
+from aisolate_airlock.audit_keys import AuditKeys
 from conftest import conformance_dir, read_case
 
 AUDIT = conformance_dir() / "audit"
@@ -15,30 +17,91 @@ EXAMPLES = ["exchange.json", "refusal.json", "error.json", "tool-error.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
+VECTORS = read_case("audit", "sealing.json")["key"]
 AIRLOCK = SimpleNamespace(space="acme", id="hr", version="v1", revision="7b2280eab4b5", model="ollama")
 
 
-def _rebuilt(fields: dict) -> str:
-    line = audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values())
-    sink = audit.AuditSink(None, None, None, 0, True)
+def _event(example: str) -> dict:
+    """The example's line without ``text``, which AuditLog adds: the line as the airlock builds it."""
+    fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
+    del fields["text"]
+    return audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values())
+
+
+def _headless() -> tuple[audit.AuditLog, io.StringIO]:
+    """A pod without an ingest, which writes clear lines."""
     out = io.StringIO()
-    audit.AuditLog(sink, stdout=True, out=out).record(line)
-    return out.getvalue()
+    return audit.AuditLog(audit.AuditSink(None, None, None, 0, True), stdout=True, out=out), out
+
+
+def _sealing(directory) -> tuple[audit.AuditLog, io.StringIO]:
+    """A pod with an ingest: its sink never sends and its keys are never asked, the key is given."""
+    token = directory / "token"
+    token.write_text("the-ingest-token")
+    out = io.StringIO()
+    sink = audit.AuditSink("http://127.0.0.1:9/v1/audit/events", str(token), str(directory), 1 << 20, True)
+    keys = AuditKeys("http://127.0.0.1:9/v1/audit/keys", str(token))
+    return audit.AuditLog(sink, stdout=True, out=out, keys=keys, fail_closed=True), out
+
+
+def _without(names, *left: str) -> list[str]:
+    return [name for name in names if name not in left]
+
+
+def _required(text: str) -> set[str]:
+    """The keys the schema requires of a line whose ``text`` is this."""
+    required = set(SCHEMA["required"])
+    for rule in SCHEMA["allOf"]:
+        if rule["if"].get("properties", {}).get("text", {}).get("const") == text:
+            required |= set(rule["then"].get("required", []))
+    return required
+
+
+def _is_subsequence(names: list[str], of: list[str]) -> bool:
+    following = iter(of)
+    return all(name in following for name in names)
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
 def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_valid(example):
-    # Arrange
+    # Arrange: what the line says of its text is AuditLog's, not the line's; a pod without an ingest writes it
     text = (AUDIT / example).read_text(encoding="utf-8").strip()
-    fields = jsonw.loads(text)
+    log, out = _headless()
 
     # Act
-    written = _rebuilt(dict(fields))
+    log.record(_event(example))
 
-    # Assert
-    assert written == text + "\n"
-    jsonschema.validate(json.loads(written), SCHEMA)
-    assert list(json.loads(written)) == list(SCHEMA["properties"])
+    # Assert: a clear line's keys are the schema's properties without sealed
+    assert out.getvalue() == text + "\n"
+    line = json.loads(out.getvalue())
+    jsonschema.validate(line, SCHEMA)
+    assert line["text"] == "clear"
+    assert list(line) == _without(SCHEMA["properties"], "sealed")
+    assert set(line) == _required("clear")
+    tool = SCHEMA["properties"]["tools"]["items"]
+    assert all(list(entry) == list(tool["properties"]) for entry in line["tools"])
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
+def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_order_and_valid(example, tmp_path):
+    # Arrange: the same line on a pod with an ingest, sealed with the key of the vectors
+    log, out = _sealing(tmp_path)
+    key = seal.sealing_key(VECTORS["key_id"], base64.b64decode(VECTORS["public_key"]))
+
+    # Act
+    log.record(_event(example), key)
+
+    # Assert: a sealed line's keys are the properties without question, answer and grounding
+    line = json.loads(out.getvalue())
+    jsonschema.validate(line, SCHEMA)
+    assert line["text"] == "sealed"
+    assert list(line) == _without(SCHEMA["properties"], "question", "answer", "grounding")
+    assert set(line) == _required("sealed")
+    tool = SCHEMA["properties"]["tools"]["items"]
+    assert all(list(entry) == _without(tool["properties"], "args") for entry in line["tools"])
+    sealed = SCHEMA["properties"]["sealed"]
+    assert list(line["sealed"]) == list(sealed["properties"])
+    assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))
 
 
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])
@@ -49,15 +112,17 @@ def test_given_exchange_ending_so_when_its_line_is_built_then_outcome_reason_and
         exchange.accept({"content": case["answer"], "type": "answer_chunk"})
     if case["failure"] is not None:
         exchange.failed_with(case["failure"])
+    log, out = _headless()
 
     # Act
     line = exchange.to_line(datetime.now().astimezone(), 5, "4bf92f3577b34da6a3ce929d0e0e4736")
 
-    # Assert
+    # Assert: and the line a pod without an ingest writes of it is an audit line
     expect = case["expect"]
     assert (line["outcome"], line["reason"], line["answer"]) == (
         expect["outcome"], expect["reason"], expect["answer_on_the_line"])
-    jsonschema.validate(json.loads(jsonw.dumps(line)), SCHEMA)
+    log.record(line)
+    jsonschema.validate(json.loads(out.getvalue()), SCHEMA)
 
 
 @pytest.mark.parametrize("case", ROWS, ids=[c["id"] for c in ROWS])
@@ -77,10 +142,10 @@ def test_given_chat_grounding_when_recorded_then_line_keeps_it_without_cell_valu
     # Arrange
     line = audit._line(datetime.now().astimezone(), "exchange", None, "acme", "hr", "v1", "r", None, None, None,
                        "q", "a", "answered", None, [], [], [], None, case["grounding"], None, 1)
-    out = io.StringIO()
+    log, out = _headless()
 
     # Act
-    audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=out).record(line)
+    log.record(line)
 
     # Assert
     assert json.loads(out.getvalue())["grounding"] == case["expect"]

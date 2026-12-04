@@ -1,32 +1,47 @@
 package com.reportix.aisolate.airlock.domain.airlock;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.support.AuditBackendStub;
+import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.Documents;
+import com.reportix.aisolate.airlock.support.SealOpener;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.micrometer.observation.ObservationRegistry;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.oauth2.jwt.Jwt;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -34,6 +49,9 @@ import tools.jackson.databind.json.JsonMapper;
  * of their own) and its client, each with its versions, none before its first deploy. In the
  * fixtures the space lists ceo; hr-assistant lists employee as its own role; founders-finance lists
  * no role of its own.
+ *
+ * <p>Admission: on a pod with an ingest it takes the asker's audit key, from a stub of the
+ * backend's key endpoint, after the buffer and the airlock are checked and before the roles are.
  */
 class AirlockAdmissionServiceTest {
 
@@ -99,31 +117,175 @@ class AirlockAdmissionServiceTest {
         prompt: You answer the chat.
       """;
 
+  @RegisterExtension final AuditCapture audit = new AuditCapture();
+
+  @TempDir Path dir;
+
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final AuditBackendStub backend = AuditBackendStub.start();
+
+  @AfterEach
+  void stopTheBackend() {
+    backend.close();
+  }
+
   @Test
-  void givenTheAuditBufferFullAndFailingClosed_whenAdmitting_thenAuditUnavailableBeforeAnyCheck(
-      @TempDir Path buffer) throws Exception {
-    // Arrange: the backend never answers, and one line fills the buffer
-    AuditSink full =
-        new AuditSink(
-            URI.create("http://127.0.0.1:9/v1/audit/events"),
-            buffer.resolve("token"),
-            buffer,
-            1,
-            true,
-            Duration.ofSeconds(1),
-            Duration.ofSeconds(1));
-    full.start();
+  void givenAFullBuffer_whenAsked_thenUnavailableBeforeAnyKeyIsAsked() throws Exception {
+    // Arrange: failing closed, and one line fills the buffer
+    AuditSink full = sink(1, true);
     full.offer("{}");
-    AirlockAdmissionService service =
-        service(new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry(), full, true));
+    AirlockAdmissionService service = service(sealing(full, true));
     Jwt nora = jwt(token("nora@example.com", "ceo"));
 
-    try {
-      // Act / Assert: an admitted question's line could not be kept
-      assertThatThrownBy(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q", null))
-          .isInstanceOf(AuditUnavailableException.class);
-    } finally {
-      full.close();
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", nora, "q", null));
+
+    // Assert: an admitted question's line could not be kept, so its key is not worth asking
+    assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
+    assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  @Test
+  void givenAnUnknownAirlock_whenAsked_thenNotFoundBeforeAnyKeyIsAsked() throws Exception {
+    // Arrange: a 404 writes no line, so it needs no key
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true));
+    Jwt nora = jwt(token("nora@example.com", "ceo"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admit("hr-acme", "no-such", "v1", nora, "q", null));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(AirlockNotFoundException.class);
+    assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  static Stream<Arguments> persons() {
+    return Stream.of(
+        arguments(
+            named("a person with an e-mail", token("nora@example.com", "ceo")),
+            "hr-assistant",
+            "u-1"),
+        arguments(
+            named("a machine client", Map.<String, Object>of("sub", "sa-1", "azp", "knime")),
+            "machine",
+            "sa-1"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("persons")
+  void givenAPerson_whenAdmitted_thenTheKeyOfTheirSubIsAsked(
+      Map<String, Object> claims, String airlock, String sub) throws Exception {
+    // Arrange
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), MACHINE);
+
+    // Act
+    Admitted admitted = service.admit("hr-acme", airlock, "v1", jwt(claims), "q", null);
+
+    // Assert: the person is the token's sub, never the e-mail, which can change hands
+    assertThat(backend.keyRequests()).hasSize(1);
+    JsonNode asked = backend.keyRequests().getFirst().body();
+    assertThat(asked.path("subject").asString()).isEqualTo(sub);
+    assertThat(asked.path("space").asString()).isEqualTo("hr-acme");
+    assertThat(asked.path("airlock").asString()).isEqualTo(airlock);
+    assertThat(asked.path("version").asString()).isEqualTo("v1");
+    assertThat(admitted.airlock().id()).isEqualTo(airlock);
+    assertThat(admitted.sealingKey().keyId()).isEqualTo(AuditBackendStub.KEY_ID);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"ceo", "intern"})
+  void givenNoKeyAndFailClosed_whenAsked_thenAuditUnavailableAndNoLine(String role)
+      throws Exception {
+    // Arrange: ceo would be admitted, intern refused; the backend makes no key now
+    backend.answerKeys(503, "");
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true));
+    Jwt asker = jwt(token("u@example.com", role));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", asker, "q", null));
+
+    // Assert: refused before the role is looked at, and no line, sealed or clear
+    assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+  }
+
+  @Test
+  void givenARefusedRole_whenAsked_thenItsRefusalIsSealed() throws Exception {
+    // Arrange: a valid token, so the person is known and the refusal sealed for them
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true));
+    Jwt intern = jwt(token("u@example.com", "intern"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            service.admit("hr-acme", "hr-assistant", "v1", intern, "What does Eric earn?", null));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines())
+        .hasSize(1)
+        .allSatisfy(line -> assertThat(line).doesNotContain("What does Eric earn?"));
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("outcome").asString()).isEqualTo("refused");
+    assertThat(SealOpener.open(line, AuditBackendStub.privateKey()))
+        .containsEntry("question", "\"What does Eric earn?\"");
+  }
+
+  @Test
+  void givenNoKeyAndNotFailingClosed_whenARoleIsRefused_thenForbiddenAndTheLineIsDropped()
+      throws Exception {
+    // Arrange
+    backend.answerKeys(503, "");
+    AirlockAdmissionService service = service(sealing(sink(1024, false), false));
+    Jwt intern = jwt(token("u@example.com", "intern"));
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admit("hr-acme", "hr-assistant", "v1", intern, "q", null));
+
+    // Assert: the refusal stands; its line is dropped and counted, never written in clear
+    assertThat(thrown).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter("aisolate.audit.dropped").count()).isEqualTo(1);
+  }
+
+  /** A pod with an ingest, its keys asked of the stub. Nothing sends, so the buffer keeps lines. */
+  private AuditLog sealing(AuditSink sink, boolean failClosed) throws IOException {
+    return new AuditLog(
+        JsonMapper.builder().build(),
+        meters,
+        sink,
+        true,
+        new AuditKeys(backend.keysUrl(), token(), InstantSource.system()),
+        failClosed);
+  }
+
+  private AuditSink sink(long maxBytes, boolean failClosed) throws IOException {
+    Files.createDirectories(dir.resolve("buffer"));
+    return new AuditSink(
+        URI.create("http://127.0.0.1:9/v1/audit/events"),
+        token(),
+        dir.resolve("buffer"),
+        maxBytes,
+        failClosed,
+        Duration.ofSeconds(1),
+        Duration.ofSeconds(1),
+        meters);
+  }
+
+  private Path token() throws IOException {
+    return Files.writeString(dir.resolve("token"), "the-ingest-token\n");
+  }
+
+  private List<String> buffered() throws IOException {
+    try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
+      return files.map(Path::toString).toList();
     }
   }
 
@@ -255,11 +417,10 @@ class AirlockAdmissionServiceTest {
     AirlockAdmissionService admission = service(MACHINE);
 
     // Act
-    AirlockDefinition airlock =
-        admission.admit("hr-acme", "machine", "v1", machine("knime"), "q", null);
+    Admitted admitted = admission.admit("hr-acme", "machine", "v1", machine("knime"), "q", null);
 
     // Assert
-    assertThat(airlock.access().clients()).containsExactly("knime");
+    assertThat(admitted.airlock().access().clients()).containsExactly("knime");
   }
 
   @Test
@@ -311,7 +472,7 @@ class AirlockAdmissionServiceTest {
     AuditLog capturing =
         new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()) {
           @Override
-          public void record(AuditEvent event) {
+          public void record(AuditEvent event, SealingKey key) {
             recorded.add(event);
           }
         };
@@ -334,7 +495,7 @@ class AirlockAdmissionServiceTest {
     AuditLog capturing =
         new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()) {
           @Override
-          public void record(AuditEvent event) {
+          public void record(AuditEvent event, SealingKey key) {
             recorded.add(event);
           }
         };

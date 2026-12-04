@@ -149,3 +149,15 @@ def _taken(read, document: bytes) -> bool:
         return True
     except ValueError:
         return False
+
+
+def test_given_keys_outside_the_basic_plane_when_dumped_sorted_then_in_java_string_order() -> None:
+    # Arrange: U+1F600 is D83D DE00 in UTF-16, below U+FFFF, and above it by code point: Java's order is the first
+    value = {"\U0001F600": 1, "\uffff": 2, "a": 3}
+
+    # Act
+    text, at_depth = jsonw.dumps(value, sort_keys=True), jsonw.dumps([{"row": value}], sort_keys=True)
+
+    # Assert
+    assert text == '{"a":3,"\U0001F600":1,"\uffff":2}'
+    assert at_depth == '[{"row":' + text + "}]"

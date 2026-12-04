@@ -50,7 +50,7 @@ export default function TracingPage() {
   return (
     <div className="grid gap-6">
       <MonitoringHeader current="/monitoring" />
-      <MonitoringFilters filters={filters} onApply={apply} search />
+      <MonitoringFilters filters={filters} onApply={apply} allTime />
       {banner && <Banner message={banner} />}
       {!banner && (
         <Section loading={!list && { rows: 5, cols: 8 }}>

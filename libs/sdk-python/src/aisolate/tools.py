@@ -258,7 +258,8 @@ class GovernedQuery(Protocol):
 ToolHandler = Callable[[Any, GovernedQuery, dict[str, Any]], Result]
 """``(plugin_self, query, arguments) -> Result``. Raise ValueError for arguments that do not fit: the
 model sees that message and nothing else. Anything but a Result, None included, fails the call with
-a generic error, logged under the plugin's name."""
+a generic error, logged under the tool's name. Any other exception fails the call the same way, logged
+by its type and frames, never its message."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -131,6 +131,16 @@ public class PersonKeyDirectory {
     return keys.provider().equals(key.provider()) && keys.masterKeyRef().equals(key.masterKeyRef());
   }
 
+  /**
+   * How many keys of the purpose are not {@link #isCurrent current}, counted without unwrapping
+   * any: those the present key service does not open.
+   *
+   * @throws KeyServiceUnavailableException when the key service cannot name its master key
+   */
+  public long countNotCurrent(KeyPurpose purpose) {
+    return rows.countNotWrappedBy(purpose, keys.provider(), keys.masterKeyRef());
+  }
+
   private static void requireNoTransaction() {
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
       throw new IllegalStateException(

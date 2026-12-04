@@ -13,6 +13,7 @@ import com.reportix.aisolate.backend.domain.space.SpacesDeletedDTO;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -280,7 +281,7 @@ class SpacesResetIntegrationTest {
     // Arrange: one line of an airlock, as its pod hands it in; the store's admin API is on
     String token =
         AuditIngestToken.of(BackendTestConfig.INGEST_KEY, "reset-lab", "reset-assistant", "v1");
-    audit.ingest(token, line("What is my notice period?"));
+    audit.ingest(token, line("before-the-reset"));
     assertThat(auditRows.countAll()).isEqualTo(1);
     ADMIN.clear();
     adminStatus = 204;
@@ -299,7 +300,7 @@ class SpacesResetIntegrationTest {
             "POST /api/v1/admin/tsdb/delete_series match[]={__name__=~\"aisolate_.*|gen_ai_.*\"}",
             "POST /api/v1/admin/tsdb/clean_tombstones ");
     assertThat(auditRows.countAll()).isZero();
-    assertThat(audit.ingest(token, line("And my salary?")).repeat()).isFalse();
+    assertThat(audit.ingest(token, line("after-the-reset")).repeat()).isFalse();
     assertThat(auditRows.countAll()).isEqualTo(1);
   }
 
@@ -444,21 +445,11 @@ class SpacesResetIntegrationTest {
     return "http://localhost:" + port + "/v1";
   }
 
-  /** An exchange line of the reset lab's airlock, as its pod writes it. */
-  private static String line(String question) {
-    return """
-    {"ts":"2026-10-18T09:11:57.006Z","event":"exchange","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736",\
-    "space":"reset-lab","airlock":"reset-assistant","version":"v1","revision":"7b2280eab4b5",\
-    "user":"jasmine@example.com","client":"acme-chat","question":"%s",\
-    "answer":"Three months.","outcome":"answered","reason":null,\
-    "tools":[{"name":"read_my_records","args":{"entity":"hr.contracts"},\
-    "data_source":"hr-documents","rows":1,"rule_version":"1.7b2280eab4b5","sql_hash":"3f9a1c0d2b7e",\
-    "rows_hash":"5c1e"}],"evidence":["ev-1"],"verifiers":[],\
-    "figures":{"sourced":0,"computed":0,"unsourced":0,"mismatch":0},"grounding":null,\
-    "model":{"provider":"ollama","name":"granite4.1:8b","calls":1,"input_tokens":184,\
-    "output_tokens":21},"duration_ms":611}\
-    """
-        .formatted(question);
+  /** A sealed exchange line of the reset lab's airlock, as its pod sends it. */
+  private static String line(String mark) {
+    return SealedLines.sealed(
+        "exchange",
+        Map.of("space", "reset-lab", "airlock", "reset-assistant", "trace_id", "trace-" + mark));
   }
 
   private static HttpServer prometheus() {

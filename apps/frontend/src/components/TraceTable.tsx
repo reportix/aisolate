@@ -4,7 +4,7 @@ import { type Outcome, outcomeOf } from "@/lib/audit";
 import { number } from "@/lib/text";
 import { type TraceSummary, duration, rowTime, stepsLabel, totalTokens } from "@/lib/trace";
 
-const HEADS = ["Time", "Question", "Airlock", "Version", "Outcome", "Duration", "Tokens", "Steps"];
+const HEADS = ["Time", "Airlock", "Version", "User", "Outcome", "Duration", "Tokens", "Steps"];
 const RIGHT = new Set(["Duration", "Tokens"]);
 
 /** An outcome as a chip: its state's ink on a wash of it, the word always beside the hue. */
@@ -25,7 +25,16 @@ function OutcomeChip({ outcome }: { outcome: Outcome }) {
   );
 }
 
-/** Monitoring's exchanges, newest first; the question is the link to its trace. */
+/** A row's time; the instant in full on hover. */
+function Time({ ts, now }: { ts: string; now: Date }) {
+  return (
+    <time dateTime={ts} title={new Date(ts).toString()}>
+      {rowTime(ts, now)}
+    </time>
+  );
+}
+
+/** Monitoring's exchanges, newest first; the time is the link to its trace. */
 export function TraceTable({ traces, now }: { traces: TraceSummary[]; now: Date }) {
   return (
     <Table>
@@ -44,26 +53,18 @@ export function TraceTable({ traces, now }: { traces: TraceSummary[]; now: Date 
         )}
         {traces.map((t) => (
           <Tr key={t.id} link={!!t.trace_id}>
-            <Td className="font-normal">
-              <time dateTime={t.ts} title={new Date(t.ts).toString()}>
-                {rowTime(t.ts, now)}
-              </time>
-            </Td>
-            <Td className="max-w-md whitespace-normal">
+            <Td>
               {t.trace_id ? (
-                <Link
-                  href={`/monitoring/traces/${t.trace_id}`}
-                  className={cx("line-clamp-2", rowLinkClass)}
-                >
-                  {t.question || "No question was recorded"}
+                <Link href={`/monitoring/traces/${t.trace_id}`} className={rowLinkClass}>
+                  <Time ts={t.ts} now={now} />
                 </Link>
               ) : (
-                <span className="line-clamp-2">{t.question}</span>
+                <Time ts={t.ts} now={now} />
               )}
-              {t.user && <div className="text-xs font-normal text-ink-tertiary">{t.user}</div>}
             </Td>
             <Td className="font-normal">{t.airlock}</Td>
             <Td className="font-normal">{t.version ?? "—"}</Td>
+            <Td className="font-normal">{t.user ?? "—"}</Td>
             <Td>
               <OutcomeChip outcome={t.outcome} />
             </Td>

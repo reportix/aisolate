@@ -102,16 +102,20 @@ PersistentVolumeClaim `db`
 outlives its pod; `helm uninstall` deletes it. The audit is only as durable as that database: back it up.
 The keys of the key directory open only under the master key in the Secret `audit-key`, or in the Secret
 `platform.audit.keys.existingSecret` names ([Person keys](security.md#person-keys)): back that Secret up as well, and
-keep its backup apart from the database's, since whoever holds both opens every key. Lose that key and every
-conversation is unrecoverable: the sealed questions stay in the database and open for no one.
+keep its backup apart from the database's, since whoever holds both opens every key. A render without cluster access
+(Argo CD, `helm template`) cannot keep the generated `audit-key` and makes a new master key each time: name a Secret
+in `platform.audit.keys.existingSecret` before this version, the first to make person keys, runs. Otherwise every
+line sealed for a person whose key an earlier master key wrapped is sealed under a key the present one does not open;
+the backend logs an ERROR at start when it holds such keys. Lose that key and every conversation is unrecoverable:
+the sealed questions stay in the database and open for no one.
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
 memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
-`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647 or the chart refuses it, are the install's bounds: the days a
-conversation may sit idle before it is removed for an airlock that names none, the most days any airlock's
-retention may be, the exchanges a conversation keeps and the conversations a person keeps in one airlock
-([Configuration](configuration.md#backend)). A removed conversation can survive, sealed, in a database backup,
-beside its wrapped key; how long backups live is the operator's decision.
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647
+or the chart refuses it, are the install's bounds: the days a conversation may sit idle before it is removed for an
+airlock that names none, the most days any airlock's retention may be, the exchanges a conversation keeps and the
+conversations a person keeps in one airlock ([Configuration](configuration.md#backend)). A removed conversation can
+survive, sealed, in a database backup, beside its wrapped key; how long backups live is the operator's decision.
 
 The same database keeps every airlock's code, the artifact a deploy brings (a jar, or a Python zip with its
 dependencies), which each pod fetches from the backend at start. No size limit applies by default: the API host's

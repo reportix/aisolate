@@ -80,21 +80,29 @@ No question, answer, prompt, completion, passage, row, figure's value, SQL state
 conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
 provenance, never what they are. Spring Security makes no spans here: its spans list the caller's roles, and
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
-class, and no message: an exception's message may quote any of these.
+class (in Python its name, without its module), and no message and no exception event: an exception's message may
+quote any of these.
 The question and the answer are in the audit line
-only.
+only, and there, on an install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
+Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
+call that fails other than on its arguments, are logged by the type and the frames of each exception, without the
+messages. An airlock's handler code sees them while the exchange runs and can log them itself, or put them in an
+`LlmException` (Python: `LlmError`) it fails with, whose message the pod logs as written; a tool plugin's code can
+log what it sees too ([Residual risks](security.md#residual-risks)).
 
 ### In the AIsolate UI
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
-time, each with its outcome, duration, tokens, model calls and tool calls; one opens its trace page, the
-question as its title, the steps as a tree (admission, each context preparator with its embedding, each model
+time, each with its outcome, duration, tokens, model calls and tool calls; the list has no search of the text,
+which is sealed. One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
 they develop; the auditor reads the **Audit** pages instead.
 
-The list is the audit trail's, so who sees which trace is the audit's rule, and the question, the answer and a
-tool call's arguments come from the audit line, never from a span. The steps come from the trace store, which the
+The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
+exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
+and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
+arguments; for a line stored before sealing, the question, the answer and the tool call's arguments. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query
 API, Jaeger's (`http://jaeger.monitoring.svc:16686`) or any store that answers Jaeger's `GET /api/traces/{id}`
 alike, and `platform.tracing.egress` the NetworkPolicy peer the backend reaches it at, that host and port only.
@@ -137,6 +145,20 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 A Bedrock model's `chat` span carries `gen_ai.system` `bedrock_converse`, Spring AI's name for the Converse API, in both
 runtimes, so a dashboard reads them alike; the catalog's `provider` stays
 `bedrock`. The span and the log line carry no response body.
+
+A tool call that fails other than on its arguments leaves one ERROR record in the tool server pod's log, over
+several lines, in both runtimes: `tool <name> on <data source> failed: <error>`, the data source the tool's plugin
+reads and the error the airlock gets (`login_refused`, `unreachable` or `failed`), with `(SQLSTATE <code>, …)` for
+the database errors the failure is or wraps, then the type and the frames of each exception, the outermost first
+and each cause after `Caused by: `. A failure inside the governed query is also counted `error` above. In Java, a
+call without the user's token in its security context fails before the governed query and is in the log alone, and
+a result that cannot be written fails after it, once the call is counted with its outcome (`rows`, `empty` or
+`denied`). The SQLSTATE says which error the database raised, the frames where the call failed. The messages are
+left out: they can quote a value the database refused, the statement or whatever the tool plugin's code wrote; the
+database's own log has the database's text. A JVM error in Java (out of memory, an internal error) is not the
+call's failure: AIsolate writes no line for it, Reactor logs it at WARN and the servlet container at ERROR, both
+with its message and its trace, and the airlock gets HTTP 500 without the message. In Python, an exit or a
+cancellation is not caught either.
 
 The airlock pod counts from its audit lines, so the metrics and the trail agree; the two conversation series are the
 exception, counted where the pod calls the backend. Every label comes from a

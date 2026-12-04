@@ -12,7 +12,7 @@ import { type TraceDetail, duration, ioOf, rowsOf, spansMessage, when } from "@/
 import { useLoad } from "@/lib/useLoad";
 import { useOverview } from "@/lib/useOverview";
 
-/** One exchange by its trace id: what it cost over the steps its trace holds; its question and answer sit on the exchange step. */
+/** One exchange by its trace id: what it cost over the steps its trace holds; its question and answer, or that they are sealed, sit on the exchange step. */
 export default function TracePage() {
   const { traceId } = useParams<{ traceId: string }>();
   // No PageHeader here: the page names its tab itself, as its heading does.

@@ -230,6 +230,7 @@ class BedrockLiveTest {
         "What is my gross salary?",
         FakeAIsolateManager.forEric(),
         "acme-chat",
+        null,
         OpenConversation.none(null),
         events::add);
 

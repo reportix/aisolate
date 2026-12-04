@@ -45,8 +45,8 @@ public class AuditService {
 
   /**
    * @param token the bearer the pod sent; null without one
-   * @throws AuditException 401 without a token, 400 for a body that is no audit line, 403 for a
-   *     token that is not the ingest token of the version the line names
+   * @throws AuditException 401 without a token, 400 for a body that is no audit line or no sealed
+   *     one, 403 for a token that is not the ingest token of the version the line names
    */
   public Appended ingest(String token, String json) {
     if (token == null || token.isBlank()) {
@@ -77,9 +77,8 @@ public class AuditService {
 
   /**
    * @param spaces the only spaces to list, a developer's; null for every space
-   * @param question only lines whose question holds it, case ignored
-   * @param search only lines whose space, airlock, version, user, client, trace id or question
-   *     holds it, case ignored
+   * @param search only lines whose space, airlock, version, user, client or trace id holds it, case
+   *     ignored; never the text, which the table does not hold
    * @param from inclusive, a date (its first instant, UTC) or an instant
    * @param to inclusive, a date (all of it) or an instant
    */
@@ -91,7 +90,6 @@ public class AuditService {
       String user,
       String outcome,
       String traceId,
-      String question,
       String search,
       String from,
       String to,
@@ -118,7 +116,6 @@ public class AuditService {
             blankToNull(user),
             outcome,
             blankToNull(traceId),
-            blankToNull(question),
             blankToNull(search),
             bound("from", from, false),
             bound("to", to, true));
@@ -143,9 +140,7 @@ public class AuditService {
     String cursor = null;
     do {
       Page page =
-          list(
-              space, spaces, null, null, null, null, null, null, search, from, to, cursor,
-              MAX_PAGE);
+          list(space, spaces, null, null, null, null, null, search, from, to, cursor, MAX_PAGE);
       Map<Long, String> bodies =
           bodies(page.events().stream().map(AuditRepository.Row::id).toList());
       for (AuditRepository.Row r : page.events()) {

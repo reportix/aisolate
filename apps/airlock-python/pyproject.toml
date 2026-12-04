@@ -19,6 +19,9 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-common==1.45.2",
     "prometheus-client==0.26.0",
     "PyYAML==6.0.4",
+    # Seals the audit line's text. The version aisolate-runtime's pyjwt[crypto] brings, named because the airlock
+    # imports it.
+    "cryptography==50.0.2",
 ]
 
 [dependency-groups]

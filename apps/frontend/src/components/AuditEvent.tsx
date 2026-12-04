@@ -15,8 +15,10 @@ import {
 import type { ReactNode } from "react";
 import {
   type AuditDetail,
+  type AuditTool,
   type ChainStatus,
   chainLine,
+  isSealed,
   outcomeLabel,
   tokens,
   utc,
@@ -25,10 +27,15 @@ import { DefinitionRow, Mono, MonoChips } from "./Definition";
 
 const seconds = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
+const SEALED =
+  "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
+
 /**
  * One audit event as the airlock recorded it: the question, the answer with its figures'
- * provenance, the tools it called, what it cost, and whether it is unchanged. The ids and hashes
- * that prove it sit in a closed Technical details panel: an auditor opens it, a reader needs none.
+ * provenance, the tools it called, what it cost, and whether it is unchanged. A sealed line's
+ * question, answer and tool arguments are for the person who asked: one section says so in their
+ * place. The ids and hashes that prove it sit in a closed Technical details panel: an auditor
+ * opens it, a reader needs none.
  */
 export function AuditEventView({
   detail: { id, received_at, prev_hash, hash, event: e },
@@ -38,27 +45,40 @@ export function AuditEventView({
   /** null while verify runs or when it failed: the chain section says so. */
   chain: ChainStatus | null;
 }) {
+  const sealed = isSealed(e);
   return (
     <>
-      <Section title="Question">
-        <p className="px-4 py-3 text-sm leading-7 whitespace-pre-line">
-          {e.question || <Quiet>No question was recorded.</Quiet>}
-        </p>
-      </Section>
-      <Section title="Answer">
-        <div className="px-4 py-3">
-          {e.grounding ? (
-            <GroundedAnswer grounding={e.grounding} />
-          ) : e.answer ? (
-            <p className="text-sm leading-7 whitespace-pre-line">{e.answer}</p>
-          ) : (
-            <Quiet>{`Nothing was answered: ${outcomeLabel(e).toLowerCase()}.`}</Quiet>
-          )}
-        </div>
-      </Section>
+      {sealed ? (
+        <Section title="Question and answer">
+          <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">{SEALED}</p>
+        </Section>
+      ) : (
+        <>
+          <Section title="Question">
+            <p className="px-4 py-3 text-sm leading-7 whitespace-pre-line">
+              {e.question || <Quiet>No question was recorded.</Quiet>}
+            </p>
+          </Section>
+          <Section title="Answer">
+            <div className="px-4 py-3">
+              {e.grounding ? (
+                <GroundedAnswer grounding={e.grounding} />
+              ) : e.answer ? (
+                <p className="text-sm leading-7 whitespace-pre-line">{e.answer}</p>
+              ) : (
+                <Quiet>{`Nothing was answered: ${outcomeLabel(e).toLowerCase()}.`}</Quiet>
+              )}
+            </div>
+          </Section>
+        </>
+      )}
       <Section
         title="Tools"
-        description="Each call the model made, with the arguments it ran with."
+        description={
+          sealed
+            ? "Each call the model made. Its arguments are sealed."
+            : "Each call the model made, with the arguments it ran with."
+        }
       >
         <Table>
           <thead>
@@ -72,9 +92,7 @@ export function AuditEventView({
             {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
             {e.tools.map((t, i) => (
               <Tr key={i}>
-                <Td className="whitespace-normal">
-                  {t.args ? callLabel({ tool: t.name, args: t.args }) : `${t.name} (refused)`}
-                </Td>
+                <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
                 <Td>{t.data_source ?? "—"}</Td>
                 <Td>{t.rows ?? "—"}</Td>
               </Tr>
@@ -166,10 +184,24 @@ export function AuditEventView({
               <Quiet>none</Quiet>
             )}
           </DefinitionRow>
+          {e.sealed && (
+            <DefinitionRow label="Sealing key">
+              <Mono value={e.sealed.key_id} />
+            </DefinitionRow>
+          )}
         </dl>
       </details>
     </>
   );
+}
+
+/**
+ * A call by its name and arguments. A sealed line keeps no arguments readable, so its calls go by
+ * name, and the one that read nothing says so by its error rather than by arguments it lacks.
+ */
+function callOf(t: AuditTool, sealed: boolean): string {
+  if (sealed) return t.error ? `${t.name} (refused)` : t.name;
+  return t.args ? callLabel({ tool: t.name, args: t.args }) : `${t.name} (refused)`;
 }
 
 /** Plain, for the Details row: whether the record is unchanged; else the chain's own line. */

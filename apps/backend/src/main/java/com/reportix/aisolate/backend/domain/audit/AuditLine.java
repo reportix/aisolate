@@ -10,8 +10,10 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.StreamWriteFeature;
@@ -32,6 +34,17 @@ public record AuditLine(String body, String digest, Columns columns) {
   static final Set<String> EVENTS = Set.of("exchange", "refusal");
   static final Set<String> OUTCOMES = Set.of("answered", "dont_know", "refused", "error");
 
+  /** The text modes: a pod seals a line's text; a line stored before sealing has it in clear. */
+  static final String SEALED = "sealed";
+
+  static final String CLEAR = "clear";
+
+  /** The line's parts a pod seals, besides each tool call's arguments. */
+  private static final List<String> PARTS = List.of("question", "answer", "grounding");
+
+  /** A person's key, as the key directory names it. */
+  private static final Pattern KEY_ID = Pattern.compile("pk_[0-9a-f]{16}");
+
   private static final JsonMapper CANONICAL =
       JsonMapper.builder()
           .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
@@ -40,7 +53,13 @@ public record AuditLine(String body, String digest, Columns columns) {
           .enable(StreamWriteFeature.WRITE_BIGDECIMAL_AS_PLAIN)
           .build();
 
-  /** The columns of {@code audit_events} besides id, received_at and the chain's. */
+  /**
+   * The columns of {@code audit_events} besides id, received_at and the chain's: the readable part
+   * of the line, none of its text.
+   *
+   * @param keyId the person's key the text is sealed with; null on a line stored before sealing
+   * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing
+   */
   public record Columns(
       Instant ts,
       String space,
@@ -53,8 +72,8 @@ public record AuditLine(String body, String digest, Columns columns) {
       String client,
       String outcome,
       String reason,
-      String question,
-      String answer,
+      String keyId,
+      String textMode,
       Integer sourced,
       Integer computed,
       Integer unsourced,
@@ -66,7 +85,7 @@ public record AuditLine(String body, String digest, Columns columns) {
   /**
    * @throws AuditException 400 when {@code json} is no audit line: no object, or no {@code ts},
    *     {@code event}, {@code space}, {@code airlock}, {@code version} or {@code outcome} of the
-   *     kinds the airlock writes
+   *     kinds the airlock writes; and when it is no sealed line ({@link #requireSealed})
    */
   public static AuditLine parse(String json) {
     Map<String, Object> line;
@@ -85,8 +104,60 @@ public record AuditLine(String body, String digest, Columns columns) {
     required("space", columns.space());
     required("airlock", columns.airlock());
     required("version", columns.version());
+    requireSealed(line);
     String body = CANONICAL.writeValueAsString(line);
     return new AuditLine(body, sha256(body), columns);
+  }
+
+  /**
+   * The table takes no question, answer, grounding or tool arguments in clear: the line says it is
+   * sealed, carries none of the parts a pod seals and carries the seal they went into. No more is
+   * checked: the readable fields are stored as the pod wrote them. A refusal names a field, never
+   * its value.
+   */
+  private static void requireSealed(Map<String, Object> line) {
+    if (!SEALED.equals(line.get("text"))) throw AuditException.invalid("text: sealed is required");
+    // A key alone, its value null included: a sealed line has none of them
+    for (String part : PARTS) {
+      if (line.containsKey(part)) throw AuditException.invalid(part + ": not on a sealed line");
+    }
+    Object tools = line.get("tools");
+    List<?> calls = tools instanceof List<?> list ? list : List.of();
+    for (int i = 0; i < calls.size(); i++) {
+      if (calls.get(i) instanceof Map<?, ?> call && call.containsKey("args")) {
+        throw AuditException.invalid("tools[" + i + "].args: not on a sealed line");
+      }
+    }
+    if (!(line.get("sealed") instanceof Map<?, ?> seal)) {
+      throw AuditException.invalid("sealed: an object is required");
+    }
+    if (!Integer.valueOf(1).equals(seal.get("v"))) {
+      throw AuditException.invalid("sealed: v must be 1");
+    }
+    if (!(seal.get("key_id") instanceof String keyId && KEY_ID.matcher(keyId).matches())) {
+      throw AuditException.invalid("sealed: key_id must be pk_ and 16 hex digits");
+    }
+    if (!(seal.get("wrapped_key") instanceof String wrapped && !wrapped.isBlank())) {
+      throw AuditException.invalid("sealed: wrapped_key must be a non-blank string");
+    }
+    if (!(seal.get("parts") instanceof Map<?, ?> parts)) {
+      throw AuditException.invalid("sealed: parts must be an object");
+    }
+    for (String part : PARTS) {
+      if (parts.containsKey(part) && !(parts.get(part) instanceof Map)) {
+        throw AuditException.invalid("sealed: parts." + part + " must be an object");
+      }
+    }
+    // One part per tool call, [] without one; a tools that is no array has no count to match
+    int count = tools == null ? 0 : tools instanceof List<?> list ? list.size() : -1;
+    if (!(parts.get("tools") instanceof List<?> toolParts) || toolParts.size() != count) {
+      throw AuditException.invalid("sealed: parts.tools must be an array as long as tools");
+    }
+    for (int i = 0; i < toolParts.size(); i++) {
+      if (toolParts.get(i) != null && !(toolParts.get(i) instanceof Map)) {
+        throw AuditException.invalid("sealed: parts.tools[" + i + "] must be null or an object");
+      }
+    }
   }
 
   /** The columns a stored body gives, for verify. */
@@ -102,6 +173,7 @@ public record AuditLine(String body, String digest, Columns columns) {
   private static Columns columnsOf(Map<String, Object> line) {
     Map<?, ?> figures = line.get("figures") instanceof Map<?, ?> m ? m : Map.of();
     Map<?, ?> model = line.get("model") instanceof Map<?, ?> m ? m : Map.of();
+    Map<?, ?> seal = line.get("sealed") instanceof Map<?, ?> m ? m : Map.of();
     return new Columns(
         instant(line.get("ts")),
         text(line.get("space")),
@@ -114,8 +186,9 @@ public record AuditLine(String body, String digest, Columns columns) {
         text(line.get("client")),
         text(line.get("outcome")),
         text(line.get("reason")),
-        text(line.get("question")),
-        text(line.get("answer")),
+        text(seal.get("key_id")),
+        // A line stored before sealing names no mode
+        SEALED.equals(line.get("text")) ? SEALED : CLEAR,
         integer(figures.get("sourced")),
         integer(figures.get("computed")),
         integer(figures.get("unsourced")),

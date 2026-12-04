@@ -1,0 +1,236 @@
+{
+  "description": "The asker's audit key, as a pod with an ingest asks the backend for it (AuditKeys.keyOf): the request, and what the pod makes of each answer. The runner serves the backend's ingest port, gives the pod the ingest URL http://<host>:<port><ingest_path> and the token file token_file, asks for the key of asker (a case's asker merged over it), and checks request, unless the case expects the backend not asked. expect is a key (key_id and public_key, the DER as base64, sealing.json's key) or unavailable: the refusal's message, or its start where the rest is the runtime's own type. See conformance/README.md.",
+  "ingest_path": "/v1/audit/events",
+  "token_file": "the-ingest-token \n",
+  "asker": {
+    "space": "acme",
+    "airlock": "hr",
+    "version": "v1",
+    "subject": "8f2c-eric"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v1/audit/keys",
+    "headers": {
+      "Authorization": "Bearer the-ingest-token",
+      "Content-Type": "application/json"
+    },
+    "body": "{\"space\":\"acme\",\"airlock\":\"hr\",\"version\":\"v1\",\"subject\":\"8f2c-eric\"}"
+  },
+  "cases": [
+    {
+      "id": "a-key",
+      "description": "A key of the scheme: its id and its DER are what the pod seals with.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "key": {
+          "key_id": "pk_00000000000000a1",
+          "public_key": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE="
+        }
+      }
+    },
+    {
+      "id": "status-400",
+      "description": "A body that is no request, or a subject no key can be for.",
+      "status": 400,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 400"
+      }
+    },
+    {
+      "id": "status-401",
+      "description": "No token.",
+      "status": 401,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 401"
+      }
+    },
+    {
+      "id": "status-403",
+      "description": "A token that is not the version's, or a backend without its ingest key.",
+      "status": 403,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 403"
+      }
+    },
+    {
+      "id": "status-404",
+      "description": "A backend of an earlier version, which has no key endpoint.",
+      "status": 404,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 404"
+      }
+    },
+    {
+      "id": "status-429",
+      "description": "The airlock made its new keys of this minute.",
+      "status": 429,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 429"
+      }
+    },
+    {
+      "id": "status-500",
+      "description": "The backend failed.",
+      "status": 500,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 500"
+      }
+    },
+    {
+      "id": "status-503",
+      "description": "The key service cannot make a key now.",
+      "status": 503,
+      "body": "",
+      "expect": {
+        "unavailable": "the backend answered 503"
+      }
+    },
+    {
+      "id": "no-json",
+      "description": "A 200 that is no JSON, as a proxy's page.",
+      "status": 200,
+      "body": "<html>ok</html>",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "no-json-object",
+      "description": "A 200 that is JSON but no object.",
+      "status": 200,
+      "body": "[]",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "another-algorithm",
+      "description": "RSA-OAEP names SHA-1: another scheme, whose lines the backend's key does not open.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "rsa-2048",
+      "description": "An RSA key shorter than 3,072 bits.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1twIBVxYRtToFZaQZaItrXdOtpw6ozZoplwreRvMZ2vAvpjmY8YFSClpqloekLGKv5opRdrK0VIIR9APvaR2rvCrx4VeBuW3CSaKWB0Sad2FzsmYi3p2NsgIiX17c3rh+3DO+B7qefxzFgkJ+6aKojnBO5veQHjaHKlLdXv+l3ZXC5RvHGo3xfLQfXqOEXLinZsdVweklRO+aO74GsJ90uE0p27E8Or/iDpJA17fB4ngmYphbeEfs6Xy8XyYyg7M3dT1HWqv9CmKsVk4TTJOgFH1+zd3a1HL3WccSMjnN675PMxkVQ2tSSwaiefN9ysxsf5ZHCejh9Q4oQ0fB6D54wIDAQAB\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "exponent-3",
+      "description": "An RSA-3072 key of the exponent 3: every key the backend's key service makes has the exponent 65537, so this one is not the backend's.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBoDANBgkqhkiG9w0BAQEFAAOCAY0AMIIBiAKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgED\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "exponent-1",
+      "description": "An RSA-3072 key of the exponent 1, under which RSA encrypts nothing: the wrapped line key would be its OAEP padding, which anyone can undo. A security provider registered in the JVM may take it where the JDK's own refuses; the pod refuses it itself.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBoDANBgkqhkiG9w0BAQEFAAOCAY0AMIIBiAKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgEB\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "key-id-pk_1",
+      "description": "A key id that is not pk_ and 16 lower-case hex digits.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "no-public-key",
+      "description": "No public_key.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "no-key-id",
+      "description": "No key_id.",
+      "status": 200,
+      "body": "{\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "public-key-not-base64",
+      "description": "A public_key that is no base64.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"not base64!\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "public-key-unpadded",
+      "description": "The key's base64 without its padding: the backend always pads, and an answer outside the contract is refused as a wrong algorithm is.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "public-key-url-safe",
+      "description": "The key in the URL-safe alphabet, - and _ for + and /.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y_cJhDfGNoAUSCT52d4v0zF_6GFp_o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J_hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz_T1-sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS-F-dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o_-PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO-VM-Zvey7p89BLBeKzVWHFVNl_CvRZruG43whzlK-YcDzZes8uEYF4JtoOdlP-3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "public-key-with-line-breaks",
+      "description": "The key broken into lines of 64, as PEM writes it.",
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4\\nv0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EX\\naM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6ep\\nduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW\\n18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwo\\nAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpc\\nuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uE\\nYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36\\nLfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend answered 200 with no usable key"
+      }
+    },
+    {
+      "id": "no-answer",
+      "description": "The backend takes the request and closes the connection without an answer. The message ends with the failure's type, which is each runtime's own.",
+      "status": null,
+      "body": null,
+      "expect": {
+        "unavailable_prefix": "the backend could not be asked: "
+      }
+    },
+    {
+      "id": "a-subject-no-request-can-carry",
+      "description": "A sub holding an unpaired surrogate, which UTF-8 cannot encode: written as ? it could name another person, whose key the backend would answer. The backend is not asked.",
+      "asker": {
+        "subject": "8f2c-\ud800-eric"
+      },
+      "status": 200,
+      "body": "{\"key_id\":\"pk_00000000000000a1\",\"public_key\":\"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6y/cJhDfGNoAUSCT52d4v0zF/6GFp/o5H23bMZ4NnFHfX5dF6oNLK5EjF80h6BGpmi5J/hR6QVtXQH4mD4EXaM88WWgui3NbxBDFQX3J17Iyw9UPYufWhYyctJDgL7IcQ0Xd0da5yOxMcfRTU6epduBhwc4dYb86wWcGVNILfWe1qJmQ0R6qcy2mui4UKnXHdgguH9YWRsLCFgpFomDW18NLDaO4eia450GsFz/T1+sJX39YjOKee4xinH7CsGVfCSh02NMXCRldZwVUcqwoAS+F+dSPkWcbcHMtaDWOK6h0x0JMrW6ecsL2o/+PEX1X8QcTMvwisV1c6LGTQhpcuCjEgyXvNRylO+VM+Zvey7p89BLBeKzVWHFVNl/CvRZruG43whzlK+YcDzZes8uEYF4JtoOdlP+3w27vt4eKsQ3oxlnYx9bjtDtvmR5Bh0a6d5NiVzgdc8IBkj5SQf36LfhfWMQpJ515dxMlJpwbsrcqG3mpqYfbKWopshI2jQ5hAgMBAAE=\",\"algorithm\":\"RSA-OAEP-256\"}",
+      "expect": {
+        "unavailable": "the backend was not asked: a name is not UTF-8 text",
+        "asked": false
+      }
+    }
+  ]
+}

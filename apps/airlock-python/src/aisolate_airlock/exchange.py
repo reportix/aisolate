@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 import anyio
 from aisolate import AirlockRef, Answer, Conversation, Evidence, LlmError, Passage, Principal, Status, Verdict
 from aisolate.build import Handler
+from aisolate_runtime.telemetry import without_messages
 from opentelemetry import trace
 
 from aisolate_airlock import answer_format, audit, jsonw, prompts, tracing
@@ -26,6 +27,7 @@ from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages
 from aisolate_airlock.grounding import number as grounding_number
 from aisolate_airlock.llm import ModelUnavailable
 from aisolate_airlock.mcp_client import ToolCallFailedException
+from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.exchange")
 
@@ -574,12 +576,17 @@ class AgentLoop:
         self.max_duration = max_duration
 
     async def answer_user_message(self, airlock: Airlock, message: str, manager, client: str | None,
-                                  emit: Callable[[dict], None], bearer: str, exchange_span=None, *,
-                                  conversation: OpenConversation) -> None:
+                                  emit: Callable[[dict], None], bearer: str, exchange_span=None,
+                                  sealing_key: SealingKey | None = None, *, conversation: OpenConversation) -> None:
         """Runs one exchange to its audit line. Nothing is raised to the caller but for a ``conversation`` that breaks
         its contract, a bug raised where it shows: a view that is None or raises is raised after the ``error`` event
         and the audit line; a ``requested`` that raises before any event or line, since the line would name the
         conversation it cannot read.
+
+        ``sealing_key`` is the asker's key admission took, which the exchange's audit line is sealed with; never asked
+        again here, so the line is sealed and kept whatever happens to the cache or the backend while the exchange
+        runs. None on a pod that does not seal, and on one whose key could not be had without failing closed: the line
+        is then dropped and counted.
 
         ``conversation`` is the person's as the pod opened it: the handlers read its view, the audit line names the id
         the request named, and an exchange the person got an answer to is recorded in it after the line."""
@@ -611,7 +618,7 @@ class AgentLoop:
                 tracing.tag(exchange_span, "aisolate.outcome", line["outcome"])
                 for key, value in (line["figures"] or {}).items():
                     tracing.tag(exchange_span, f"aisolate.figures.{key}", value)
-            self.audit_log.record(line)
+            self.audit_log.record(line, sealing_key)
             # I don't know is an answer the person got; after an error they ask again, and the question that failed
             # is no earlier question.
             if line["outcome"] in ("answered", "dont_know"):
@@ -651,19 +658,19 @@ class AgentLoop:
         except ModelUnavailable as failed:
             log.warning("model endpoint %s failed with %s", airlock.model, failed)
             emit(MODEL_UNAVAILABLE)
-        except Exception:  # noqa: BLE001 - the stream is open: a generic error event, the cause in the log
-            log.exception("exchange failed for %s/%s", airlock.space, airlock.id)
+        except Exception as failed:  # noqa: BLE001 - the stream is open: a generic error event, the cause in the log
+            log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, without_messages(failed))
             exchange.give_up()
         except BaseException:
             # A cancellation (shutdown): the stream still ends with an error, as Java's before it rethrows.
             exchange.give_up()
             raise
 
-    async def collect_answer(self, airlock, message, manager, client, bearer, exchange_span=None, *,
-                             conversation: OpenConversation) -> dict:
+    async def collect_answer(self, airlock, message, manager, client, bearer, exchange_span=None,
+                             sealing_key: SealingKey | None = None, *, conversation: OpenConversation) -> dict:
         events: list[dict] = []
         await self.answer_user_message(airlock, message, manager, client, events.append, bearer, exchange_span,
-                                       conversation=conversation)
+                                       sealing_key, conversation=conversation)
         return chat_answer(events, airlock.revision, tracing.trace_id(exchange_span))
 
 

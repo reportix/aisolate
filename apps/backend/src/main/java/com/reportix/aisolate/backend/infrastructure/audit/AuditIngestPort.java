@@ -23,16 +23,20 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * The ingest port: a connector of its own, which the NetworkPolicies let the airlock and tool
  * server pods reach and nothing else. It answers {@code POST /v1/audit/events}, {@code POST
- * /v1/conversations/open}, {@code POST /v1/conversations/exchanges} and {@code GET /v1/code/...}
- * and nothing more, and the API port never answers those: a pod that holds a person's token gains
- * no API through it. The API's JWT check is not in their way; each checks the airlock's token
- * itself. One alone takes a person's token, the open of a conversation, to know whose it opens: it
- * checks that token against the users' identity provider, never the operators'.
+ * /v1/audit/keys}, {@code POST /v1/conversations/open}, {@code POST /v1/conversations/exchanges}
+ * and {@code GET /v1/code/...} and nothing more, and the API port never answers those: a pod that
+ * holds a person's token gains no API through it. The API's JWT check is not in their way; each
+ * checks the airlock's token itself. One alone takes a person's token, the open of a conversation,
+ * to know whose it opens: it checks that token against the users' identity provider, never the
+ * operators'.
  */
 @Configuration
 public class AuditIngestPort {
 
   public static final String PATH = "/v1/audit/events";
+
+  /** A person's audit key, for the pod that seals their lines. */
+  public static final String KEYS_PATH = "/v1/audit/keys";
 
   /** An airlock's code, {@code <space>/<airlock>/<digest>} below it. */
   public static final String CODE_PATH = "/v1/code";
@@ -77,7 +81,9 @@ public class AuditIngestPort {
                     request.getServletPath() + Objects.toString(request.getPathInfo(), "");
                 boolean ingest =
                     ("POST".equals(request.getMethod())
-                            && (PATH.equals(path) || CONVERSATION_CALLS.contains(path)))
+                            && (PATH.equals(path)
+                                || KEYS_PATH.equals(path)
+                                || CONVERSATION_CALLS.contains(path)))
                         || ("GET".equals(request.getMethod()) && path.startsWith(CODE_PATH + "/"));
                 if (onIngestPort != ingest) {
                   response.setStatus(HttpServletResponse.SC_NOT_FOUND);

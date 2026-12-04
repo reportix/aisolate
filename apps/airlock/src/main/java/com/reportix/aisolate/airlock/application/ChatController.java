@@ -1,7 +1,7 @@
 package com.reportix.aisolate.airlock.application;
 
+import com.reportix.aisolate.airlock.domain.airlock.Admitted;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockAdmissionService;
-import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ChatAnswer;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
@@ -82,18 +82,19 @@ public class ChatController {
         version,
         () -> {
           // Admission first: while nothing is written, a failure can still become a status code.
-          AirlockDefinition airlock =
+          Admitted admitted =
               airlockAdmission.admit(
                   spaceId, airlockId, version, jwt, request.message(), request.conversation());
           // After the admission: a refused request opens nothing and sends the person's token
           // nowhere.
           OpenConversation conversation =
-              conversations.openFor(airlock, jwt, request.conversation());
+              conversations.openFor(admitted.airlock(), jwt, request.conversation());
           agentLoop.answerUserMessage(
-              airlock,
+              admitted.airlock(),
               request.message(),
-              managers.createFor(airlock, jwt),
+              managers.createFor(admitted.airlock(), jwt),
               jwt.getClaimAsString("azp"),
+              admitted.sealingKey(),
               conversation,
               new SseStream(response, jsonMapper).open());
           return null;
@@ -114,15 +115,16 @@ public class ChatController {
         airlockId,
         version,
         () -> {
-          AirlockDefinition airlock =
+          Admitted admitted =
               airlockAdmission.admit(
                   spaceId, airlockId, version, jwt, request.message(), request.conversation());
           return agentLoop.collectAnswer(
-              airlock,
+              admitted.airlock(),
               request.message(),
-              managers.createFor(airlock, jwt),
+              managers.createFor(admitted.airlock(), jwt),
               jwt.getClaimAsString("azp"),
-              conversations.openFor(airlock, jwt, request.conversation()));
+              admitted.sealingKey(),
+              conversations.openFor(admitted.airlock(), jwt, request.conversation()));
         });
   }
 }

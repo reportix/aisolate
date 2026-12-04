@@ -1,13 +1,18 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { broken, detail, intact, summary } from "@/lib/__tests__/audit.fixture";
+import { broken, detail, intact, sealedDetail, summary } from "@/lib/__tests__/audit.fixture";
 import { AuditEventView } from "../AuditEvent";
 import { AuditTable } from "../AuditTable";
 
 const table = (events = [summary]) => renderToStaticMarkup(createElement(AuditTable, { events }));
 const view = (chain = intact, d = detail) =>
   renderToStaticMarkup(createElement(AuditEventView, { detail: d, chain }));
+// The markup escapes an apostrophe; a sentence is compared as the reader reads it.
+const read = (html: string) => html.replaceAll("&#x27;", "'");
+
+const SEALED =
+  "Sealed with the asker's key. The question, the answer and each tool's arguments are not readable here.";
 
 describe("AuditTable", () => {
   it("givenNoEvent_whenRendered_thenTheHeadsStayOverOneQuietRow", () => {
@@ -34,9 +39,74 @@ describe("AuditTable", () => {
     expect(html).not.toContain("0 computed");
     expect(html).toContain("1,840 / 212");
   });
+
+  describe("the audit list has no question", () => {
+    it("givenASummaryThatCarriesAQuestion_whenListed_thenItsRowLinkHasNoTitle", () => {
+      // Arrange: a question on the summary, as before sealing, so that a list still reading one shows it
+      const before = { ...summary, question: "What is my gross salary?" };
+
+      // Act
+      const html = table([before]);
+
+      // Assert
+      const link = html.match(/<a [^>]*>/)?.[0];
+      expect(link).toContain('href="/audit/1042"');
+      expect(link).not.toContain("title=");
+      expect(html).not.toContain("What is my gross salary?");
+    });
+  });
 });
 
 describe("AuditEventView", () => {
+  describe("a sealed event shows no text", () => {
+    it("givenASealedEvent_whenRendered_thenOneSealedSectionAndItsKeyAndNoQuestionOrAnswer", () => {
+      // Arrange / Act
+      const html = read(view(intact, sealedDetail));
+      const [, technical] = html.split("<details");
+
+      // Assert
+      expect(html).toContain(">Question and answer</h2>");
+      expect(html).toContain(SEALED);
+      expect(technical).toMatch(/>Sealing key<\/dt><dd[^>]*>(<span[^>]*>)+pk_00000000000000a1</);
+      expect(html).not.toContain(">Question</h2>");
+      expect(html).not.toContain(">Answer</h2>");
+    });
+  });
+
+  describe("a sealed event names its tools without arguments", () => {
+    it("givenASealedEvent_whenRendered_thenEachCallByItsNameAndRefusedWhereItHasAnError", () => {
+      // Arrange / Act
+      const html = view(intact, sealedDetail);
+
+      // Assert
+      expect(html).toContain("Each call the model made. Its arguments are sealed.");
+      expect(html).toContain(">read_my_records</td>");
+      expect(html).toContain(">read_records (refused)</td>");
+      expect(html).not.toContain("read_my_records (refused)");
+      expect(html).not.toContain("read_my_records(");
+    });
+  });
+
+  describe("a clear event shows its text as before", () => {
+    it.each([
+      ["StoredBeforeSealing", detail],
+      ["MarkedClear", { ...detail, event: { ...detail.event, text: "clear" as const } }],
+    ])("givenAClearEvent_%s_whenRendered_thenItsQuestionAnswerAndCallWithItsArguments", (_, d) => {
+      // Arrange / Act
+      const html = view(intact, d);
+
+      // Assert
+      expect(html).toContain(">Question</h2>");
+      expect(html).toContain("What is my gross salary?");
+      expect(html).toContain(">Answer</h2>");
+      expect(html).toContain("Your gross salary is ");
+      expect(html).toContain("Each call the model made, with the arguments it ran with.");
+      expect(html).toContain(">read_my_records(entity: hr.compensation)</td>");
+      expect(html).not.toContain("Question and answer");
+      expect(html).not.toContain("Sealing key");
+    });
+  });
+
   it("givenAGroundedAnswer_whenRendered_thenEachFigureQuoteAndTableCarriesItsMarker", () => {
     // Arrange / Act
     const html = view();

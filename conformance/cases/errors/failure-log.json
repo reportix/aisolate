@@ -1,0 +1,368 @@
+{
+  "description": "A tool call that fails other than on its arguments, as the tool server pod logs and traces it (GovernedToolsConfig.call / app.py call_tool). The log: one ERROR record, its first line `tool <name> on <data source> failed: <error>` (` on <data source>` when the tool's plugin names one) followed by ` (SQLSTATE <a>, <b>)` when the failure is or wraps database errors with a SQLSTATE (five digits or capital letters; anything else in that field is left out), then the exception and each cause by type, each with its frames (a line starting with a tab), each cause's type after `Caused by: `, as the airlock pod logs an exchange that fails unexpectedly. No message: the database's error text can quote a value it refused (a stored one, or one bound as a parameter), Java's JDBC layer quotes the statement, and a tool plugin's own exception holds whatever its code wrote. The spans: the `governed query <tool>` span has status ERROR and `error.type` expect.span of its runtime (Java the class's name, Python its __name__, as each runtime's spans write it); no span has an exception event, and no span's attributes, events or status description hold anything of expect.absent. The runner seeds fixture.table in a real Postgres, serves fixture.tool from a plugin reading fixture.data_source with the case's entity (fixture.entity when the case has none) and identity join (the e-mail claim bound to its `?`; Python's DB-API writes it `%s`), governed by fixture.rule_set, to a caller with fixture.claims that the served version admits. The tool reads the entity; with `returns`, it returns that object instead of a Result; with `raises`, the plugin's code fails holding `message`: `kind` runtime (the default: Java IllegalStateException, Python RuntimeError), checked (Java a java.lang.Exception it does not declare, Python a plain Exception), assertion (AssertionError in both) or stack-overflow (Java StackOverflowError, Python RecursionError), wrapping a database error with that SQLSTATE and message when `raises.cause` is given. The runner logs at INFO, as the pod does, and asserts: the result is isError with the text and _meta error of conformance/cases/errors/data-source.json, unchanged; the record's lines without its frames are exactly expect.log of its runtime (the Java runtime's types are the reference, Python names its own); each of them but the first is followed by a frame; none of expect.absent is anywhere in what the pod printed.",
+  "fixture": {
+    "data_source": "hr",
+    "table": {
+      "name": "conf.staff",
+      "columns": {
+        "id": "integer",
+        "full_name": "text",
+        "email": "text",
+        "badge": "text"
+      },
+      "rows": [
+        {
+          "id": 1,
+          "full_name": "Eric Lindholm",
+          "email": "eric@example.com",
+          "badge": "B-7731"
+        }
+      ]
+    },
+    "entity": {
+      "name": "conf.staff",
+      "from": "conf.staff s",
+      "row_key": "id",
+      "columns": [
+        {
+          "name": "id",
+          "expression": "s.id",
+          "type": "number"
+        },
+        {
+          "name": "full_name",
+          "expression": "s.full_name",
+          "type": "text"
+        }
+      ]
+    },
+    "identity_attribute": "id",
+    "rule_set": {
+      "entity": "conf.staff",
+      "rules": [
+        {
+          "name": "everyone",
+          "principals": {
+            "role": "employee"
+          },
+          "actions": [
+            "read"
+          ],
+          "effect": "allow",
+          "row_filter": "true"
+        }
+      ]
+    },
+    "claims": {
+      "sub": "eric",
+      "email": "eric@example.com",
+      "azp": "acme-chat",
+      "realm_access": {
+        "roles": [
+          "employee"
+        ]
+      }
+    },
+    "tool": "read_records"
+  },
+  "cases": [
+    {
+      "id": "stored-value-refused-by-a-cast",
+      "description": "A column's expression casts a stored text to a number: the database's error quotes the stored value.",
+      "entity": {
+        "name": "conf.staff",
+        "from": "conf.staff s",
+        "row_key": "id",
+        "columns": [
+          {
+            "name": "id",
+            "expression": "s.id",
+            "type": "number"
+          },
+          {
+            "name": "badge",
+            "expression": "s.badge::integer",
+            "type": "number"
+          }
+        ]
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed (SQLSTATE 22P02)",
+            "org.springframework.dao.DataIntegrityViolationException",
+            "Caused by: org.postgresql.util.PSQLException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed (SQLSTATE 22P02)",
+            "aisolate_tool_server.governed.QueryFailed",
+            "Caused by: pg8000.exceptions.DatabaseError"
+          ]
+        },
+        "span": {
+          "java": "org.springframework.dao.DataIntegrityViolationException",
+          "python": "QueryFailed"
+        },
+        "absent": [
+          "B-7731",
+          "s.badge::integer",
+          "conf.staff s"
+        ]
+      }
+    },
+    {
+      "id": "bound-value-refused-by-a-cast",
+      "description": "The identity join casts the asker's e-mail, bound as a parameter, to a number: the database's error quotes the e-mail.",
+      "identity_join": "SELECT id FROM conf.staff WHERE id = CAST(? AS integer)",
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed (SQLSTATE 22P02)",
+            "org.springframework.dao.DataIntegrityViolationException",
+            "Caused by: org.postgresql.util.PSQLException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed (SQLSTATE 22P02)",
+            "aisolate_tool_server.governed.QueryFailed",
+            "Caused by: pg8000.exceptions.DatabaseError"
+          ]
+        },
+        "span": {
+          "java": "org.springframework.dao.DataIntegrityViolationException",
+          "python": "QueryFailed"
+        },
+        "absent": [
+          "eric@example.com",
+          "CAST(",
+          "FROM conf.staff"
+        ]
+      }
+    },
+    {
+      "id": "statement-refused",
+      "description": "The entity's FROM names a table the database does not have: Java's JDBC layer quotes the statement, and the database's error the table's name.",
+      "entity": {
+        "name": "conf.staff",
+        "from": "conf.nowhere n",
+        "row_key": "id",
+        "columns": [
+          {
+            "name": "id",
+            "expression": "n.id",
+            "type": "number"
+          }
+        ]
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed (SQLSTATE 42P01)",
+            "org.springframework.jdbc.BadSqlGrammarException",
+            "Caused by: org.postgresql.util.PSQLException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed (SQLSTATE 42P01)",
+            "aisolate_tool_server.governed.QueryFailed",
+            "Caused by: pg8000.exceptions.DatabaseError"
+          ]
+        },
+        "span": {
+          "java": "org.springframework.jdbc.BadSqlGrammarException",
+          "python": "QueryFailed"
+        },
+        "absent": [
+          "conf.nowhere",
+          "SELECT n.id"
+        ]
+      }
+    },
+    {
+      "id": "plugin-sentence",
+      "description": "The tool plugin's own code fails with a sentence of its own.",
+      "raises": {
+        "message": "the payslip of Eric Lindholm could not be built"
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "java.lang.IllegalStateException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "RuntimeError"
+          ]
+        },
+        "span": {
+          "java": "java.lang.IllegalStateException",
+          "python": "RuntimeError"
+        },
+        "absent": [
+          "payslip",
+          "Eric Lindholm"
+        ]
+      }
+    },
+    {
+      "id": "sqlstate-that-is-no-code",
+      "description": "The tool plugin's own code wraps a database error whose SQLSTATE field holds text: the line names its type and leaves the field out.",
+      "raises": {
+        "message": "the payslip could not be built",
+        "cause": {
+          "sqlstate": "eric@example.com",
+          "message": "no payslip for eric@example.com"
+        }
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "java.lang.IllegalStateException",
+            "Caused by: java.sql.SQLException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "RuntimeError",
+            "Caused by: pg8000.exceptions.DatabaseError"
+          ]
+        },
+        "span": {
+          "java": "java.lang.IllegalStateException",
+          "python": "RuntimeError"
+        },
+        "absent": [
+          "payslip",
+          "eric@example.com"
+        ]
+      }
+    },
+    {
+      "id": "plugin-checked-exception",
+      "description": "The tool plugin's own code fails with an exception that is no runtime one (Java: a checked exception it does not declare, as Lombok's @SneakyThrows or another JVM language throws it; Python: a plain Exception).",
+      "raises": {
+        "kind": "checked",
+        "message": "the payslip of Eric Lindholm could not be built"
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "java.lang.Exception"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "Exception"
+          ]
+        },
+        "span": {
+          "java": "java.lang.Exception",
+          "python": "Exception"
+        },
+        "absent": [
+          "payslip",
+          "Eric Lindholm"
+        ]
+      }
+    },
+    {
+      "id": "plugin-assertion",
+      "description": "The tool plugin's own code fails an assertion: an Error in Java, an Exception in Python, the call's failure in both.",
+      "raises": {
+        "kind": "assertion",
+        "message": "expected the payslip of Eric Lindholm"
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "java.lang.AssertionError"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "AssertionError"
+          ]
+        },
+        "span": {
+          "java": "java.lang.AssertionError",
+          "python": "AssertionError"
+        },
+        "absent": [
+          "payslip",
+          "Eric Lindholm"
+        ]
+      }
+    },
+    {
+      "id": "plugin-stack-overflow",
+      "description": "The tool plugin's own code recurses too deep: Java's StackOverflowError, the one JVM error that is the call's failure, and Python's RecursionError.",
+      "raises": {
+        "kind": "stack-overflow",
+        "message": "the payslip of Eric Lindholm recursed"
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "java.lang.StackOverflowError"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "RecursionError"
+          ]
+        },
+        "span": {
+          "java": "java.lang.StackOverflowError",
+          "python": "RecursionError"
+        },
+        "absent": [
+          "payslip",
+          "Eric Lindholm"
+        ]
+      }
+    },
+    {
+      "id": "not-a-result",
+      "description": "The tool returns something other than a Result: a failure of its own type, named without the value returned.",
+      "returns": {
+        "total": "Eric Lindholm"
+      },
+      "expect": {
+        "error": "failed",
+        "text": "The tool could not complete the request",
+        "log": {
+          "java": [
+            "tool read_records on hr failed: failed",
+            "com.reportix.aisolate.toolserver.domain.NotAResultException"
+          ],
+          "python": [
+            "tool read_records on hr failed: failed",
+            "aisolate_tool_server.governed.NotAResult"
+          ]
+        },
+        "span": {
+          "java": "com.reportix.aisolate.toolserver.domain.NotAResultException",
+          "python": "NotAResult"
+        },
+        "absent": [
+          "Eric Lindholm"
+        ]
+      }
+    }
+  ]
+}

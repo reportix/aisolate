@@ -2,7 +2,9 @@ package com.reportix.aisolate.airlock.domain.airlock;
 
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
+import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeyUnavailableException;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
@@ -35,17 +37,24 @@ public class AirlockAdmissionService {
   private final ExchangeTracing tracing;
 
   /**
+   * In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the
+   * token's roles and client (403). The key is asked once the version is known, since a 404 writes
+   * no line, and before the roles, since a refusal's line is sealed for its asker too.
+   *
    * @param userToken the validated bearer token of the end user, as Spring Security decoded it
    * @param question what the caller asked, for the audit line of a refusal; never read otherwise
    * @param conversation the conversation the request named, null when it named none: for the audit
    *     line of a refusal, which names it as an exchange's does; never read otherwise
+   * @return the version, and the key its exchange's line is sealed with (null when the pod does not
+   *     seal, or could not have the key and does not fail closed)
    * @throws AuditUnavailableException the pod cannot keep another audit line (503): failing closed,
-   *     nothing is admitted, a refusal included
+   *     nothing is admitted, a refusal included. Its buffer is full, or it seals and cannot have
+   *     the asker's key
    * @throws AirlockNotFoundException no such airlock version in this space (404)
    * @throws ForbiddenException the airlock admits none of the token's roles or not the calling
    *     client (403); one {@code refusal} line is written to the audit trail first
    */
-  public AirlockDefinition admit(
+  public Admitted admit(
       String spaceId,
       String airlockId,
       String version,
@@ -56,7 +65,7 @@ public class AirlockAdmissionService {
         span -> admit(spaceId, airlockId, version, userToken, question, conversation, span));
   }
 
-  private AirlockDefinition admit(
+  private Admitted admit(
       String spaceId,
       String airlockId,
       String version,
@@ -76,6 +85,13 @@ public class AirlockAdmissionService {
                 () -> new AirlockNotFoundException(spaceId + "/" + airlockId + "/" + version));
     Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
     span.asked(airlock, user.azp());
+    SealingKey key;
+    try {
+      // The person is the token's sub: an e-mail can change hands, a sub cannot
+      key = auditLog.sealingKey(airlock.spaceId(), airlock.id(), airlock.version(), user.sub());
+    } catch (AuditKeyUnavailableException unavailable) {
+      throw new AuditUnavailableException();
+    }
     Optional<Principal.AdmissionFailure> failure =
         user.admissionFailure(
             airlock.access().roles(), airlock.access().callers(), airlock.access().clients());
@@ -95,7 +111,8 @@ public class AirlockAdmissionService {
               conversation,
               question,
               reason,
-              Duration.between(began, Instant.now()).toMillis()));
+              Duration.between(began, Instant.now()).toMillis()),
+          key);
       throw new ForbiddenException(
           airlock.spaceId()
               + "/"
@@ -105,7 +122,7 @@ public class AirlockAdmissionService {
                   ? "roles " + new TreeSet<>(user.roles()) + " from client " + user.azp()
                   : "client " + user.azp()));
     }
-    return airlock;
+    return new Admitted(airlock, key);
   }
 
   /**
