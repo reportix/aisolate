@@ -7,7 +7,8 @@
 # Java and a Python version, each of an airlock whose access.toolCallers names the client agents, a person the airlock
 # admits signs in through agents; discovery gives the version a tools_endpoint; the official MCP client (mcp 2.3.0) in
 # its default mode connects there and lists the version's tools; it calls one that reads the person's rows; the audit
-# trail holds one tool_call line for that call, sealed for the person; the same person through a client the airlock
+# trail holds one tool_call line for that call, sealed for the person, with the rules that matched and the fingerprint
+# of the restrictions the version's MCP server applied; the same person through a client the airlock
 # admits to its chat alone is refused with 403 and one refusal line, reason client. Then helm test proves both
 # versions' MCP servers unreachable from anything but their own airlock pods. One PASS or FAIL line a step; the first
 # FAIL prints the step's output and, from the cluster, the version's pods and their logs, and exits 1.
@@ -15,10 +16,11 @@
 # Steps 4 and 5 read the audit endpoint as the auditor, filtered by the version and by the run's start (the lines'
 # ts), so a line of an earlier run never counts; each count is taken once the list has stopped growing, not at first
 # sight. The start is this machine's clock and ts the pods': the window assumes the two agree within a few seconds,
-# as on a kind cluster on this machine; against a remote cluster, check its nodes' clocks first. The lines are sealed:
-# what the step compares stays readable (the event, the tool's name, its rows, the user, the client, the reason), and
-# the arguments must be absent from the line's tool entry, kept only in sealed.parts as a part with a nonce and a
-# ciphertext.
+# as on a kind cluster on this machine; against a remote cluster, check its nodes' clocks first. The lines are sealed,
+# so the install must seal (platform.audit.text: sealed, the default): a development install's clear lines fail step 4.
+# What the step compares stays readable (the event, the tool's name, its rows, its rules and fingerprint, the user, the
+# client, the reason), and the arguments must be absent from the line's tool entry, kept only in sealed.parts as a part
+# with a nonce and a ciphertext.
 #
 # The run creates nothing. It leaves behind, per version, one tool_call line and one refusal line in the audit trail,
 # the person's audit key when they had none (made at their first sealed line), and one call counted against the
@@ -360,8 +362,16 @@ class Run:
         if entry.get("rows") != version.rows or entry.get("error") is not None:
             raise Failed(f"the line records {entry.get('rows')!r} rows and error {entry.get('error')!r}; the call "
                          f"returned {version.rows} rows")
-        return (f"audit line {summary['id']}: tool_call {entry['name']}, rows {entry['rows']}, outcome answered, "
-                f"{summary['user']} through {summary['client']}, sealed with key {key}, no args in its tool entry")
+        # A governed read always applies its rule version at least, so its fingerprint is never "" nor absent: either
+        # would say the MCP server's result, or the pod's copy of it, lost what the call was held to
+        fingerprint = entry.get("obligations_hash")
+        if not isinstance(entry.get("rules"), list) or not (
+                isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint)):
+            raise Failed(f"the line records rules {entry.get('rules')!r} and obligations_hash {fingerprint!r}, not the "
+                         "rules that matched and the fingerprint of the restrictions the MCP server applied")
+        return (f"audit line {summary['id']}: tool_call {entry['name']}, rows {entry['rows']}, rules "
+                f"{entry['rules']}, obligations_hash {fingerprint[:12]}…, outcome answered, {summary['user']} through "
+                f"{summary['client']}, sealed with key {key}, no args in its tool entry")
 
     async def refused(self, version: Version) -> str:
         async with httpx2.AsyncClient(timeout=60) as http:
@@ -546,7 +556,8 @@ async def main() -> None:
                    lambda v=v: run.lists(v), v)
         await step(run, f"{at} 3. it calls {args.tool}: rows, structuredContent equal to the text",
                    lambda v=v: run.calls(v), v)
-        await step(run, f"{at} 4. one tool_call line for the call, sealed, with the tool and its rows, no args",
+        await step(run, f"{at} 4. one tool_call line for the call, sealed, with the tool, its rows and fingerprint, "
+                        "no args",
                    lambda v=v: run.tool_call_line(v), v)
         await step(run, f"{at} 5. the same person through {run.caller}: 403, one refusal line, reason client",
                    lambda v=v: run.refused(v), v)

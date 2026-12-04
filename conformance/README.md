@@ -1102,11 +1102,14 @@ What is pinned:
   no evidence: `the tool server's answer could not be read` (`unreadable-answer`). Nothing the server or the transport
   sent beyond the result reaches the caller.
 - **The line**: one `tool_call` per relayed call, its entry from the evidence (`data_source`, `rows` its `row_count`,
-  `rule_version`, `rules`, `[]` when it names none, `sql_hash`, `rows_hash` of its rows as `audit/rows-hash.json`
-  has it, never from the result's `_meta`, whose `data_source` the server's answer to `read_records` gives another
-  value for that reason), `args` the arguments relayed; `outcome` `answered`, the server's silent deny included
-  (`silent-deny`), or `error`, its `args` and all but `name`, `data_source` and `error` null: the error result's kind
-  and data source from its `_meta`, `failed` for any other failure, with no data source.
+  `rule_version`, `rules`, `[]` when it names none, `obligations_hash` as the result wrote it, `""` for the silent
+  deny's and `null` from a server that writes none (`tool-server-without-fingerprint`), as for a call the model made,
+  `sql_hash`, `rows_hash` of its rows as `audit/rows-hash.json` has it, never from the result's `_meta`, whose
+  `data_source` the server's answer to `read_records` gives another value for that reason), `args` the arguments
+  relayed; `outcome` `answered`, the server's silent deny included (`silent-deny`), or `error`, its `args` and all but
+  `name`, `data_source` and `error` null: the error result's kind and data source from its `_meta`, `failed` for any
+  other failure, with no data source. The server's answers carry `obligations_hash` after `labels`, as both MCP servers
+  write it (`rules/obligations-hash.json`); the call's text reaches the caller with it, byte for byte.
 - **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
   call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
 
