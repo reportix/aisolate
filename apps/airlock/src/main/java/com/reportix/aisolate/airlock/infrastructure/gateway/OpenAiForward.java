@@ -42,11 +42,12 @@ import tools.jackson.databind.node.ObjectNode;
  * nothing of the caller's. No retry.
  *
  * <p>A failure is the caller's in OpenAI's error format: a rejection the server wrote in that
- * format, its status and its body, since it can quote only what the caller sent; a refused key 502
- * {@code credentials_refused}, the server's words withheld since they may quote the key masked; any
- * other failure 502 {@code upstream_error}; no answer within the model read timeout, or the
- * exchange's maximum duration, 504 {@code timeout}. The log names the model and the status, never
- * what the server said.
+ * format, its status and its body, since it can quote only what the caller sent; the catalogue's
+ * credentials refused (401) or without access (403), 502 {@code credentials_refused}, the server's
+ * words withheld since they may quote the key masked or name the account; any other failure 502
+ * {@code upstream_error}; no answer within the model read timeout, or the exchange's maximum
+ * duration, 504 {@code timeout}. The log names the model and the status, never what the server
+ * said.
  */
 @Slf4j
 public final class OpenAiForward implements ModelRoute {
@@ -188,7 +189,9 @@ public final class OpenAiForward implements ModelRoute {
       return new Ending(Outcome.ANSWERED, 200);
     }
     log.warn("gateway model {}: its server answered HTTP {}", entry.id(), status);
-    if (status == 401) {
+    // A 403 is the catalogue's credentials lacking access, not the caller's permission: relayed, it
+    // would read as the gateway's own refusal, and its body may name the provider's account
+    if (status == 401 || status == 403) {
       return failed(
           relay,
           "the model's server refused the credentials AIsolate holds for it",

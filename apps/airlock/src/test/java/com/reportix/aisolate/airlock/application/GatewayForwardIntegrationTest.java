@@ -560,6 +560,16 @@ class GatewayForwardIntegrationTest {
             "credentials_refused",
             "Incorrect API key"),
         arguments(
+            named("denying the catalogue's key the model, naming its project", "gpt"),
+            OpenAiStub.Answer.of(
+                403,
+                """
+                {"error":{"message":"Project proj_k3stR3l does not have access to model gpt-4.1-mini",
+                 "type":"invalid_request_error","param":null,"code":"model_not_found"}}\
+                """),
+            "credentials_refused",
+            "proj_k3stR3l"),
+        arguments(
             named("failing", "granite"),
             OpenAiStub.Answer.of(
                 500,
@@ -583,7 +593,8 @@ class GatewayForwardIntegrationTest {
     // Act
     OpenAIServiceException failed = refused(eric, question(model));
 
-    // Assert: the gateway's own words, never the server's, which may quote the key masked
+    // Assert: the gateway's own words, never the server's, which may quote the key masked or name
+    // the provider's account
     assertThat(failed.statusCode()).isEqualTo(502);
     assertThat(failed.type()).hasValue("server_error");
     assertThat(failed.code()).hasValue(code);
@@ -591,6 +602,7 @@ class GatewayForwardIntegrationTest {
     assertThat(log.getAll()).doesNotContain("sk-cata", CATALOGUE_KEY);
     if (serversWords != null) {
       assertThat(failed.getMessage()).doesNotContain(serversWords);
+      assertThat(failed.body().toString()).doesNotContain(serversWords);
       assertThat(log.getAll()).doesNotContain(serversWords);
     }
     JsonNode line = answerLine();
