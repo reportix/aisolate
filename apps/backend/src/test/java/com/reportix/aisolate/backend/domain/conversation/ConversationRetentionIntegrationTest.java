@@ -76,7 +76,8 @@ class ConversationRetentionIntegrationTest {
 
   @BeforeEach
   void aSpaceOfItsOwn() {
-    spaces.insert(new SpaceFormDTO(space, null, null, null, null, null, null, null), ADMIN);
+    // no builders, as a space's create stores it (SpaceService.create): the repository takes a list
+    spaces.insert(new SpaceFormDTO(space, null, null, null, List.of(), null, null, null), ADMIN);
   }
 
   // The days in force
