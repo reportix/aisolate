@@ -37,6 +37,22 @@ public class PersonKeyRepository {
   }
 
   /**
+   * The key of this id, of whichever person and purpose; none for an id no key could have, which is
+   * not sent: a null character in it would be the driver's refusal, not an answer.
+   */
+  public Optional<PersonKey> findByKeyId(String keyId) {
+    if (keyId == null || !PersonKey.KEY_ID.matcher(keyId).matches()) {
+      return Optional.empty();
+    }
+    return db.sql(
+            "SELECT key_id, subject, purpose, public_key, wrapped_key, provider, master_key_ref,"
+                + " created_at FROM person_keys WHERE key_id = ?")
+        .param(keyId)
+        .query(PersonKeyRepository::read)
+        .optional();
+  }
+
+  /**
    * The keys of the purpose that this provider did not wrap under this master key, counted in the
    * table: nothing is read but the two columns that say who wrapped each.
    */

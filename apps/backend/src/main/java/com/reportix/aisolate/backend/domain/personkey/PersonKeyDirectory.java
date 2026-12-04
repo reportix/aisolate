@@ -40,6 +40,11 @@ public class PersonKeyDirectory {
     return rows.find(subject, purpose);
   }
 
+  /** The key a sealed line names by its id, whoever it is of; never creates. */
+  public Optional<PersonKey> findByKeyId(String keyId) {
+    return rows.findByKeyId(keyId);
+  }
+
   /**
    * The person's key, created if needed; every caller gets the same row.
    *

@@ -230,6 +230,21 @@ public class AuditRepository {
         .single();
   }
 
+  /**
+   * The newest line (highest id) sealed with the person's key {@code keyId}, whose {@code user} and
+   * {@code client} a request to read their lines records; no body.
+   */
+  public Optional<Row> newestUnderKey(String keyId) {
+    return db.sql(
+            "SELECT "
+                + COLUMNS
+                + ", prev_hash, hash, NULL AS body FROM audit_events WHERE key_id = ? ORDER BY id"
+                + " DESC LIMIT 1")
+        .param(keyId)
+        .query(AuditRepository::readRow)
+        .optional();
+  }
+
   public Optional<Row> find(long id) {
     return db.sql("SELECT " + COLUMNS + ", prev_hash, hash, body FROM audit_events WHERE id = ?")
         .param(id)

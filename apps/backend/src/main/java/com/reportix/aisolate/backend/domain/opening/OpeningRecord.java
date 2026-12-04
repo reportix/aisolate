@@ -51,8 +51,11 @@ public class OpeningRecord {
   private final TransactionOperations transactions;
   private final Clock clock;
 
-  /** A row as {@link #list} gives it: its link in the chain and its body. */
-  public record Entry(long id, String prevHash, String hash, String body) {}
+  /**
+   * A row as {@link #list} gives it: its instant, its link in the chain and its body. The instant
+   * is the column's, so a body that is no event's is still listed, for verify to name.
+   */
+  public record Entry(long id, Instant at, String prevHash, String hash, String body) {}
 
   // snake_case like the audit trail's verification, which the AIsolate UI already reads.
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -164,13 +167,14 @@ public class OpeningRecord {
     return transactions.execute(status ->
         asWriter(() ->
             db.sql(
-                    "SELECT id, prev_hash, hash, body FROM audit_opening_events"
+                    "SELECT id, at, prev_hash, hash, body FROM audit_opening_events"
                         + where
                         + " ORDER BY id DESC LIMIT ?")
                 .params(params)
                 .query((rs, n) ->
                     new Entry(
                         rs.getLong("id"),
+                        rs.getObject("at", OffsetDateTime.class).toInstant(),
                         rs.getString("prev_hash"),
                         rs.getString("hash"),
                         rs.getString("body")))

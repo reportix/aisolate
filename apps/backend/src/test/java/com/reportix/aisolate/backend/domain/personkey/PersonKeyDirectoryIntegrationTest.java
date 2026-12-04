@@ -270,6 +270,37 @@ class PersonKeyDirectoryIntegrationTest {
     assertThat(rowsOf(subject)).isEqualTo(2);
   }
 
+  @Test
+  void givenAStoredKey_whenFoundByItsKeyId_thenItsRow() {
+    // Arrange: two people's keys, so the row found is the one of that id
+    PersonKey key = directory.getOrCreate(subject(), KeyPurpose.AUDIT_TEXT);
+    directory.getOrCreate(subject(), KeyPurpose.AUDIT_TEXT);
+
+    // Act
+    Optional<PersonKey> found = directory.findByKeyId(key.keyId());
+
+    // Assert
+    assertThat(found).isPresent();
+    assertThat(found.get().subject()).isEqualTo(key.subject());
+    assertThat(found.get().purpose()).isEqualTo(KeyPurpose.AUDIT_TEXT);
+    assertThat(found.get().wrappedKey()).isEqualTo(key.wrappedKey());
+  }
+
+  // A line names its key by an id of this form; anything else names no key. The null character
+  // would be the driver's refusal, not an answer, were it sent to the table.
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"pk_00000000000000ff", "pk_1", "PK_00000000000000FF", "pk_00000000000000f\u0000"})
+  void givenAKeyIdNoRowHas_whenFoundByIt_thenNone(String keyId) {
+    // Arrange: the key ids in the table are pk_ and 16 random hex digits
+
+    // Act
+    Optional<PersonKey> found = directory.findByKeyId(keyId);
+
+    // Assert
+    assertThat(found).isEmpty();
+  }
+
   @ParameterizedTest
   @EnumSource(KeyPurpose.class)
   void givenANewPerson_whenEightCallersAskAtOnce_thenOneRowAndTheSameKeyForAll(KeyPurpose purpose)
