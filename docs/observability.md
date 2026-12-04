@@ -139,7 +139,7 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past `platform.tools.callsPerMinute`) |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
 | `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |

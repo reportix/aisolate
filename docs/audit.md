@@ -24,7 +24,7 @@ with, and its lines say `"text": "clear"`.
 A line's `event` says what it records, and each is written by the airlock pod and stored, chained and sealed alike.
 
 - **`exchange`**: a question put to an airlock, answered or not.
-- **`refusal`**: a request the airlock turned away, at the chat or at the door to its tools. A refusal at the door,
+- **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door,
   whose request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one
   call it refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at
   the chat, or at the door alone `tool` (a call to a tool the version does not list) and `limit` (a call past the

@@ -462,8 +462,9 @@ default, through one version's door; its airlock pods share the figure, each adm
 | 401 | No token, a forged or expired one, one for another audience: the `WWW-Authenticate` header of the chat | none |
 | 405, 415, 413 | The method, a body that is not `application/json`, one over 65,536 bytes: problem documents | none |
 | 400 | A body that is not JSON: `-32700` `Parse error`. Not one request object with `"jsonrpc": "2.0"` and a string `method`, a batch included: `-32600` `Invalid Request`. A `tools/call` whose `params` is no object with a string `name` of MCP's grammar and an absent or object `arguments`: `-32602` `Invalid params`. An unsupported `MCP-Protocol-Version`: `-32600` `Unsupported protocol version: <value>`. The `id` is `null` | none |
-| 503 | `audit unavailable`: the audit buffer is full, or the person's key cannot be had | none |
+| 503 | `audit unavailable`: the audit buffer is full | none |
 | 404 | The version is not this pod's, or its airlock names no tool callers: a problem document | none |
+| 503 | `audit unavailable`: the person's audit key cannot be had | none |
 | 403 | `forbidden`, the chat's problem document: a person with no role the space or the airlock lists, a client that is not among the tool callers (or, for a machine client, not in both lists), or, of a draft, a person who is not one of its testers. The handshake is refused too: it is the first request | one `refusal` line, `role`, `client` or `tester` |
 | 200 | `-32601` `Method not found: <method>` | none |
 | 200 | `-32603`, the pod's sentence: the version's tools could not be listed because the MCP server could not be reached or rejected the listing | none |
@@ -476,19 +477,21 @@ door writes itself are the same in both runtimes, down to their words, and pinne
 [`conformance/cases/door/door.json`](../conformance/README.md).
 
 **Audit.** A call the door relays leaves one `tool_call` line, whether the tool answered or failed; a request it
-refuses after the token leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)). The calls count
+refuses after admission begins (a 403, a call to an unlisted tool, a call past the limit) leaves one `refusal` line ([Security, Audit trail](security.md#audit-trail)). The calls count
 in `aisolate_door_calls_total` and the door request's span is named `door <space>/<airlock>`
 ([Observability](observability.md)).
 
 **Where the runtimes differ**, at the edges that concern neither admission nor the audit trail:
 
-- the Python door does not check `Accept`, where the Java pod's Spring stack might answer 406;
-- `OPTIONS` on the door's path is answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404;
-- a failure to list the tools other than the tool server's refusal is `-32603` in Python and 500 in Java;
-- an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python, where the Java pod
-  fails to start;
-- a tool without a description is listed with `""` by Python and `null` by Java;
-- an `initialize` without `params` is answered with the latest protocol version by Python and with an error by Java;
+- a plain `OPTIONS` on the door's path (not a CORS preflight, which the Python pod's CORS middleware answers) is
+  answered by Spring itself in the Java pod and falls to the Python pod's catch-all 404;
+- an unexpected failure while listing the tools, one that is neither the tool server unreachable nor its refusal (both
+  are `-32603` in both runtimes), escapes the Java pod as a 500; the Python pod answers every listing failure `-32603`;
+- an empty `AISOLATE_TOOLS_CALLS_PER_MINUTE` or `AISOLATE_TOOLS_PODS` is the default in Python; in Java, Spring cannot
+  bind an empty value to the integer, so the pod does not start;
+- a tool without a description is listed with `""` by Python; the Java SDK's `Tool` leaves a missing description out;
+- an `initialize` without `params` is answered with the latest protocol version by Python; the Java SDK reads the
+  missing `params` as null and answers an error;
 - the 403, 404 and 503 problem documents carry the extra `type` and `instance` keys in the Python pod, as the chat's
   already do.
 

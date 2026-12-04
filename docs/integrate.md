@@ -164,7 +164,7 @@ async def main(token: str) -> None:
 asyncio.run(main("<access token>"))
 ```
 
-The token is any access token the airlock's chat accepts for that client, got as in [Sign in](#sign-in) with the
+The token is an AIsolate access token (audience `aisolate`) issued to that client, got as in [Sign in](#sign-in) with the
 client `agents`: for a person, a role the space or the airlock lists and an `azp` in `toolCallers` (the `callers`
 are not consulted: the door has its own list). A machine client that asks as itself, with no e-mail, is admitted when
 its `azp` is in `clients` and also in `toolCallers`. A draft's door answers its testers alone.
@@ -187,7 +187,7 @@ The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#th
 door, `-32602` for a tool the version does not list. Admission refusals and calls past the limit or to an unlisted tool
 leave one `refusal` line on the audit trail.
 
-Every call that reaches the MCP server leaves one `tool_call` line, sealed for its asker as an exchange is: the tool,
+Every call the door relays leaves one `tool_call` line, sealed for its asker as an exchange is: the tool,
 its arguments, the data source, how many rows, the rules that matched, the statement's hash and the hash of the rows
-([Audit](audit.md#the-taxonomy)). The arguments are sealed, as an exchange's are; the rows are not kept, only their
+([Audit](audit.md#the-three-events), [Security](security.md#a-call-at-the-door)). The arguments are sealed, as an exchange's are; the rows are not kept, only their
 hash.

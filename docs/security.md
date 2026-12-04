@@ -59,6 +59,22 @@ sequenceDiagram
     AP-->>Chat: answer_chunk, verification, done
 ```
 
+| Situation | Result |
+|---|---|
+| No token, forged signature, expired token, token for another audience | 401 before any model or data access |
+| Valid token, no role the space or the airlock lists, an `azp` the airlock does not admit, or no e-mail and an `azp` that is none of the airlock's `access.clients` | 403 "forbidden"; the reason goes to the pod's log and one `refusal` line to the [audit trail](#audit-trail) |
+| Valid token the airlock admits, a draft, and an e-mail that is none of its testers, or no e-mail at all (a machine client included) | 403 "forbidden"; one `refusal` line with the reason `tester` |
+| Rules yield no row (another person's record, an aggregate no rule grants, a group below `min_group_size`) | 0 rows, answer "I don't know" when no other evidence holds anything; never a 403 |
+| A user the airlock admits whose roles match no rule | 0 rows from every tool, never a 403. The airlock's context preparators still run and pass on what their code chooses: who may ask the airlock is the gate for everything it serves ([Context preparators](#context-preparators)) |
+| A user whose role only another airlock of the space lists | 403 on this airlock, and 0 rows from its MCP server: an airlock's own roles may ask that airlock alone |
+| Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
+| At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
+| At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
+| At the door: a version whose airlock names no tool callers | 404, no line: the door does not exist |
+| Model names an unknown, hidden or masked column, or an unknown operator | Tool error "Invalid arguments", no SQL built |
+| Database or driver failure in the MCP server | Fixed tool error by kind (login refused, unreachable, failed) with its data source id, no SQL text or credential leaks |
+| The MCP server cannot be listed | `error` event; the exchange fails closed |
+
 ### The door's path
 
 An agent that the airlock names in `access.toolCallers` does not ask a question: it reaches the tools through the
@@ -86,25 +102,9 @@ sequenceDiagram
 
 In this order, each step ending the request where it refuses: the token (401); the body (415, 413 and 400, no line);
 the audit buffer (503); the version, which must be this pod's and name tool callers (404); the person's audit key
-(503); admission (403, one `refusal` line); the method (`-32601`, no line); for a call, its tool, which the version
+(503); admission (403, one `refusal` line); the method (`-32601`, no line); for a tool call or a list, the tools' listing (`-32603`, no line, when the MCP server cannot be reached or rejects the listing); for a call, its tool, which the version
 must list (`-32602`, one `refusal` line), and the person's limit (`-32000`, one `refusal` line); then the relay and
 the `tool_call` line.
-
-| Situation | Result |
-|---|---|
-| No token, forged signature, expired token, token for another audience | 401 before any model or data access |
-| Valid token, no role the space or the airlock lists, an `azp` the airlock does not admit, or no e-mail and an `azp` that is none of the airlock's `access.clients` | 403 "forbidden"; the reason goes to the pod's log and one `refusal` line to the [audit trail](#audit-trail) |
-| Valid token the airlock admits, a draft, and an e-mail that is none of its testers, or no e-mail at all (a machine client included) | 403 "forbidden"; one `refusal` line with the reason `tester` |
-| Rules yield no row (another person's record, an aggregate no rule grants, a group below `min_group_size`) | 0 rows, answer "I don't know" when no other evidence holds anything; never a 403 |
-| A user the airlock admits whose roles match no rule | 0 rows from every tool, never a 403. The airlock's context preparators still run and pass on what their code chooses: who may ask the airlock is the gate for everything it serves ([Context preparators](#context-preparators)) |
-| A user whose role only another airlock of the space lists | 403 on this airlock, and 0 rows from its MCP server: an airlock's own roles may ask that airlock alone |
-| Model calls a tool the airlock does not list | Call dropped, model told the tool is unavailable |
-| At the door: an agent calls a tool the version does not list | JSON-RPC error `-32602`, `Unknown tool`, nothing relayed; one `refusal` line with `reason` `tool` |
-| At the door: a person makes more than `platform.tools.callsPerMinute` calls in a minute | JSON-RPC error `-32000`, `Tool call limit reached`, nothing relayed; one `refusal` line with `reason` `limit` |
-| At the door: a version whose airlock names no tool callers | 404, no line: the door does not exist |
-| Model names an unknown, hidden or masked column, or an unknown operator | Tool error "Invalid arguments", no SQL built |
-| Database or driver failure in the MCP server | Fixed tool error by kind (login refused, unreachable, failed) with its data source id, no SQL text or credential leaks |
-| The MCP server cannot be listed | `error` event; the exchange fails closed |
 
 ## The gates
 
@@ -250,7 +250,7 @@ count, columns, rows, rule version, matched rule names and a hash of the SQL sha
 never to the browser.
 
 **Through the door, rows leave AIsolate.** The rows a person may see go to the calling agent, and from there to
-whatever model that agent uses. An admin decides it per airlock, by naming the client in `access.toolCallers`: an
+whatever model that agent uses. An admin or a developer of the space decides it per airlock, in the airlock's form or by a deploy, as for its callers and clients, by naming the client in `access.toolCallers`: an
 airlock that names none has no door and keeps its rows inside. The rules still bound what is visible, at most 100 rows
 come back per call, and each call is on record with the hash of its rows ([Audit trail](#audit-trail)).
 
@@ -547,7 +547,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | Field | Holds |
 |---|---|
 | `ts` | When the exchange began, ISO-8601 in UTC to the millisecond |
-| `event` | `exchange` for a request that ran; `refusal` for one the airlock turned away, with a 403 at the chat or at the door, or at the door a call refused for its tool or the limit; `tool_call` for a call the door relayed to the version's tools |
+| `event` | `exchange` for a request that ran; `refusal` for one the airlock refused, with a 403 at the chat or at the door, or at the door a call refused for its tool or the limit; `tool_call` for a call the door relayed to the version's tools |
 | `trace_id` | The exchange's trace, its root span's trace id ([Observability](observability.md#traces)); `null` only where nothing traces, as in a test without a tracer |
 | `space`, `airlock`, `version` | The version the request addressed |
 | `revision` | The revision of the documents that version serves; see [Names, ids and revision](documents.md#names-ids-and-revision) |
@@ -558,7 +558,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `question` | Clear lines only: the message as it was sent. On a sealed line it is not there: it is in `sealed.parts` |
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403, or at the door a refused call) or `error`. A `tool_call` line's is `answered` when the MCP server returned a result, one with no rows included, and `error` when the call failed, its kind in the tool's `error` |
-| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none); at the door the same three, with the airlock's `toolCallers` in the place of its callers, and two more: `tool` (the call names a tool the version does not list) and `limit` (the person has made `platform.tools.callsPerMinute` calls in the last minute). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
+| `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none); at the door the same three, with the airlock's `toolCallers` in the place of its callers, and two more: `tool` (the call names a tool the version does not list) and `limit` (the person has made their pod's share of `platform.tools.callsPerMinute` in the last minute: the whole figure on one replica, else `max(1, ⌊figure ÷ replicas⌋)` per pod). An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
 | `tools` | A `tool_call` line's holds its one call, with `rules` after `rule_version` ([below](#a-call-at-the-door)); a refusal at the door's holds none or the one call it refused, with its `name` and `args` alone. An exchange's: one entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. All three `null` when the call failed. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
@@ -597,7 +597,7 @@ A refusal at the door is the existing `refusal` line with `conversation`, `quest
 either `[]` (a request that is no call, such as the handshake of a client the airlock does not admit) or the one call
 it refused, with its `name` and `args` alone and the rest `null`. A refused `tools/call`, whatever refused it (`role`,
 `client`, `tester`, `tool` or `limit`), names its tool and seals its arguments, as a chat refusal seals its question.
-A request the door refuses before admission (401, 400, 413, 415, 503, 404) leaves no line, nor does a method the door
+A request the door refuses before admission (401, 405, 400, 413, 415, 503, 404) leaves no line, nor does a method the door
 does not serve (`-32601`), nor a `tools/call` whose tool name is outside MCP's grammar (400 `-32602`).
 
 ### Sealed text

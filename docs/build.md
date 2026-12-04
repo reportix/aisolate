@@ -86,7 +86,7 @@ when the admin erases it ([Concepts](concepts.md#vocabulary)).
 
 **Counts** on a row show what the version's exchanges came to: how many exchanges it had, how many ended in "I don't
 know", and how many verifications passed, warned and failed. They are numbers alone, never a question or an answer, and
-they cover what the audit still retains. A question the version turned away is no exchange.
+they cover what the audit still retains. A question the version refused is no exchange.
 
 ## Ask for publication
 
