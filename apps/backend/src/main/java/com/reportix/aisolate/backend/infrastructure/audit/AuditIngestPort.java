@@ -20,15 +20,18 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * The ingest port: a connector of its own, which the NetworkPolicies let the airlock and tool
- * server pods reach and nothing else. It answers {@code POST /v1/audit/events} and {@code GET
- * /v1/code/...} and nothing more, and the API port never answers those: a pod that holds a user's
- * token gains no API through it. Its endpoints take no user token, so the JWT check is not in their
- * way; each checks the airlock's token itself.
+ * server pods reach and nothing else. It answers {@code POST /v1/audit/events}, {@code POST
+ * /v1/audit/keys} and {@code GET /v1/code/...} and nothing more, and the API port never answers
+ * those: a pod that holds a user's token gains no API through it. Its endpoints take no user token,
+ * so the JWT check is not in their way; each checks the airlock's token itself.
  */
 @Configuration
 public class AuditIngestPort {
 
   public static final String PATH = "/v1/audit/events";
+
+  /** A person's audit key, for the pod that seals their lines. */
+  public static final String KEYS_PATH = "/v1/audit/keys";
 
   /** An airlock's code, {@code <space>/<airlock>/<digest>} below it. */
   public static final String CODE_PATH = "/v1/code";
@@ -61,7 +64,8 @@ public class AuditIngestPort {
                     request.getLocalPort() == auditIngestConnector.getLocalPort();
                 String uri = request.getRequestURI();
                 boolean ingest =
-                    ("POST".equals(request.getMethod()) && PATH.equals(uri))
+                    ("POST".equals(request.getMethod())
+                            && (PATH.equals(uri) || KEYS_PATH.equals(uri)))
                         || ("GET".equals(request.getMethod()) && uri.startsWith(CODE_PATH + "/"));
                 if (onIngestPort != ingest) {
                   response.setStatus(HttpServletResponse.SC_NOT_FOUND);

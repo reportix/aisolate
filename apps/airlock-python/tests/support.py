@@ -1,16 +1,26 @@
-"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse
-and the egress proxy."""
+"""Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
+the egress proxy and the backend's ingest port; and the opener of a sealed audit line, with the changes after which a
+line must not open."""
 
+import base64
+import copy
+import functools
 import io
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import NamedTuple
 
 import httpx2
 from aisolate_runtime.identity import Principal, Unauthorized
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from aisolate_airlock import audit, jsonw
+from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.exchange import AgentLoop, Airlock
 from aisolate_airlock.llm import ModelUnavailable, Reply
@@ -42,12 +52,16 @@ class Model:
     provider = "ollama"
     model = "qwen3.6:27b-q4_K_M"
 
-    def __init__(self, *replies):
+    def __init__(self, *replies, on_call=None):
         self.replies = list(replies)
         self.calls = []
+        # Run as each call is made: what happens while the model is asked
+        self.on_call = on_call
 
     async def chat(self, messages, tools=None, schema=None, airlock="none", version="none"):
         self.calls.append({"messages": [dict(m) for m in messages], "tools": tools, "schema": schema})
+        if self.on_call is not None:
+            self.on_call()
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -83,9 +97,12 @@ class Verifier:
         return Principal.of(self.claims)
 
 
-def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0):
+def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0, keys=None,
+            fail_closed=True):
+    """The airlock over ASGI and its stdout. Without ``sink`` a pod without an ingest; with one, ``keys`` go with it."""
     out = io.StringIO()
-    audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out)
+    audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out, keys=keys,
+                               fail_closed=fail_closed)
     agent = AgentLoop(model, tools or Tools(), list(handlers), audit_log, max_duration)
     app = create_app(airlock, agent, verifier or Verifier(), audit_log,
                      Settings("http://aisolate.localhost", "http://idp/realms/acme"))
@@ -165,6 +182,268 @@ def egress() -> tuple[ThreadingHTTPServer, list[str]]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, tunnels
+
+
+def record_submissions(monkeypatch) -> list:
+    """Every callable handed to a thread pool from now on: the event loop's default executor (``asyncio.to_thread``,
+    ``run_in_executor(None, …)``) and any other, the key client's own included."""
+    submitted = []
+    submit = ThreadPoolExecutor.submit
+
+    def recording(self, fn, /, *args, **kwargs):
+        submitted.append(fn)
+        return submit(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", recording)
+    return submitted
+
+
+class KeyRequest(NamedTuple):
+    """One request to the key endpoint, as the stub received it; ``body`` as sent, so its key order is seen too."""
+
+    authorization: str | None
+    content_type: str | None
+    body: str
+
+    @property
+    def subject(self):
+        return json.loads(self.body).get("subject")
+
+
+@functools.cache
+def _backend_pair() -> rsa.RSAPrivateKey:
+    """Made once per run: an RSA-3072 pair takes a while."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
+def key_answer(key_id: str, spki: bytes, algorithm: str) -> str:
+    """The body of a 200 from the key endpoint."""
+    return json.dumps({"key_id": key_id, "public_key": base64.b64encode(spki).decode("ascii"), "algorithm": algorithm})
+
+
+class AuditBackend:
+    """The backend's ingest port as an airlock pod sees it, by the contract alone (``AuditBackendStub``): ``POST
+    /v1/audit/keys`` answers a person's key, ``POST /v1/audit/events`` takes a line. It holds a key pair of its own,
+    so a test opens what the pod sealed with :meth:`private_key`."""
+
+    KEY_ID = "pk_5d2c8a91e04f7b36"
+
+    def __init__(self):
+        self.key_requests: list[KeyRequest] = []
+        self.received: list[str] = []
+        self.keys_answered = 0
+        self._hold: threading.Event | None = None
+        self.reset()
+        self._listen(0)
+
+    @staticmethod
+    def public_key() -> bytes:
+        """The stub's public key, as DER SubjectPublicKeyInfo."""
+        return _backend_pair().public_key().public_bytes(serialization.Encoding.DER,
+                                                          serialization.PublicFormat.SubjectPublicKeyInfo)
+
+    @staticmethod
+    def private_key() -> bytes:
+        """The stub's private key, as DER PKCS#8, which opens what the pod sealed."""
+        return _backend_pair().private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                             serialization.NoEncryption())
+
+    @classmethod
+    def key(cls) -> seal.SealingKey:
+        """The stub's key as the pod takes it, which the backend would answer for the asker."""
+        return seal.sealing_key(cls.KEY_ID, cls.public_key())
+
+    @property
+    def keys_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/v1/audit/keys"
+
+    @property
+    def ingest_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/v1/audit/events"
+
+    def answer_keys(self, status: int, body: str) -> "AuditBackend":
+        """From now on the key endpoint answers this."""
+        self.keys_status, self.keys_body = status, body
+        return self
+
+    def fail_keys_from(self, request: int) -> "AuditBackend":
+        """From the n-th request to the key endpoint on, counted from 1, it answers 503."""
+        self.keys_fail_from = request
+        return self
+
+    def answer_ingest(self, status: int) -> "AuditBackend":
+        """From now on the ingest answers this; 201 takes the line."""
+        self.ingest_status = status
+        return self
+
+    def hold_keys(self) -> None:
+        """The key endpoint answers nothing until :meth:`release_keys`, or for 5 seconds at most: a backend making a
+        key, which takes it about a second."""
+        self._hold = threading.Event()
+
+    def release_keys(self) -> None:
+        if self._hold is not None:
+            self._hold.set()
+
+    def reset(self) -> None:
+        """Answers the key and takes every line again, and forgets what it saw."""
+        self.key_requests.clear()
+        self.received.clear()
+        self.keys_answered = 0
+        self.keys_status = 200
+        self.keys_body = key_answer(self.KEY_ID, self.public_key(), seal.ALGORITHM)
+        self.keys_fail_from = None
+        self.ingest_status = 201
+
+    def pause(self) -> None:
+        """Nothing listens on its port until :meth:`resume`: a closed port."""
+        self._server.shutdown()
+        self._server.server_close()
+        self._paused = True
+
+    def resume(self) -> None:
+        """Listens again on the same port, if :meth:`pause` stopped it."""
+        if self._paused:
+            self._listen(self.port)
+
+    def close(self) -> None:
+        self.release_keys()
+        if not self._paused:
+            self._server.shutdown()
+            self._server.server_close()
+
+    def _listen(self, port: int) -> None:
+        backend = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path == "/v1/audit/keys":
+                    status, answer = backend._keys(self.headers, body)
+                elif self.path == "/v1/audit/events":
+                    status, answer = backend._events(body)
+                else:
+                    status, answer = 404, ""
+                data = answer.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.port = self._server.server_port
+        self._paused = False
+        # Polled often, so stopping it at each test's end takes no half second
+        threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+
+    def _keys(self, headers, body: bytes) -> tuple[int, str]:
+        self.key_requests.append(KeyRequest(headers["Authorization"], headers["Content-Type"], body.decode("utf-8")))
+        if self._hold is not None:
+            self._hold.wait(5)
+        failing = self.keys_fail_from is not None and len(self.key_requests) >= self.keys_fail_from
+        self.keys_answered += 1
+        return (503, "") if failing else (self.keys_status, self.keys_body)
+
+    def _events(self, body: bytes) -> tuple[int, str]:
+        status = self.ingest_status
+        if status == 201:
+            self.received.append(body.decode("utf-8"))
+        return status, ""
+
+
+class DoesNotOpen(Exception):
+    """The cipher's own refusal, of the wrapped key or of a part (Java's ``BadPaddingException``): never a key or a
+    line that could not be read."""
+
+
+def line_key(line: dict, private_key_pkcs8: bytes) -> bytes:
+    """``SealOpener.lineKey``: the line's key, unwrapped. ``DoesNotOpen`` when the private key is not the one the
+    line key was wrapped for, or the wrapped key was changed."""
+    private_key = serialization.load_der_private_key(private_key_pkcs8, password=None)
+    wrapped_key = base64.b64decode(line["sealed"]["wrapped_key"], validate=True)
+    try:
+        return private_key.decrypt(
+            wrapped_key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    except ValueError:
+        raise DoesNotOpen("the wrapped key") from None
+
+
+def open_sealed(line: dict, private_key_pkcs8: bytes) -> dict[str, str]:
+    """``SealOpener.open``: opens a sealed audit line with the person's private key, which no pod ever holds. Each
+    part's plain JSON text by its name: ``question``, ``answer``, ``grounding``, ``tools[0].args``, … A part the line
+    does not have has no entry. ``DoesNotOpen`` when the wrapped key or any part does not open.
+
+    Written from the scheme and sharing nothing with the code that seals, so a line it opens was sealed as the scheme
+    says."""
+    aes = AESGCM(line_key(line, private_key_pkcs8))
+    sealed = line["sealed"]
+    # A missing trace id is the empty string
+    aad_of_line = "|".join(["aisolate-audit-seal/v1", line["space"], line["airlock"], line["version"], line["ts"],
+                            line["trace_id"] or "", sealed["key_id"]])
+
+    def opened(part: dict, name: str) -> str:
+        nonce, text = (base64.b64decode(part[field], validate=True) for field in ("n", "c"))
+        try:
+            return aes.decrypt(nonce, text, f"{aad_of_line}|{name}".encode("utf-8")).decode("utf-8")
+        except InvalidTag:
+            raise DoesNotOpen(name) from None
+
+    parts = sealed["parts"]
+    text = {name: opened(parts[name], name) for name in ("question", "answer", "grounding") if name in parts}
+    for call, part in enumerate(parts["tools"]):
+        if part is not None:
+            text[f"tools[{call}].args"] = opened(part, f"tools[{call}].args")
+    return text
+
+
+# The rows of the tamper table of conformance/README.md, audit/sealing.json, by id.
+TAMPERS = ["ciphertext-flipped", "tag-flipped", "nonce-flipped", "part-moved-within-the-line",
+           "sealed-moved-to-another-line", "space-changed", "airlock-changed", "version-changed", "ts-changed",
+           "trace-id-changed", "key-id-changed", "wrapped-key-flipped", "another-persons-key"]
+_CHANGED = {"space-changed": "space", "airlock-changed": "airlock", "version-changed": "version", "ts-changed": "ts",
+            "trace-id-changed": "trace_id"}
+
+
+def tampered(tamper: str, sealed_line: dict, elsewhere: dict, another_key_id: str) -> dict:
+    """A copy of a sealed line after one row of the tamper table. ``elsewhere`` is another sealed line, onto whose
+    readable fields the seal is moved; ``another_key_id`` names another person's key. ``another-persons-key`` changes
+    nothing here: there it is the private key that is another's."""
+    line = copy.deepcopy(sealed_line)
+    sealed = line["sealed"]
+    parts = sealed["parts"]
+    question = parts["question"]
+    if tamper == "ciphertext-flipped":
+        question["c"] = _flipped(question["c"], 0)
+    elif tamper == "tag-flipped":
+        question["c"] = _flipped(question["c"], -1)
+    elif tamper == "nonce-flipped":
+        question["n"] = _flipped(question["n"], 0)
+    elif tamper == "part-moved-within-the-line":
+        parts["question"] = parts["answer"]
+    elif tamper == "sealed-moved-to-another-line":
+        return {**copy.deepcopy(elsewhere), "sealed": sealed}
+    elif tamper in _CHANGED:
+        # The field's first character replaced by the next one: acme is bcme
+        field = _CHANGED[tamper]
+        line[field] = chr(ord(line[field][0]) + 1) + line[field][1:]
+    elif tamper == "key-id-changed":
+        sealed["key_id"] = another_key_id
+    elif tamper == "wrapped-key-flipped":
+        sealed["wrapped_key"] = _flipped(sealed["wrapped_key"], 0)
+    elif tamper != "another-persons-key":
+        raise ValueError(tamper)
+    return line
+
+
+def _flipped(text: str, at: int) -> str:
+    """The base64 value with the lowest bit of its first (0) or last (-1) byte inverted."""
+    data = bytearray(base64.b64decode(text, validate=True))
+    data[at] ^= 1
+    return base64.b64encode(data).decode("ascii")
 
 
 __all__ = ["ModelUnavailable", "ToolCallFailedException", "Reply"]

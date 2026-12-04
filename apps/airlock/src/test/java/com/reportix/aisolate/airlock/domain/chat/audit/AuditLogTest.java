@@ -1,16 +1,42 @@
 package com.reportix.aisolate.airlock.domain.chat.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
+import com.reportix.aisolate.airlock.support.SealOpener;
 import com.reportix.aisolate.sdk.Verdict;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -54,9 +80,10 @@ class AuditLogTest {
             1840);
 
     // Act
-    new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()).record(event);
+    new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()).record(event, null);
 
-    // Assert: one message, one object, every field named in snake case, in a fixed order
+    // Assert: one message, one object, every field named in snake case, in a fixed order; no
+    // ingest, so the text is in clear and the line says so
     assertThat(audit.lines()).hasSize(1);
     assertThat(audit.lines().getFirst()).doesNotContain("\n");
     JsonNode line = audit.events().getFirst();
@@ -71,6 +98,7 @@ class AuditLogTest {
             "revision",
             "user",
             "client",
+            "text",
             "question",
             "answer",
             "outcome",
@@ -128,11 +156,11 @@ class AuditLogTest {
             3);
 
     // Act
-    new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()).record(refusal);
+    new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()).record(refusal, null);
 
     // Assert: a reader finds every field on every line
     JsonNode line = audit.events().getFirst();
-    assertThat(line.propertyNames()).hasSize(20);
+    assertThat(line.propertyNames()).hasSize(21);
     assertThat(line.path("figures").isNull()).isTrue();
     assertThat(line.path("event").asString()).isEqualTo("refusal");
     assertThat(line.path("outcome").asString()).isEqualTo("refused");
@@ -142,5 +170,273 @@ class AuditLogTest {
     assertThat(line.path("tools")).isEmpty();
     assertThat(line.path("evidence")).isEmpty();
     assertThat(line.path("verifiers")).isEmpty();
+  }
+
+  private static final String QUESTION = "What does the walrus clause say?";
+  private static final String ANSWER = "The walrus clause gives three months.";
+  private static final String ARGUMENT = "walrus-clause";
+  private static final String QUOTE = "Either party may end the walrus agreement with notice.";
+
+  /** As the pod's own mapper builds the line: nothing configured. */
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** The stub's key, which the backend would answer for the asker. */
+  private static final SealingKey KEY =
+      SealingKey.of(AuditBackendStub.KEY_ID, AuditBackendStub.publicKey());
+
+  @TempDir Path dir;
+
+  private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+  private final ListAppender<ILoggingEvent> podLog = new ListAppender<>();
+  private final Logger podLogger = (Logger) LoggerFactory.getLogger(AuditLog.class);
+  private AuditBackendStub backend;
+
+  @BeforeEach
+  void listenToThePodLog() {
+    podLog.start();
+    podLogger.addAppender(podLog);
+  }
+
+  @AfterEach
+  void stop() {
+    podLogger.detachAppender(podLog);
+    if (backend != null) backend.close();
+  }
+
+  @Test
+  void givenASealingLog_whenRecordedWithAKey_thenStdoutAndTheBufferHoldTheSealedLineAlone()
+      throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+
+    // Act
+    log.record(exchange(), KEY);
+
+    // Assert: one line, the same on stdout and in the buffer, and no text of it in clear
+    assertThat(audit.lines()).hasSize(1);
+    String stdout = audit.lines().getFirst();
+    assertThat(buffered()).containsExactly(stdout);
+    assertThat(stdout).doesNotContain(QUESTION, ANSWER, ARGUMENT, QUOTE);
+    JsonNode line = JSON.readTree(stdout);
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    Map<String, String> opened = SealOpener.open(line, AuditBackendStub.privateKey());
+    assertThat(JSON.readTree(opened.get("question")).asString()).isEqualTo(QUESTION);
+    assertThat(JSON.readTree(opened.get("answer")).asString()).isEqualTo(ANSWER);
+    assertThat(opened.get("grounding")).contains(QUOTE);
+    assertThat(JSON.readTree(opened.get("tools[0].args")).path("entity").asString())
+        .isEqualTo(ARGUMENT);
+  }
+
+  @Test
+  void givenASealingLog_whenRecordedWithoutAKey_thenNothingIsWrittenAndTheDropIsCounted()
+      throws Exception {
+    // Arrange: admission could not have the key and the pod does not fail closed
+    AuditLog log = sealing(false);
+
+    // Act
+    log.record(exchange(), null);
+
+    // Assert: never the clear line instead; the exchange still counts
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter("aisolate.audit.dropped").count()).isEqualTo(1);
+    assertThat(exchangesCounted()).isEqualTo(1);
+  }
+
+  static Stream<Arguments> sealsThatFail() {
+    return Stream.of(
+        arguments(
+            named("a key seal refuses", (Supplier<SealingKey>) AuditLogTest::refusedKey), "acme"),
+        arguments(named("a line without a space", (Supplier<SealingKey>) () -> KEY), null));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sealsThatFail")
+  void givenASealThatFails_whenRecorded_thenNothingIsWrittenAndTheDropIsCounted(
+      Supplier<SealingKey> key, String space) throws Exception {
+    // Arrange
+    AuditLog log = sealing(true);
+    AuditEvent event = exchange(space);
+
+    // Act: it must not throw, the exchange is over
+    log.record(event, key.get());
+
+    // Assert: dropped and counted, never the clear line; the pod's log names the failure's type
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter("aisolate.audit.dropped").count()).isEqualTo(1);
+    assertThat(exchangesCounted()).isEqualTo(1);
+    assertThat(podLog.list)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .anySatisfy(message -> assertThat(message).contains("IllegalStateException"))
+        .allSatisfy(message -> assertThat(message).doesNotContain(QUESTION, ANSWER, ARGUMENT));
+    assertThat(podLog.list).allSatisfy(logged -> assertThat(logged.getThrowableProxy()).isNull());
+  }
+
+  @Test
+  void givenNoIngest_whenRecorded_thenTheClearLineSaysSo() {
+    // Arrange: a headless pod has no backend, so no key
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(exchange(), null);
+    log.record(exchange(), KEY);
+
+    // Assert: text after client, the text in place, and the key changed nothing
+    assertThat(audit.lines()).hasSize(2);
+    assertThat(audit.lines().get(1)).isEqualTo(audit.lines().getFirst());
+    JsonNode line = audit.events().getFirst();
+    List<String> keys = new ArrayList<>(line.propertyNames());
+    assertThat(keys.get(keys.indexOf("client") + 1)).isEqualTo("text");
+    assertThat(line.path("text").asString()).isEqualTo("clear");
+    assertThat(line.path("question").asString()).isEqualTo(QUESTION);
+    assertThat(line.has("sealed")).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void givenASealingLog_whenTheKeyCannotBeHad_thenUnavailableOrNoKeyByTheRule(boolean failClosed)
+      throws Exception {
+    // Arrange
+    backend = AuditBackendStub.start().answerKeys(503, "");
+    AuditLog log = sealing(failClosed);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> log.sealingKey("acme", "hr", "v1", "8f2c-eric"));
+    SealingKey key = failClosed ? null : log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+
+    // Assert: failing closed, the request is refused; otherwise it runs and its line is dropped
+    if (failClosed) {
+      assertThat(thrown).isInstanceOf(AuditKeyUnavailableException.class);
+    } else {
+      assertThat(thrown).isNull();
+      assertThat(key).isNull();
+    }
+    assertThat(podLog.list)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .isNotEmpty()
+        .allSatisfy(message -> assertThat(message).doesNotContain("8f2c-eric"));
+  }
+
+  @Test
+  void givenNoIngest_whenTheKeyIsAsked_thenNoneAndTheBackendIsNotAsked() {
+    // Arrange: asking the keys of a pod without an ingest is a mistake of the code, not a refusal
+    AuditLog log = new AuditLog(JSON, meters);
+    assertThat(catchThrowable(() -> AuditKeys.OFF.keyOf("acme", "hr", "v1", "8f2c-eric")))
+        .isInstanceOf(IllegalStateException.class);
+
+    // Act
+    SealingKey key = log.sealingKey("acme", "hr", "v1", "8f2c-eric");
+
+    // Assert
+    assertThat(key).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void givenAnIngestAndKeysNotInStep_whenTheLogIsMade_thenRefused(boolean ingest) throws Exception {
+    // Arrange: a pod with an ingest seals, so it cannot be without its keys, nor keys without one
+    AuditSink sink = ingest ? sink(true) : AuditSink.OFF;
+    AuditKeys keys = ingest ? AuditKeys.OFF : keys();
+
+    // Act
+    Throwable thrown = catchThrowable(() -> new AuditLog(JSON, meters, sink, true, keys, true));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /** A pod with an ingest: its sink never sends (nothing started), so the buffer keeps the line. */
+  private AuditLog sealing(boolean failClosed) throws IOException {
+    return new AuditLog(JSON, meters, sink(failClosed), true, keys(), failClosed);
+  }
+
+  private AuditSink sink(boolean failClosed) throws IOException {
+    Files.createDirectories(dir.resolve("buffer"));
+    return new AuditSink(
+        URI.create("http://127.0.0.1:9/v1/audit/events"),
+        token(),
+        dir.resolve("buffer"),
+        1024 * 1024,
+        failClosed,
+        Duration.ofSeconds(1),
+        Duration.ofSeconds(1),
+        meters);
+  }
+
+  private AuditKeys keys() throws IOException {
+    URI keysUrl =
+        backend != null ? backend.keysUrl() : URI.create("http://127.0.0.1:9/v1/audit/keys");
+    return new AuditKeys(keysUrl, token(), InstantSource.system());
+  }
+
+  private Path token() throws IOException {
+    return Files.writeString(dir.resolve("token"), "the-ingest-token\n");
+  }
+
+  private List<String> buffered() throws IOException {
+    List<String> lines = new ArrayList<>();
+    try (Stream<Path> files = Files.list(dir.resolve("buffer"))) {
+      for (Path file : files.sorted().toList()) lines.add(Files.readString(file));
+    }
+    return lines;
+  }
+
+  private double exchangesCounted() {
+    return meters.find("aisolate.exchanges").counters().stream().mapToDouble(Counter::count).sum();
+  }
+
+  /**
+   * Its exponent became 3 after the record took it. The JDK's own provider wraps under 3 and
+   * refuses 1, so with 3 this fails in every JVM if seal stops checking the key.
+   */
+  private static SealingKey refusedKey() {
+    return AuditSealTest.refusedBySeal((RSAPublicKey) KEY.publicKey());
+  }
+
+  private static AuditEvent exchange() {
+    return exchange("acme");
+  }
+
+  /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
+  private static AuditEvent exchange(String space) {
+    return new AuditEvent(
+        Instant.parse("2026-10-16T20:15:30.123Z"),
+        AuditEvent.Event.EXCHANGE,
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+        space,
+        "hr",
+        "v1",
+        "7b2280eab4b5",
+        "eric@example.com",
+        "acme-chat",
+        QUESTION,
+        ANSWER,
+        AuditEvent.Outcome.ANSWERED,
+        null,
+        List.of(
+            new AuditEvent.Tool(
+                "read_records",
+                Map.of("entity", ARGUMENT),
+                "hr",
+                1,
+                "v1.7b2280eab4b5",
+                "3f9a1c0d2b7e",
+                "5c1e9b0a4d7f2e8c3b6a1d0f9e8c7b6a5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a",
+                null)),
+        List.of("ev-1", "ev-2"),
+        List.of(),
+        new AuditEvent.Figures(0, 0, 0, 0),
+        Map.of(
+            "segments",
+            List.of(Map.of("text", ANSWER)),
+            "figures",
+            List.of(),
+            "tables",
+            List.of(),
+            "quotes",
+            List.of(Map.of("id", "q1", "status", "quoted", "evidence", "ev-2", "text", QUOTE))),
+        new AuditEvent.Model("ollama", "qwen3", 2, 200, 40),
+        1840);
   }
 }

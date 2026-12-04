@@ -30,7 +30,7 @@ public class AuditRepository {
 
   private static final String COLUMNS =
       "id, received_at, ts, space, airlock, version, revision, event, trace_id, user_email,"
-          + " client, outcome, reason, question, answer, figures_sourced, figures_computed,"
+          + " client, outcome, reason, key_id, text_mode, figures_sourced, figures_computed,"
           + " figures_unsourced, figures_mismatch, input_tokens, output_tokens, duration_ms";
 
   private final JdbcClient db;
@@ -55,14 +55,13 @@ public class AuditRepository {
       String user,
       String outcome,
       String traceId,
-      String question,
       String search,
       Instant from,
       Instant to) {}
 
-  /** What the Audit page's one search box looks in. */
+  /** What the Audit page's one search box looks in: the readable columns, the text being sealed. */
   private static final List<String> SEARCHED =
-      List.of("space", "airlock", "version", "user_email", "client", "trace_id", "question");
+      List.of("space", "airlock", "version", "user_email", "client", "trace_id");
 
   /** Until the transaction ends. */
   public void becomeWriter() {
@@ -99,7 +98,7 @@ public class AuditRepository {
     AuditLine.Columns c = line.columns();
     return db.sql(
             "INSERT INTO audit_events (ts, space, airlock, version, revision, event, trace_id,"
-                + " user_email, client, outcome, reason, question, answer, figures_sourced,"
+                + " user_email, client, outcome, reason, key_id, text_mode, figures_sourced,"
                 + " figures_computed, figures_unsourced, figures_mismatch, input_tokens,"
                 + " output_tokens, duration_ms, body, digest, prev_hash, hash) VALUES (?, ?, ?, ?,"
                 + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
@@ -115,8 +114,8 @@ public class AuditRepository {
             c.client(),
             c.outcome(),
             c.reason(),
-            c.question(),
-            c.answer(),
+            c.keyId(),
+            c.textMode(),
             c.sourced(),
             c.computed(),
             c.unsourced(),
@@ -148,7 +147,6 @@ public class AuditRepository {
     add(where, params, "outcome = ?", f.outcome());
     add(where, params, "trace_id = ?", f.traceId());
     // strpos, not LIKE: a % or _ typed in the search is a character, not a wildcard.
-    add(where, params, "strpos(lower(question), lower(?)) > 0", f.question());
     if (f.search() != null) {
       where.append(
           SEARCHED.stream()
@@ -314,8 +312,8 @@ public class AuditRepository {
             rs.getString("client"),
             rs.getString("outcome"),
             rs.getString("reason"),
-            rs.getString("question"),
-            rs.getString("answer"),
+            rs.getString("key_id"),
+            rs.getString("text_mode"),
             rs.getObject("figures_sourced", Integer.class),
             rs.getObject("figures_computed", Integer.class),
             rs.getObject("figures_unsourced", Integer.class),

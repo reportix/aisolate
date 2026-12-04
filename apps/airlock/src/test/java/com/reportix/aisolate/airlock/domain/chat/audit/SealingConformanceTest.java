@@ -1,0 +1,226 @@
+package com.reportix.aisolate.airlock.domain.chat.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+
+import com.reportix.aisolate.airlock.support.SealOpener;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import javax.crypto.BadPaddingException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * {@code conformance/cases/audit/sealing.json}: the lines the Java airlock seals from given
+ * randomness, which the Python airlock must seal byte for byte, and one wrap of the line key by
+ * each runtime, which every runner opens.
+ */
+class SealingConformanceTest {
+
+  /** The wrap this runner's own runtime made; the file may hold another runtime's beside it. */
+  private static final String RUNTIME = "java";
+
+  /** As the pod's own mapper writes the line: nothing configured. */
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** As every runner reads the cases: exact decimals. */
+  private static final JsonMapper EXACT =
+      JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+  static Stream<Arguments> cases() {
+    List<Arguments> cases = new ArrayList<>();
+    vectors().path("cases").forEach(c -> cases.add(arguments(named(c.path("id").asString(), c))));
+    return cases.stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void givenACase_whenSealedWithItsRandomness_thenTheLineOfTheCase(JsonNode c) {
+    // Arrange
+    JsonNode vectors = vectors();
+    Deque<byte[]> randomness = randomness(vectors, c);
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line(c), key(vectors), size -> next(randomness, size));
+
+    // Assert: the wrap is random, so the case leaves it out; the rest is pinned byte for byte
+    ((ObjectNode) sealed.get("sealed")).remove("wrapped_key");
+    String line = JSON.writeValueAsString(sealed);
+    assertThat(c.has("expect"))
+        .withFailMessage("no expect.line: the Java airlock seals this case as%n%s", line)
+        .isTrue();
+    assertThat(line).isEqualTo(JSON.writeValueAsString(c.path("expect").path("line")));
+    assertThat(randomness).as("nonces the case holds and no part asked for").isEmpty();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void givenACase_whenSealed_thenItsWrappedKeyOpensToTheLineKey(JsonNode c) throws Exception {
+    // Arrange
+    JsonNode vectors = vectors();
+    Deque<byte[]> randomness = randomness(vectors, c);
+
+    // Act
+    ObjectNode sealed = AuditSeal.seal(line(c), key(vectors), size -> next(randomness, size));
+
+    // Assert
+    assertThat(SealOpener.lineKey(sealed, privateKey(vectors, "key")))
+        .isEqualTo(base64(vectors.path("line_key")));
+  }
+
+  static Stream<Arguments> wraps() {
+    JsonNode vectors = vectors();
+    // This runtime's wrap must be there; any other the file holds is opened too
+    Set<String> runtimes = new LinkedHashSet<>(List.of(RUNTIME));
+    runtimes.addAll(vectors.path("wrapped_keys").propertyNames());
+    List<Arguments> wraps = new ArrayList<>();
+    for (JsonNode c : vectors.path("cases")) {
+      for (String runtime : runtimes) {
+        wraps.add(
+            arguments(named(c.path("id").asString() + ", wrapped by " + runtime, c), runtime));
+      }
+    }
+    return wraps.stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("wraps")
+  void givenACase_whenItsLineIsOpenedWithEitherRuntimesWrap_thenTheTextOfTheCase(
+      JsonNode c, String runtime) throws Exception {
+    // Arrange
+    JsonNode vectors = vectors();
+    assertThat(vectors.path("wrapped_keys").has(runtime))
+        .withFailMessage(() ->
+            "no wrapped_keys.%s: the Java airlock wraps line_key under key as%n%s"
+                .formatted(runtime, wrapMadeNow(vectors, c)))
+        .isTrue();
+    ObjectNode sealed = sealed(vectors, c, runtime);
+
+    // Act
+    Map<String, String> opened = SealOpener.open(sealed, privateKey(vectors, "key"));
+
+    // Assert: every part the line has, and no other
+    Map<String, JsonNode> text = new LinkedHashMap<>();
+    opened.forEach((part, json) -> text.put(part, EXACT.readTree(json)));
+    assertThat(text).isEqualTo(parts(line(c)));
+  }
+
+  static Stream<String> tampers() {
+    return AuditSealTest.TAMPERS.stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tampers")
+  void givenTheExchange_whenTampered_thenItDoesNotOpen(String tamper) throws Exception {
+    // Arrange: the file's line opens as it is, so only the tamper can be what stops it
+    JsonNode vectors = vectors();
+    ObjectNode sealed = sealed(vectors, caseOf(vectors, "exchange"), RUNTIME);
+    ObjectNode elsewhere = sealed(vectors, caseOf(vectors, "no-trace-id"), RUNTIME);
+    assertThat(SealOpener.open(sealed, privateKey(vectors, "key"))).isNotEmpty();
+    ObjectNode tampered =
+        AuditSealTest.tampered(
+            tamper, sealed, elsewhere, vectors.path("other_key").path("key_id").asString());
+    byte[] opener = privateKey(vectors, tamper.equals("another-persons-key") ? "other_key" : "key");
+
+    // Act
+    Throwable thrown = catchThrowable(() -> SealOpener.open(tampered, opener));
+
+    // Assert: refused by the cipher, not for a key or a line that could not be read
+    assertThat(thrown).isInstanceOf(BadPaddingException.class);
+  }
+
+  /** The case's expected line with one runtime's wrap of the line key: a whole sealed line. */
+  private static ObjectNode sealed(JsonNode vectors, JsonNode c, String runtime) {
+    JsonNode line = c.path("expect").path("line");
+    assertThat(line.isObject()).as("the case has an expect.line").isTrue();
+    ObjectNode sealed = (ObjectNode) line.deepCopy();
+    ((ObjectNode) sealed.get("sealed"))
+        .put("wrapped_key", vectors.path("wrapped_keys").path(runtime).asString());
+    return sealed;
+  }
+
+  private static String wrapMadeNow(JsonNode vectors, JsonNode c) {
+    Deque<byte[]> randomness = randomness(vectors, c);
+    return AuditSeal.seal(line(c), key(vectors), size -> next(randomness, size))
+        .path("sealed")
+        .path("wrapped_key")
+        .asString();
+  }
+
+  /** What opening must give: each part the line has by its name, as {@link SealOpener} names it. */
+  private static Map<String, JsonNode> parts(ObjectNode line) {
+    Map<String, JsonNode> parts = new LinkedHashMap<>();
+    for (String field : List.of("question", "answer", "grounding")) {
+      if (!line.path(field).isNull()) parts.put(field, line.get(field));
+    }
+    int call = 0;
+    for (JsonNode tool : line.path("tools")) {
+      String name = "tools[" + call++ + "].args";
+      if (!tool.path("args").isNull()) parts.put(name, tool.get("args"));
+    }
+    return parts;
+  }
+
+  /** The file's line key, then the case's nonces: what seal asks for, in the order it asks. */
+  private static Deque<byte[]> randomness(JsonNode vectors, JsonNode c) {
+    Deque<byte[]> randomness = new ArrayDeque<>();
+    randomness.add(base64(vectors.path("line_key")));
+    c.path("nonces").forEach(nonce -> randomness.add(base64(nonce)));
+    return randomness;
+  }
+
+  /** Fails when seal asks for more than the case holds, or for another size than the next has. */
+  private static byte[] next(Deque<byte[]> randomness, int size) {
+    byte[] next = randomness.remove();
+    assertThat(next).hasSize(size);
+    return next;
+  }
+
+  private static ObjectNode line(JsonNode c) {
+    return (ObjectNode) c.path("line");
+  }
+
+  private static SealingKey key(JsonNode vectors) {
+    JsonNode key = vectors.path("key");
+    return SealingKey.of(key.path("key_id").asString(), base64(key.path("public_key")));
+  }
+
+  private static byte[] privateKey(JsonNode vectors, String key) {
+    return base64(vectors.path(key).path("private_key"));
+  }
+
+  private static JsonNode caseOf(JsonNode vectors, String id) {
+    for (JsonNode c : vectors.path("cases")) {
+      if (c.path("id").asString().equals(id)) return c;
+    }
+    throw new IllegalStateException("sealing.json has no case " + id);
+  }
+
+  private static byte[] base64(JsonNode text) {
+    return Base64.getDecoder().decode(text.asString());
+  }
+
+  private static JsonNode vectors() {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    return EXACT.readTree(Path.of(cases, "audit", "sealing.json").toFile());
+  }
+}

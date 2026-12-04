@@ -20,6 +20,7 @@ import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.BuildLab;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.backend.support.SealedLines;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
@@ -443,8 +444,8 @@ class IdleDraftsIntegrationTest {
 
   /**
    * An exchange line of the version as the trail would hold one received at {@code received}, in
-   * that month's partition, which the trail makes the first time it receives a line in that month.
-   * Written here because the ingest takes every line now.
+   * that month's partition, which the trail makes the first time it receives a line in that month,
+   * and sealed, as the ingest requires. Written here because the ingest takes every line now.
    */
   private void receivedAt(Instant received, Instant ts, String airlock, String version) {
     db.sql("SELECT audit_events_partition(CAST(? AS date))")
@@ -453,14 +454,15 @@ class IdleDraftsIntegrationTest {
         .listOfRows();
     db.sql(
             "INSERT INTO audit_events (received_at, ts, space, airlock, version, event, outcome,"
-                + " body, digest, prev_hash, hash) VALUES (?, ?, ?, ?, ?, 'exchange', 'answered',"
-                + " '{}', ?, '', '')")
+                + " key_id, text_mode, body, digest, prev_hash, hash) VALUES (?, ?, ?, ?, ?,"
+                + " 'exchange', 'answered', ?, 'sealed', '{}', ?, '', '')")
         .params(
             Timestamp.from(received),
             Timestamp.from(ts),
             SPACE_ID,
             airlock,
             version,
+            SealedLines.keyId(),
             UUID.randomUUID().toString())
         .update();
   }

@@ -6,31 +6,55 @@ audit report, an XBRL report built from those lines, of one exchange or of every
 ## The audit trail is part of the platform
 
 **The audit record** is one JSON line per exchange and per refused request, written by the airlock pod. It says
-who asked what of which airlock, what came of it and what it cost; it holds provenance, never rows. An
+who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
+exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
+key of the person who asked, and AIsolate cannot show it yet ([Security, Sealed text](security.md#sealed-text)). An
 example line and every field: [Security, Audit trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
 and through the API. Nothing depends on a log pipeline: tracing and monitoring are optional views
 ([Observability](observability.md)); the audit trail is not. An install without the AIsolate UI (`headless`) has
-no backend, so there the stdout line is the only copy.
+no backend, so there the stdout line is the only copy, and its text is in clear: such a pod has no key to seal
+with, and its lines say `"text": "clear"`.
 
 ### How a line reaches the backend
 
-1. The airlock pod writes the line to its buffer: one file per line on an `emptyDir` of the pod
-   (`/var/lib/aisolate/audit`, at most 64 MB of lines), so a restarted container keeps what was not sent.
-2. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
+1. **The key.** At admission, once the airlock is known and before its roles are checked, a pod with an ingest asks
+   the backend for the asker's key: `POST /v1/audit/keys` on the same port 8085, with the airlock's **ingest
+   token**, for the token's `sub` ([API](api.md#post-v1auditkeys)). The pod keeps at most 10,000 keys, each for one
+   hour, in memory, so a person who asked within the hour costs no request. It holds public keys only. A request
+   the airlock refuses with a 403 is sealed with the key too. While the key endpoint does not answer, a person whose
+   key the pod holds is not held up, in either runtime. In the Python runtime at most 16 askers without a key wait on
+   the backend at once, on threads of the key client's own; the others queue behind them.
+2. The airlock pod seals the line and writes it to its buffer: one file per line on an `emptyDir` of the pod
+   (`/var/lib/aisolate/audit`, at most 64 MB of lines), so a restarted container keeps what was not sent. The sealed
+   line is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
+   asks for it again.
+3. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
    with the airlock's **ingest token**, and deletes it once the backend took it.
-   While the backend is away it retries, in order: no line overtakes another.
-3. **Fail closed.** When the buffer is full, the pod refuses new questions with 503 `audit unavailable` until it
-   drains: no exchange runs that the trail could not keep. An exchange already admitted is always kept. Chart
-   value `platform.audit.failClosed` (default `true`); `false` keeps answering and drops the lines that do not
-   fit, counted in `aisolate.audit.dropped`. `aisolate.audit.buffered.bytes` is the buffer's fill.
+   While the backend is away it retries, in order: no line overtakes another. The backend takes sealed lines only:
+   a line that is not sealed is refused with 400. A line refused with 400 is never sent again, since it would hold
+   back every line after it: the pod logs it, deletes it and counts it in `aisolate.audit.dropped`. The backend and
+   the airlock images of one version go together: the chart pins them together. A pod of an earlier version writes
+   clear lines, which this backend refuses, so they are dropped; such a pod logs each one but does not count it,
+   since counting a refused line starts with this version. The migration removes the `question` and `answer`
+   columns of the table, so going back to an earlier backend needs the database restored from before it.
+4. **Fail closed.** When the buffer is full, or the asker's key cannot be had (the backend does not answer, refuses
+   or answers no usable key), the pod refuses the request with 503 `audit unavailable` (for the key, only the request whose asker's key cannot be had; a failure is not kept, so the next request asks again): no exchange
+   runs that the trail could not keep. An exchange already admitted is always kept. A pod with an ingest never
+   writes a clear line instead. Chart value `platform.audit.failClosed` (default `true`); `false` keeps answering
+   and drops the lines that do not fit or have no key, counted in `aisolate.audit.dropped`, which also counts a line
+   that could not be built or sealed and one the backend refused (step 3). `aisolate.audit.buffered.bytes` is the
+   buffer's fill.
 
 ### Storage
 
 The table `audit_events` in the backend's PostgreSQL: the line itself (`body`, its JSON with sorted keys) and,
 read from it, the columns the filters use (time, space, airlock, version, revision, event, trace id, user,
-client, outcome, reason, question, answer, figure counts, tokens, duration), and its link in the chain.
+client, outcome, reason, key id, text mode, figure counts, tokens, duration), and its link in the chain. No column
+holds a question or an answer: `body` holds the sealed line, and `key_id` is the key it is sealed with. `text_mode`
+is `sealed`, or `clear` for a line stored before sealing existed, which keeps its text in its body and its chain
+unchanged.
 
 - **Append-only.** The backend writes and reads it as the database role `aisolate_audit_writer`, which may INSERT
   and SELECT and nothing else; a trigger refuses UPDATE, DELETE and TRUNCATE whoever asks, the table's owner
@@ -60,9 +84,12 @@ oldest month kept anchors the chain: verify starts at its first line.
 | A developer of a space | The same for the spaces they develop: the list holds only their events, another space's event or chain is 403 |
 
 The **Audit** page lists the lines newest first (time, space, airlock, version, user, client, outcome, figures by
-provenance, tokens), with filters; one opens the exchange: the question, the answer with each figure's
-provenance, the tools with their arguments and row counts, the verdicts, the tokens, its trace (Monitoring's trace page when
-the install has a trace store, else a configured trace viewer), and whether its airlock's chain is intact. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). The API: [The audit endpoints](api.md#the-audit-endpoints).
+provenance, tokens), with filters; its search looks in the space, airlock, version, user, client and trace id, not in
+the text. One opens the exchange: for a sealed line a note that its question, answer and tool arguments are sealed
+with the asker's key and not readable here, the tools by name with their data sources and row counts, the verdicts, the tokens, the key's id,
+its trace (Monitoring's trace page when the install has a trace store, else a configured trace viewer), and whether
+its airlock's chain is intact. A line stored before sealing is shown as it was: the question, the answer with each
+figure's provenance and the tools with their arguments. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## The taxonomy
 
@@ -74,7 +101,8 @@ A report is one XBRL 2.1 instance in XML (xBRL-XML), a single `.xbrl` file, of o
 one period. Its facts form three tables, the taxonomy's three hypercubes:
 
 - **Exchanges**, one row per question put to an airlock: the space, the airlock, the version, the time, the
-  user, the question, the answer (absent unless answered), the outcome (`answered`, `dont_know`, `refused`,
+  user, the question and the answer (absent unless answered; a sealed line has neither, so its row has no
+  Question and no Answer fact), the outcome (`answered`, `dont_know`, `refused`,
   `error`), the model, its input and output tokens and the duration.
 - **Tool calls**, one row per tool call of an exchange: the tool, the data source and the rows returned.
 - **Verifiers**, one row per verifier run on an exchange's answer: its name and verdict (`pass`, `warn`,
@@ -85,7 +113,7 @@ Each exchange is a context of its own: the typed dimension `aisolate:ExchangeAxi
 (`aisolate:ToolCallAxis`, `aisolate:VerifierAxis`, from 1). The facts in those contexts are the concepts:
 `aisolate:User`, `aisolate:Question`, `aisolate:Answer`, `aisolate:Outcome` and the rest. Everything
 else the audit trail holds (the client, the refusal reason, the evidence, the figure counts, a tool call's
-arguments and hashes) stays in the trail, read in the **Audit** page and through the API; the report has no fact
+hashes, and the sealed text) stays in the trail, read in the **Audit** page and through the API; the report has no fact
 for it.
 
 **The one check.** A refused question calls no tool: an exchange whose outcome is `refused` has no tool call. A
@@ -106,9 +134,18 @@ The report's entity is `AISOLATE_AUDIT_ENTITY`, an LEI or `<scheme>:<id>`, the i
 ([Configuration](configuration.md)). Its period is whole UTC days: from `from`'s day (the oldest line's without
 one) to `to`'s (today without one).
 
-The report holds the question and the answer as they were asked and given: a hospital's report holds what its
-doctors asked about patients and what they were told, so it stays inside the organisation, as the audit trail
-does.
+What each format holds of a line depends on whether it is sealed:
+
+| Format | A sealed line | A line stored before sealing |
+|---|---|---|
+| JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
+| PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
+| XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
+
+No format holds sealed text in clear: it cannot be read in AIsolate until openings exist. The report
+of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
+holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
+audit trail does.
 
 ## Validating the report
 

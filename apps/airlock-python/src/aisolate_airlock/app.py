@@ -1,6 +1,6 @@
 """The airlock's API on 8080 (``ChatController``, ``AirlockAdmissionService``, ``GlobalExceptionHandler``,
 ``SecurityConfig``): the chat endpoint as SSE or one JSON document, the RFC 9728 document, the errors in
-Java's order: token 401, body 400, audit 503, airlock 404, admission 403."""
+Java's order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ from starlette.routing import Route
 
 from aisolate_airlock import audit, jsonw, tracing
 from aisolate_airlock.answer_format import java_strip
+from aisolate_airlock.audit_keys import AuditKeyUnavailable
 from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
+from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.app")
 
@@ -106,7 +108,25 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         except Unauthorized:
             return None
 
-    def admit(space_id: str, airlock_id: str, version: str, user, question: str, path: str, exchange_span) -> None:
+    async def sealing_key_of(subject: str) -> SealingKey | None:
+        """``audit_log.sealing_key`` of the asker, run where it cannot hold up others. A pod that does not seal, and a
+        key it keeps, are answered on the event loop. Only a key it does not keep leaves it, for the key client's own
+        threads: a first key takes the backend about a second to make, and a backend that does not answer holds those
+        alone, never the loop's default executor, which resolves host names for every exchange."""
+        if not audit_log.seals:
+            return None
+        kept = audit_log.kept_sealing_key(subject)
+        if kept is not None:
+            return kept
+        return await asyncio.get_running_loop().run_in_executor(
+            audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
+
+    async def admit(space_id: str, airlock_id: str, version: str, user, question: str, path: str,
+                    exchange_span) -> SealingKey | None:
+        """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
+        and client, then a draft's testers (403). The key is asked once the version is known, since a 404 writes no
+        line, and before the roles, since a refusal's line is sealed for its asker too. Answers the key the exchange's
+        line is sealed with: None when the pod does not seal, or could not have the key and does not fail closed."""
         with tracing.span("admission") as span:
             if not audit_log.accepting():
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
@@ -119,6 +139,11 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                     tracing.tag(target, key, value)
             tracing.tag(exchange_span, "aisolate.client", user.azp)
             tracing.tag(span, "aisolate.admitted", True)
+            try:
+                # The person is the token's sub: an e-mail can change hands, a sub cannot
+                sealing_key = await sealing_key_of(user.sub)
+            except AuditKeyUnavailable:
+                raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
             reason = user.admission_failure(airlock.roles, airlock.callers, airlock.clients, testers=airlock.testers)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)
@@ -128,13 +153,14 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 asked_by = user.email if user.email is not None else user.sub
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
                                                airlock.revision, asked_by, user.azp, question, reason,
-                                               int((time.monotonic() - started) * 1000)))
+                                               int((time.monotonic() - started) * 1000)), sealing_key)
                 # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
                 who = {"role": f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}",
                        "client": f"client {_java(user.azp)}",
                        "tester": f"client {_java(user.azp)}: not a tester of draft {airlock.version}"}[reason]
                 log.warning("403 POST %s: %s/%s does not admit %s", path, airlock.space, airlock.id, who)
                 raise ForbiddenException(problem(403, "forbidden", path))
+            return sealing_key
 
     def manager_for(user) -> Manager:
         return Manager(SdkPrincipal(user.sub, user.email, frozenset(user.roles)),
@@ -170,21 +196,23 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         attached = context.attach(trace.set_span_in_context(exchange_span))
         try:
             try:
-                admit(p["spaceId"], p["airlockId"], p["version"], user, message, path, exchange_span)
+                sealing_key = await admit(p["spaceId"], p["airlockId"], p["version"], user, message, path,
+                                          exchange_span)
             except _Refused as refused:
                 end(refused.response.status_code, refused)
                 return refused.response
             manager = manager_for(user)
             if as_json:
                 try:
-                    answer = await agent.collect_answer(airlock, message, manager, user.azp, token, exchange_span)
+                    answer = await agent.collect_answer(airlock, message, manager, user.azp, token, exchange_span,
+                                                        sealing_key)
                 except ExchangeFailed as failed:
                     unavailable = failed.error in (MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT)
                     end(503 if unavailable else 500, failed)
                     return problem(503 if unavailable else 500, str(failed), path)
                 end(200)
                 return Response(jsonw.dumps(answer), media_type="application/json")
-            return _stream(agent, airlock, message, manager, user.azp, token, exchange_span, end)
+            return _stream(agent, airlock, message, manager, user.azp, token, exchange_span, end, sealing_key)
         finally:
             context.detach(attached)
 
@@ -211,7 +239,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
 
 
-def _stream(agent, airlock, message, manager, client, token, exchange_span, end) -> StreamingResponse:
+def _stream(agent, airlock, message, manager, client, token, exchange_span, end, sealing_key) -> StreamingResponse:
     """The stream opens before the model is asked; a client that leaves stops the writes, never the
     exchange, which runs on to its audit line."""
     loop = asyncio.get_running_loop()
@@ -223,7 +251,7 @@ def _stream(agent, airlock, message, manager, client, token, exchange_span, end)
 
     async def run() -> None:
         try:
-            await agent.answer_user_message(airlock, message, manager, client, emit, token, exchange_span)
+            await agent.answer_user_message(airlock, message, manager, client, emit, token, exchange_span, sealing_key)
         finally:
             end(200)
             loop.call_soon_threadsafe(queue.put_nowait, finished)

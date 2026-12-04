@@ -229,6 +229,7 @@ class BedrockLiveTest {
         "What is my gross salary?",
         FakeAIsolateManager.forEric(),
         "acme-chat",
+        null,
         events::add);
 
     // Assert

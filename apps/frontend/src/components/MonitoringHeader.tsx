@@ -16,7 +16,7 @@ export function MonitoringHeader({ current }: { current: "/monitoring" | "/monit
     <>
       <PageHeader
         title="Monitoring"
-        description="What happened inside each question: every step, how long it took and what it used."
+        description="What happened inside each exchange: every step, how long it took and what it used."
       />
       {items.length > 0 && (
         <Tabs items={items} current={current} linkAs={Link} label="Monitoring" />

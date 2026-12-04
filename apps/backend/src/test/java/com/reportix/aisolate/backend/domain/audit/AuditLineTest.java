@@ -1,0 +1,268 @@
+package com.reportix.aisolate.backend.domain.audit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+
+import com.reportix.aisolate.backend.support.SealedLines;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.http.HttpStatus;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * What the ingest takes for an audit line: a sealed one, whole, and nothing that says or carries
+ * its text in clear. A line stored before sealing still reads, as clear.
+ */
+class AuditLineTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  static Stream<String> cases() {
+    return SealedLines.cases().stream();
+  }
+
+  @ParameterizedTest
+  @MethodSource("cases")
+  void givenASealedLineOfTheVectors_whenParsed_thenItsColumnsNameTheKeyAndTheMode(String caseId) {
+    // Arrange
+    String line = SealedLines.sealed(caseId);
+
+    // Act
+    AuditLine parsed = AuditLine.parse(line);
+
+    // Assert: and the stored body gives the same columns again, which verify relies on
+    assertThat(parsed.columns().textMode()).isEqualTo("sealed");
+    assertThat(parsed.columns().keyId()).isEqualTo(SealedLines.keyId());
+    assertThat(AuditLine.columnsOf(parsed.body())).isEqualTo(parsed.columns());
+  }
+
+  @Test
+  void givenALineStoredBeforeSealing_whenItsColumnsAreRead_thenClearAndWithoutAKey() {
+    // Arrange: such a line names no mode, its text in place
+    ObjectNode line = (ObjectNode) JSON.readTree(conformance("exchange.json").toFile());
+    line.remove("text");
+
+    // Act
+    AuditLine.Columns columns = AuditLine.columnsOf(JSON.writeValueAsString(line));
+
+    // Assert
+    assertThat(columns.textMode()).isEqualTo("clear");
+    assertThat(columns.keyId()).isNull();
+  }
+
+  static Stream<Arguments> linesNotSealed() {
+    List<Arguments> lines = new ArrayList<>();
+    for (String caseId : SealedLines.cases()) {
+      lines.add(arguments(named(caseId + " in clear", SealedLines.clear(caseId))));
+    }
+    // Sealed in everything but the word: only text can be what refuses them
+    lines.add(
+        arguments(named("text clear", SealedLines.sealed("exchange", Map.of("text", "clear")))));
+    lines.add(arguments(named("text missing", sealed("exchange", line -> line.remove("text")))));
+    lines.add(
+        arguments(named("text SEALED", SealedLines.sealed("exchange", Map.of("text", "SEALED")))));
+    return lines.stream();
+  }
+
+  @ParameterizedTest
+  @MethodSource("linesNotSealed")
+  void givenALineThatIsNotSealed_whenParsed_thenRefused(String line) {
+    // Arrange / Act
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
+
+    // Assert
+    assertRefused(thrown, "text: sealed is required");
+  }
+
+  static Stream<Arguments> textLeftOnASealedLine() {
+    List<Arguments> lines = new ArrayList<>();
+    for (String part : List.of("question", "answer", "grounding")) {
+      lines.add(
+          arguments(
+              named(part + " with a value", sealed("exchange", line -> line.put(part, "78,000"))),
+              part + ": not on a sealed line"));
+      lines.add(
+          arguments(
+              named(part + " null", sealed("exchange", line -> line.putNull(part))),
+              part + ": not on a sealed line"));
+    }
+    lines.add(
+        arguments(
+            named(
+                "the first call's arguments",
+                sealed("exchange", line -> tool(line, 0).putObject("args").put("entity", "hr.x"))),
+            "tools[0].args: not on a sealed line"));
+    lines.add(
+        arguments(
+            named(
+                "the first call's arguments null",
+                sealed("exchange", line -> tool(line, 0).putNull("args"))),
+            "tools[0].args: not on a sealed line"));
+    lines.add(
+        arguments(
+            named(
+                "the third call's arguments",
+                sealed("failed-call-between-two", line -> tool(line, 2).putObject("args"))),
+            "tools[2].args: not on a sealed line"));
+    return lines.stream();
+  }
+
+  @ParameterizedTest
+  @MethodSource("textLeftOnASealedLine")
+  void givenASealedLineThatStillCarriesText_whenParsed_thenRefused(String line, String detail) {
+    // Arrange / Act
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
+
+    // Assert: the field is named, its value is not
+    assertRefused(thrown, detail);
+  }
+
+  static Stream<Arguments> malformedSeals() {
+    return Stream.of(
+        malformed("no sealed", line -> line.remove("sealed"), "sealed: an object is required"),
+        malformed(
+            "sealed a string",
+            line -> line.put("sealed", "What is my gross salary?"),
+            "sealed: an object is required"),
+        malformed("v 2", line -> seal(line).put("v", 2), "sealed: v must be 1"),
+        malformed("v \"1\"", line -> seal(line).put("v", "1"), "sealed: v must be 1"),
+        malformed("no v", line -> seal(line).remove("v"), "sealed: v must be 1"),
+        malformed(
+            "a key id with a capital",
+            line -> seal(line).put("key_id", "pk_00000000000000A1"),
+            "sealed: key_id must be pk_ and 16 hex digits"),
+        malformed(
+            "a key id of 17 digits",
+            line -> seal(line).put("key_id", "pk_00000000000000a11"),
+            "sealed: key_id must be pk_ and 16 hex digits"),
+        malformed(
+            "no key id",
+            line -> seal(line).remove("key_id"),
+            "sealed: key_id must be pk_ and 16 hex digits"),
+        malformed(
+            "no wrapped key",
+            line -> seal(line).remove("wrapped_key"),
+            "sealed: wrapped_key must be a non-blank string"),
+        malformed(
+            "a blank wrapped key",
+            line -> seal(line).put("wrapped_key", " "),
+            "sealed: wrapped_key must be a non-blank string"),
+        malformed(
+            "a wrapped key that is no string",
+            line -> seal(line).put("wrapped_key", 7),
+            "sealed: wrapped_key must be a non-blank string"),
+        malformed(
+            "no parts", line -> seal(line).remove("parts"), "sealed: parts must be an object"),
+        malformed(
+            "parts an array",
+            line -> seal(line).putArray("parts"),
+            "sealed: parts must be an object"),
+        malformed(
+            "no parts.tools",
+            line -> parts(line).remove("tools"),
+            "sealed: parts.tools must be an array as long as tools"),
+        malformed(
+            "parts.tools an object",
+            line -> parts(line).putObject("tools"),
+            "sealed: parts.tools must be an array as long as tools"),
+        malformed(
+            "parts.tools shorter than tools",
+            line -> parts(line).putArray("tools"),
+            "sealed: parts.tools must be an array as long as tools"),
+        malformed(
+            "parts.tools longer than tools",
+            line -> ((ArrayNode) parts(line).path("tools")).addNull(),
+            "sealed: parts.tools must be an array as long as tools"),
+        malformed(
+            "no tools beside a tool's part",
+            line -> line.remove("tools"),
+            "sealed: parts.tools must be an array as long as tools"),
+        // No tool entry to look for arguments in, so no count of calls the seal could match
+        malformed(
+            "tools an object holding arguments",
+            line -> line.putObject("tools").putObject("args").put("entity", "hr.compensation"),
+            "sealed: parts.tools must be an array as long as tools"),
+        malformed(
+            "a tool's part that is text",
+            line -> parts(line).putArray("tools").add("{\"entity\":\"hr.compensation\"}"),
+            "sealed: parts.tools[0] must be null or an object"),
+        malformed(
+            "a part that is text",
+            line -> parts(line).put("question", "What is my gross salary?"),
+            "sealed: parts.question must be an object"),
+        malformed(
+            "a part that is null",
+            line -> parts(line).putNull("answer"),
+            "sealed: parts.answer must be an object"));
+  }
+
+  private static Arguments malformed(String name, Consumer<ObjectNode> change, String detail) {
+    return arguments(named(name, sealed("exchange", change)), detail);
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedSeals")
+  void givenASealedLineWhoseSealIsMalformed_whenParsed_thenRefused(String line, String detail) {
+    // Arrange / Act
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line));
+
+    // Assert
+    assertRefused(thrown, detail);
+  }
+
+  @Test
+  void givenASealedLineWithoutAToolsKey_whenParsed_thenTakenWithNoToolPart() {
+    // Arrange: the refusal called no tool; its parts.tools is [], which no tools at all needs too
+    String line = sealed("refusal", l -> l.remove("tools"));
+
+    // Act
+    AuditLine parsed = AuditLine.parse(line);
+
+    // Assert
+    assertThat(JSON.readTree(parsed.body()).has("tools")).isFalse();
+  }
+
+  private static void assertRefused(Throwable thrown, String detail) {
+    assertThat(thrown).isInstanceOf(AuditException.class).hasMessage(detail);
+    assertThat(((AuditException) thrown).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+  }
+
+  /** The case's sealed line after {@code change}. */
+  private static String sealed(String caseId, Consumer<ObjectNode> change) {
+    ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.sealed(caseId));
+    change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  private static ObjectNode tool(ObjectNode line, int call) {
+    return (ObjectNode) line.path("tools").path(call);
+  }
+
+  private static ObjectNode seal(ObjectNode line) {
+    return (ObjectNode) line.path("sealed");
+  }
+
+  private static ObjectNode parts(ObjectNode line) {
+    return (ObjectNode) seal(line).path("parts");
+  }
+
+  private static Path conformance(String file) {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    return Path.of(cases, "audit", file);
+  }
+}

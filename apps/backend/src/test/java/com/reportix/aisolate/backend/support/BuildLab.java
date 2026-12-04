@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;
@@ -112,7 +111,10 @@ public final class BuildLab {
         tools: [read_records]
       """;
 
-  /** What eric asks of a version in an exchange's line, and the answer he is given. */
+  /**
+   * What eric asks of a version, and the answer he is given: the text of the exchange line in the
+   * vectors both airlock runtimes share, which holds both sealed and neither in clear.
+   */
   public static final String QUESTION = "What is my gross salary?";
 
   public static final String ANSWER = "Your gross salary is 78,000 EUR.";
@@ -474,48 +476,62 @@ public final class BuildLab {
   }
 
   /**
-   * One exchange of a version of the airlock in build-lab, as its pod writes the line: eric asked,
-   * and the verifiers gave their verdicts on the answer.
+   * One exchange of a version of the airlock in build-lab, as its pod sends the line, sealed: eric
+   * asked, and the verifiers gave their verdicts on the answer. The readable fields are the test's,
+   * the sealed text the shared vectors' exchange ({@link SealedLines}), which the backend never
+   * opens.
    *
    * @param outcome {@code answered}, {@code dont_know}, {@code refused} or {@code error}
    * @param verdicts {@code PASS}, {@code WARN} or {@code FAIL}, one per verifier that ran
    */
   public static String exchange(
       String airlock, String version, Instant ts, String outcome, String... verdicts) {
-    String verifiers =
-        Stream.of(verdicts)
-            .map(verdict -> "{\"name\":\"figures\",\"verdict\":\"" + verdict + "\"}")
-            .collect(Collectors.joining(","));
-    return """
-    {"ts":"%s","event":"exchange","trace_id":"%s","space":"%s","airlock":"%s","version":"%s",\
-    "revision":"7b2280eab4b5","user":"%s","client":"acme-chat","question":"%s",\
-    "answer":"%s","outcome":"%s","reason":null,"tools":[],"evidence":[],"verifiers":[%s],\
-    "figures":{"sourced":1,"computed":0,"unsourced":0,"mismatch":0},"grounding":null,\
-    "model":{"provider":"ollama","name":"granite4.1:8b","calls":1,"input_tokens":1840,\
-    "output_tokens":212},"duration_ms":6114}\
-    """
-        .formatted(
-            ts,
-            UUID.randomUUID(),
+    return SealedLines.sealed(
+        "exchange",
+        Map.of(
+            "ts",
+            ts.toString(),
+            "trace_id",
+            UUID.randomUUID().toString(),
+            "space",
             SPACE_ID,
+            "airlock",
             airlock,
+            "version",
             version,
+            "user",
             ASKER,
-            QUESTION,
-            ANSWER,
+            "outcome",
             outcome,
-            verifiers);
+            "verifiers",
+            Stream.of(verdicts).map(verdict -> new Verifier("figures", verdict)).toList()));
   }
 
-  /** A request the version's pod refused, its asker on no tester list of it: no exchange. */
+  /** A verifier's entry on an exchange's line, in the order a pod writes its fields. */
+  private record Verifier(String name, String verdict) {}
+
+  /**
+   * A request the version's pod refused, its asker on no tester list of it: no exchange. Sealed as
+   * every refusal is, the shared vectors' refusal with this version's readable fields.
+   */
   public static String refusal(String airlock, String version, Instant ts) {
-    return """
-    {"ts":"%s","event":"refusal","trace_id":"%s","space":"%s","airlock":"%s","version":"%s",\
-    "revision":"7b2280eab4b5","user":"leo@example.com","client":"acme-chat","question":"%s",\
-    "answer":null,"outcome":"refused","reason":"tester","tools":[],"evidence":[],\
-    "verifiers":[],"figures":null,"grounding":null,"model":null,"duration_ms":3}\
-    """
-        .formatted(ts, UUID.randomUUID(), SPACE_ID, airlock, version, QUESTION);
+    return SealedLines.sealed(
+        "refusal",
+        Map.of(
+            "ts",
+            ts.toString(),
+            "trace_id",
+            UUID.randomUUID().toString(),
+            "space",
+            SPACE_ID,
+            "airlock",
+            airlock,
+            "version",
+            version,
+            "user",
+            "leo@example.com",
+            "reason",
+            "tester"));
   }
 
   /**

@@ -6,6 +6,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.reportix.aisolate.backend.application.AuditIngestController;
+import com.reportix.aisolate.backend.application.AuditKeyController;
 import com.reportix.aisolate.backend.application.BuildController;
 import com.reportix.aisolate.backend.application.CodeController;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
@@ -76,8 +77,9 @@ class ArchitectureTest {
    * The filter chain only authenticates; each endpoint names who may call it, one of {@link
    * Access}'s expressions: the admin, a developer of the space, a developer of any space, the
    * audit's readers, those who build in the space, the readers of its versions' record, or anyone
-   * signed in for a list filtered to what they may see. The audit ingest and the code fetch are no
-   * user's ({@link #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
+   * signed in for a list filtered to what they may see. The audit ingest, a person's audit key and
+   * the code fetch are no user's ({@link
+   * #givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole}).
    */
   @ArchTest
   static final ArchRule givenControllers_whenAnalyzed_thenEveryEndpointNamesItsUiRoles =
@@ -89,6 +91,8 @@ class ArchitectureTest {
           .resideInAPackage("..backend..")
           .and()
           .areNotDeclaredIn(AuditIngestController.class)
+          .and()
+          .areNotDeclaredIn(AuditKeyController.class)
           .and()
           .areNotDeclaredIn(CodeController.class)
           .should()
@@ -133,10 +137,11 @@ class ArchitectureTest {
                                   .contains(a.get("value").orElse(null))));
 
   /**
-   * An airlock pod hands its audit lines over with its airlock's ingest token, and both pods fetch
-   * its code with its code token, not a user's: the only endpoints without a role, {@code ingest}
-   * and {@code fetch}, so a second endpoint in those classes cannot slip past the rule above.
-   * AuditIntegrationTest and CodeIntegrationTest pin what they check instead.
+   * An airlock pod hands its audit lines over and asks for a person's audit key with its airlock's
+   * ingest token, and both pods fetch its code with its code token, not a user's: the only
+   * endpoints without a role, {@code ingest}, {@code keyFor} and {@code fetch}, so a second
+   * endpoint in those classes cannot slip past the rule above. AuditIntegrationTest,
+   * AuditKeyIntegrationTest and CodeIntegrationTest pin what they check instead.
    */
   @ArchTest
   static final ArchRule givenPodEndpoints_whenAnalyzed_thenTheyAreTheOnlyEndpointsWithoutARole =
@@ -145,12 +150,13 @@ class ArchitectureTest {
           .areMetaAnnotatedWith(RequestMapping.class)
           .and()
           .areDeclaredInClassesThat()
-          .belongToAnyOf(AuditIngestController.class, CodeController.class)
+          .belongToAnyOf(
+              AuditIngestController.class, AuditKeyController.class, CodeController.class)
           .should(
               ArchConditions.have(
                   DescribedPredicate.<JavaMethod>describe(
-                      "the name ingest or fetch",
-                      m -> List.of("ingest", "fetch").contains(m.getName()))))
+                      "the name ingest, keyFor or fetch",
+                      m -> List.of("ingest", "keyFor", "fetch").contains(m.getName()))))
           .andShould()
           .notBeAnnotatedWith(PreAuthorize.class);
 }

@@ -8,6 +8,28 @@ export type Outcome = "answered" | "dont_know" | "refused" | "error";
 
 export type Figures = { sourced: number; computed: number; unsourced: number; mismatch: number };
 
+/** sealed: the line's question, answer, grounding and tool arguments are in `sealed` alone. */
+export type TextMode = "sealed" | "clear";
+
+/** One sealed part: its nonce and its ciphertext with the tag, each in base64. */
+export type SealedPart = { n: string; c: string };
+
+/** What a sealed line keeps of its text, for the person who asked: the AIsolate UI opens none of it. */
+export type Sealed = {
+  v: 1;
+  key_id: string;
+  wrapped_key: string;
+  parts: {
+    question?: SealedPart;
+    answer?: SealedPart;
+    grounding?: SealedPart;
+    tools: (SealedPart | null)[];
+  };
+};
+
+/** A line stored before sealing has no text: it is clear. */
+export const isSealed = (e: { text?: TextMode }) => e.text === "sealed";
+
 /** One line of the list: its summary. */
 export type AuditSummary = {
   id: number;
@@ -24,7 +46,10 @@ export type AuditSummary = {
   client: string | null;
   outcome: Outcome;
   reason: string | null;
-  question: string | null;
+  /** clear on a line stored before sealing. */
+  text: TextMode;
+  /** The key the line is sealed with; null when it is clear. */
+  key_id: string | null;
   figures: Figures | null;
   input_tokens: number | null;
   output_tokens: number | null;
@@ -35,8 +60,11 @@ export type AuditPage = { events: AuditSummary[]; next_cursor: string | null };
 
 export type AuditTool = {
   name: string;
-  /** null when the call was refused: an argument it refused is never recorded. */
-  args: Record<string, unknown> | null;
+  /**
+   * null when the call was refused: an argument it refused is never recorded. Absent on a sealed
+   * line, which keeps them in `sealed`.
+   */
+  args?: Record<string, unknown> | null;
   data_source: string | null;
   rows: number | null;
   rule_version: string | null;
@@ -65,16 +93,21 @@ export function dataErrorMessage({ data_source, error }: DataError, at: string):
   return `${name}: ${said}, at ${at}. Check ${fix} on the Data sources page.`;
 }
 
-/** The audit line as the airlock pod sent it. */
+/**
+ * The audit line as the airlock pod sent it. A sealed line has no question, answer or grounding:
+ * they are in `sealed`. A line stored before sealing has no `text` and its text in place.
+ */
 export type AuditLine = Omit<
   AuditSummary,
-  "id" | "received_at" | "input_tokens" | "output_tokens"
+  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id"
 > & {
-  answer: string | null;
+  text?: TextMode;
+  question?: string | null;
+  answer?: string | null;
   tools: AuditTool[];
   evidence: string[];
   verifiers: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
-  grounding: Grounding | null;
+  grounding?: Grounding | null;
   model: {
     provider: string;
     name: string;
@@ -82,6 +115,7 @@ export type AuditLine = Omit<
     input_tokens: number | null;
     output_tokens: number | null;
   } | null;
+  sealed?: Sealed;
 };
 
 export type AuditDetail = {
@@ -104,8 +138,9 @@ export type ChainStatus = {
 };
 
 /**
- * The Audit page's one search, over the space, airlock, user, client, trace id and
- * question, and Monitoring's periods; all time unless one is picked.
+ * The Audit page's one search, over the space, airlock, version, user, client and trace id (a
+ * question is sealed, so it is searched no more), and Monitoring's periods; all time unless one is
+ * picked.
  */
 export type AuditFilters = { q?: string; period?: Period };
 

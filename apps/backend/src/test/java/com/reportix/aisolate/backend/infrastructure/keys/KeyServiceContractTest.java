@@ -8,6 +8,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.infrastructure.keys.KeyUnreadableException.Reason;
 import com.reportix.aisolate.backend.support.RsaPairs;
+import java.math.BigInteger;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.interfaces.RSAPublicKey;
@@ -69,6 +70,25 @@ abstract class KeyServiceContractTest {
             RSAPublicKey.class, key -> assertThat(key.getModulus().bitLength()).isEqualTo(3072));
     assertThat(pair.wrappedKey()).isNotEmpty();
     assertThat(pair.masterKeyRef()).isNotBlank();
+  }
+
+  /**
+   * Every airlock pod refuses an audit key whose exponent is not 65537 (its SealingKey), so a key
+   * made with another could seal no line: this fails first, before every pod does.
+   */
+  @Test
+  void givenAPerson_whenAKeyPairIsCreated_thenItsPublicExponentIs65537() throws Exception {
+    // Arrange
+    KeyFactory rsa = KeyFactory.getInstance("RSA");
+
+    // Act: the pair is the one created for the class
+    PublicKey publicKey = rsa.generatePublic(new X509EncodedKeySpec(pair.publicKey()));
+
+    // Assert
+    assertThat(publicKey)
+        .isInstanceOfSatisfying(
+            RSAPublicKey.class,
+            key -> assertThat(key.getPublicExponent()).isEqualTo(BigInteger.valueOf(65537)));
   }
 
   @Test

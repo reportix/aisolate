@@ -1,4 +1,4 @@
-import { type AuditLine, type Outcome, outcomeLabel } from "./audit";
+import { type AuditLine, type Outcome, isSealed, outcomeLabel } from "./audit";
 import { PERIODS, type Period, periodOf } from "./period";
 import { number } from "./text";
 
@@ -17,7 +17,6 @@ export type TraceSummary = {
   user: string | null;
   outcome: Outcome;
   reason: string | null;
-  question: string | null;
   model: string | null;
   model_calls: number | null;
   tool_calls: number | null;
@@ -52,11 +51,14 @@ export type TraceDetail = {
   steps: Step[] | null;
 };
 
-export type TraceFilters = { space?: string; airlock?: string; period?: Period; q?: string };
+export type TraceFilters = { space?: string; airlock?: string; period?: Period };
 
-const FILTERS = ["space", "airlock", "period", "q"] as const;
+const FILTERS = ["space", "airlock", "period"] as const;
 
-/** The filters an address names; the period is the last 24 hours unless it names another. */
+/**
+ * The filters an address names; the period is the last 24 hours unless it names another. A `q`
+ * from when Tracing searched the questions is left out: the questions are sealed.
+ */
 export function traceFiltersOf(search: string): TraceFilters {
   const read: Record<string, string> = Object.fromEntries(
     [...new URLSearchParams(search)].filter(([k]) => (FILTERS as readonly string[]).includes(k)),
@@ -77,7 +79,7 @@ export function filtersSearch(filters: TraceFilters): string {
 /** The list's query: the period as its first instant, counted back from `now`. */
 export function tracesQuery(filters: TraceFilters, now: number, cursor?: string | null): string {
   const q = new URLSearchParams();
-  for (const k of ["space", "airlock", "q"] as const) {
+  for (const k of ["space", "airlock"] as const) {
     const v = filters[k]?.trim();
     if (v) q.set(k, v);
   }
@@ -230,22 +232,35 @@ function handlerKind(step: Step): string {
     : "Context preparator";
 }
 
-/** The exchange's inputs and outputs as JSON, from its audit record: the trace holds neither. */
-export const ioOf = (event: AuditLine) => ({
-  inputs: JSON.stringify({ question: event.question }, null, 2),
-  outputs: JSON.stringify(
-    {
-      answer: event.answer,
-      outcome: event.outcome,
-      ...(event.reason && { reason: event.reason }),
-      // Only when the answer carried figures: four zeros say nothing.
-      ...(event.figures &&
-        Object.values(event.figures).some(Boolean) && { figures: event.figures }),
-    },
-    null,
-    2,
-  ),
-});
+/** The exchange's inputs and outputs as JSON, and the note that says where they come from. */
+export type Io = { inputs: string; outputs: string; note: string };
+
+/**
+ * The exchange's inputs and outputs, from its audit record: the trace holds neither. A sealed
+ * line's question and answer cannot be read here, so its inputs say it is sealed and its outputs
+ * keep what stays readable.
+ */
+export function ioOf(event: AuditLine): Io {
+  const sealed = isSealed(event);
+  return {
+    inputs: JSON.stringify(sealed ? { text: "sealed" } : { question: event.question }, null, 2),
+    outputs: JSON.stringify(
+      {
+        ...(!sealed && { answer: event.answer }),
+        outcome: event.outcome,
+        ...(event.reason && { reason: event.reason }),
+        // Only when the answer carried figures: four zeros say nothing.
+        ...(event.figures &&
+          Object.values(event.figures).some(Boolean) && { figures: event.figures }),
+      },
+      null,
+      2,
+    ),
+    note: sealed
+      ? "From the audit record. Its question and answer are sealed."
+      : "From the audit record; the trace itself holds no question, answer or rows.",
+  };
+}
 
 /** One fact of a step's details: a label and a value. */
 export type Fact = [string, string];
@@ -255,7 +270,7 @@ export type Details = {
   kind: string;
   facts: Fact[];
   args: string | null;
-  io: { inputs: string; outputs: string } | null;
+  io: Io | null;
 };
 
 /**
@@ -328,6 +343,7 @@ export function detailsOf(rows: Row[], index: number, event: AuditLine): Details
       add("Data source", recorded?.data_source);
       add("Entity", entityUnder(rows, index));
       add("Rows returned", a["aisolate.rows"] ?? recorded?.rows);
+      // A sealed line has no arguments to show: they are sealed with the question.
       if (recorded?.args) args = JSON.stringify(recorded.args, null, 2);
       break;
     }

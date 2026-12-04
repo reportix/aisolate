@@ -4,12 +4,15 @@ import {
   type Step,
   detailsOf,
   duration,
+  filtersSearch,
+  ioOf,
   rowsOf,
   spansMessage,
   stepsLabel,
   traceFiltersOf,
   tracesQuery,
 } from "../trace";
+import { sealedDetail } from "./audit.fixture";
 
 const step = (
   id: string,
@@ -154,6 +157,9 @@ describe("detailsOf", () => {
     // Assert
     expect(JSON.parse(io!.inputs)).toEqual({ question: "What is my salary?" });
     expect(JSON.parse(io!.outputs)).toMatchObject({ answer: "I don't know", outcome: "dont_know" });
+    expect(io!.note).toBe(
+      "From the audit record; the trace itself holds no question, answer or rows.",
+    );
   });
 
   it.each([
@@ -172,6 +178,21 @@ describe("detailsOf", () => {
 
     // Assert
     expect(details.facts).toContainEqual(["Result", result]);
+  });
+});
+
+describe("the exchange step of a sealed line says sealed", () => {
+  it("givenASealedLine_whenItsExchangeIsShown_thenTheInputsSaySealedAndTheOutputsHoldNoAnswer", () => {
+    // Arrange / Act
+    const io = ioOf(sealedDetail.event);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ text: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({
+      outcome: "answered",
+      figures: { sourced: 1, computed: 0, unsourced: 0, mismatch: 0 },
+    });
+    expect(io.note).toBe("From the audit record. Its question and answer are sealed.");
   });
 });
 
@@ -240,7 +261,7 @@ describe("traceFiltersOf", () => {
 describe("tracesQuery", () => {
   it.each([
     [{ period: "24h" }, "?from=2026-10-18T10%3A00%3A00.000Z"],
-    [{ space: "acme", q: " salary ", period: "all" }, "?space=acme&q=salary"],
+    [{ space: "acme", airlock: " hr ", period: "all" }, "?space=acme&airlock=hr"],
   ] as const)("givenTheFilters_%o_whenQueried_then_%s", (filters, query) => {
     // Arrange
     const now = Date.parse("2026-10-19T10:00:00Z");
@@ -250,5 +271,24 @@ describe("tracesQuery", () => {
 
     // Assert
     expect(q).toBe(query);
+  });
+});
+
+describe("the tracing filters keep no question", () => {
+  it("givenAnAddressAndFiltersThatCarryAQuestion_whenReadAndWritten_thenNoQ", () => {
+    // Arrange: as saved while Tracing still searched the questions, which GET /v1/traces no longer does
+    const address = "?space=acme&q=salary&period=7d";
+    const carried = { space: "acme", period: "7d" as const, q: "salary" };
+    const now = Date.parse("2026-10-19T10:00:00Z");
+
+    // Act
+    const read = traceFiltersOf(address);
+    const search = filtersSearch(carried);
+    const query = tracesQuery(carried, now);
+
+    // Assert
+    expect(read).toEqual({ space: "acme", period: "7d" });
+    expect(search).toBe("?space=acme&period=7d");
+    expect(query).toBe("?space=acme&from=2026-10-12T10%3A00%3A00.000Z");
   });
 });

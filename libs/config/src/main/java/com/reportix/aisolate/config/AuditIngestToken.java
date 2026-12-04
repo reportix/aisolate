@@ -16,6 +16,12 @@ import javax.crypto.spec.SecretKeySpec;
  * <p>The version's code token is the same scheme over {@code code/<space>/<airlock>/<version>}: its
  * airlock and tool-server pods fetch their artifact with it, and it admits no audit line, nor the
  * code of another version.
+ *
+ * <p>The names are joined by slashes, so the signed text is one version's only when no name holds a
+ * slash. The controller signs the names of what it renders, which hold none. {@link #matches} and
+ * {@link #matchesCode} are given the names a request carries: for a name that holds a slash, or is
+ * missing, they answer false whatever the token. Without that, a version's code token would be the
+ * ingest token of the space {@code code} and an airlock named {@code <space>/<airlock>}.
  */
 public final class AuditIngestToken {
 
@@ -23,25 +29,51 @@ public final class AuditIngestToken {
   public static final String KEY = "token";
 
   public static String of(String key, String space, String airlock, String version) {
-    // Ids and labels carry no slash, so the joined name is unambiguous.
+    // The joined text is one version's for names without a slash: the controller signs no other,
+    // and matches takes no other.
     return sign(key, space + "/" + airlock + "/" + version);
   }
 
-  /** The version's code token: four parts, so never equal to an ingest token's three. */
+  /**
+   * The version's code token: four parts, so never equal to an ingest token's three when no name
+   * holds a slash.
+   */
   public static String ofCode(String key, String space, String airlock, String version) {
     return sign(key, "code/" + space + "/" + airlock + "/" + version);
   }
 
-  /** In constant time; false without a key, so an install without one admits no line. */
+  /**
+   * The tokens compared in constant time. False without a key, so an install without one admits no
+   * line; false for names no version has, whatever the token.
+   */
   public static boolean matches(
       String key, String presented, String space, String airlock, String version) {
-    return key != null && !key.isBlank() && equal(of(key, space, airlock, version), presented);
+    return key != null
+        && !key.isBlank()
+        && nameAVersion(space, airlock, version)
+        && equal(of(key, space, airlock, version), presented);
   }
 
   /** {@link #matches} for the code token: false without a key, so no code leaves. */
   public static boolean matchesCode(
       String key, String presented, String space, String airlock, String version) {
-    return key != null && !key.isBlank() && equal(ofCode(key, space, airlock, version), presented);
+    return key != null
+        && !key.isBlank()
+        && nameAVersion(space, airlock, version)
+        && equal(ofCode(key, space, airlock, version), presented);
+  }
+
+  /**
+   * Whether the three can be a version's names: none missing, none with a slash. A name with a
+   * slash would be read as two names of the signed text, and a missing one as the name {@code
+   * null}.
+   */
+  private static boolean nameAVersion(String space, String airlock, String version) {
+    return isName(space) && isName(airlock) && isName(version);
+  }
+
+  private static boolean isName(String name) {
+    return name != null && name.indexOf('/') < 0;
   }
 
   private static boolean equal(String expected, String presented) {

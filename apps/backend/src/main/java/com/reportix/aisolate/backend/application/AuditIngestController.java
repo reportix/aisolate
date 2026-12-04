@@ -14,9 +14,10 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The one endpoint no user calls, and so the one without an AIsolate UI role: an airlock pod hands
- * over its audit lines with its ingest token, which {@link AuditService#ingest} checks against the
- * airlock each line names. Served on the ingest port alone ({@link AuditIngestPort}).
+ * One of the three endpoints of the ingest port, which no user calls and so name no AIsolate UI
+ * role: an airlock pod hands over its audit lines with its ingest token, which {@link
+ * AuditService#ingest} checks against the airlock each line names. Served on the ingest port alone
+ * ({@link AuditIngestPort}), beside the key endpoint and the code fetch.
  */
 @RestController
 @RequiredArgsConstructor

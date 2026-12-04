@@ -67,7 +67,8 @@ from your workflow](integrate.md).
 | `GET /monitoring` | backend | admin, developer of any space | Which of Monitoring's views the install has: `{tracing, metrics}`, each `true` when its store is configured; the AIsolate UI shows the rail item and a tab per view |
 | `GET /metrics?space=&airlock=&version=&period=` | backend, with a metrics store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's charts ([The metrics endpoint](#the-metrics-endpoint)) |
 | `GET /traces`, `GET /traces/{trace_id}` | backend, with a trace store configured (404 otherwise) | admin; a developer for the spaces they develop | Monitoring's traces: the exchanges, newest first; one exchange's audit line and its steps from the trace store ([The trace endpoints](#the-trace-endpoints)) |
-| `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One audit line in, appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
+| `POST /audit/events` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | One sealed audit line in, appended to its airlock's chain ([The audit endpoints](#the-audit-endpoints)) |
+| `POST /audit/keys` | backend, its ingest port 8085 only | an airlock pod, with its version's ingest token | A person's public key, for the pod to seal the text of their audit lines with ([`POST /v1/audit/keys`](#post-v1auditkeys)) |
 | `GET /code/{space}/{airlock}/{version}/{digest}` | backend, its ingest port 8085 only | the version's two pods, with its code token | The version's artifact at start ([The code fetch](#the-code-fetch)) |
 
 A space's and an airlock's `name` is its label, optional: a blank or missing one, on create or on a `PUT`, is
@@ -373,7 +374,7 @@ The audit lines, newest first (in the order the backend received them), a page a
 | `user` | only that user's (the token's e-mail, case ignored) |
 | `outcome` | `answered`, `dont_know`, `refused` or `error` |
 | `trace_id` | only the line of that exchange's trace (the chat answer's `trace_id`) |
-| `q` | only lines whose space, airlock, version, user, client, trace id or question holds it, case ignored (the Audit page's search) |
+| `q` | only lines whose space, airlock, version, user, client or trace id holds it, case ignored (the Audit page's search). The text is sealed, so it is not searched |
 | `from`, `to` | when the exchange began (`ts`), both included: a date in UTC (`2026-10-01`) or an instant (`2026-10-01T08:00:00Z`) |
 | `cursor` | the `next_cursor` of the page before |
 | `limit` | 1 to 200, default 50 |
@@ -381,10 +382,10 @@ The audit lines, newest first (in the order the backend received them), a page a
 ```json
 {
   "events": [
-    {"id": 1042, "received_at": "2026-10-18T09:12:03.120Z", "ts": "2026-10-18T09:11:57.006Z",
+    {"id": 1042, "received_at": "2026-10-16T20:58:44.120Z", "ts": "2026-10-16T20:58:38.434Z",
      "event": "exchange", "space": "acme", "airlock": "hr", "version": "v1", "revision": "7b2280eab4b5",
-     "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "user": "elena@example.com", "client": "acme-chat",
-     "outcome": "answered", "reason": null, "question": "What is my gross salary?",
+     "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "user": "eric@example.com", "client": "acme-chat",
+     "outcome": "answered", "reason": null, "text": "sealed", "key_id": "pk_00000000000000a1",
      "figures": {"sourced": 1, "computed": 0, "unsourced": 0, "mismatch": 0},
      "input_tokens": 1840, "output_tokens": 212, "duration_ms": 6114}
   ],
@@ -394,7 +395,9 @@ The audit lines, newest first (in the order the backend received them), a page a
 
 Each entry is the line's summary: the fields of the [audit line](security.md#audit-trail) of the same names,
 `input_tokens` and `output_tokens` its `model`'s (`null` when the provider reported none, and for a refusal),
-`figures` `null` when nothing was answered. `next_cursor` is `null` on the last page; a cursor is opaque. A
+`figures` `null` when nothing was answered. `text` is `sealed`, or `clear` for a line stored before sealing existed,
+and `key_id` is the key a sealed line is sealed with, `null` on a clear one. The summary has no question: the text is
+in the event, sealed. `next_cursor` is `null` on the last page; a cursor is opaque. A
 parameter that is not one of the above values is 400.
 
 ### `GET /v1/audit/events/{id}`
@@ -404,35 +407,40 @@ One line with all it recorded, and its link in the chain:
 ```json
 {
   "id": 1042,
-  "received_at": "2026-10-18T09:12:03.120Z",
+  "received_at": "2026-10-16T20:58:44.120Z",
   "prev_hash": "9c1d…64 hex digits",
   "hash": "e3b0…64 hex digits",
-  "event": {"ts": "2026-10-18T09:11:57.006Z", "event": "exchange", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "event": {"ts": "2026-10-16T20:58:38.434Z", "event": "exchange", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
             "space": "acme", "airlock": "hr", "version": "v1", "revision": "7b2280eab4b5",
-            "user": "elena@example.com", "client": "acme-chat", "question": "What is my gross salary?",
-            "answer": "Your gross salary is 78,000 EUR.", "outcome": "answered", "reason": null,
-            "tools": [{"name": "read_my_records", "args": {"entity": "hr.compensation"}, "data_source": "hr",
-                       "rows": 1, "rule_version": "1.7b2280eab4b5", "sql_hash": "3f9a1c0d2b7e", "rows_hash": "5c1e…",
+            "user": "eric@example.com", "client": "acme-chat", "text": "sealed",
+            "outcome": "answered", "reason": null,
+            "tools": [{"name": "read_my_records", "data_source": "hr", "rows": 1,
+                       "rule_version": "v1.7b2280eab4b5", "sql_hash": "3f9a1c0d2b7e", "rows_hash": "5c1e…",
                        "error": null}],
-            "evidence": ["ev-1"], "verifiers": [],
+            "evidence": ["ev-1"], "verifiers": [{"name": "FigureVerifier", "verdict": "PASS"}],
             "figures": {"sourced": 1, "computed": 0, "unsourced": 0, "mismatch": 0},
-            "grounding": {"segments": [{"text": "Your gross salary is "}, {"figure": "f1"}, {"text": "."}],
-                          "figures": [{"id": "f1", "display": "78,000 EUR", "status": "sourced",
-                                       "source": {"evidence": "ev-1", "entity": "hr.compensation",
-                                                  "column": "gross_salary", "row_key": "3"}}],
-                          "tables": [], "quotes": []},
             "model": {"provider": "ollama", "name": "qwen3.6:27b-q4_K_M", "calls": 2,
                       "input_tokens": 1840, "output_tokens": 212},
-            "duration_ms": 6114}
+            "duration_ms": 6114,
+            "sealed": {"v": 1, "key_id": "pk_00000000000000a1", "wrapped_key": "OG4Zp9yBIE7+e3cSoQ9nCbPs…",
+                       "parts": {"question": {"n": "35q+d3wU6T1viZyd",
+                                              "c": "trWS83i98+e5YvMmavU2begBdCbMWoDprPg6YHRz9Q6byOLO9Y+o0hxJ"},
+                                 "answer": {"n": "Xvq7DTDjxGBAM7Cv",
+                                            "c": "qoS5Ni5TS0JiZC3HP9fG8uaeBf5rgnOsyfgiWNQT6H78akgE2whegaOU/eWgW0w7WvI="},
+                                 "grounding": {"n": "bF+S9w4NfoDpCtj/", "c": "rL2B5u78VXY3oWvR4vJCQwCm…"},
+                                 "tools": [{"n": "wQjSk/LpP0FBuL6M",
+                                            "c": "XqFLbvy2iCaOCOGAeI4PHzlEj0KzKMgqw/RVUccd+jB9sITXJxae9NJNXdQ="}]}}}
 }
 ```
 
-`event` is the audit line as the airlock pod sent it, every field described in [Security, Audit
-trail](security.md#audit-trail). Its `grounding` holds the answer's `segments`, `figures`, `tables` and
+`event` is the audit line as the airlock pod sent it, as stored, every field described in [Security, Audit
+trail](security.md#audit-trail) (the line above is a sealed one, `wrapped_key` and the grounding's ciphertext shortened
+with `…`). A sealed line has no `question`, `answer` or `grounding` and no `args` in its tools: they are
+in `sealed.parts`, ciphertext that cannot be read in AIsolate yet. A line stored before sealing existed has no `text` and holds
+its parts in clear. The `grounding` of such a line holds the answer's `segments`, `figures`, `tables` and
 `quotes` in the shapes of [the chat endpoint](#the-chat-endpoint), less what the cells held: no `value`,
 `subject`, `period` or `unit` anywhere in it (the rows stay with the data; `display` is what the user was
-told). So the answer can be shown with where each figure came from; `null` for a refusal, an error, or a
-line that predates it. `hash` is
+told), so the answer can be shown with where each figure came from; it is `null` for a refusal, an error, or a line that predates it. `hash` is
 `sha256(prev_hash || canonical event)` in hex, `prev_hash` the hash of the airlock's line before it (64 zeros
 for the airlock's first). 404 `unknown audit event`.
 
@@ -444,9 +452,9 @@ gets their spaces' lines, another space's 403), every page of it, as one file to
 
 | `format` | |
 |---|---|
-| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. |
-| `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored |
-| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)) |
+| `pdf` | `aisolate-audit-2026-10-19.pdf`: a plain report to read. A sealed line prints `Text sealed` where a line stored before sealing prints its question and answer |
+| `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all |
+| `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact |
 
 Another `format` is 400 `format: pdf, json or xbrl`.
 
@@ -488,22 +496,66 @@ on the version's page. All three parameters are required (400).
 How an airlock pod hands over its audit lines; nothing else calls it. Served on the backend's ingest port
 (8085), which only a version's pods reach (the backend's NetworkPolicy admits them alone, and theirs reaches no
 other port of the backend); the API port answers it 404, and the ingest port answers nothing else but the
-[code fetch](#the-code-fetch).
+[key endpoint](#post-v1auditkeys) and the [code fetch](#the-code-fetch).
 
 ```
 POST /v1/audit/events
 Authorization: Bearer <the version's ingest token>
 Content-Type: application/json
 
-{"ts": "2026-10-18T09:11:57.006Z", "event": "exchange", "space": "acme", "airlock": "hr", "version": "v1", …}
+{"ts": "2026-10-16T20:58:38.434Z", "event": "exchange", "space": "acme", "airlock": "hr", "version": "v1",
+ "text": "sealed", …, "sealed": {"v": 1, "key_id": "pk_00000000000000a1", "wrapped_key": "…", "parts": {…}}}
 ```
 
 201 `{"id": 1042}`; an exact repeat of a line already stored (a retry whose answer was lost) is 200 with the
 stored line's `id`. No token is 401. A token that is not the ingest token of the version the line names (its
 `space`, `airlock` and `version`) is 403: one version's pod cannot write another's lines. A body that is no
 audit line (no `ts`, `event`, `space`, `airlock`, `version` or `outcome`, or an unknown `event` or `outcome`)
-is 400. The token is no user's: this and the code fetch are the endpoints that take no user token
+is 400, and so is a line that is not sealed: its `text` is not `sealed`, it still carries a `question`, `answer` or
+`grounding` or an `args` in a tool, or its `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex
+digits, no `wrapped_key`, `parts` that are no object, or `parts.tools` not as long as `tools`). The 400 names the
+field, never a value. A name that holds a slash is no version's, so it is 403 whatever the token. The token is no
+user's: this, the key endpoint and the code fetch are the endpoints that take no user token
 ([Security, Audit trail](security.md#audit-trail)).
+
+### `POST /v1/audit/keys`
+
+How an airlock pod gets the public key of the person who asked, to seal the text of their audit lines
+([Security, Sealed text](security.md#sealed-text)); nothing else calls it. Served on the ingest port (8085) beside
+the ingest, with the same version's ingest token; the API port answers it 404. The pod asks at admission for the
+token's `sub`, and the backend makes the person's key the first time anyone asks.
+
+```
+POST /v1/audit/keys
+Authorization: Bearer <the version's ingest token>
+Content-Type: application/json
+
+{"space": "acme", "airlock": "hr", "version": "v1", "subject": "<the token's sub>"}
+```
+
+200 `{"key_id": "pk_00000000000000a1", "public_key": "MIIB…", "algorithm": "RSA-OAEP-256"}`: `public_key` is the key's
+DER SubjectPublicKeyInfo in standard base64 with its padding, an RSA key of 3,072 bits with the public exponent 65537,
+and `algorithm` how the pod wraps a line's key with it. A pod refuses any other algorithm and any other key, and a key
+written otherwise (without its padding, in the URL-safe alphabet or broken into lines). A body sent without
+`Content-Type: application/json` is 415 before any of these. The statuses, in the order the backend decides them:
+
+| Status | When |
+|---|---|
+| 401 | No token |
+| 400 | A body that is no request: larger than 4 KiB, not a JSON object, or a `space`, `airlock`, `version` or `subject` that is not a non-blank string |
+| 403 | A token that is not the ingest token of the version the body names; a name that holds a slash is no version's |
+| 400 | A `subject` no key can be for |
+| 200 | The person has a key: it is answered whatever the limit and the key service say, and so is a key the present master key did not wrap, with a WARN in the backend's log naming the key ([Person keys](security.md#person-keys)) |
+| 429 | The person has no key and the airlock made its new keys of the last minute: `platform.audit.keys.newPerMinute`, default 60, [Configuration](configuration.md) |
+| 503 | The key service cannot make a key now |
+| 200 | The person had no key and one was made |
+
+The limit is per airlock, over all its versions, counts the attempts to make a key (a person who has one is never counted) and is kept in memory, so each
+backend replica counts its own. A creation the key service refuses (503) counts against the minute, and pods that ask
+at once for one new person each count one. Nothing in a refusal quotes the subject, the token or a key. A pod does
+not ask for a name UTF-8 cannot encode (an unpaired surrogate), which written as `?` could name another person, and
+treats it as it treats every answer but a usable 200: with `platform.audit.failClosed` on, the default, the request is refused with 503 `audit unavailable`, or with
+it off the exchange is answered and its line dropped ([Audit](audit.md#how-a-line-reaches-the-backend)).
 
 ## The trace endpoints
 
@@ -515,16 +567,16 @@ get 403: the audit pages are theirs.
 ### `GET /v1/traces`
 
 The exchanges and refusals, newest first, read from the audit trail as `GET /v1/audit/events` reads it, a page
-at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there, and `q`: only the exchanges
-whose question holds that text, case ignored (`%` and `_` are characters, not wildcards). A developer naming
+at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q`
+(the text is sealed, so there is nothing to search), and a request that sends one gets the unfiltered page. A developer naming
 another space's `space` gets the 403 that names it.
 
 ```json
 {
   "traces": [
-    {"id": 1042, "ts": "2026-10-18T09:11:57.006Z", "event": "exchange", "space": "acme", "airlock": "hr",
-     "version": "v1", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "user": "elena@example.com", "outcome": "answered",
-     "reason": null, "question": "What is my gross salary?", "model": "granite4.1:8b", "model_calls": 2, "tool_calls": 1,
+    {"id": 1042, "ts": "2026-10-16T20:58:38.434Z", "event": "exchange", "space": "acme", "airlock": "hr",
+     "version": "v1", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "user": "eric@example.com", "outcome": "answered",
+     "reason": null, "model": "granite4.1:8b", "model_calls": 2, "tool_calls": 1,
      "input_tokens": 1840, "output_tokens": 212, "duration_ms": 6114}
   ],
   "next_cursor": "1041"
@@ -542,7 +594,7 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 {
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "event_id": 1042,
-  "event": {"ts": "2026-10-18T09:11:57.006Z", "event": "exchange", "question": "What is my gross salary?", …},
+  "event": {"ts": "2026-10-16T20:58:38.434Z", "event": "exchange", "text": "sealed", …, "sealed": {…}},
   "spans_status": "held",
   "steps": [
     {"id": "ca37c9288923845c", "name": "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat",
@@ -553,8 +605,8 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 }
 ```
 
-`event` is the audit line as `GET /v1/audit/events/{id}` gives it: the question, the answer and the tools'
-arguments and row counts come from it, never from a span ([What never goes into a
+`event` is the audit line as `GET /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line
+stored before sealing the question, the answer and the arguments, come from it, never from a span ([What never goes into a
 span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
 holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or
 `unavailable` when the store did not answer. `steps` is `null` unless `held`.
@@ -613,7 +665,7 @@ Errors are RFC 9457 problem documents.
 | 403 | `forbidden`. At an airlock pod: a user neither its space nor its airlock lists, a calling client it does not admit, or, of a draft, a person who is not one of its testers; the reason (`role`, `client` or `tester`) goes to the pod's log ([The gates](security.md#the-gates)). At the backend: a token without the UI roles; a building route for a caller who is no builder, developer or admin of the space (`You are not a builder of space …`); a reveal's refusals add a `reason` property (`wrong_client`, `no_auth_time`, `stale_login`) ([reveal](#post-v1credentialssecretrefreveal)) |
 | 404 | `unknown airlock`, `unknown version`, `unknown space`, `unknown credential`; at a pod, any path but its own |
 | 409 | On the building routes: a step the version's state does not allow (`state: a stopped version cannot be saved`), a limit reached, a name that is taken, an approval of a request its builder saved since. A reveal's three refusals (`no_ciphertext`, `key_changed`, `unreadable`) ([reveal](#post-v1credentialssecretrefreveal)). A create whose id is taken, then one whose cluster name, `<space>`, `<space>-<airlock>` or `<space>-<airlock>-<version>`, another one has (a deploy's too) |
-| 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame |
+| 500, 503 | The JSON form of a chat exchange that could not finish, as the [chat endpoint](#the-chat-endpoint) says: 503 when the model server cannot be reached or the airlock's model has no endpoint, 500 otherwise; the stream puts the same sentence in an `error` frame. With `platform.audit.failClosed` on, the default, a 503 `audit unavailable` comes before either, as a refusal to start: the exchange's audit line cannot be kept (the buffer is full), or the asker's key cannot be had; with it off the exchange runs and its line is dropped ([Audit](audit.md#how-a-line-reaches-the-backend)) |
 
 ## The deploy call
 
