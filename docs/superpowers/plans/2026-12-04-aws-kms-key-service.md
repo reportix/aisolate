@@ -154,8 +154,9 @@ differently; where the two differ, the code and this list are right.
   `aisolate-audit-approver` are planned; a cancelled deletion leaves the key disabled until it is enabled. On top of
   plan D's conversations the pages say that with `aws-kms` a memory key opens with one logged `Decrypt` per person per
   five minutes of activity, which the key policy lets the backend's role do at any time; that a person's first
-  conversation costs one `GenerateDataKeyWithoutPlaintext`; that another KMS key replaces each memory key at its
-  person's next conversation, and a refusal from KMS replaces none; that a scheduled deletion stops a person's
+  conversation costs one `GenerateDataKeyWithoutPlaintext`; that after a switch to another KMS key each memory key
+  is replaced at its person's next conversation, as is one KMS refuses with `InvalidCiphertextException` or
+  `IncorrectKeyException`, and any other refusal replaces none; that a scheduled deletion stops a person's
   conversations once their memory key has left the backend's memory, and a deleted key takes every conversation; and
   that whoever acts as the backend's AWS role, with the database, opens every conversation, as the `audit-key` Secret
   does with `secret`.
