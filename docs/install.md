@@ -273,18 +273,24 @@ the policy: keep it, since a key whose administrators' role is lost is left to A
 }
 ```
 
-AIsolate opens no audit key yet. Planned: openings, approved under a two-person rule by holders of the realm role
-`aisolate-audit-approver`. The key policy chosen at install decides how KMS takes part in them.
+AIsolate opens a person's audit key only to read that person's lines within an opening
+([Audit, Openings](audit.md#openings)): an auditor's request, which a holder of the realm role
+`aisolate-audit-approver` other than the requester approves (by default; with `platform.audit.openings.approvals: 1`
+each request is approved as it is made, and its record says so). The key policy chosen at install decides how KMS
+takes part in them.
 
-- **By default** (the policy above), the backend's role may open audit keys at any time; the openings AIsolate plans,
-  which a second person with the realm role `aisolate-audit-approver` will approve, will decide when it does, and KMS
-  logs every opening.
+- **By default** (the policy above), the backend's role may decrypt audit keys at any time, and the openings decide
+  when it does: the backend unwraps the person's key on the first read within an approved opening, records the unwrap
+  on the opening's record (`key_unwrapped`), and keeps the key in memory for at most five minutes. KMS logs every
+  `Decrypt`.
 - **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
   statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
-  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
-  will wait for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
-  audit line of that person for as long as it lives: the period and the scope are AIsolate's to enforce, so retire it
-  promptly. The approvers' AWS role belongs to the people who will hold the realm role `aisolate-audit-approver`.
+  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), a read within
+  the opening is 503 `waiting for the key service`, and a retired grant can also keep working for up to five
+  minutes. A grant opens every audit line of that person for as long as it lives: the period and the scope are
+  AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the people who hold the realm role
+  `aisolate-audit-approver`. With `platform.audit.openings.approvals: 1` AIsolate asks no second person, and the
+  grant is then the only one.
 
 ```json
     {
@@ -328,7 +334,8 @@ aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12
   --grant-id <the grant id create-grant answered>
 ```
 
-`<subject>` is the person's `sub`, exactly. This grant is what each opening will need.
+`<subject>` is the person's `sub`, exactly: the opening's page in the AIsolate UI shows it as **Subject**. This grant
+is what each opening needs.
 
 ## Builders
 
