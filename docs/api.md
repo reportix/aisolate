@@ -580,8 +580,8 @@ is 400, and so is a line that is not sealed: its `text` is not `sealed`, it stil
 `grounding` or an `args` in a tool, or its `sealed` is no seal (`v` not 1, a `key_id` that is not `pk_` and 16 hex
 digits, no `wrapped_key`, `parts` that are no object, or `parts.tools` not as long as `tools`). The 400 names the
 field, never a value. A name that holds a slash is no version's, so it is 403 whatever the token. The token is no
-user's: this, the key endpoint, the code fetch and the conversations' append take no person's token, and the
-conversations' open alone takes one ([Security, Audit trail](security.md#audit-trail)).
+user's: this, the key endpoint, the code fetch and the conversations' append take no person's token; the
+conversations' open and history requests take one ([Security, Audit trail](security.md#audit-trail)).
 
 ### `POST /v1/audit/keys`
 
@@ -628,8 +628,8 @@ How an airlock pod keeps a person's conversation at the backend. These calls are
 client names a conversation in its chat request and reads its history at the airlock, and never calls them. Served on the backend's ingest port (8085)
 alone, as [the audit endpoint](#post-v1auditevents) is; the API port answers them 404, and a request to the ingest
 port that is none of its calls is 404. The open and the append are `POST`, with `Content-Type: application/json`, and answer
-with `Cache-Control: no-store`. A body is read whatever its content type, and one over 1 MiB is 400
-(`larger than 1 MiB`), as is one that is no JSON object (`not a JSON object`).
+with `Cache-Control: no-store`. A body is read whatever its content type, and one over the limit is 400, as is one that is no JSON object (`not a JSON object`). The open's limit is 1 MiB
+(`larger than 1 MiB`); the append's is 1 MiB and twice `maxAnswerBytes`, 1,572,864 bytes by default (`larger than <n> bytes`, `n` the limit). A history request has no body.
 
 ### `POST /v1/conversations/open`
 

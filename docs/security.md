@@ -168,7 +168,7 @@ unchanged, to the backend's ingest port when a person's conversation is opened a
 it can only replay tokens it holds, for their remaining lifetime. The model gets none of this: `Principal` is
 built only from validated claims plus the identity join, never from tool arguments, the prompt or the request
 body, and the agent loop receives no identity at all. Operators and application users carry the same audience but come from their own issuers;
-each process accepts the issuer it is set to for each endpoint: the backend the operators' on its API and the users' on the ingest port's open alone. Roles decide what each may do.
+each process accepts the issuer it is set to for each endpoint: the backend the operators' on its API and the users' on the ingest port's open and history requests, and none on its append. Roles decide what each may do.
 
 ## Rules become SQL
 
@@ -352,9 +352,10 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
   conversation the request names (the template's `SessionMemory`, the last three); the person's default conversation
   needs no id to be guessed. In every airlock that keeps conversations it can also list, read and delete that person's
   conversations there, answers included: history is the person's own, and the token is the person.
-- **Old answers stay visible to their owner.** An answer is kept for the airlock's retention days whatever the airlock's
-  documents say since: a rule set tightened, a data source's access withdrawn or a tool removed leaves the answers
-  already kept readable to the person they were given to, as the person already saw them.
+- **Old answers stay visible to their owner.** A person still admitted to an airlock that keeps conversations reads
+  the answers given before their rights to some data changed, as they already saw them. Retention bounds it: a
+  conversation goes after its idle days, counted from its last exchange, so one still in use outlives them, and a
+  conversation holds at most its last exchanges (`AISOLATE_CONVERSATIONS_MAX_EXCHANGES`). An admin can erase them.
 - **The developer's code shares the pod.** The pod holds the version's ingest token and the tokens of the people
   asking, so hostile code there could open the conversations of the people who ask that airlock, add questions to
   them, and fetch the history of the people whose tokens the pod holds, answers included. It already sees every
