@@ -181,15 +181,35 @@ compact:
   date) as its text. The matched rules' names are not in it: the result's `rules` carries them;
 - non-ASCII characters unescaped, control characters as `audit/rows-hash.json` writes them (`\u001F`).
 
+Values no case can carry, since a case's number reads as a decimal or a whole number and JSON has no NaN, are
+written as `ObligationsHash` writes them, and the Python runtime writes them the same way:
+
+- a float (Java `Double` and `Float`, Python `float`): a JSON number, its shortest round-trip text in plain notation
+  without its fraction's trailing zeros (`2.0` → `2`, `1e20` → `100000000000000000000`, `1e-7` → `0.0000001`, `-0.0`
+  → `0`). That is Java's `Double.toString`, which, where the shortest text is one digit, takes the closest two
+  instead: 2^-1074 is `4.9E-324`, where Python's `repr` says `5e-324`;
+- NaN, infinity and minus infinity: the JSON strings `"NaN"`, `"Infinity"` and `"-Infinity"`, the Java text of a
+  `Double` or a `Float` that is not finite; a Python `Decimal` NaN or infinity likewise, which a `BigDecimal` cannot
+  be;
+- any other type (a UUID, a date, a timestamp): the JSON string of its text, Java's `toString`, Python's `str`.
+
+Not guaranteed the same text in both runtimes: a float32 value (a Java `Float`, as a driver reads a `real` column,
+writes `0.1` where Python, which reads the column as a double, writes `0.10000000149011612`) and a timestamp (a Java
+`Timestamp` writes `2024-01-31 10:00:00.0`, a `LocalDateTime` `2024-01-31T10:00`, Python's `datetime`
+`2024-01-31 10:00:00`). A UUID and a date are written alike.
+
 So two people whose calls applied the same restrictions get the same fingerprint, whatever the rules' order or names,
 and two whose row filter bound different values do not: a filter binding the asker's own identity gives each person a
 fingerprint of their own, which is intended. Pinned: a decimal's scale (`decimal-2-50`, `decimal-2-5` and
 `decimal-2-500` share one hash), plain notation (`whole-decimal`), byte order (`astral-after-bmp`: U+FFFF before
 U+1F600, where Java's `String.compareTo`, which orders UTF-16 units, puts U+1F600 first; Python's string order is
-the byte order), a predicate two rules grant counted once (`repeated-predicate`), and neither the rules' names nor
-the order the obligations come in (`reordered`, `unsorted-columns-and-predicates`). Python's `json.dumps` writes
-`\u001f` in lower case; the Python runtime must produce Java's text. A `\uXXXX` in the file's JSON is the file's own
-escape except in `control-character`'s `canonical`, which spells `\\u001F`: there it is the text's.
+the byte order), a predicate two rules grant counted once (`repeated-predicate`), a boolean told from a whole number
+(`boolean-value`: `true` and `1` are two texts, though Python's `True == 1` and a set of the two holds one), that the
+rules' names are not hashed (`reordered`) and that the order the obligations come in does not count
+(`unsorted-columns-and-predicates`). Python's `json.dumps` writes `\u001f` in lower case; the Python runtime must
+produce Java's text. A `\uXXXX` in the file's JSON is the file's own escape (`astral-after-bmp` spells U+FFFF and
+U+1F600 so, as `￿` and `😀`) except in `control-character`'s `canonical`, which spells `\\u001F`:
+there it is the text's.
 
 The tool result carries the fingerprint after `labels` (`rules/compensation.json`). A denied query's empty result
 carries `""`, and so does a result a tool built itself, unless it copies one from a governed query's result.

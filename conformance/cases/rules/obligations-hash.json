@@ -1,5 +1,5 @@
 {
-  "description" : "obligations_hash of a governed query's result (ObligationsHash): sha256, lower-case hex, of the UTF-8 bytes of the canonical text of {all_rows, hidden, masked, min_group_size, rows, rule_version}, keys in that order, written compact. rows: each bound predicate {column, value} once, ordered by the UTF-8 bytes of its own canonical text, [] when all_rows is true. hidden and masked sorted by their UTF-8 bytes. min_group_size a whole number or null. A value: a string as a JSON string, a boolean, a whole number as its digits, a decimal as a JSON number in plain notation without its fraction's trailing zeros ('2.50' -> 2.5, '100.00' -> 100), any other type as its text. matched_rules are not in it. Non-ASCII characters unescaped, control characters escaped as Jackson writes them (\\t \\n \\r \\b \\f short, the rest \\u00XX with UPPER-case hex). Each case's obligations are written as the rules cases write them; parse them keeping decimals exact (Java USE_BIG_DECIMAL_FOR_FLOATS, Python parse_float=Decimal), a number with a fraction a decimal, one without a whole number. A \\uXXXX in this file is the file's own JSON escape, so the text holds the character itself, except where the canonical spells \\\\u001F: that is the text's escape of U+001F.",
+  "description" : "obligations_hash of a governed query's result (ObligationsHash): sha256, lower-case hex, of the UTF-8 bytes of the canonical text of {all_rows, hidden, masked, min_group_size, rows, rule_version}, keys in that order, written compact. rows: each bound predicate {column, value} once, ordered by the UTF-8 bytes of its own canonical text, [] when all_rows is true. hidden and masked sorted by their UTF-8 bytes. min_group_size a whole number or null. A value: a string as a JSON string, a boolean, a whole number as its digits, a decimal as a JSON number in plain notation without its fraction's trailing zeros ('2.50' -> 2.5, '100.00' -> 100), any other type as its text. matched_rules are not in it. Values no case can carry, as ObligationsHash writes them: a float (Java Double and Float, Python float) as a decimal number by its shortest round-trip text, in plain notation without trailing zeros (2.0 -> 2, 1e20 -> 100000000000000000000, -0.0 -> 0; where that text is one digit, Java's Double.toString takes the closest two, so 2^-1074 is 4.9E-324, not Python's 5e-324); NaN, Infinity and -Infinity as the JSON strings NaN, Infinity and -Infinity, their Java text, and so a Python Decimal NaN or infinity (a BigDecimal has none); any other type (a UUID, a date, a timestamp) as the JSON string of its text, Java's toString, Python's str. A float32 value (a Java Float, as a driver reads a real column, where Python reads a double) and a timestamp are not guaranteed the same text in both runtimes. Non-ASCII characters unescaped, control characters escaped as Jackson writes them (\\t \\n \\r \\b \\f short, the rest \\u00XX with UPPER-case hex). Each case's obligations are written as the rules cases write them; parse them keeping decimals exact (Java USE_BIG_DECIMAL_FOR_FLOATS, Python parse_float=Decimal), a number with a fraction a decimal, one without a whole number. A \\uXXXX in this file is the file's own JSON escape, so the text holds the character itself, except where the canonical spells \\\\u001F: that is the text's escape of U+001F.",
   "cases" : [ {
     "id" : "own-row",
     "description" : "an employee's own row: the identity join bound 2",
@@ -158,10 +158,10 @@
       "all_rows" : false,
       "rows" : [ {
         "column" : "nickname",
-        "value" : "😀"
+        "value" : "\uD83D\uDE00"
       }, {
         "column" : "nickname",
-        "value" : "￿"
+        "value" : "\uFFFF"
       } ],
       "hidden" : [ ],
       "masked" : [ ],
@@ -169,7 +169,7 @@
       "matched_rules" : [ "own-nickname", "former-nickname" ]
     },
     "expect" : {
-      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"nickname\",\"value\":\"￿\"},{\"column\":\"nickname\",\"value\":\"😀\"}],\"rule_version\":\"0123456789ab\"}",
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"nickname\",\"value\":\"\uFFFF\"},{\"column\":\"nickname\",\"value\":\"\uD83D\uDE00\"}],\"rule_version\":\"0123456789ab\"}",
       "obligations_hash" : "a281b6132c758aaecf2f2dbfbd68ac456ab71128fefbf069dde466c9c73d5968"
     }
   }, {
@@ -195,8 +195,30 @@
       "obligations_hash" : "732253eaaa19f7abaacbb6dded8cfd9ac7f515f04c99acf74e31948672302ee5"
     }
   }, {
+    "id" : "boolean-value",
+    "description" : "a predicate bound to the boolean true, given first, beside one bound to the whole number 1 on the same column: true and 1 are two texts, so both are kept, 1 first by its bytes. A runtime whose true is a 1 (Python's bool is an int) must still tell them apart",
+    "rule_version" : "0123456789ab",
+    "obligations" : {
+      "all_rows" : false,
+      "rows" : [ {
+        "column" : "active",
+        "value" : true
+      }, {
+        "column" : "active",
+        "value" : 1
+      } ],
+      "hidden" : [ ],
+      "masked" : [ ],
+      "min_group_size" : null,
+      "matched_rules" : [ "active-flag", "active-number" ]
+    },
+    "expect" : {
+      "canonical" : "{\"all_rows\":false,\"hidden\":[],\"masked\":[],\"min_group_size\":null,\"rows\":[{\"column\":\"active\",\"value\":1},{\"column\":\"active\",\"value\":true}],\"rule_version\":\"0123456789ab\"}",
+      "obligations_hash" : "dbb322b242cd868e0b059c0c5aa88c7002ba4e49ffdc3978340fcbea230c825d"
+    }
+  }, {
     "id" : "reordered",
-    "description" : "own-row's predicates, hidden and masked columns, given in another order and by other rules: the rules' names are not part of the fingerprint",
+    "description" : "own-row's restrictions granted by other rules: the rules' names are not hashed, so the fingerprint is own-row's. The order the lists come in is unsorted-columns-and-predicates'",
     "rule_version" : "0123456789ab",
     "obligations" : {
       "masked" : [ "iban" ],
