@@ -127,6 +127,24 @@ def test_given_denied_query_when_result_empty_then_nothing_to_see() -> None:
     assert result == Result("", 0, (), (), "v1.abc", (), "", None)
 
 
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(Result("e", 1, ["a"], [{"a": 1}], "v", ["r"], "h", None), id="built before the fingerprint"),
+        pytest.param(Result("e", 1, ["a"], [{"a": 1}], "v", ["r"], "h"), id="built before labels"),
+        pytest.param(Result.empty("e", "v"), id="a denied query"),
+    ],
+)
+def test_given_a_result_built_without_the_fingerprint_when_read_then_it_carries_the_empty_one(result: Result) -> None:
+    # Arrange: a tool's own result, or a query that applied nothing
+
+    # Act
+    fingerprint = result.obligations_hash
+
+    # Assert: empty, never None, so the audit line tells "nothing applied" from "not sent"
+    assert fingerprint == ""
+
+
 def test_given_lists_when_result_and_labels_made_then_held_as_tuples() -> None:
     # Arrange / Act
     result = Result("e", 1, ["a"], [{"a": 1}], "v", ["r"], "h", Labels(masked=["iban"], facts=["drug"]))

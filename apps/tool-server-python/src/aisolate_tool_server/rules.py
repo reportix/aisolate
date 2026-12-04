@@ -4,10 +4,13 @@ server's ``RulesEvaluator``, ``Obligations``)."""
 from __future__ import annotations
 
 import enum
+import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -153,6 +156,108 @@ def evaluate(principal: Principal, rule_set: RuleSet, action: Action) -> Obligat
         all_rows, tuple(rows), frozenset(hidden), frozenset(masked - hidden), min_group_size,
         tuple(r.name for r in matched),
     )
+
+
+def canonical_obligations(rule_version: str, obligations: Obligations) -> str:
+    """The text ``obligations_hash`` is taken of (Java: ``ObligationsHash.canonical``, held to the same
+    ``conformance/cases/rules/obligations-hash.json``): ``all_rows``, ``hidden``, ``masked``, ``min_group_size``,
+    ``rows``, ``rule_version``, in that order, compact. The matched rules' names are not in it: the result's ``rules``
+    carries them. Written here rather than by ``json.dumps``, whose escapes and numbers are not Jackson's."""
+    # A rule granting every row makes the predicates moot: they restrict nothing.
+    rows = () if obligations.all_rows else _predicates(obligations.rows)
+    return (
+        '{"all_rows":' + _text(obligations.all_rows)
+        + ',"hidden":' + _text(sorted(obligations.hidden, key=_utf8))
+        + ',"masked":' + _text(sorted(obligations.masked, key=_utf8))
+        + ',"min_group_size":' + _text(obligations.min_group_size)
+        + ',"rows":[' + ",".join(rows) + "]"
+        + ',"rule_version":' + _text(rule_version) + "}"
+    )
+
+
+def obligations_hash(rule_version: str, obligations: Obligations) -> str:
+    """:func:`canonical_obligations`' SHA-256: 64 lower-case hex digits (Java: ``ObligationsHash.of``)."""
+    return hashlib.sha256(_utf8(canonical_obligations(rule_version, obligations))).hexdigest()
+
+
+def _utf8(text: str) -> bytes:
+    """``String.getBytes(UTF_8)``: a lone surrogate, which a token's JSON may escape and UTF-8 cannot hold, as ``?``."""
+    return text.encode("utf-8", "replace")
+
+
+def _predicates(predicates: Sequence[RowPredicate]) -> list[str]:
+    """Each predicate's text once, ordered by its UTF-8 bytes: two rules granting the same one, or the same value
+    bound as 2 and 2.0, restrict the same rows. Kept apart by text, never by value: ``True == 1``, and a set of the
+    two holds one."""
+    by_bytes: dict[bytes, str] = {}
+    for predicate in predicates:
+        text = '{"column":' + _text(predicate.column) + ',"value":' + _text(_bound(predicate.value)) + "}"
+        by_bytes.setdefault(_utf8(text), text)
+    return [by_bytes[key] for key in sorted(by_bytes)]
+
+
+def _bound(value: Any) -> Any:
+    """A bound value as ``ObligationsHash.value`` writes it: a rule's literal or a principal attribute, a token claim
+    or whatever the identity join's driver returned. A number keeps no scale, so ``2.50`` from one driver and ``2.5``
+    from another are one value; anything that is no JSON value is written as its text (``Double.toString`` of a NaN
+    or an infinity, ``toString`` of a UUID or a date)."""
+    match value:
+        case None | bool() | int() | str():
+            return value
+        case Decimal() if value.is_finite():
+            return value
+        case float() if math.isfinite(value):
+            return _double(value)
+        case float() | Decimal():
+            special = Decimal(value)  # one test for both, a signalling NaN, which a comparison refuses, included
+            return "NaN" if special.is_nan() else "-Infinity" if special.is_signed() else "Infinity"
+    return str(value)
+
+
+def _double(number: float) -> Decimal:
+    """``BigDecimal.valueOf(double)``, the digits of ``Double.toString``: ``repr``'s shortest round-trip digits,
+    except that where those are one digit Java takes the closest two (``5e-324`` is ``4.9E-324``)."""
+    shortest = Decimal(repr(number))
+    if len(_digits(shortest).rstrip("0")) > 1:
+        return shortest
+    return Decimal(f"{Decimal(number):.1e}")
+
+
+def _digits(number: Decimal) -> str:
+    return "".join(map(str, number.as_tuple().digits))
+
+
+def _text(value: Any) -> str:
+    """One JSON value as Jackson writes it."""
+    match value:
+        case None:
+            return "null"
+        case bool():  # before int: a bool is one
+            return "true" if value else "false"
+        case int():
+            return int.__repr__(value)  # the digits, where a subclass's str may be a name
+        case Decimal():
+            return _plain(value)
+        case str():
+            return '"' + _ESCAPED.sub(lambda m: _SHORT_ESCAPES.get(m[0]) or f"\\u{ord(m[0]):04X}", value) + '"'
+        case list():
+            return "[" + ",".join(map(_text, value)) + "]"
+    raise TypeError(f"not a canonical JSON value: {type(value).__name__}")
+
+
+_ESCAPED = re.compile('["\\\\\x00-\x1f]')
+_SHORT_ESCAPES = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"}
+"""Jackson's; any other control character is ``\\u00XX`` in upper-case hex, where ``json.dumps`` writes lower case."""
+
+
+def _plain(number: Decimal) -> str:
+    """``stripTrailingZeros().toPlainString()``, exactly: ``normalize`` would round to the context's 28 digits."""
+    if number.is_zero():
+        return "0"  # a BigDecimal has no negative zero
+    sign, _, exponent = number.as_tuple()
+    digits = _digits(number)
+    stripped = digits.rstrip("0")
+    return format(Decimal((sign, tuple(map(int, stripped)), exponent + len(digits) - len(stripped))), "f")
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

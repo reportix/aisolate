@@ -1,0 +1,100 @@
+"""``conformance/cases/rules/obligations-hash.json``: the fingerprint of the restrictions a governed query applied,
+its canonical text and its hash. The file's hashes were taken of hand-written texts, not of either runtime's output,
+so the code is held to the rule, not to itself."""
+
+import datetime
+import math
+import uuid
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from conftest import case_file, ids
+
+from aisolate_tool_server import rules
+
+CASES = case_file("rules/obligations-hash.json")
+
+
+def _obligations(written: dict[str, Any]) -> rules.Obligations:
+    return rules.Obligations(
+        written["all_rows"],
+        tuple(rules.RowPredicate(row["column"], row["value"]) for row in written["rows"]),
+        frozenset(written["hidden"]),
+        frozenset(written["masked"]),
+        written["min_group_size"],
+        tuple(written["matched_rules"]),
+    )
+
+
+def _bound(value: Any) -> rules.Obligations:
+    return rules.Obligations(False, (rules.RowPredicate("c", value),), frozenset(), frozenset(), None, ())
+
+
+@pytest.mark.parametrize("case", CASES["cases"], ids=ids(CASES))
+def test_given_obligations_when_fingerprinted_then_the_cases_text_and_hash(case: dict[str, Any]) -> None:
+    # Arrange: read with decimals kept exact, so 2.50 reaches the code as the decimal it is
+    obligations = _obligations(case["obligations"])
+    expect = case["expect"]
+
+    # Act
+    canonical = rules.canonical_obligations(case["rule_version"], obligations)
+    fingerprint = rules.obligations_hash(case["rule_version"], obligations)
+
+    # Assert
+    assert canonical == expect["canonical"]
+    assert fingerprint == expect["obligations_hash"]
+
+
+# The README's "Values no case can carry": each text is the one ObligationsHash writes for the value, measured, and
+# for a Decimal NaN or infinity, which a BigDecimal cannot be, the float's.
+@pytest.mark.parametrize(
+    ("value", "written"),
+    [
+        pytest.param(2.5, "2.5", id="float"),
+        pytest.param(2.0, "2", id="whole float"),
+        pytest.param(1e20, "100000000000000000000", id="large float, plain"),
+        pytest.param(1e-7, "0.0000001", id="small float, plain"),
+        pytest.param(-0.0, "0", id="negative zero"),
+        pytest.param(5e-324, "0." + "0" * 323 + "49", id="one-digit float, Java's two digits"),
+        pytest.param(math.nan, '"NaN"', id="NaN"),
+        pytest.param(math.inf, '"Infinity"', id="infinity"),
+        pytest.param(-math.inf, '"-Infinity"', id="minus infinity"),
+        pytest.param(Decimal("NaN"), '"NaN"', id="decimal NaN"),
+        pytest.param(Decimal("-Infinity"), '"-Infinity"', id="decimal minus infinity"),
+        pytest.param(Decimal("-0.00"), "0", id="decimal negative zero"),
+        pytest.param(Decimal("1.234567890123456789012345678901234567890"), "1.23456789012345678901234567890123456789",
+                     id="decimal past the context's 28 digits"),
+        pytest.param(12345678901234567890123456789, "12345678901234567890123456789", id="big whole number"),
+        pytest.param(uuid.UUID("123e4567-e89b-12d3-a456-426614174000"), '"123e4567-e89b-12d3-a456-426614174000"',
+                     id="uuid"),
+        pytest.param(datetime.date(2024, 1, 31), '"2024-01-31"', id="date"),
+        pytest.param('"\\\b\t\n\f\r\x00\x0b', '"\\"\\\\\\b\\t\\n\\f\\r\\u0000\\u000B"', id="escapes"),
+        pytest.param("a/b\x7f ", '"a/b\x7f "', id="what Jackson leaves as it is"),
+    ],
+)
+def test_given_a_value_no_case_carries_when_fingerprinted_then_written_as_java_writes_it(
+    value: Any, written: str
+) -> None:
+    # Arrange
+    obligations = _bound(value)
+
+    # Act
+    canonical = rules.canonical_obligations("rv", obligations)
+
+    # Assert
+    assert canonical == (
+        '{"all_rows":false,"hidden":[],"masked":[],"min_group_size":null,"rows":[{"column":"c","value":' + written
+        + '}],"rule_version":"rv"}'
+    )
+
+
+def test_given_a_lone_surrogate_when_fingerprinted_then_hashed_as_java_hashes_it() -> None:
+    # Arrange: a token's JSON may escape half a surrogate pair; UTF-8 cannot hold it, and Java's getBytes writes "?"
+    obligations = _bound("a\ud800b")
+
+    # Act
+    fingerprint = rules.obligations_hash("rv", obligations)
+
+    # Assert: ObligationsHash.of for the same obligations
+    assert fingerprint == "2b3b2a2518c05278ee2a889373567d1eadf6f856c84139e23f3ae15087113aab"
