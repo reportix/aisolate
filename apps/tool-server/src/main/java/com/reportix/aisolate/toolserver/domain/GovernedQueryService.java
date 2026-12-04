@@ -66,7 +66,7 @@ public class GovernedQueryService {
    * @param revision from the call's {@code _meta}; null when the caller named none
    * @param toolName a published tool: {@code tools/list} offers no other
    * @throws IllegalArgumentException the arguments do not fit: a tool error for the model
-   * @throws IllegalStateException the handler returned no {@link Result}: a generic tool error
+   * @throws NotAResultException the handler returned no {@link Result}: a generic tool error
    */
   public Result call(
       UserToken user,
@@ -143,14 +143,7 @@ public class GovernedQueryService {
         tool.handler().call(new Bound(policy, principal, plugin, customerDb), arguments);
     // The airlock reads a Result alone; anything else would reach the model as zero rows.
     if (!(returned instanceof Result result)) {
-      throw new IllegalStateException(
-          "plugin "
-              + plugin.name()
-              + ": tool "
-              + toolName
-              + " returned "
-              + (returned == null ? "null" : returned.getClass().getName())
-              + ", not a Result");
+      throw new NotAResultException(plugin.name(), toolName);
     }
     return result;
   }

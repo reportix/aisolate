@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from aisolate import Entity, Filter, Fn, Result, Tool, ToolPlugin
 from aisolate.build import Catalog
 from aisolate_runtime.config import Access, Configuration
+from aisolate_runtime import telemetry
 from aisolate_runtime.identity import DEFAULT_ROLES_CLAIM, Principal
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -85,6 +86,15 @@ class QueryFailed(RuntimeError):
     """A statement failed; the model sees the generic error, never the driver's text."""
 
 
+class NotAResult(RuntimeError):
+    """A tool's handler returned something other than a Result (Java: ``NotAResultException``): a type of its own,
+    so the pod's log, which names a failure by its types alone, says what happened. The message names the plugin and
+    the tool, never what was returned."""
+
+    def __init__(self, plugin: str, tool: str) -> None:
+        super().__init__(f"plugin {plugin}: tool {tool} returned no Result")
+
+
 class GovernedQueries:
     """The tool server's domain: gates, plugin, identity join, rules, SQL."""
 
@@ -123,7 +133,7 @@ class GovernedQueries:
         """Runs one call; ValueError for arguments that do not fit (a tool error the model sees).
         ``parent``: the request's trace context (the call runs on a worker thread)."""
         policy = self.policies.find(meta)
-        with tracer.start_as_current_span(f"governed query {tool}", context=parent) as span:
+        with telemetry.span(tracer, f"governed query {tool}", context=parent) as span:
             for key in ("airlock", "version", "revision"):
                 pin = meta.get(key) if meta is not None else None
                 _tag(span, f"aisolate.{key}", pin if isinstance(pin, str) else None)
@@ -162,7 +172,7 @@ class GovernedQueries:
         principal = Principal.of(claims, self.roles_claim, plugin.identity_attribute, identity)
         returned = published.handler(_Bound(self, policy, principal, plugin, data_source), arguments)
         if not isinstance(returned, Result):
-            raise RuntimeError(f"plugin {plugin.name}: tool {tool} returned {type(returned).__name__}, not a Result")
+            raise NotAResult(plugin.name, tool)
         return returned
 
     @staticmethod
@@ -208,7 +218,7 @@ class _Bound:
         if obligations is None:
             return Result.empty(name, self.policy.rule_version)
         query = compile(entity, obligations)
-        with tracer.start_as_current_span(f"sql {self.plugin.data_source}") as span:
+        with telemetry.span(tracer, f"sql {self.plugin.data_source}") as span:
             for key, value in (
                 ("airlock", self.policy.airlock), ("version", self.policy.version), ("revision", self.policy.revision),
                 ("data_source", self.plugin.data_source), ("entity", entity.name),

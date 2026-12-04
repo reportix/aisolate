@@ -1,18 +1,21 @@
-"""Spans, metrics and the management app on 9464 (docs/observability.md)."""
+"""Spans, metrics and the management app on 9464 (docs/observability.md); a failure as a pod's spans and log show it."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
 
 import httpx2
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
-from opentelemetry.trace import Tracer
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode, Tracer
 from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, disable_created_metrics, generate_latest
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -89,3 +92,51 @@ def management_app(ready: Callable[[], bool]) -> Starlette:
         Route("/actuator/health", readiness),
         Route("/actuator/prometheus", prometheus),
     ])
+
+
+def without_messages(failure: BaseException) -> str:
+    """A failure as a pod's log shows it (Java: ``AgentLoopService.withoutMessages`` in the airlock, ``FailureTrace``
+    in the tool server): the type of the exception and of each cause, each with its frames, where it was raised first as
+    the Java pods print them, and no message. A message can quote what the failing code was handling: the question or
+    the answer in the airlock pod; a value the database refused, or whatever a plugin's code wrote, in the tool server
+    pod. A pod's stdout is the SIEM's too, whether or not the pod seals."""
+    lines: list[str] = []
+    printed: set[int] = set()  # a chain that loops back on itself is printed once round
+    current: BaseException | None = failure
+    while current is not None and id(current) not in printed:
+        printed.add(id(current))
+        kind = type(current)
+        named = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+        lines.append(("Caused by: " if current is not failure else "") + named)
+        frames = []
+        tb = current.__traceback__
+        while tb is not None:
+            code = tb.tb_frame.f_code
+            frames.append(f"\tat {tb.tb_frame.f_globals.get('__name__', '?')}.{code.co_qualname}"
+                          f"({Path(code.co_filename).name}:{tb.tb_lineno})")
+            tb = tb.tb_next
+        lines.extend(reversed(frames))
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return "\n".join(lines)
+
+
+def failed(span: Span, error: BaseException) -> None:
+    """A failed span (Java: ``TracingConfig``): status ERROR and ``error.type``, never an exception's message or
+    event, since a message may quote a row, a prompt, a token or a value the database refused, and a span leaves the
+    pod."""
+    span.set_status(Status(StatusCode.ERROR))
+    span.set_attribute("error.type", type(error).__name__)
+
+
+@contextmanager
+def span(tracer: Tracer, name: str, context: Context | None = None,
+         kind: SpanKind = SpanKind.INTERNAL) -> Iterator[Span]:
+    """A span current while the block runs that records a failure by :func:`failed` alone: the SDK's own recording
+    would add the message and the traceback."""
+    with tracer.start_as_current_span(name, context=context, kind=kind, record_exception=False,
+                                      set_status_on_exception=False) as current:
+        try:
+            yield current
+        except BaseException as error:
+            failed(current, error)
+            raise

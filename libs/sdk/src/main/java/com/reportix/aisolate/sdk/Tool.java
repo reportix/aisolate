@@ -17,8 +17,9 @@ public record Tool(
     /**
      * Returns what the model gets: a {@link Result}, the governed query's or one built from its
      * rows. Anything else, null included, fails the call with a generic error and is logged under
-     * the plugin's name. Throw {@link IllegalArgumentException} for arguments that do not fit: the
-     * model sees that message and nothing else.
+     * the tool's name. Throw {@link IllegalArgumentException} for arguments that do not fit: the
+     * model sees that message and nothing else. Any other exception fails the call the same way,
+     * logged by its type and frames, never its message.
      */
     Object call(GovernedQuery query, Map<String, Object> arguments);
   }
