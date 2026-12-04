@@ -237,14 +237,15 @@ Support.
 AIsolate opens no audit key yet. Planned: openings, approved under a two-person rule by holders of the realm role
 `aisolate-audit-approver`. The key policy chosen at install decides how KMS takes part in them.
 
-- **By default** (the policy above), the backend's role may open audit keys at any time, AIsolate's two-person rule
-  decides when it does, and KMS logs every opening.
+- **By default** (the policy above), the backend's role may open audit keys at any time; the openings AIsolate plans,
+  which a second person with the realm role `aisolate-audit-approver` will approve, will decide when it does, and KMS
+  logs every opening.
 - **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
   statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
   when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
-  waits for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
+  will wait for the key service, and a retired grant can also keep working for up to five minutes. A grant opens every
   audit line of that person for as long as it lives: the period and the scope are AIsolate's to enforce, so retire it
-  promptly. The approvers' AWS role belongs to the same people as the realm role `aisolate-audit-approver`.
+  promptly. The approvers' AWS role belongs to the people who will hold the realm role `aisolate-audit-approver`.
 
 ```json
     {
