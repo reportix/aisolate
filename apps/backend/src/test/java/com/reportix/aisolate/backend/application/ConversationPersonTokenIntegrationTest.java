@@ -66,7 +66,8 @@ import org.springframework.transaction.support.TransactionOperations;
  * The open's check of a person's token (C2, check 5) against a users' identity provider served
  * here: keys that cannot be fetched are its absence, a 503, never a refusal; and a person whose
  * subject no key can be for is refused as a token is, before any key is made. And, people being
- * made here at will, a person whose memory key no longer opens (check 6, decision 2).
+ * made here at will, a person whose memory key no longer opens (check 6, decision 2), which their
+ * question replaces and reading their history leaves as it is.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -233,9 +234,46 @@ class ConversationPersonTokenIntegrationTest {
         .isNotEqualTo(staleKey);
   }
 
+  @Test
+  void givenAPersonWhoseMemoryKeyNoLongerOpensReadTheirHistory_whenTheyAsk_thenTheKeyIsReplaced() {
+    // Arrange: the person lists and reads their conversations first, which shows them unreadable
+    // and leaves the key as it is
+    String subject = "stale-" + UUID.randomUUID();
+    String token = signed(SERVED, subject);
+    String staleKey = keptByAnotherMasterKey(subject, "What is my notice period?");
+    HttpResponse<String> listed = history(token, "");
+    HttpResponse<String> read = history(token, "/" + CONVERSATION);
+    double replaced = counted("aisolate.conversations.keys.replaced");
+
+    // Act
+    HttpResponse<String> opened = open(token);
+
+    // Assert: history kept the key, and the question replaced it as before history was read
+    assertThat(listed.statusCode()).as(listed.body()).isEqualTo(200);
+    assertThat(JSON.readTree(listed.body()).path("conversations").get(0).get("title").isNull())
+        .isTrue();
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    assertThat(JSON.readTree(read.body()).path("exchanges").get(0).path("unreadable").asBoolean())
+        .isTrue();
+    assertThat(opened.statusCode()).as(opened.body()).isEqualTo(200);
+    assertThat(JSON.readTree(opened.body()).path("questions")).isEmpty();
+    assertThat(counted("aisolate.conversations.keys.replaced")).isEqualTo(replaced + 1);
+    assertThat(personKeys.find(subject, KeyPurpose.MEMORY).orElseThrow().keyId())
+        .isNotEqualTo(staleKey);
+  }
+
   private HttpResponse<String> open(String userToken) {
     return pod.open(
         ingestToken(space, airlock, "v1"), userToken, openBody(space, airlock, "v1", CONVERSATION));
+  }
+
+  /** A history request of v1: the list, or below it "/" and an id for a read. */
+  private HttpResponse<String> history(String userToken, String below) {
+    return pod.history(
+        "GET",
+        ingestToken(space, airlock, "v1"),
+        userToken,
+        "/v1/conversations/" + space + "/" + airlock + below + "?version=v1");
   }
 
   /**

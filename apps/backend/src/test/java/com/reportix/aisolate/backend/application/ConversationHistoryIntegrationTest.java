@@ -430,12 +430,13 @@ class ConversationHistoryIntegrationTest {
   // What does not open
 
   @Test
-  void givenAMemoryKeyReplaced_whenListedAndRead_thenNullTitlesAndUnreadableExchanges() {
+  void givenAMemoryKeyThatNoLongerOpens_whenListedAndRead_thenUnreadableAndTheKeyKept() {
     // Arrange: leo asks no other test of this class, so no key of his is in memory; his memory key
     // and two exchanges as a backend on another master key kept them
     String leo = Tokens.forUser("leo", "password");
-    keptByAnotherMasterKey(subject(leo), CONVERSATION, CONVERSATION);
+    String staleKey = keptByAnotherMasterKey(subject(leo), CONVERSATION, CONVERSATION);
     double before = unreadable();
+    double replacedBefore = replaced();
 
     // Act
     HttpResponse<String> listed = get(leo, KEEPS, "", "");
@@ -460,6 +461,11 @@ class ConversationHistoryIntegrationTest {
     assertThat(unreadable()).isEqualTo(before + 3);
     assertNoText(listed);
     assertNoText(read);
+    // reading is no question asked: the key stays for leo's next question to replace (plan D's
+    // decision 2), and a backend on a wrong master key loses no one's conversations to a reader
+    assertThat(personKeys.find(subject(leo), KeyPurpose.MEMORY).orElseThrow().keyId())
+        .isEqualTo(staleKey);
+    assertThat(replaced()).isEqualTo(replacedBefore);
   }
 
   @Test
@@ -966,9 +972,9 @@ class ConversationHistoryIntegrationTest {
    * The person's memory key as a backend on {@link #ANOTHER_MASTER_KEY} made it, which this one's
    * key service says does not open, and under it, in the airlock that keeps, one exchange of {@link
    * #QUESTION} and {@link #ANSWER} in each conversation named, as that backend stored them: a
-   * conversation named twice has two.
+   * conversation named twice has two. Answers the key's id.
    */
-  private void keptByAnotherMasterKey(String subject, String... conversationIds) {
+  private String keptByAnotherMasterKey(String subject, String... conversationIds) {
     SecretKeyService elsewhere = new SecretKeyService(ANOTHER_MASTER_KEY, false);
     CreatedKey made = elsewhere.createDataKey(subject, KeyPurpose.MEMORY);
     String keyId = "pk_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -994,6 +1000,7 @@ class ConversationHistoryIntegrationTest {
             ConversationSeal.seal(key, address, Part.ANSWER, utf8(ANSWER)));
       });
     }
+    return keyId;
   }
 
   /** A column of eric's conversation of that id in the airlock that keeps. */
@@ -1070,5 +1077,9 @@ class ConversationHistoryIntegrationTest {
 
   private double unreadable() {
     return meters.get("aisolate.conversations.unreadable").counter().count();
+  }
+
+  private double replaced() {
+    return meters.get("aisolate.conversations.keys.replaced").counter().count();
   }
 }

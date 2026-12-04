@@ -35,7 +35,10 @@ import tools.jackson.databind.JsonNode;
  * that is stored.
  *
  * <p>A stored text that does not open fails nothing: a title is then null and an exchange
- * unreadable, and each is counted (decisions 8 and 12). Nothing here logs, or puts into what it
+ * unreadable, and each is counted (decisions 8 and 12). Nor does a memory key that does not open,
+ * whose every text is then unreadable: reading never makes nor replaces a key, which the person's
+ * next question does (plan D's decision 2), so that a backend started on a wrong master key costs
+ * no one their conversations for merely reading them. Nothing here logs, or puts into what it
  * throws, a question, an answer, a title, a conversation id, a cursor, a token or a subject.
  */
 @Service
@@ -213,11 +216,11 @@ public class ConversationHistoryService {
             after == null ? null : after.id(),
             max + 1);
     List<Listed> page = rows.subList(0, Math.min(max, rows.size()));
-    // 7: only for a page with a text to open, so that a person without conversations has no key
-    // made for them
+    // 7: only for a page with a text to open, so that a page without one asks the key service
+    // nothing; null when the person has no key that opens
     SecretKey key =
         page.stream().anyMatch(listed -> listed.oldestQuestion() != null)
-            ? access.memoryKey(subject, airlock).key()
+            ? access.existingMemoryKey(subject, airlock).orElse(null)
             : null;
     List<Summary> summaries =
         page.stream()
@@ -253,8 +256,8 @@ public class ConversationHistoryService {
             .exchanges(asked.space(), asked.airlock(), subject, id, after, max + 1)
             .orElseThrow(ConversationHistoryService::noSuchConversation);
     List<SealedExchange> page = rows.subList(0, Math.min(max, rows.size()));
-    // 7: only for a page with a text to open
-    SecretKey key = page.isEmpty() ? null : access.memoryKey(subject, airlock).key();
+    // 7: only for a page with a text to open; null when the person has no key that opens
+    SecretKey key = page.isEmpty() ? null : access.existingMemoryKey(subject, airlock).orElse(null);
     List<Exchange> exchanges =
         page.stream().map(sealed -> exchange(sealed, key, asked, id, subject)).toList();
     return new Read(
@@ -351,10 +354,14 @@ public class ConversationHistoryService {
   }
 
   /**
-   * The question, or null when it does not open: sealed under a memory key since replaced, or
-   * changed where it is stored. Anything else the seal throws is a fault, not a text to skip.
+   * The question, or null when it does not open: sealed under a memory key since replaced, or one
+   * that no longer opens (key null), or changed where it is stored. Anything else the seal throws
+   * is a fault, not a text to skip.
    */
   private static String opened(SecretKey key, Address address, byte[] sealed) {
+    if (key == null) {
+      return null;
+    }
     try {
       return new String(ConversationSeal.open(key, address, Part.QUESTION, sealed), UTF_8);
     } catch (ConversationUnreadableException doesNotOpen) {
@@ -369,6 +376,9 @@ public class ConversationHistoryService {
    * judged it with, UTF-8 included.
    */
   private static String document(SecretKey key, Address address, byte[] sealed) {
+    if (key == null) {
+      return null;
+    }
     byte[] plain;
     try {
       plain = ConversationSeal.open(key, address, Part.ANSWER, sealed);

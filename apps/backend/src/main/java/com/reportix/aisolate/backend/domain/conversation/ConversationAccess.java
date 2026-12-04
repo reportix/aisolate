@@ -12,6 +12,8 @@ import com.reportix.aisolate.backend.infrastructure.security.UserTokens;
 import com.reportix.aisolate.config.AuditIngestToken;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.Optional;
+import javax.crypto.SecretKey;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpStatus;
@@ -110,18 +112,42 @@ class ConversationAccess {
     return subject;
   }
 
-  /** 503 while the key service cannot serve. Never inside a transaction: MemoryKeys refuses it. */
+  /**
+   * For a question asked, the open and the append: made on the person's first, and replaced when it
+   * no longer opens (plan D's decision 2). 503 while the key service cannot serve. Never inside a
+   * transaction: MemoryKeys refuses it.
+   */
   MemoryKeys.InUse memoryKey(String subject, Airlock airlock) {
     try {
       return memoryKeys.of(subject);
     } catch (KeyServiceUnavailableException | KeyUnreadableException unavailable) {
       // KeyUnreadableException here is a key just made that does not open either: the key
-      // service's fault, not the person's. The class alone: a key service's message is its own.
-      log.warn(
-          "conversation of {} not served: the key service is unavailable ({})",
-          airlock.label(),
-          unavailable.getClass().getSimpleName());
-      throw new ConversationException(HttpStatus.SERVICE_UNAVAILABLE, "key service unavailable");
+      // service's fault, not the person's
+      throw keyServiceUnavailable(airlock, unavailable);
     }
+  }
+
+  /**
+   * For reading the person's history: their key when they have one that opens, else empty, and
+   * every text then unreadable. Never made nor replaced, so that a person who merely reads keeps
+   * their conversations through a backend started on a wrong master key; their next question
+   * replaces it. 503 while the key service cannot serve. Never inside a transaction.
+   */
+  Optional<SecretKey> existingMemoryKey(String subject, Airlock airlock) {
+    try {
+      return memoryKeys.existing(subject).map(MemoryKeys.InUse::key);
+    } catch (KeyServiceUnavailableException unavailable) {
+      throw keyServiceUnavailable(airlock, unavailable);
+    }
+  }
+
+  private static ConversationException keyServiceUnavailable(
+      Airlock airlock, RuntimeException unavailable) {
+    // the class alone: a key service's message is its own
+    log.warn(
+        "conversation of {} not served: the key service is unavailable ({})",
+        airlock.label(),
+        unavailable.getClass().getSimpleName());
+    return new ConversationException(HttpStatus.SERVICE_UNAVAILABLE, "key service unavailable");
   }
 }
