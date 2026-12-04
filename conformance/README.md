@@ -862,26 +862,27 @@ The first fault is refused, in this order, which both runtimes keep:
 3. The values, in this fixed order whatever the body's (`model-before-stream`), each a 400 with the value's path as
    `param`:
    - `model`: a string, else `invalid`, `model must be a string`.
-   - `messages`: an array of one message or more, else `invalid`, `messages must be an array of at least one
-     message`. Then each message whole, in order, before the next:
-     an object (`messages[i] must be an object`); its `role` one of `system`, `developer`, `user`, `assistant`,
-     `tool` (`messages[i].role must be system, developer, user, assistant or tool`); the last one's `user`
-     (`messages[i].role must be user: the last message is the question`); its keys, in the body's order, among its
-     role's (`role`, `content`, `name`; an assistant's also `tool_calls`, `refusal`, `audio`, `function_call`; a
-     tool's `role`, `content`, `tool_call_id`), else `field` with the key's path (`messages[0].audio is not a field
-     this airlock takes`); its `content` a string or an array of parts, else `messages[i].content must be a string
-     or an array of text parts` (an assistant's or a tool's may be absent, nobody else's). Each part in order: an
-     object (`messages[i].content[j] must be an object`); its `type` `text`, else `unsupported`,
-     `messages[i].content[j].type: an airlock reads text only`, checked before its keys, so an image part is refused
-     for its type and not for its `image_url`; its keys `type` and `text` alone (`field`); its `text` a string
-     (`messages[i].content[j].text must be a string`). A message's text is its string, or its parts' texts joined
-     with `\n`, `[]` the empty text. Then a user message's text, the question's and each earlier one's, is held to
-     the chat endpoint's rule: not blank, at most 4,000 characters, else `messages[i].content is blank or longer than
-     4000 characters`. Blank is Java's `String.isBlank`, which the chat endpoint's `@NotBlank` calls, that is
-     `Character.isWhitespace`, Python's `java_strip`: an em space is blank (`question-em-space`), a no-break space is
-     not (`question-no-break-space`). The length is in UTF-16 units, as `String.length()` counts, so a character
+   - `messages`: an array of one message or more, else `invalid`, `messages must be an array of at least one message`.
+     Then each message whole, in order, before the next: an object (`messages[i] must be an object`); its `role` one
+     of `system`, `developer`, `user`, `assistant`, `tool` (`messages[i].role must be system, developer, user,
+     assistant or tool`); the last one's `user` (`messages[i].role must be user: the last message is the question`);
+     its keys, in the body's order, among its role's (`role`, `content`, `name`; an assistant's also `tool_calls`,
+     `refusal`, `audio`, `function_call` and `annotations`, which OpenAI's clients send back with an answer, `[]`
+     without citations (`assistant-annotations`); a tool's `role`, `content`, `tool_call_id`), else `field` with the
+     key's path (`messages[0].audio is not a field this airlock takes`); its `content` a string or an array of parts,
+     else `messages[i].content must be a string or an array of text parts` (an assistant's or a tool's may be absent,
+     nobody else's). Each part in order: an object (`messages[i].content[j] must be an object`); its `type` `text`,
+     else `unsupported`, `messages[i].content[j].type: an airlock reads text only`, checked before its keys, so an
+     image part is refused for its type and not for its `image_url`; its keys `type` and `text` alone (`field`); its
+     `text` a string (`messages[i].content[j].text must be a string`). A message's text is its string, or its parts'
+     texts joined with `\n`, `[]` the empty text. Then a user message's text, the question's and each earlier one's,
+     is held to the chat endpoint's rule: not blank, at most 4,000 characters, else `messages[i].content is blank or
+     longer than 4000 characters`. Blank is Java's `String.isBlank`, which the chat endpoint's `@NotBlank` calls, that
+     is `Character.isWhitespace`, Python's `java_strip`: an em space is blank (`question-em-space`), a no-break space
+     is not (`question-no-break-space`). The length is in UTF-16 units, as `String.length()` counts, so a character
      outside the Basic Multilingual Plane counts two (`question-4000-emoji` is taken, `question-4001-emoji` refused).
-     Nothing else a message holds is read: an assistant's `tool_calls`, a tool's `tool_call_id`, a `name`.
+     Nothing else a message holds is read: an assistant's `tool_calls` or `annotations`, a tool's `tool_call_id`, a
+     `name`.
    - `stream`: `true` or `false`, else `invalid`, `stream must be true or false`.
    - `stream_options`: an object (`stream_options must be an object`), its keys `include_usage` alone (`field`),
      that one `true` or `false` (`stream_options.include_usage must be true or false`). Not read: the last chunk

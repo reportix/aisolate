@@ -94,7 +94,16 @@ public record CompletionRequest(
           DEVELOPER, Set.of("role", "content", "name"),
           USER, Set.of("role", "content", "name"),
           ASSISTANT,
-              Set.of("role", "content", "name", "tool_calls", "refusal", "audio", "function_call"),
+              // As OpenAI's clients send an answer back: annotations among it, [] without citations
+              Set.of(
+                  "role",
+                  "content",
+                  "name",
+                  "tool_calls",
+                  "refusal",
+                  "audio",
+                  "function_call",
+                  "annotations"),
           TOOL, Set.of("role", "content", "tool_call_id"));
 
   private static final String ROLES = "system, developer, user, assistant or tool";
