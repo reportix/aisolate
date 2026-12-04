@@ -50,7 +50,9 @@ pods, and the controller lets a gateway's pod reach those hosts alone.
 The people, from the environment, each signing in by a direct grant (grant_type=password), the client by its
 client credentials:
   E2E_ADMIN_USER, E2E_ADMIN_PASSWORD        the admin (aisolate-admin), at the operators' provider
-  E2E_DEVELOPER_USER, E2E_DEVELOPER_PASSWORD  the developer, at the operators' provider
+  E2E_DEVELOPER_USER, E2E_DEVELOPER_PASSWORD  the developer, at the operators' provider, whose token carries an
+                                            e-mail: the space lists its developers by e-mail, and a sign-in name
+                                            need not be one
   E2E_AUDITOR_USER, E2E_AUDITOR_PASSWORD    the auditor (aisolate-auditor), at the operators' provider
   E2E_ASKER_USER, E2E_ASKER_PASSWORD        a user who asks airlocks, at the users' provider, whose token carries
                                             an e-mail and a sub
@@ -69,7 +71,7 @@ Preconditions:
     must be the pod's, in OpenAI's error format.
   - Models that call tools: each tool round trip fails, saying so, when its model calls no tool. Every request
     is asked once and never again, but for the pod's 503 "audit unavailable" (the person's audit key not to be
-    had, and no line written), asked again, three times in all; OpenAI's client retries nothing.
+    had, and no line written), asked again 10 s later, three times in all; OpenAI's client retries nothing.
 Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
 """
 
@@ -115,6 +117,8 @@ TOOLS = [
 TOOL_RESULT = "Kestrel"
 # Room for a tool call: some models reason in words before it, which a smaller limit cuts mid-call.
 MAX_TOKENS = 256
+# Seconds between the asks of a request the pod refused with 503 audit unavailable.
+AUDIT_PAUSE = 10
 KEY_ID = re.compile(r"pk_[0-9a-f]{16}")
 WRITE_ONLY = {"api_key", "access_key_id", "secret_access_key"}
 
@@ -309,7 +313,11 @@ class Run:
             except openai.APIStatusError as e:
                 self.log(f"-> {e.status_code} in {time.monotonic() - start:.1f} s: {shown_text(e.response.text)}")
                 if e.status_code == 503 and e.code == "audit_unavailable" and attempt < 3:
-                    self.note(f"attempt {attempt}: 503 audit unavailable, no line written: asked again")
+                    # The key directory makes so many keys a minute: asked again at once, it would refuse again.
+                    self.note(
+                        f"attempt {attempt}: 503 audit unavailable, no line written: asked again in {AUDIT_PAUSE} s"
+                    )
+                    time.sleep(AUDIT_PAUSE)
                     continue
                 self.fail(f"{what}: HTTP {e.status_code} {e.code}: {e.message}")
             except openai.APIError as e:
@@ -323,13 +331,18 @@ class Run:
         # which ignores it.
         return {"max_completion_tokens" if provider == "openai" else "max_tokens": MAX_TOKENS}
 
-    def person(self) -> tuple[str, str]:
-        """The asker's e-mail and subject, as their token carries them."""
-        claims = claims_of(self.token("asker"))
-        email, subject = claims.get("email"), claims.get("sub")
-        if not email or not subject:
+    def identify(self) -> None:
+        """
+        Who the run names, from the tokens rather than the sign-in names, which need not be e-mails: the developer's
+        e-mail, which the space lists as its developer, and the asker's e-mail and subject, which their lines carry.
+        Read once, before any step, so that a token without them stops the run before it creates anything.
+        """
+        self.developer_email, _ = identity(self.token("developer"))
+        self.asker_email, self.subject = identity(self.token("asker"))
+        if not self.developer_email:
+            precondition("the developer's token carries no e-mail: the space lists its developers by e-mail")
+        if not self.asker_email or not self.subject:
             precondition("the asker's token carries no e-mail or no sub")
-        return email, subject
 
 
 def clock() -> str:
@@ -340,6 +353,12 @@ def clock() -> str:
 def claims_of(token: str) -> dict:
     payload = token.split(".")[1]
     return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def identity(token: str) -> tuple[str | None, str | None]:
+    """The e-mail and the subject a token carries, None for one it does not."""
+    claims = claims_of(token)
+    return claims.get("email") or None, claims.get("sub") or None
 
 
 def shown(value):
@@ -366,7 +385,7 @@ def shown_text(text: str) -> str:
 
 
 def step1(run: Run) -> None:
-    developer = run.people["developer"][0]
+    developer = run.developer_email
     form = {
         "id": run.space,
         "name": run.space,
@@ -446,18 +465,27 @@ def step3(run: Run) -> None:
 def step4(run: Run) -> None:
     # The discovery pods read the airlocks from a mounted ConfigMap, which the kubelet refreshes within about a
     # minute.
-    listed, last = None, ""
-    for _ in range(60):
-        answer = run.call("GET", f"{run.args.airlocks}/v1/airlocks", "asker")
-        if answer.status_code == 200 and isinstance(answer.json(), list):
-            found = [x for x in answer.json() if x.get("space") == run.space and x.get("id") == run.airlock]
-            versions = found[0].get("versions", []) if found else []
-            listed = next((v for v in versions if v.get("version") == VERSION), None)
-            last = f"{run.airlock} listed with {versions}" if found else f"no {run.airlock} listed"
-            if listed:
-                break
-        else:
-            last = f"HTTP {answer.status_code}"
+    # A read that fails, at the token endpoint or at discovery, is no answer: it is read again until the deadline,
+    # and the last failure is what the FAIL says.
+    listed, last = None, "nothing yet"
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            answer = run.call("GET", f"{run.args.airlocks}/v1/airlocks", "asker")
+            airlocks = answer.json() if answer.status_code == 200 else None
+            if isinstance(airlocks, list):
+                found = [x for x in airlocks if x.get("space") == run.space and x.get("id") == run.airlock]
+                versions = found[0].get("versions", []) if found else []
+                listed = next((v for v in versions if v.get("version") == VERSION), None)
+                last = f"{run.airlock} listed with {versions}" if found else f"no {run.airlock} listed"
+            else:
+                last = f"HTTP {answer.status_code}, {shown_text(answer.text)[:200]}"
+        except Fail as e:
+            last = str(e)
+        except ValueError:
+            last = f"HTTP {answer.status_code} with a body that is no JSON: {answer.text[:200]}"
+        if listed or time.monotonic() >= deadline:
+            break
         time.sleep(3)
     if not listed:
         run.fail(f"after 180 s discovery answers the asker: {last}; does their token carry {run.role}?")
@@ -582,7 +610,7 @@ def provider_step(provider: str):
 
 
 def step8(run: Run) -> None:
-    _, subject = run.person()
+    subject = run.subject
     question = f"Say hello in one word. Reference: {run.marker}"
     answer = run.ask(
         f"POST {run.endpoint}/chat/completions, ollama, {ON_BEHALF_OF}: the asker's subject",
@@ -658,7 +686,7 @@ def step10(run: Run) -> None:
         time.sleep(2)
     if counts["gateway_request"] != want or counts["gateway_answer"] != want:
         run.fail(f"{want} requests reached a model; the space's audit holds {dict(counts)} after 120 s")
-    email, _ = run.person()
+    email = run.asker_email
     keys = {line["key_id"] for line in run.lines if line["event"].startswith("gateway_")}
     if len(keys) != 1 or not KEY_ID.fullmatch(next(iter(keys)) or ""):
         run.fail(f"the gateway lines are sealed under the keys {sorted(map(str, keys))}, not one person's")
@@ -710,7 +738,7 @@ def step10(run: Run) -> None:
 
 
 def step11(run: Run) -> None:
-    _, subject = run.person()
+    subject = run.subject
     asserted = [line for line in run.lines if run.events[line["id"]].get("asserted_by") is not None]
     if sorted(line["event"] for line in asserted) != ["gateway_answer", "gateway_request"]:
         run.fail(f"the asserted lines are {[(line['id'], line['event']) for line in asserted]}, not one pair")
@@ -748,18 +776,22 @@ def main() -> None:
             run.token(who)
         except Fail as e:
             precondition(str(e))
-    run.person()
+    run.identify()
 
     def step(title: str, function) -> None:
         start = time.monotonic()
         run.log_lines, run.detail = [], ""
         try:
             function(run)
-        except Exception as e:  # noqa: BLE001 - any exception fails the step, which then shows its log
+        # Any exception fails the step, which then shows its log; a SystemExit too, so that nothing a step calls
+        # can leave without the FAIL line and the space's note.
+        except (Exception, SystemExit) as e:  # noqa: BLE001
             print(f"FAIL {title} ({time.monotonic() - start:.0f}s)")
             print("\n".join(run.log_lines))
             if isinstance(e, Fail):
                 print(f"{clock()} {e}")
+            elif isinstance(e, SystemExit):
+                print(f"{clock()} the step exited with status {e.code}")
             else:
                 traceback.print_exc(file=sys.stdout)
             print(f"the space {run.space} stays: no route deletes one space or one version")
