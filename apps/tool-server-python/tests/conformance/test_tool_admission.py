@@ -32,7 +32,8 @@ def _service(database: RecordingDatabase) -> GovernedQueries:
     space = tuple(CASES["space"]["roles"])
     policies = [
         Policy(p["airlock"], p["version"], CASES["served_revision"],
-               Access(tuple(dict.fromkeys(space + tuple(p["roles"]))), tuple(p["callers"]), tuple(p.get("clients", ()))),
+               Access(tuple(dict.fromkeys(space + tuple(p["roles"]))), tuple(p["callers"]), tuple(p.get("clients", ())),
+                      tuple(p.get("tool_callers", ()))),
                tuple(p["tools"]),
                # A policy without testers is a version that is no draft, never a draft with none.
                None if p.get("testers") is None else tuple(p["testers"]))

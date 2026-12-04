@@ -91,8 +91,11 @@ class AdmissionConformanceTest {
     return cases.stream();
   }
 
+  /**
+   * The JSON value {@code true} alone, as Python's {@code is True}: never a coerced string or 1.
+   */
   private static boolean isDoor(JsonNode admission) {
-    return admission.has("door") && admission.get("door").asBoolean();
+    return admission.path("door").isBoolean() && admission.path("door").booleanValue();
   }
 
   private static JsonNode airlockOf(JsonNode admission) {

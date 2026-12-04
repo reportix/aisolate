@@ -6,7 +6,6 @@ from conftest import REACHED, RecordingDatabase, case_file
 from aisolate import Column, ColumnType, Entity, ToolPlugin, arguments, tool
 from aisolate.build import Catalog
 from aisolate_runtime.config import Access
-from aisolate_runtime.identity import Principal
 from aisolate_tool_server.governed import GovernedQueries, Policy, PolicySource
 
 CASES = case_file("admission/airlock.json")
@@ -34,6 +33,11 @@ def _policy(case: dict[str, Any]) -> Policy:
     return Policy(case["airlock"], "v1", REVISION, access, ("read_records",), testers)
 
 
+def _pin(case: dict[str, Any]) -> dict[str, str]:
+    """The ``_meta`` an airlock pod sends for the case's version."""
+    return {"airlock": case["airlock"], "version": "v1", "revision": REVISION}
+
+
 def _service(policy: Policy) -> GovernedQueries:
     return GovernedQueries(PolicySource(REVISION, [policy]), Catalog("c", (_Plugin(),), ()), {}, RecordingDatabase())
 
@@ -43,7 +47,7 @@ def test_given_airlock_case_when_tool_server_admits_then_same_gate_as_the_airloc
     # Arrange
     policy = _policy(case)
     service = _service(policy)
-    meta = {"airlock": case["airlock"], "version": "v1", "revision": REVISION}
+    meta = _pin(case)
 
     # Act
     result = service.call(case["claims"], meta, "read_records", {})
@@ -55,18 +59,17 @@ def test_given_airlock_case_when_tool_server_admits_then_same_gate_as_the_airloc
 
 
 @pytest.mark.parametrize("case", DOOR_CASES, ids=[c["id"] for c in DOOR_CASES])
-def test_given_door_case_when_tool_server_policy_judged_at_the_door_then_same_gate_as_the_airlock(
+def test_given_door_case_when_tool_server_admits_a_call_from_the_door_then_same_gate_as_the_door(
         case: dict[str, Any]) -> None:
-    # Arrange: the door's admission over what this server holds of the version and its own reading of the token.
-    # Which calls it judges so, those its airlock pod marks as relayed from the door, is admission/tool-server.json's.
+    # Arrange: the pin its airlock pod sends, with the mark it adds to a call it relays from the door.
     policy = _policy(case)
     service = _service(policy)
-    caller = Principal.of(case["claims"], service.roles_claim)
+    meta = _pin(case) | {"door": True}
 
     # Act
-    access = policy.access
-    failure = caller.tool_caller_admission_failure(access.roles, access.tool_callers, access.clients,
-                                                   testers=policy.testers)
+    result = service.call(case["claims"], meta, "read_records", {})
 
     # Assert
-    assert failure is None if case["expect"]["admitted"] else failure == case["expect"]["reason"]
+    assert (result is REACHED) == case["expect"]["admitted"]
+    if not case["expect"]["admitted"]:
+        assert (result.entity, result.rule_version, result.row_count) == ("", REVISION, 0)

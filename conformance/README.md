@@ -14,7 +14,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 |---|---|---|---|---|
 | `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
-| `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission, the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
+| `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission (the door's for a call marked as relayed from it), the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
 | `cases/rules/rule-set-load.json` | Which rule-set files load, and the exact refusal | `RuleSet.parse`, `Rule`, `RowFilter` | `libs/config` `RuleSetConformanceTest` | `apps/tool-server-python/tests/conformance/test_rule_set_load.py` |
 | `cases/sql-safety/compensation.json` | The model's arguments: shaping, validation, the exact statement and parameters, the exact tool errors | `sdk.Arguments`, `ToolArgs`, `SqlCompiler` | `apps/tool-server` `SqlSafetyConformanceTest` | `apps/tool-server-python/tests/conformance/test_sql_safety.py` |
@@ -105,8 +105,9 @@ before it may call. A draft's testers are then checked as at the chat, so a draf
 answers its testers alone: a machine client that is a tool caller is refused `tester`, one that is not `client`. A
 case without `door` never reads `toolCallers`: a tool caller is no caller of the chat
 (`tool-callers-open-no-chat`).
-The Python tool server's runner judges a `door` case with the same method over the `Policy` it builds for the
-version; which calls the tool server judges so is `admission/tool-server.json`'s.
+The Python tool server's runner judges every case through its own `GovernedQueries.call` over the `Policy` it builds
+for the version, a `door` case with `"door": true` beside the pin in `_meta`, the mark its airlock pod adds to a call
+it relays from the door; how the tool server reads that mark is `admission/tool-server.json`'s.
 
 The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
@@ -128,18 +129,25 @@ pods' answer, which that check does not give.
 
 ## admission/tool-server.json
 
-Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients, tools,
-and `testers` when the version is a draft; two policies of one airlock are two versions of it and carry the same
-roles, callers and clients), `published_tools` (tool → the data source of the plugin publishing it). A case:
-`claims`, `meta` (the `_meta` of
-the `tools/call`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes on to the rules), or
-`admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment of
-`aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
+Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients,
+`tool_callers` (absent: none), tools, and `testers` when the version is a draft; two policies of one airlock are two
+versions of it and carry the same roles, callers, clients and tool callers), `published_tools` (tool → the data
+source of the plugin publishing it). A case: `claims`, `meta` (the `_meta` of the `tools/call`: the pin, and for a
+call relayed from the door its mark `door`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes
+on to the rules), or `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment
+of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
 (`entity` `""`, `rule_version` `""` without a policy, the served one with it), never an error; the metric's
 airlock and version are the served policy's, `none` without one, so a caller cannot invent a label; nothing is looked up or
 queried for a refused call; a draft's policy refuses whoever its testers do not list, the airlock's machine client
-included, in the same way.
+included, in the same way. A call whose `meta.door` is the JSON value `true`, the mark the version's airlock pod adds
+to a call it relays from the door to the airlock's tools, is admitted by the door's admission
+(`Principal.toolCallerAdmissionFailure`, see admission/airlock.json), the policy's `tool_callers` in the place of its
+`callers`: a client among the callers and not the tool callers is refused a marked call, and a tool caller that is
+no caller a call without the mark.
+The mark is `true` alone (Java `GovernedToolsConfig.readDoor`, Python `is True`): the string `"true"`, the number `1`
+and `false` are no mark, and the call is judged as any other. The mark changes nothing else: the pin, the tool list,
+a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.
 
 ## rules/compensation.json, rules/vitals.json
 

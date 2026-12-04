@@ -1,11 +1,11 @@
 {
-  "description": "Gate 5's gates before any lookup or query (GovernedQueryService.call): the policy pinned by _meta {airlock, version, revision} (all three JSON strings, the revision the one this pod loaded), the same admission as the airlock (admission/airlock.json: the space's roles then the policy's, callers, clients, and the testers of a policy that is a draft, absent when it is none) over this server's own reading of the token, and the tool in the airlock's tools. A draft refuses whoever its testers do not list, the airlock's machine client included, exactly as any other refused call. A call turned away is never an error: the tool result is the empty result below (plus data_source, which GovernedToolsConfig adds from the plugin publishing the tool whatever the outcome), the call counts once in aisolate.tool.queries{airlock, version, tool, outcome=denied} with airlock and version 'none' when no served policy was pinned, and no identity join or SQL runs. An admitted call proceeds to the rules (cases/rules).",
+  "description": "Gate 5's gates before any lookup or query (GovernedQueryService.call): the policy pinned by _meta {airlock, version, revision} (all three JSON strings, the revision the one this pod loaded), the same admission as the airlock (admission/airlock.json: the space's roles then the policy's, callers, clients, and the testers of a policy that is a draft, absent when it is none) over this server's own reading of the token, and the tool in the airlock's tools. A draft refuses whoever its testers do not list, the airlock's machine client included, exactly as any other refused call. A call turned away is never an error: the tool result is the empty result below (plus data_source, which GovernedToolsConfig adds from the plugin publishing the tool whatever the outcome), the call counts once in aisolate.tool.queries{airlock, version, tool, outcome=denied} with airlock and version 'none' when no served policy was pinned, and no identity join or SQL runs. An admitted call proceeds to the rules (cases/rules). A call whose _meta also holds \"door\": true, the mark the version's airlock pod adds to a call it relays from the door to the airlock's tools, is admitted by the door's admission instead (admission/airlock.json's door cases: Principal.toolCallerAdmissionFailure, the policy's tool_callers, absent: none, in the place of its callers); the mark is the JSON value true alone, so a string, a number or false is no mark and the call is judged as any other. The mark changes nothing else: the pin, the tool list, a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.",
   "served_revision": "0123456789ab",
   "space": {"roles": ["ceo"]},
   "policies": [
-    {"airlock": "hr-assistant", "version": "v1", "roles": ["employee"], "callers": ["*"], "clients": ["knime"], "tools": ["read_records", "aggregate_records"]},
-    {"airlock": "hr-assistant", "version": "trial", "roles": ["employee"], "callers": ["*"], "clients": ["knime"], "tools": ["read_records"], "testers": ["eric@example.com"]},
-    {"airlock": "founders-finance", "version": "v1", "roles": [], "callers": ["acme-chat"], "tools": ["export_payslips"]}
+    {"airlock": "hr-assistant", "version": "v1", "roles": ["employee"], "callers": ["*"], "clients": ["knime"], "tool_callers": ["agents"], "tools": ["read_records", "aggregate_records"]},
+    {"airlock": "hr-assistant", "version": "trial", "roles": ["employee"], "callers": ["*"], "clients": ["knime"], "tool_callers": ["agents"], "tools": ["read_records"], "testers": ["eric@example.com"]},
+    {"airlock": "founders-finance", "version": "v1", "roles": [], "callers": ["acme-chat"], "tool_callers": ["agents"], "tools": ["export_payslips"]}
   ],
   "published_tools": {"read_records": "acme_hr", "aggregate_records": "acme_hr", "export_payslips": "acme_payroll"},
   "cases": [
@@ -48,6 +48,31 @@
      "expect": {"admitted": false, "metric": {"airlock": "hr-assistant", "version": "trial", "outcome": "denied"},
                 "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_hr"}}},
     {"id": "draft-machine-client-refused", "claims": {"sub": "sa-knime", "azp": "knime"}, "meta": {"airlock": "hr-assistant", "version": "trial", "revision": "0123456789ab"}, "tool": "read_records",
+     "expect": {"admitted": false, "metric": {"airlock": "hr-assistant", "version": "trial", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_hr"}}},
+    {"id": "door-tool-caller-admitted", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": true}, "tool": "export_payslips",
+     "expect": {"admitted": true}},
+    {"id": "door-client-in-callers-only", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "acme-chat", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": true}, "tool": "export_payslips",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_payroll"}}},
+    {"id": "tool-caller-without-the-mark", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab"}, "tool": "export_payslips",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_payroll"}}},
+    {"id": "door-mark-the-string-true-is-no-mark", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": "true"}, "tool": "export_payslips",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_payroll"}}},
+    {"id": "door-mark-the-number-1-is-no-mark", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": 1}, "tool": "export_payslips",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_payroll"}}},
+    {"id": "door-mark-false-is-no-mark", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": false}, "tool": "export_payslips",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_payroll"}}},
+    {"id": "door-tool-the-version-does-not-list", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "founders-finance", "version": "v1", "revision": "0123456789ab", "door": true}, "tool": "read_records",
+     "expect": {"admitted": false, "metric": {"airlock": "founders-finance", "version": "v1", "outcome": "denied"},
+                "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_hr"}}},
+    {"id": "door-draft-tester-admitted", "claims": {"sub": "u-2", "email": "eric@example.com", "azp": "agents", "realm_access": {"roles": ["employee"]}}, "meta": {"airlock": "hr-assistant", "version": "trial", "revision": "0123456789ab", "door": true}, "tool": "read_records",
+     "expect": {"admitted": true}},
+    {"id": "door-draft-person-who-is-no-tester", "claims": {"sub": "u-1", "email": "nora@example.com", "azp": "agents", "realm_access": {"roles": ["ceo"]}}, "meta": {"airlock": "hr-assistant", "version": "trial", "revision": "0123456789ab", "door": true}, "tool": "read_records",
      "expect": {"admitted": false, "metric": {"airlock": "hr-assistant", "version": "trial", "outcome": "denied"},
                 "result": {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": "0123456789ab", "rules": [], "sql_hash": "", "labels": null, "data_source": "acme_hr"}}}
   ]
