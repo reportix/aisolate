@@ -145,8 +145,9 @@ queried for a refused call; a draft's policy refuses whoever its testers do not 
 included, in the same way. A call whose `meta.door` is the JSON value `true`, the mark the version's airlock pod adds
 to a call it relays from the door to the airlock's tools, is admitted by the door's admission
 (`Principal.toolCallerAdmissionFailure`, see admission/airlock.json), the policy's `tool_callers` in the place of its
-`callers`: a client among the callers and not the tool callers is refused a marked call, and a tool caller that is
-no caller a call without the mark.
+`callers`: a client among the callers and not the tool callers is refused a marked call, and so is a machine client
+among the clients and not the tool callers (`door-machine-client-not-a-tool-caller`, refused `client`), and a tool
+caller that is no caller a call without the mark.
 The mark is `true` alone (Java `GovernedToolsConfig.readDoor`, Python `is True`): the string `"true"`, the number `1`
 and `false` are no mark, and the call is judged as any other. The mark changes nothing else: the pin, the tool list,
 a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.
