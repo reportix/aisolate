@@ -456,9 +456,9 @@ The audit lines, newest first (in the order the backend received them), a page a
 
 Each entry is the line's summary: the fields of the [audit line](security.md#audit-trail) of the same names,
 `input_tokens` and `output_tokens` its `model`'s (`null` when the provider reported none, and for a refusal),
-`figures` `null` when nothing was answered. `text` is `sealed`, or `clear` for a line stored before sealing existed,
+`figures` `null` when nothing was answered. `text` is `sealed`, or `clear` for a line stored before sealing existed or in a development install,
 and `key_id` is the key a sealed line is sealed with, `null` on a clear one. The summary has no question: the text is
-in the event, sealed, unless the read names an opening that covers the line, whose summary carries `opened` with its
+in the event, sealed (in clear on a line in clear), unless the read names an opening that covers the line, whose summary carries `opened` with its
 `status` and its `question` alone. `next_cursor` is `null` on the last page; a cursor is opaque. A
 parameter that is not one of the above values is 400, and so is a `limit` outside 1 to 200 (`limit: 1 to 200`) or an `opening` that is no number (`opening: an opening's id`).
 
