@@ -44,7 +44,8 @@ rule evaluation and the compiled statement, SQL safety, grounding, the audit lin
 the airlock's `conversations` setting, the conversation a chat request names and the calls a pod makes for it,
 written as data once and fed to each runtime by a thin runner of its own. Neither image ships unless both runners
 pass; a case that fails for one runtime is a divergence to fix, never a case to edit for one side.
-The one exception is a gateway's endpoint, built once in the Java airlock: the Python loader takes the `gateway` block under
+The one exception is a gateway's endpoint, built once in the Java airlock: the Python loader takes the `gateway` block
+under
 the same rules and the Python seal knows the `request` part (both pinned by shared cases), but a Python pod refuses to
 start for a gateway.
 
@@ -57,9 +58,11 @@ start for a gateway.
 - **A gateway's pod** is the one pod of a version with a `gateway` block, on the Java airlock's image: no MCP server, no
   code, no data source and no conversation. The controller gives it the catalogue entries its block names and no other
   model's credentials, a NetworkPolicy that reaches those models' hosts, an Ingress rule for the version's path (whose
-  `openai/v1` paths the pod answers) with a body limit of twice `platform.gateway.maxRequestBytes`, and an audit buffer of
+  `openai/v1` paths the pod answers) with a body limit of twice `platform.gateway.maxRequestBytes`, and an audit
+  buffer of
   `platform.gateway.auditBufferBytes`. It needs the backend: it seals each request and answer with the person's key and
-  hands the two lines to the ingest ([A gateway pod](configuration.md#a-gateway-pod), [Audit, Gateway lines](audit.md#gateway-lines)).
+  hands the two lines to the ingest ([A gateway pod](configuration.md#a-gateway-pod), [Audit, Gateway
+  lines](audit.md#gateway-lines)).
 - **The pod pair** runs under the restricted Pod Security Standard.
   The airlock pod reaches
   its own MCP server, the hosts of its LLMs and data sources, the identity provider, the backend's ingest port and

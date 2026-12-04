@@ -84,17 +84,19 @@ http post /v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/cha
 └── gateway acme/models                         aisolate.client (the token's azp), aisolate.airlock, .version, .revision
     ├── admission                               aisolate.admitted, aisolate.reason on a refusal
     └── chat granite4.1:8b                      one per request: aisolate.llm (the gateway's model id), gen_ai.request.model,
-        │                                       gen_ai.usage.input_tokens, gen_ai.usage.output_tokens
-        └── http post                           to the model's server
+                                                gen_ai.usage.input_tokens, gen_ai.usage.output_tokens
 ```
 
 A request the gateway refuses is the HTTP span, `gateway` and `admission`, with no model span; `GET …/models` is the
-HTTP span, `gateway` and `admission`. The model span is made from counts alone: its prompt holds no message, its options the
+HTTP span, `gateway` and `admission`. The model span has no child: the call to the model's server is not instrumented.
+It is made from counts alone: its prompt holds no message, its options the
 catalogue's model name only, and its answer the server's token counts. A caller's own `traceparent` is ignored as for an
 exchange. What never goes into a span holds here too, and for the request's body in particular: no prompt, answer, tool
 argument or JSON key the caller chose, and no `AIsolate-On-Behalf-Of` subject or token. The audit lines, not the spans,
-hold the person: a gateway call's two lines share its `trace_id`, and **Monitoring > Tracing** lists the call as one row,
-its request line beside its answer line, with the outcome `no_answer` while no answer line is stored.
+hold the person: a gateway call's two lines share its `trace_id`, and **Monitoring > Tracing** lists one row per call,
+with the
+outcome `no_answer` while no answer line is stored; the trace page shows the request line and the answer line side by
+side.
 
 ### What never goes into a span
 
@@ -183,7 +185,9 @@ call's failure: AIsolate writes no line for it, Reactor logs it at WARN and the 
 with its message and its trace, and the airlock gets HTTP 500 without the message. In Python, an exit or a
 cancellation is not caught either.
 
-A gateway's refusal counts in `aisolate_refusals_total` and `aisolate_exchanges_total` (`refused`) as an airlock's does, and its answered requests in `aisolate_gateway_requests_total` alone. The airlock pod counts from its audit lines, so the metrics and the trail agree; the two conversation series are the
+A gateway's refusal counts in `aisolate_refusals_total` and `aisolate_exchanges_total` (`refused`) as an airlock's
+does, and its answered requests in `aisolate_gateway_requests_total` alone. The airlock pod counts from its audit
+lines, so the metrics and the trail agree; the two conversation series are the
 exception, counted where the pod calls the backend. Every label comes from a
 closed set: the names the documents give, the tools a version lists, the outcomes and reasons above. Spring AI's
 tool series (`spring_ai_tool_seconds`) name a tool the model invents `unknown`. No

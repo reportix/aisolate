@@ -33,7 +33,8 @@ doesn't support this API` for Anthropic Claude and Amazon Nova. Those answer thr
 pointed at it.
 
 Not supported: embeddings (asking a Bedrock model to embed answers `cannot embed`; an airlock that needs passages
-embeds with another model of its catalog), streaming and sampling settings in an airlock's chat (a gateway streams and passes them: [below](#a-bedrock-model-through-a-gateway)), workload identity,
+embeds with another model of its catalog), streaming and sampling settings in an airlock's chat (a gateway streams and
+passes them: [below](#a-bedrock-model-through-a-gateway)), workload identity,
 temporary credentials issued by the backend, prompt caching, guardrails, knowledge bases and Bedrock's own agents.
 
 ## The URL and the Region
@@ -243,7 +244,8 @@ format and then shows the answer as written.
 
 ## A Bedrock model through a gateway
 
-A [gateway](concepts.md#gateways) lists a Bedrock model among its `gateway.models` like any other, and a caller asks it in
+A [gateway](concepts.md#gateways) lists a Bedrock model among its `gateway.models` like any other, and a caller asks
+it in
 OpenAI's chat completions format. The gateway translates the request to Converse, or to ConverseStream for
 `stream: true`, signs it with the model's two keys as any Bedrock call, and translates the answer back; the answer names
 the gateway's model id, and its id is `chatcmpl-` and the request's trace id. The same airlock-pod client, URL, Region
@@ -258,7 +260,7 @@ request (measured live on 2026-12-04).
 |---|---|
 | `system` and `developer` messages | the system blocks |
 | `user` text | a user message |
-| an `assistant` message | its text and one `toolUse` block per tool call, in order; `arguments` are parsed as a JSON object, and anything else is 400 `field` before any line |
+| an `assistant` message | its text and one `toolUse` block per tool call, in order; `arguments` are parsed as a JSON object, and anything else is 400 `field`, refused with a `refusal` line before any request line |
 | consecutive `tool` messages | one user message of `toolResult` blocks |
 | `max_tokens` or `max_completion_tokens`, `temperature`, `top_p`, `stop` | `inferenceConfig` |
 | `tools` | `toolSpec`s (a tool without `parameters` takes an empty object schema); no `toolConfig` for `tools: []` |
@@ -276,11 +278,13 @@ request (measured live on 2026-12-04).
 | any other stop reason | `stop` |
 | the token counts | `prompt_tokens` adds the cache's read and written tokens, as the chat path counts input |
 
-**What it refuses.** A request is refused for a Bedrock model, 400 `unsupported` with `param` naming the field and before any
+**What it refuses.** A request is refused for a Bedrock model, 400 `unsupported` with `param` naming the field and
+before any
 audit line but a `refusal`, when Converse cannot honour it: `seed`, `frequency_penalty` and `presence_penalty`;
 `tool_choice` `none` (Converse can only forbid tools by offering none), and `required` or a named function without
 `tools`; `response_format` `json_object` (it has no JSON mode without a schema); a tool with `strict: true`; `name` on a
-message; `max_tokens` beside `max_completion_tokens`, or a limit past 2147483647 (Converse's `maxTokens` is 32 bits); tool
+message; `max_tokens` beside `max_completion_tokens`, or a limit past 2147483647 (Converse's `maxTokens` is 32 bits);
+tool
 calls or tool results in `messages` while `tools` is absent or empty (Converse refuses `toolUse` and `toolResult` blocks
 without a `toolConfig`, and the gateway invents none: measured on 2026-12-04, `ValidationException`, "The toolConfig
 field must be defined when using toolUse and toolResult content blocks"); a `system` or `developer` message after the
@@ -289,7 +293,8 @@ refuses empty content). A blank text is no block, in every role.
 
 **No fall back to words.** The chat path asks the format request again in words when a model refuses `outputConfig`
 ([The format request](#the-format-request)). A gateway does not: the caller wrote the request and the model's refusal is
-the caller's to read, so a model that refuses structured output (Nova Micro, [What the service showed](#what-the-service-showed))
+the caller's to read, so a model that refuses structured output (Nova Micro, [What the service
+showed](#what-the-service-showed))
 gives the caller that error: 400, type `invalid_request_error`, the service's message, `code` null.
 
 **Errors.** Read from the AWS error code as the chat path reads it, and relayed in OpenAI's error format:

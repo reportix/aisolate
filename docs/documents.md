@@ -239,7 +239,8 @@ spec:
 | `spec.gateway.models` | Required, at least one: the ids of LLMs the version's airlock sees (its own, its space's and the global ones, as for any version), each once. A request names one of them as its `model`. Any provider may be among them, a `bedrock` model included ([Amazon Bedrock](bedrock.md#a-bedrock-model-through-a-gateway)) |
 | `spec.gateway.onBehalfOf` | Optional: client ids, matched exactly against the token's `azp`, with no `*`, that may name the person they ask for in the header `AIsolate-On-Behalf-Of` ([API](api.md#the-gateway-endpoints)). A client that is not listed and sends the header is refused |
 
-The rules the loader checks, in both runtimes (one conformance case, `conformance/cases/documents/gateway.json`), and the one the controller adds:
+The rules the loader checks, in both runtimes (one conformance case, `conformance/cases/documents/gateway.json`), and
+the one the controller adds:
 
 - **A version is a chat version or a gateway.** A `gateway` block beside `llm`, `prompt`, `tools`, a handler list
   (`preLLM`, `postLLM`) or `jar` is refused, naming the field. A gateway has no code, so it has no MCP server, and no
@@ -248,7 +249,8 @@ The rules the loader checks, in both runtimes (one conformance case, `conformanc
   whom a client names has none.
 - **A `gateway` key with nothing under it** is a gateway written without its models, refused as such; it is never read
   as a chat version.
-- **Each model resolves.** An id that no level of the airlock's catalogue defines is refused (`spec.gateway.models gpt is no model of it,
+- **Each model resolves.** An id that no level of the airlock's catalogue defines is refused (`spec.gateway.models gpt
+  is no model of it,
   of Airlock models, of Space acme or of AIsolate`), as an id listed twice is.
 - **It needs the backend** (the controller's rule, [What the controller checks](release.md#what-the-controller-checks)).
   The backend keeps a gateway's audit lines whole, so in an install without it (`headless`) the version is `Invalid` and

@@ -3,7 +3,8 @@
 Every path sits under `/v1`. On the release host, `/airlocks` and each version's
 `/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by
 the airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the
-AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)).
+AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves
+OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)).
 
 ## Connect a client
 
@@ -37,7 +38,7 @@ from your workflow](integrate.md).
 |---|---|---|---|
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions` | that gateway version's airlock pod | the same callers as the chat path, or a machine client the gateway lists in `gateway.onBehalfOf` naming a person | OpenAI's chat completions, for the gateway's models ([The gateway endpoints](#the-gateway-endpoints)). On a chat version, 404 `not_found` |
-| `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models` | that gateway version's airlock pod | as above | The gateway's models in OpenAI's list format; writes no audit line |
+| `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models` | that gateway version's airlock pod | as above | The gateway's models in OpenAI's list format; an admitted read writes no audit line, one refused at admission writes its `refusal` line |
 | `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, who it admits and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, roles, callers, clients, versions: [{version, description, kind, endpoint, tools}]}`, `kind` `chat` or `gateway`, `tools` of a chat version, none without code; a gateway's `endpoint` is its OpenAI base URL, `…/versions/{version}/openai/v1`, and it lists `models` (the ids a request names, in the gateway's order) where a chat version lists `tools`. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
 | `GET /spaces` | backend | any valid token | The spaces the caller may open: every space for the admin, those they develop for a developer, none for anyone else (200, `[]`) |
@@ -409,7 +410,8 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 
 ## The gateway endpoints
 
-A gateway ([Concepts](concepts.md#gateways)) answers OpenAI's chat completions API, so a caller points OpenAI's own client
+A gateway ([Concepts](concepts.md#gateways)) answers OpenAI's chat completions API, so a caller points OpenAI's own
+client
 at its base URL and needs nothing else ([Integrate](integrate.md#point-an-openai-client-at-a-gateway)). Under the
 version's path, which the release's Ingress already routes to its pod:
 
@@ -438,8 +440,9 @@ A machine client the gateway lists in `gateway.onBehalfOf` may name the person i
 | Any other client | present | 403, reason `on_behalf_of_unlisted` |
 | A person's own token (with an `email`) | present | 400, reason `on_behalf_of_person`: the header does not stack on a person's token |
 
-A subject no token has shown gets a key within the key directory's limit on new keys (`platform.audit.keys.newPerMinute`);
-past it the request is 503 `audit_unavailable`.
+A subject no token has shown gets a key within the key directory's limit on new keys
+(`platform.audit.keys.newPerMinute`);
+past it, with `platform.audit.failClosed` on, the request is 503 `audit_unavailable`.
 
 **What a request may hold.** `model`, one of the gateway's `gateway.models` (any other is 404 `model_not_found`), and
 `messages`, with the roles `system`, `developer`, `user`, `assistant` and `tool`; the rest is optional:
@@ -465,7 +468,7 @@ field.
 | Provider | Refused |
 |---|---|
 | `openai` | Nothing: its server judges its own model |
-| `ollama` | `max_completion_tokens` and `tool_choice` other than `auto` (Ollama's OpenAI layer ignores both), `name` on a message, `strict` on a tool, `response_format.json_schema.description`, a `tool` message whose content is parts, and role `developer` |
+| `ollama` | `max_completion_tokens` and `tool_choice` other than `auto` (Ollama's OpenAI layer ignores both), `name` on a message, `strict: true` on a tool, `response_format.json_schema.description`, a `tool` message whose content is parts, and role `developer` |
 | `bedrock` | `seed`, `frequency_penalty` and `presence_penalty`; `tool_choice` `none`, and `required` or a named function without `tools`; `response_format` `json_object`; a tool with `strict: true`; `name` on a message; `max_tokens` beside `max_completion_tokens`, and a token limit past 2147483647; tool calls or tool results in `messages` while `tools` is absent or empty; a `system` or `developer` message after the first other message; an assistant message with neither text nor tool calls. A tool call whose `arguments` are no JSON object is 400 `field` ([Amazon Bedrock](bedrock.md#a-bedrock-model-through-a-gateway)) |
 
 **The answer.** For `openai` and `ollama` the request is forwarded to the model's server (`<url>/chat/completions` for
@@ -482,8 +485,9 @@ chunk that would pass it, ending with an error chunk and no `[DONE]`; a chunk fr
 typed fields is an upstream error, in the same way.
 
 **The model list.** `GET …/models` answers `{"object": "list", "data": [{"id", "object": "model", "created": 0,
-"owned_by": "aisolate"}]}`, one entry per `gateway.models`, in that order. It checks the token and the admission and
-writes no audit line.
+"owned_by": "aisolate"}]}`, one entry per `gateway.models`, in that order. It checks the token and the admission: a
+read that is
+admitted writes no audit line, and one refused at admission (403, or 400 for the header) writes its `refusal` line.
 
 **Limits.** A body past `platform.gateway.maxRequestBytes` (1,048,576) is 413 `request_too_large`, and no model is
 reached. The gateway's Ingress admits bodies up to twice that limit, so up to it the pod refuses with its refusal line;
@@ -502,13 +506,15 @@ them. A refusal's message names a field's path, never a value from the body:
 | 403 | `permission_error` / `forbidden`, message `forbidden` | The person or the client is not admitted, or an unlisted client sent the header; the reason stays in the audit line |
 | 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model the gateway does not offer; a path that is no gateway of this pod |
 | 413 | `invalid_request_error` / `request_too_large` | The body is past the limit |
-| 502 | `server_error` / `upstream_error`, `credentials_refused` or `answer_too_large` | The model's server is unreachable or fails, or answers in no way the gateway can relay; its catalogue credentials are refused (a 401 or 403 from it, with a plain message, never the credentials); a plain answer is past `maxAnswerBytes` with a message past the limit |
+| 502 | `server_error` / `upstream_error`, `credentials_refused` or `answer_too_large` | The model's server is unreachable or fails, or answers in no way the gateway can relay; its catalogue credentials are refused (a 401 or 403 from it, with a plain message, never the credentials); a plain answer read past `maxAnswerBytes` + 65536 bytes, or holding a message past `maxAnswerBytes`, is `answer_too_large`, with the outcome `cut` and no `answer` part |
 | 503 | `server_error` / `audit_unavailable`, message `audit unavailable` | The pod's audit buffer is full, the person's audit key cannot be had, or the request line was not kept, with `platform.audit.failClosed` on; **no line is written and no model is reached**, so asking again is safe |
 | 504 | `server_error` / `timeout` | The model is too slow |
 
-A rejection from the model's server goes back to the caller as it came, with its status and message, when its body is
-an OpenAI error object (a 429 included, so the caller can back off); any other body is 502 `upstream_error` naming the
-status alone. The log and the line's readable part keep the status only, since a rejection can quote the conversation.
+A 4xx rejection from the model's server goes back to the caller as it came, with its status and message, when its body
+is
+an OpenAI error object (a 429 included, so the caller can back off); a 4xx with any other body, and any 5xx, is 502
+`upstream_error` naming the status alone. The log and the line's readable part keep the status only, since a rejection
+can quote the conversation.
 
 **The lines.** A request that reaches a model leaves a `gateway_request` line before the model is called and a
 `gateway_answer` line when the call ends; one the gateway refuses (401 apart) leaves one `refusal` line and reaches
@@ -557,8 +563,10 @@ Each entry is the line's summary: the fields of the [audit line](security.md#aud
 `figures` `null` when nothing was answered. `text` is `sealed`, or `clear` for a line stored before sealing existed,
 and `key_id` is the key a sealed line is sealed with, `null` on a clear one. The summary has no question: the text is
 in the event, sealed, unless the read names an opening that covers the line, whose summary carries `opened` with its
-`status` and its `question` alone. A gateway's line is listed too (`event` `gateway_request` or `gateway_answer`, [Audit](audit.md#gateway-lines)):
-its summary has `model_id`, the gateway's id of the model (`null` on every other line), `outcome` and `duration_ms` `null` on a
+`status` and its `question` alone. A gateway's line is listed too (`event` `gateway_request` or `gateway_answer`,
+[Audit](audit.md#gateway-lines)):
+its summary has `model_id`, the gateway's id of the model (`null` on every other line), `outcome` and `duration_ms`
+`null` on a
 request line, and `input_tokens` and `output_tokens` from the answer line's `model`. A gateway call is two entries with
 one `trace_id`, which the Audit page shows as a pair. `next_cursor` is `null` on the last page; a cursor is opaque. A
 parameter that is not one of the above values is 400, and so is a `limit` outside 1 to 200 (`limit: 1 to 200`) or an `opening` that is no number (`opening: an opening's id`).
@@ -626,10 +634,13 @@ line has no `opened` and stays sealed:
 `opened` holds only the parts the line has: a part the line lacks is absent, never `null`. `tools` has one entry per
 tool call, in the line's order, each the call's arguments (`null` for a call without any). On a gateway's lines the
 parts are `request`, on a `gateway_request` line, the body as the caller sent it, a JSON object, and `answer`, on a
-`gateway_answer` line, the assistant message as delivered, text and tool calls, also a JSON object (an airlock's `answer` is
-a string); `question` and `tools` are absent. A covered line that does
+`gateway_answer` line, the assistant message as delivered, text and tool calls, also a JSON object (an airlock's
+`answer` is
+a string); `question` is absent and `tools` is `[]`. A covered line that does
 not open carries `{"status": "unreadable"}` alone, never a part of its text. In the list, `opened` is `status` and
-`question` alone, and a gateway's line, which has no question, shows its `status` only; the read still records the gateway lines it covers. `event` is the line as stored in every case, so its `hash` still verifies from what the reader
+`question` alone, and a gateway's line, which has no question, shows its `status` only; the read still records the
+gateway lines it covers. `event` is the line as stored in every case, so its `hash` still verifies from what the
+reader
 received. The refusals of a read, in the order the backend decides them:
 
 | Status | When |
@@ -657,14 +668,17 @@ gets their spaces' lines, another space's 403), every page of it, as one file to
 | `json` | `aisolate-audit-2026-10-19.json`: `{"events": [...]}`, newest first, each entry what `GET /v1/audit/events/{id}` gives: `id`, `received_at`, `prev_hash`, `hash` and `event`, the line as stored, sealed text and all, and `opened` beside it for a line the opening covers |
 | `xbrl` | `aisolate-audit-2026-10-19.xbrl`: the AIsolate Audit report ([Audit](audit.md#export)), one XBRL 2.1 instance in XML (xBRL-XML), its entity `AISOLATE_AUDIT_ENTITY` ([Configuration](configuration.md)); a sealed line has no Question and no Answer fact, but a line the opening opened has both (the Answer when answered) |
 
-A gateway's lines are in the `json` file as stored and left out of the `pdf` and the `xbrl` report, which the taxonomy and
-the layout are made for exchanges and refusals ([Compliance](compliance.md)); a gateway's `refusal` line is the existing
-event, so it stays in all three. Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as [above](#reading-within-an-opening); the export is one read, recorded before any file is built.
+A gateway's lines are in the `json` file as stored and left out of the `pdf` and the `xbrl` report, since their taxonomy
+and layout are made for exchanges and refusals ([Compliance](compliance.md)); a gateway's `refusal` line is the existing
+event, so it stays in all three. Another `format` is 400 `format: pdf, json or xbrl`. `opening` is as
+[above](#reading-within-an-opening); the export is one read, recorded before any file is built.
 
 ### `GET /v1/audit/events/{id}/export?format=&opening=`
 
 One event alone, in the same three formats, named for it: `aisolate-audit-event-15.pdf`, `.json` or `.xbrl`; the AIsolate UI's
-**Export as** on the event's page. The access of `GET /v1/audit/events/{id}`; 404 `unknown audit event`, 400 for another `format`. It takes `opening`, and no `key_id`: the event is one. A gateway's line exports as `json` alone: its `pdf` and `xbrl` are empty reports, and the AIsolate UI offers no other format for it.
+**Export as** on the event's page. The access of `GET /v1/audit/events/{id}`; 404 `unknown audit event`, 400 for
+another `format`. It takes `opening`, and no `key_id`: the event is one. A gateway's line exports as `json` alone: its
+`pdf` and `xbrl` are empty reports, and the AIsolate UI offers no other format for it.
 
 ### `GET /v1/audit/verify?space=&airlock=`
 
@@ -993,7 +1007,9 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 }
 ```
 
-For a gateway call `event` is the request line and `answer_event` (with `answer_event_id`) the answer line, `null` when none is stored; the trace page shows them side by side. `event` is the audit line as `GET /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line
+For a gateway call `event` is the request line and `answer_event` (with `answer_event_id`) the answer line, `null`
+when none is stored; the trace page shows them side by side. `event` is the audit line as `GET /v1/audit/events/{id}`
+gives it: the tools' names and row counts, and for a line
 stored before sealing the question, the answer and the arguments, come from it, never from a span ([What never goes into a
 span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
 holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or

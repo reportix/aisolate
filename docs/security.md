@@ -382,7 +382,8 @@ conversation id, no token ([Observability](observability.md#what-never-goes-into
 
 ## Gateways
 
-A gateway ([Concepts](concepts.md#gateways)) is the one place where AIsolate gives a model to a system that is no airlock,
+A gateway ([Concepts](concepts.md#gateways)) is the one place where AIsolate gives a model to a system that is no
+airlock,
 so this section says what it promises and, as the design does, what it does not.
 
 **What a gateway promises.**
@@ -400,7 +401,8 @@ so this section says what it promises and, as the design does, what it does not.
   facts and the reason and no text, and reaches no model. Its `user`, `client` and key are the token's own, never an
   asserted identity: no key is made for a subject whose request was refused.
 - **The text is sealed.** The request, as the caller sent it, and the answer, as delivered, are sealed with the person's
-  key, one part to a line, as any line's text ([Sealed text](#sealed-text)); the readable part says who asked which model,
+  key, one part to a line, as any line's text ([Sealed text](#sealed-text)); the readable part says who asked which
+  model,
   how large the request and the answer were, what it cost and how it ended. A gateway has no clear line: it runs only
   with the backend. The pod's stdout copy is the readable line with the SHA-256 of each sealed part's ciphertext in its
   place, so a SIEM ties its entry to the stored line and confirms no guess, and the megabyte of ciphertext stays in the
@@ -413,13 +415,15 @@ so this section says what it promises and, as the design does, what it does not.
   silently left out, so what was checked, sealed and sent is one JSON value (the body is parsed with a duplicate key
   refused). A field the model's provider cannot honour is refused for that model ([API](api.md#the-gateway-endpoints)).
 - **The limits hold.** A request past `platform.gateway.maxRequestBytes` is 413 with no model reached, an answer past
-  `maxAnswerBytes` is cut, and the model read timeout and the exchange's maximum duration end a call with 504. Up to twice
+  `maxAnswerBytes` is cut, and the model read timeout and the exchange's maximum duration end a call with 504. Up to
+  twice
   the request limit the pod refuses with its line; beyond it the gateway's Ingress refuses first, with no line and no
   model reached.
 - **No developer's code runs in a gateway pod.** A gateway has no handler, tool or code, and no MCP server.
 
 **An asserted identity.** A machine client the gateway lists in `gateway.onBehalfOf` may name the person in the header
-`AIsolate-On-Behalf-Of`. The lines then carry that subject as their `user`, are sealed with that person's key, and record
+`AIsolate-On-Behalf-Of`. The lines then carry that subject as their `user`, are sealed with that person's key, and
+record
 the client in `asserted_by`. The header from any other caller is 403 (`on_behalf_of_unlisted`), and beside a person's
 own token it is 400 (`on_behalf_of_person`); a listed client without the header asks as itself when the airlock's
 `access.clients` admits it. The subject is 1 to 255 visible ASCII characters, as OpenID Connect bounds `sub`.
@@ -549,7 +553,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | Field | Holds |
 |---|---|
 | `ts` | When the exchange began, ISO-8601 in UTC to the millisecond |
-| `event` | `exchange` for a request that ran; `refusal` for one the airlock turned away with a 403 (a gateway's refusals are the same event: [Gateways](#gateways)). A gateway's other two events, `gateway_request` and `gateway_answer`, have lines of their own, with the fields of [Audit, Gateway lines](audit.md#gateway-lines) |
+| `event` | `exchange` for a request that ran; `refusal` for one the airlock refused with a 403 (a gateway's refusals are the same event, with a 400, 403, 404 or 413: [Gateways](#gateways)). A gateway's other two events, `gateway_request` and `gateway_answer`, have lines of their own, with the fields of [Audit, Gateway lines](audit.md#gateway-lines) |
 | `trace_id` | The exchange's trace, its root span's trace id ([Observability](observability.md#traces)); `null` only where nothing traces, as in a test without a tracer |
 | `space`, `airlock`, `version` | The version the request addressed |
 | `revision` | The revision of the documents that version serves; see [Names, ids and revision](documents.md#names-ids-and-revision) |
@@ -580,7 +584,8 @@ airlock writes it after the fact and reads it back nowhere.
 
 ### Sealed text
 
-A pod with the backend seals four parts of an exchange's line: `question`, `answer`, `grounding` and each tool call's `args`; a gateway's lines seal one: `request` on the request line, `answer` on the answer line.
+A pod with the backend seals four parts of an exchange's line: `question`, `answer`, `grounding` and each tool call's
+`args`; a gateway's lines seal one: `request` on the request line, `answer` on the answer line.
 Everything else stays readable, a tool's `error`, the `reason` and the `outcome` included: the backend filters,
 chains and counts on the readable fields, and an auditor sees who asked which airlock and when, how it ended and
 which tools ran, without what was said.
@@ -592,7 +597,8 @@ which tools ran, without what was said.
   (`RSA-OAEP-256`), and the wrapped key goes on the line.
 - **The additional authenticated data** of a part is
   `aisolate-audit-seal/v1|<space>|<airlock>|<version>|<ts>|<trace_id>|<key_id>|<part>`, where `<part>` is `question`,
-  `answer`, `grounding`, `request` (a gateway's request line alone) or `tools[<i>].args` (`i` counts from 0) and a missing trace id is empty. A part copied to
+  `answer`, `grounding`, `request` (a gateway's request line alone) or `tools[<i>].args` (`i` counts from 0) and a
+  missing trace id is empty. A part copied to
   another line, to another key or to another place on its own line does not open.
 - **The person is the token's `sub`.** The pod asks the backend for that person's public key at admission
   (`POST /v1/audit/keys`, [API](api.md#post-v1auditkeys)) and seals the line of the exchange with it, whatever the
@@ -704,7 +710,8 @@ line already names the version that answered, and a draft's refusal is one more 
   carry the provider account's organisation id: that is no credential, but the caller learns it. A 401 or 403 from the
   model's server is never relayed: it is 502 `credentials_refused`.
 - **The install-wide egress proxy lets a pod reach any proxied host.** A gateway pod holds only its models' credentials
-  and its NetworkPolicy names only their hosts, but the egress proxy, which the pod reaches, lets it connect to any host on
+  and its NetworkPolicy names only their hosts, but the egress proxy, which the pod reaches, lets it connect to any
+  host on
   `platform.egress.proxy.domains`, whatever model it is offering.
 - **The documents are served whole.** A gateway pod's ConfigMap holds the `Global`, the `Space`, the `Airlock` and the
   version, as for any version: URLs and Secret names, no credential. It holds the whole catalogue's entries, though the

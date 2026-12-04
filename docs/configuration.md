@@ -203,14 +203,15 @@ A version with a `gateway` block ([Documents](documents.md#a-gateways-document))
 (`aisolate/airlock`), as one pod and no MCP server, and the controller renders it from the same documents with these
 differences. A Python pod refuses to start for a gateway: the endpoint is built once, in the Java airlock.
 
-- **The models.** `AISOLATE_LLM_<i>_*` are the entries `gateway.models` names, in id order, and no other model's entry or
+- **The models.** `AISOLATE_LLM_<i>_*` are the entries `gateway.models` names, in id order, and no other model's entry
+  or
   credentials. There is no `AISOLATE_LLM`: a request names its model. The pod refuses to start when a model its block
   names is missing from its catalogue. Its NetworkPolicy reaches those models' hosts alone, and the release checks those
   models' hosts alone.
 - **No data source, no conversation.** The pod gets no `AISOLATE_DATASOURCE_<i>_*` and no `AISOLATE_CONVERSATIONS_URL`:
   a gateway keeps no conversations, its callers send their whole history each time.
-- **The settings.** The three values of the chart's `platform.gateway`, which the controller reads as
-  `aisolate.controller.gateway.*` and every gateway pod receives alike:
+- **The settings** are the three values of the chart's `platform.gateway`, which the controller reads as
+  `aisolate.controller.gateway.*` and every gateway pod receives alike, in the table below.
 
 | Chart value | Default | Pod variable | Meaning |
 |---|---|---|---|
@@ -218,12 +219,14 @@ differences. A Python pod refuses to start for a gateway: the endpoint is built 
 | `platform.gateway.maxAnswerBytes` | `1048576` | `AISOLATE_GATEWAY_MAX_ANSWER_BYTES` | The largest answer, measured as the sealed `answer` part: past it the answer is cut, the line holds what was delivered and the outcome is `cut` |
 | `platform.gateway.auditBufferBytes` | `268435456` | `AISOLATE_AUDIT_BUFFER_MAX` | The pod's buffer of unsent audit lines, in place of an airlock's 64 MB: a line can pass a megabyte. Full, the pod refuses with 503 `audit unavailable` when `platform.audit.failClosed` is on. Its `audit-buffer` emptyDir holds half as much again (a 384 MiB limit by default), which counts toward the pod's ephemeral-storage limit |
 
-  Each is at least 1, or the controller does not start. A value the settings leave out takes its default, so an install
-  whose settings predate gateways keeps working. `AISOLATE_MODEL_READ_TIMEOUT` and `AISOLATE_EXCHANGE_MAX_DURATION`
-  apply to a gateway's call as to an exchange: a call that passes either is 504 `timeout`.
-- **The backend.** A gateway needs it: without the audit ingest the controller holds the version back as `Invalid`. The
-  backend takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEWAY_MAX_ANSWER_BYTES`
-  ([Backend](#backend)); the chart sets both from `platform.gateway`.
+Each setting is at least 1, or the controller does not start. A value the settings leave out takes its default, so an
+install whose settings predate gateways keeps working. `AISOLATE_MODEL_READ_TIMEOUT` and
+`AISOLATE_EXCHANGE_MAX_DURATION` apply to a gateway's call as to an exchange: a call that passes either is 504
+`timeout`.
+
+A gateway needs the backend: without the audit ingest the controller holds the version back as `Invalid`. The backend
+takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEWAY_MAX_ANSWER_BYTES`
+([Backend](#backend)); the chart sets both from `platform.gateway`.
 
 ### Network and egress
 
@@ -245,7 +248,8 @@ through; the airlock pods' replicas and the runtime class of every pod; CORS ori
 their traces; `audit.url`, `audit.failClosed` and `audit.stdout`, where and how the airlock pods hand over their
 audit lines (an empty URL without the AIsolate UI); `code.url`, the backend's code endpoint the pods fetch an
 airlock's code from (`http://backend.<namespace>.svc:8085/v1/code`, empty without the AIsolate UI);
-`gateway.maxRequestBytes`, `gateway.maxAnswerBytes` and `gateway.auditBufferBytes`, the chart's `platform.gateway` ([A gateway pod](#a-gateway-pod));
+`gateway.maxRequestBytes`, `gateway.maxAnswerBytes` and `gateway.auditBufferBytes`, the chart's `platform.gateway` ([A
+gateway pod](#a-gateway-pod));
 `conversations.url`, the backend's conversation endpoints the airlock pods keep conversations at
 (`http://backend.<namespace>.svc:8085/v1/conversations`, empty without the AIsolate UI; the pods are given none
 either when the audit ingest is off, since the ingest token that authorises their calls comes with it);
