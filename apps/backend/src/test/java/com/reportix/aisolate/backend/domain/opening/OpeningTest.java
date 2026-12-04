@@ -71,6 +71,7 @@ class OpeningTest {
         null,
         null,
         null,
+        null,
         null);
   }
 

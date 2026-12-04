@@ -58,6 +58,7 @@ public class AuditController {
    *
    * @param text {@code sealed}, or {@code clear} for a line stored before sealing
    * @param keyId the person's key the text is sealed with; null when clear
+   * @param modelId the gateway's model id on a gateway's line; null on an exchange or a refusal
    * @param opened for a line the read's opening covers, its question; left out for any other
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -81,6 +82,7 @@ public class AuditController {
       Integer inputTokens,
       Integer outputTokens,
       Long durationMs,
+      String modelId,
       @JsonInclude(JsonInclude.Include.NON_NULL) OpenedSummary opened) {
 
     /** A line as listed, with what the read's opening opened of it: null for none. */
@@ -114,6 +116,7 @@ public class AuditController {
           c.inputTokens(),
           c.outputTokens(),
           c.durationMs(),
+          c.modelId(),
           opened == null ? null : new OpenedSummary(opened.status(), opened.question()));
     }
   }

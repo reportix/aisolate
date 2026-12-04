@@ -296,6 +296,32 @@ class AuditIntegrationTest {
     assertThat(verify(space, airlock, auditor()).path("status").asString()).isEqualTo("ok");
   }
 
+  @Test
+  void
+      givenAGatewaysTwoLinesBesideAnExchangeAndARefusal_whenListed_thenEachGatewayLineNamesItsModel() {
+    // Arrange
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    Map<String, Object> ours = Map.of("space", space, "airlock", airlock);
+    for (String caseId : List.of("exchange", "refusal", "gateway-request", "gateway-answer")) {
+      assertThat(ingest(token, SealedLines.sealed(caseId, ours)).statusCode()).isEqualTo(201);
+    }
+
+    // Act
+    JsonNode events = get("/v1/audit/events?space=" + space, auditor()).path("events");
+
+    // Assert: newest first; an airlock's lines name no model id, which their model has not
+    List<String> listed = new ArrayList<>();
+    for (JsonNode e : events) {
+      listed.add(e.path("event").asString() + " " + e.path("model_id").asString("null"));
+    }
+    assertThat(listed)
+        .containsExactly(
+            "gateway_answer qwen", "gateway_request qwen", "refusal null", "exchange null");
+    for (JsonNode e : events) assertThat(e.has("model_id")).isTrue();
+    // The column is the body's, so verify still finds every line as it was stored
+    assertThat(verify(space, airlock, auditor()).path("status").asString()).isEqualTo("ok");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"upstream_error", "cut", "aborted", "timeout"})
   void givenAGatewaysAnswerLine_whenListedByItsOutcome_thenThatLineAlone(String outcome) {

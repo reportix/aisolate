@@ -31,7 +31,8 @@ public class AuditRepository {
   private static final String COLUMNS =
       "id, received_at, ts, space, airlock, version, revision, event, trace_id, user_email,"
           + " client, outcome, reason, key_id, text_mode, figures_sourced, figures_computed,"
-          + " figures_unsourced, figures_mismatch, input_tokens, output_tokens, duration_ms";
+          + " figures_unsourced, figures_mismatch, input_tokens, output_tokens, duration_ms,"
+          + " model_id";
 
   private final JdbcClient db;
 
@@ -105,8 +106,9 @@ public class AuditRepository {
             "INSERT INTO audit_events (ts, space, airlock, version, revision, event, trace_id,"
                 + " user_email, client, outcome, reason, key_id, text_mode, figures_sourced,"
                 + " figures_computed, figures_unsourced, figures_mismatch, input_tokens,"
-                + " output_tokens, duration_ms, body, digest, prev_hash, hash) VALUES (?, ?, ?, ?,"
-                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+                + " output_tokens, duration_ms, model_id, body, digest, prev_hash, hash) VALUES (?,"
+                + " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                + " RETURNING id")
         .params(
             Timestamp.from(c.ts()),
             c.space(),
@@ -128,6 +130,7 @@ public class AuditRepository {
             c.inputTokens(),
             c.outputTokens(),
             c.durationMs(),
+            c.modelId(),
             line.body(),
             line.digest(),
             prevHash,
@@ -352,7 +355,8 @@ public class AuditRepository {
             rs.getObject("figures_mismatch", Integer.class),
             rs.getObject("input_tokens", Integer.class),
             rs.getObject("output_tokens", Integer.class),
-            rs.getObject("duration_ms", Long.class)),
+            rs.getObject("duration_ms", Long.class),
+            rs.getString("model_id")),
         rs.getString("prev_hash"),
         rs.getString("hash"),
         rs.getString("body"));

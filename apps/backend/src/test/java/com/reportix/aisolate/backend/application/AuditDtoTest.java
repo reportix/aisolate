@@ -68,6 +68,7 @@ class AuditDtoTest {
                 null,
                 null,
                 null,
+                null,
                 null),
             "0".repeat(64),
             "1".repeat(64),

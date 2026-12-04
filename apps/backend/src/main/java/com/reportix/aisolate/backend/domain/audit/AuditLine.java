@@ -91,6 +91,8 @@ public record AuditLine(String body, String digest, Columns columns) {
    * @param outcome null on a gateway's request line, written before the model is called
    * @param keyId the person's key the text is sealed with; null on a line stored before sealing
    * @param textMode {@code sealed}, or {@code clear} for a line stored before sealing
+   * @param modelId the gateway's model id on a gateway's line, its {@code model.id}; null on an
+   *     exchange or a refusal, whose model has none
    */
   public record Columns(
       Instant ts,
@@ -112,7 +114,8 @@ public record AuditLine(String body, String digest, Columns columns) {
       Integer mismatch,
       Integer inputTokens,
       Integer outputTokens,
-      Long durationMs) {}
+      Long durationMs,
+      String modelId) {}
 
   /**
    * @throws AuditException 400 when {@code json} is no audit line: no object, or no {@code ts},
@@ -265,7 +268,8 @@ public record AuditLine(String body, String digest, Columns columns) {
         integer(figures.get("mismatch")),
         integer(model.get("input_tokens")),
         integer(model.get("output_tokens")),
-        line.get("duration_ms") instanceof Number n && whole(n) ? n.longValue() : null);
+        line.get("duration_ms") instanceof Number n && whole(n) ? n.longValue() : null,
+        isGateway(text(line.get("event"))) ? text(model.get("id")) : null);
   }
 
   /** The chain: {@code sha256(prev_hash || body)}, both as text. */
