@@ -1139,10 +1139,6 @@ class OpeningReadIntegrationTest {
     return id;
   }
 
-  /**
-   * The spied record behind its transactional proxy: a call on the proxy to stub it would meet the
-   * proxy's MANDATORY transaction first, outside any.
-   */
   /** A key_unwrapped event with its usual fields: the auditor's, of the tests' master key. */
   private static void assertUnwrapRecorded(JsonNode unwrapped) {
     assertThat(unwrapped.propertyNames())
@@ -1153,6 +1149,10 @@ class OpeningReadIntegrationTest {
         .isEqualTo(BackendTestConfig.AUDIT_KEY_REF);
   }
 
+  /**
+   * The spied record behind its transactional proxy: a call on the proxy to stub it would meet the
+   * proxy's MANDATORY transaction first, outside any.
+   */
   private OpeningRecord recordItself() {
     return AopTestUtils.getUltimateTargetObject(record);
   }

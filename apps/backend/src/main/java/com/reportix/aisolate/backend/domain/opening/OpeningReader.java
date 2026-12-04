@@ -214,9 +214,11 @@ public class OpeningReader {
   /**
    * The read's events, in one transaction that first takes the opening's shared lock: a close or a
    * lapse committed since the read's first look is seen, and one asked now waits for the commit.
-   * The read is judged again as of the instant the record stamps its last event, so no event of it
-   * is stamped at or after the opening's expiry, nor after an end the job records: the job leaves a
-   * row this transaction holds for its next run.
+   * The read is judged again as of the instant the record stamps its last event, so none of the
+   * events that serve a read is stamped at or after the opening's expiry, nor after an end the job
+   * records: the job leaves a row this transaction holds for its next run. The lone key_unwrapped
+   * of a read refused here is the exception: written after the refusal, it may be stamped at or
+   * after the expiry, and follow the closed or expired event that ended the opening.
    *
    * @throws AuditException the lock's refusals, as they are; 409 {@code the opening is expired}
    *     when its time ran out before the record was stamped; 503 {@code the record cannot be
