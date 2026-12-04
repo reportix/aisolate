@@ -10,8 +10,11 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
@@ -73,15 +76,20 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionOperations;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
@@ -108,6 +116,7 @@ import tools.jackson.databind.node.ObjectNode;
       "aisolate.audit.openings.interval=PT24H"
     })
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
+@AutoConfigureMockMvc
 @Import(OpeningReadIntegrationTest.Time.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OpeningReadIntegrationTest {
@@ -164,6 +173,9 @@ class OpeningReadIntegrationTest {
   @Autowired OpeningExpiry expiry;
   @Autowired OpeningReader reader;
   @Autowired TransactionOperations transactions;
+
+  /** For a token no sign-in of the test realm gives: one without a sub. */
+  @Autowired MockMvc mvc;
 
   /** The backend's own key service, which a test can make unavailable. */
   @MockitoSpyBean KeyService keyService;
@@ -362,6 +374,55 @@ class OpeningReadIntegrationTest {
       assertThat(refused.body()).doesNotContain(TEXT);
     }
     assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+  }
+
+  static Stream<Arguments> readsWithoutASub() {
+    Stream<String> reads =
+        Stream.of(
+            EVENTS + "?key_id=" + KEY + "&opening=",
+            EVENTS + "/{line}?opening=",
+            EXPORT + "?format=json&space=acme&opening=",
+            EVENTS + "/{line}/export?format=json&opening=");
+    return reads.flatMap(read -> Stream.of("none", "blank").map(sub -> arguments(read, sub)));
+  }
+
+  // An opening is its requester's by the token's sub: a token without one, or with a blank one,
+  // could be told no opening is theirs, so the read is refused before the opening is looked at,
+  // nothing unwrapped and nothing recorded
+  @ParameterizedTest(name = "{0}, sub {1}")
+  @MethodSource("readsWithoutASub")
+  void givenATokenWithoutASub_whenReadWithinAnOpening_then403AndNothingDone(String read, String sub)
+      throws Exception {
+    // Arrange
+    long opening = approved("2026-10-16", "2026-10-16", "acme", null);
+    String uri = read.replace("{line}", String.valueOf(lines.get("exchange"))) + opening;
+
+    // Act
+    MockHttpServletResponse response =
+        mvc.perform(get(uri).with(withoutASub(sub))).andReturn().getResponse();
+
+    // Assert
+    assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(403);
+    assertThat(JSON.readTree(response.getContentAsString()).path("detail").asString())
+        .isEqualTo("forbidden");
+    assertThat(response.getContentAsString()).doesNotContain(TEXT);
+    assertThat(kinds(events(opening))).containsExactly("approved", "requested");
+    assertThat(keys.get(opening)).isEmpty();
+    verify(directory, never()).unwrap(any());
+  }
+
+  /** The auditor's role, an e-mail and a name, and no sub, or a blank one. */
+  private static RequestPostProcessor withoutASub(String sub) {
+    return jwt()
+        .jwt(token -> {
+          token.claim("email", "nosub@example.com").claim("preferred_username", "nosub");
+          if (sub.equals("blank")) {
+            token.subject(" ");
+          } else {
+            token.claims(claims -> claims.remove("sub"));
+          }
+        })
+        .authorities(List.of(new SimpleGrantedAuthority("ROLE_AISOLATE_AUDITOR")));
   }
 
   @ParameterizedTest(name = "{0}")

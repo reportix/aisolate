@@ -29,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -682,5 +683,44 @@ class AccessTest {
     // Assert
     assertThat(subject).isEqualTo("4f1c-sub");
     assertThat(nobody).isNull();
+  }
+
+  static Stream<Arguments> tokensWithoutASub() {
+    return Stream.of(
+        arguments(named("no sub", (Object) null)),
+        arguments(named("an empty sub", "")),
+        arguments(named("a blank sub", " \t ")));
+  }
+
+  // An opening is its requester's by the sub, and an approver is told from the requester by it:
+  // a token without one is refused as a role it lacks is, whoever it names otherwise
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tokensWithoutASub")
+  void givenATokenWithoutASub_whenTheRequiredSubjectIsAsked_thenRefused(String sub) {
+    // Arrange: the auditor's role and an e-mail, which do not stand in for it
+    Jwt.Builder jwt =
+        Jwt.withTokenValue("token").header("alg", "none").claim("email", "auditor@example.com");
+    if (sub != null) {
+      jwt.subject(sub);
+    }
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            new JwtAuthenticationToken(
+                jwt.build(), List.of(new SimpleGrantedAuthority(AUDITOR_AUTHORITY))));
+
+    // Act / Assert
+    assertThatThrownBy(access::requiredSubject).isInstanceOf(AuthorizationDeniedException.class);
+  }
+
+  @Test
+  void givenATokenWithASub_whenTheRequiredSubjectIsAsked_thenItsSub() {
+    // Arrange
+    signIn("auditor@example.com", AUDITOR_AUTHORITY);
+
+    // Act
+    String subject = access.requiredSubject();
+
+    // Assert
+    assertThat(subject).isEqualTo("4f1c-sub");
   }
 }

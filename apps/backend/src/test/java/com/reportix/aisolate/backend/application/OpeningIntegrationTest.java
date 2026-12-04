@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.AuditException;
@@ -62,15 +65,22 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.support.TransactionOperations;
@@ -98,6 +108,7 @@ import tools.jackson.databind.node.ObjectNode;
       "aisolate.audit.openings.interval=PT24H"
     })
 @ContextConfiguration(initializers = {BackendTestConfig.class, OwnDatabase.class})
+@AutoConfigureMockMvc
 @Import(OpeningIntegrationTest.Time.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -159,6 +170,9 @@ class OpeningIntegrationTest {
   @Autowired MovableClock clock;
   @Autowired TransactionOperations transactions;
   @Autowired OpeningRecord record;
+
+  /** For a token no sign-in of the test realm gives: one without a sub. */
+  @Autowired MockMvc mvc;
 
   /** This test's callers, each with a token fetched once a test: a token lives five minutes. */
   private Backend backend;
@@ -1221,6 +1235,81 @@ class OpeningIntegrationTest {
                     })))
         .isInstanceOf(UnexpectedRollbackException.class);
     assertThat(kinds(events("auditor", id))).containsExactly("requested");
+  }
+
+  static Stream<Arguments> callsThatNeedTheSub() {
+    Stream<Arguments> calls =
+        Stream.of(
+            arguments("a request", "ROLE_AISOLATE_AUDITOR", null, "POST", ""),
+            arguments("approve", "ROLE_AISOLATE_AUDIT_APPROVER", "requested", "POST", "/approve"),
+            arguments("deny", "ROLE_AISOLATE_AUDIT_APPROVER", "requested", "POST", "/deny"),
+            arguments("withdraw", "ROLE_AISOLATE_AUDITOR", "requested", "POST", "/withdraw"),
+            arguments("close", "ROLE_AISOLATE_AUDITOR", "approved", "POST", "/close"),
+            arguments("the caller's list", "ROLE_AISOLATE_AUDITOR", null, "GET", "?view=mine"),
+            arguments(
+                "what waits for the caller",
+                "ROLE_AISOLATE_AUDIT_APPROVER",
+                null,
+                "GET",
+                "?view=waiting"));
+    return calls.flatMap(call ->
+        Stream.of("none", "blank")
+            .map(sub -> {
+              Object[] args = call.get();
+              return arguments(args[0], sub, args[1], args[2], args[3], args[4]);
+            }));
+  }
+
+  // An opening is its requester's by the token's sub, and an approver is told from the requester
+  // by it: without one, a step would be taken in nobody's name, and a blank one would pass for
+  // anyone's but the requester's. Refused as a role a token lacks, before anything is written.
+  @ParameterizedTest(name = "{0}, sub {1}")
+  @MethodSource("callsThatNeedTheSub")
+  void givenATokenWithoutASub_whenACallNeedsIt_then403AndNothingWritten(
+      String call, String sub, String role, String state, String method, String path)
+      throws Exception {
+    // Arrange: a step acts on an opening of the auditor's that allows it
+    Long id = state == null ? null : inState(state);
+    String uri = OPENINGS + (id == null ? "" : "/" + id) + path;
+    String body =
+        id == null ? form(KEY, "2026-10-16", "2026-10-16", "acme", null, REASON) : note(DENIAL);
+    long rows = count("audit_openings");
+    long events = count("audit_opening_events");
+
+    // Act
+    MockHttpServletRequestBuilder request = method.equals("GET") ? get(uri) : post(uri);
+    MockHttpServletResponse response =
+        mvc.perform(
+                request
+                    .with(withoutASub(sub, role))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body))
+            .andReturn()
+            .getResponse();
+
+    // Assert
+    assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(403);
+    assertThat(JSON.readTree(response.getContentAsString()).path("detail").asString())
+        .isEqualTo("forbidden");
+    assertThat(count("audit_openings")).isEqualTo(rows);
+    assertThat(count("audit_opening_events")).isEqualTo(events);
+    if (id != null) {
+      assertThat(repository.find(id).orElseThrow().state().stored()).isEqualTo(state);
+    }
+  }
+
+  /** An operators' token with the role, the e-mail and the name, and no sub, or a blank one. */
+  private static RequestPostProcessor withoutASub(String sub, String role) {
+    return jwt()
+        .jwt(token -> {
+          token.claim("email", "nosub@example.com").claim("preferred_username", "nosub");
+          if (sub.equals("blank")) {
+            token.subject(" ");
+          } else {
+            token.claims(claims -> claims.remove("sub"));
+          }
+        })
+        .authorities(List.of(new SimpleGrantedAuthority(role)));
   }
 
   /** An install whose requests open without a second person: a context of its own. */

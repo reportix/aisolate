@@ -97,6 +97,9 @@ public class OpeningReader {
    *   <li>after the commit, a freshly unwrapped key kept.
    * </ol>
    *
+   * @throws org.springframework.security.authorization.AuthorizationDeniedException 403 {@code
+   *     forbidden} first, a token without a {@code sub}: no opening can be told to be its
+   *     requester's ({@link Access#requiredSubject})
    * @throws AuditException decision 10's statuses: 404 {@code unknown opening}, 403 {@code not your
    *     opening}, 409 {@code the opening is <state>}; 503 {@code waiting for the key service},
    *     nothing served or recorded; 503 {@code the record cannot be written}, nothing served and
@@ -111,6 +114,7 @@ public class OpeningReader {
               + " before its key is kept and its text served, and its key is unwrapped outside"
               + " any");
     }
+    access.requiredSubject();
     Opening opening = transactions.execute(status -> openings.lockReadable(openingId));
     List<AuditRepository.Row> covered =
         rows.stream().filter(row -> opening.covers(row.columns())).toList();

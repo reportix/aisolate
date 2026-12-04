@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -308,6 +309,24 @@ public class Access {
   public String callerSubject() {
     Jwt jwt = token();
     return jwt == null ? null : jwt.getSubject();
+  }
+
+  /**
+   * The token's {@code sub}, for a call on openings that names whose an opening is or tells an
+   * approver from its requester: a request, a step, the caller's list or what waits for them, a
+   * read within an opening.
+   *
+   * @throws AuthorizationDeniedException a token with no {@code sub}, or a blank one: nobody could
+   *     be told its requester or its approver, so it is refused as a role it lacks is, 403 {@code
+   *     forbidden} with the reason in the log, before anything is read or written
+   */
+  public String requiredSubject() {
+    String subject = callerSubject();
+    if (subject == null || subject.isBlank()) {
+      throw new AuthorizationDeniedException(
+          "the token carries no sub, by which an opening names its requester and its approver");
+    }
+    return subject;
   }
 
   private static Jwt token() {

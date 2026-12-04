@@ -23,7 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -48,6 +47,11 @@ import org.springframework.transaction.support.TransactionOperations;
  *
  * <p>Every end, a step's or the job's, forgets the opening's key in memory once it has committed
  * (decision 12): a read after it is refused all the same, and the key goes with its opening.
+ *
+ * <p>An opening is its requester's by the token's {@code sub}, and an approver is told from the
+ * requester by it: a request, a step and a list of the caller's own or of what waits for them
+ * refuse a token without one (403 {@code forbidden}, {@link Access#requiredSubject}) before
+ * anything is written.
  */
 @Service
 @RequiredArgsConstructor
@@ -95,10 +99,13 @@ public class OpeningService {
    * the period and the reason, every problem among them in one 400. With {@code approvals} 1 it is
    * approved as it is made, both events in its one transaction (decision 6).
    *
+   * @throws org.springframework.security.authorization.AuthorizationDeniedException 403, a token
+   *     without a {@code sub} ({@link Access#requiredSubject}), before the form is read
    * @throws InvalidFormException 400, each problem naming its field
    * @throws AuditException 404 {@code no audit line carries this key}
    */
   public OpeningDTO request(OpeningRequestDTO form) {
+    String requester = access.requiredSubject();
     String keyId = form.keyId();
     if (keyId == null || !PersonKey.KEY_ID.matcher(keyId).matches()) {
       throw new InvalidFormException(
@@ -121,7 +128,7 @@ public class OpeningService {
             checked.space(),
             checked.airlock(),
             checked.reason(),
-            access.callerSubject(),
+            requester,
             access.actor(),
             AUDITOR,
             Opening.State.REQUESTED,
@@ -316,8 +323,8 @@ public class OpeningService {
    * from} as of now; the row ended first when its time ran out.
    */
   private OpeningDTO step(long id, Who who, Opening.State from, Step step) {
-    // Never null behind the endpoints' roles; were it, no step is taken in nobody's name
-    String caller = Objects.requireNonNull(access.callerSubject(), "a step names who takes it");
+    // No step is taken in nobody's name, and nobody's would pass for anyone's but the requester's
+    String caller = access.requiredSubject();
     Outcome outcome =
         transactions.execute(status -> {
           Optional<Opening> locked = openings.lock(id);
@@ -403,9 +410,13 @@ public class OpeningService {
    * @param cursor a page's {@code next_cursor}; null for the first page
    * @param limit 1 to {@value #MAX_PAGE}, as sent: read here, after the endpoint's role
    * @throws AuditException 400 naming the parameter that is none of its words
+   * @throws org.springframework.security.authorization.AuthorizationDeniedException 403 for {@code
+   *     mine} and {@code waiting}, a token without a {@code sub} ({@link Access#requiredSubject})
    */
   public OpeningsPage list(String view, String state, String cursor, String limit) {
     View shown = view(view);
+    // Whose requests are the caller's, and which are not, is told by the sub alone
+    String caller = shown == View.ALL ? access.callerSubject() : access.requiredSubject();
     Opening.State asked = blankToNull(state) == null ? null : state(state);
     String limitRule = "1 to " + MAX_PAGE;
     Long most = number("limit", limit, limitRule);
@@ -416,7 +427,6 @@ public class OpeningService {
     if (shown == View.WAITING && asked != null && asked != Opening.State.REQUESTED) {
       return new OpeningsPage(List.of(), null);
     }
-    String caller = access.callerSubject();
     Instant now = clock.instant();
     Opening.State stateNow = shown == View.WAITING ? Opening.State.REQUESTED : asked;
     OpeningRepository.Filter filter =
