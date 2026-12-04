@@ -27,6 +27,7 @@ class AirlockJsonTest {
           List.of("employee"),
           List.of("*"),
           List.of("acme-batch"),
+          List.of("hr-agent"),
           List.of(
               new LlmFormDTO(
                   "granite",
@@ -59,7 +60,7 @@ class AirlockJsonTest {
   }
 
   @Test
-  void givenAnAirlock_whenSerialised_thenTheNineFormFieldsStayAtTheTopLevelBesideForm() {
+  void givenAnAirlock_whenSerialised_thenTheTenFormFieldsStayAtTheTopLevelBesideForm() {
     // Arrange
     // Act
     JsonNode json = JSON.readTree(JSON.writeValueAsString(AIRLOCK));
@@ -74,6 +75,7 @@ class AirlockJsonTest {
             "roles",
             "callers",
             "clients",
+            "tool_callers",
             "llms",
             "data_sources",
             "conversations",
@@ -93,6 +95,7 @@ class AirlockJsonTest {
             "roles",
             "callers",
             "clients",
+            "tool_callers",
             "llms",
             "data_sources",
             "conversations")) {
@@ -120,6 +123,7 @@ class AirlockJsonTest {
             "roles",
             "callers",
             "clients",
+            "tool_callers",
             "llms",
             "data_sources",
             "conversations");

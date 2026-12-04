@@ -114,6 +114,11 @@ export type Airlock = {
   callers: string[];
   /** The machine clients (azp, exact) it admits on a token without an e-mail; maybe none. */
   clients: string[];
+  /**
+   * The OAuth clients (azp, exact) that may call its governed tools directly, through each
+   * version's door; none: the tools stay closed. Rows leave AIsolate through them.
+   */
+  tool_callers: string[];
   /** Whether it keeps conversations; a save that leaves it out switches them off. */
   conversations: Conversations;
   llms: Llm[];

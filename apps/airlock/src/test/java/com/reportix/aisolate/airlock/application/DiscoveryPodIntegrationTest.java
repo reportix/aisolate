@@ -9,6 +9,7 @@ import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.identity.testing.Http;
+import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -28,10 +29,14 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ContextConfiguration;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The discovery pod as the controller renders it: the discovery mount and no documents, so no
  * airlock's code, data source or model. Every user's token reaches it through the shared Service.
+ * The mount holds the fixture's airlocks and tools-desk, whose tools agents reaches through the
+ * door and whose chat is asked through the Acme chat.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -40,6 +45,27 @@ import org.springframework.test.context.ContextConfiguration;
     initializers = {AirlockTestConfig.class, DiscoveryPodIntegrationTest.Pod.class})
 @Import(ChatEndpointSecurityTest.Stubs.class)
 class DiscoveryPodIntegrationTest {
+
+  private static final String TOOLS_DESK =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: Airlock
+      metadata: {name: tools-desk}
+      spec:
+        space: hr-acme
+        displayName: Tools desk
+        access: {roles: [employee], callers: [acme-chat], toolCallers: [agents]}
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: tools-desk-v1}
+      spec:
+        airlock: tools-desk
+        version: v1
+        llm: qwen
+        prompt: You answer through the door.
+      """;
 
   /** One space's file, as the controller projects it into the mount. */
   static final class Pod implements ApplicationContextInitializer<ConfigurableApplicationContext> {
@@ -59,6 +85,7 @@ class DiscoveryPodIntegrationTest {
                         "displayName: Acme HR assistant\n  conversations: {keep: true}"));
           }
         }
+        Files.writeString(documents.resolve("tools-desk.yaml"), TOOLS_DESK);
         Files.writeString(
             mount.resolve("hr-acme.json"),
             DiscoveredAirlock.toJson(DiscoveredAirlock.of(ConfigurationLoader.load(documents))));
@@ -71,6 +98,8 @@ class DiscoveryPodIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String nora = Tokens.forUser("nora", "password");
 
@@ -107,6 +136,55 @@ class DiscoveryPodIntegrationTest {
             "\"description\":\"Answers people, pay and HR document questions.\","
                 + "\"conversations\":true")
         .contains("\"name\":\"Founders finance\",\"description\":\"\",\"conversations\":false");
+  }
+
+  @Test
+  void givenAPersonThroughAToolCaller_whenListAirlocks_thenToolsDeskWithTheDoorBesideTheChat() {
+    // Arrange: eric holds employee and comes through agents, tools-desk's one tool caller
+    String eric = Tokens.forUser(Keycloak.usersIssuerUri(), "agents", "eric", "password");
+
+    // Act
+    HttpResponse<String> response = list(eric);
+
+    // Assert: the door's endpoint where the door admits him, the chat's kept, and no door named on
+    // hr-assistant, which its chat lists him on and which has no tool caller
+    assertThat(response.statusCode()).isEqualTo(200);
+    JsonNode airlocks = JSON.readTree(response.body());
+    assertThat(airlocks.valueStream().map(airlock -> airlock.path("id").asString()))
+        .containsExactly("hr-assistant", "tools-desk");
+    JsonNode version = airlocks.get(1).path("versions").get(0);
+    assertThat(version.path("endpoint").asString())
+        .isEqualTo("http://localhost:8080/v1/spaces/hr-acme/airlocks/tools-desk/versions/v1/chat");
+    assertThat(version.path("tools_endpoint").asString())
+        .isEqualTo("http://localhost:8080/v1/spaces/hr-acme/airlocks/tools-desk/versions/v1/mcp");
+    assertThat(airlocks.get(0).path("versions").get(0).has("tools_endpoint")).isFalse();
+  }
+
+  @Test
+  void givenAPersonThroughACallerOfTheChatAlone_whenListAirlocks_thenNoDoorNamed() {
+    // Arrange: eric again, through the Acme chat, which may ask tools-desk's chat and not its door
+    String eric = Tokens.forUser("eric", "password");
+
+    // Act
+    HttpResponse<String> response = list(eric);
+
+    // Assert: tools-desk is listed for its chat, and the key is absent rather than null
+    assertThat(response.statusCode()).isEqualTo(200);
+    assertThat(
+            JSON.readTree(response.body())
+                .valueStream()
+                .map(airlock -> airlock.path("id").asString()))
+        .containsExactly("hr-assistant", "tools-desk");
+    assertThat(response.body())
+        .contains("/v1/spaces/hr-acme/airlocks/tools-desk/versions/v1/chat")
+        .doesNotContain("tools_endpoint")
+        .doesNotContain("/mcp");
+  }
+
+  private HttpResponse<String> list(String bearer) {
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/airlocks")).GET();
+    return Http.send(Http.bearer(request, bearer).build());
   }
 
   @Test

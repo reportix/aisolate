@@ -60,6 +60,21 @@ class ArchitectureTest {
               .resideInAnyPackage(
                   "org.springframework.security..", "com.reportix.aisolate.identity..");
 
+  /**
+   * The MCP SDK's server is the door's alone: built and answered behind its transport, so the
+   * door's controller keeps its own order of checks and nothing else serves MCP.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenOnlyTheDoorUsesTheMcpSdksServer =
+      noClasses()
+          .that()
+          .resideOutsideOfPackage("..airlock.infrastructure.door..")
+          .and()
+          .resideInAPackage("..airlock..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("io.modelcontextprotocol.server..");
+
   /** The security context is read in exactly one package; controllers get the Jwt injected. */
   @ArchTest
   static final ArchRule givenCodebase_whenAnalyzed_thenOnlyInfrastructureReadsTheSecurityContext =

@@ -49,8 +49,8 @@ public sealed interface ChatEvent {
    * @param obligationsHash the fingerprint of the restrictions the tool server applied, for the
    *     audit line alone: the browser learns the rules that matched, not what they bound; null for
    *     passages and from a tool server that does not send one
-   * @param rowsHash the hash of the rows, for the audit line alone ({@code ChatExchange#rowsHash}):
-   *     the browser never gets it; null for passages
+   * @param rowsHash the hash of the rows, for the audit line alone ({@link RowsHash#of}): the
+   *     browser never gets it; null for passages
    */
   record Evidence(
       String id,

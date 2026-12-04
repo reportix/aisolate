@@ -1,6 +1,13 @@
 import { EmptyRow, Table, Td, Th, Tr, chipClass, cx, rowLinkClass } from "@aisolate/ui";
 import Link from "next/link";
-import { type AuditSummary, type Figures, outcomeLabel, outcomeOf, tokens, utc } from "@/lib/audit";
+import {
+  type AuditSummary,
+  type Figures,
+  outcomeCell,
+  outcomeLabel,
+  tokens,
+  utc,
+} from "@/lib/audit";
 import { shortId } from "@/lib/text";
 
 // Nine columns in the 72rem canvas, ten with the question: 12px between cells, the frame's 16px
@@ -79,7 +86,7 @@ export function AuditTable({ events, opening }: Props) {
             </Td>
             {/* The reason on hover: the event's page says it in full. */}
             <Td className={cx(pad, "font-normal")} title={e.reason ? outcomeLabel(e) : undefined}>
-              {outcomeOf(e.outcome)}
+              {outcomeCell(e)}
             </Td>
             <Td className={pad}>
               <FigureBadges figures={e.figures} />

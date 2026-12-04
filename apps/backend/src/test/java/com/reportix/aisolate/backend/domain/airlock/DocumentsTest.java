@@ -74,6 +74,7 @@ class DocumentsTest {
             null,
             null,
             null,
+            null,
             conversations),
         1);
   }
@@ -125,6 +126,7 @@ class DocumentsTest {
             List.of("employee"),
             List.of("acme-chat"),
             List.of("acme-batch"),
+            List.of("hr-agent"),
             List.of(
                 LlmFormDTO.of(
                     new Llm("granite", "ollama", "http://ollama-hr:11434", "granite4.1:8b"))),
@@ -136,7 +138,7 @@ class DocumentsTest {
             null);
     AirlockFormDTO idle =
         new AirlockFormDTO(
-            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null);
+            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null, null);
     String deployed =
         """
         {"llm":"granite","prompt":"p","tools":["read_records"],"verifiers":["SalaryVerifier"],
@@ -174,7 +176,10 @@ class DocumentsTest {
     assertThat(airlock.spec().access())
         .isEqualTo(
             new AirlockDocument.Access(
-                List.of("employee"), List.of("acme-chat"), List.of("acme-batch")));
+                List.of("employee"),
+                List.of("acme-chat"),
+                List.of("acme-batch"),
+                List.of("hr-agent")));
     AirlockVersionDocument v1 = configuration.airlockVersions().get("hr-app-v1");
     assertThat(v1.spec().airlock()).isEqualTo("hr-app");
     assertThat(v1.spec().version()).isEqualTo("v1");
@@ -251,7 +256,16 @@ class DocumentsTest {
   private static final Airlock CONTRACTS =
       airlock(
           new AirlockFormDTO(
-              "hr-contracts", "HR contracts", "", List.of(), List.of("*"), null, null, null, null),
+              "hr-contracts",
+              "HR contracts",
+              "",
+              List.of(),
+              List.of("*"),
+              null,
+              null,
+              null,
+              null,
+              null),
           2);
 
   private static final List<String> TESTERS = List.of("guest@example.com", "eric@example.com");

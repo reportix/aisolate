@@ -69,6 +69,7 @@ class CrdGenerationTest {
                     "access.roles",
                     "access.callers",
                     "access.clients",
+                    "access.toolCallers",
                     "conversations",
                     "conversations.keep",
                     "conversations.retentionDays"),

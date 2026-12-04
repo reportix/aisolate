@@ -19,6 +19,12 @@
        would put a line that reads as an audit line on stdout. -->
   <logger name="org.springframework.ai.model.tool" level="ERROR"/>
 
+  <!-- The MCP SDK's server behind the door logs at INFO and WARN a caller's client info and protocol
+       version as sent, a failed request's id, and a call's structured content, rows and all: a
+       newline in what a caller sends could start a line that reads as audit, and the rows would be
+       on stdout in clear. The door logs what it needs itself. -->
+  <logger name="io.modelcontextprotocol.server" level="ERROR"/>
+
   <root level="INFO">
     <appender-ref ref="CONSOLE"/>
   </root>

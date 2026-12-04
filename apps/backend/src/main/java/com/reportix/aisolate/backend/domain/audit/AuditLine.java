@@ -32,7 +32,9 @@ public record AuditLine(String body, String digest, Columns columns) {
   /** What the hash of an airlock's first line chains to. */
   public static final String GENESIS = "0".repeat(64);
 
-  static final Set<String> EVENTS = Set.of("exchange", "refusal");
+  /** A question at the chat, a request refused, a client's call at the door. */
+  static final Set<String> EVENTS = Set.of("exchange", "refusal", "tool_call");
+
   static final Set<String> OUTCOMES = Set.of("answered", "dont_know", "refused", "error");
 
   /**
@@ -110,8 +112,9 @@ public record AuditLine(String body, String digest, Columns columns) {
     }
     Columns columns = columnsOf(line);
     if (columns.ts() == null) throw AuditException.invalid("ts: required, an ISO-8601 instant");
-    if (!EVENTS.contains(columns.event()))
-      throw AuditException.invalid("event: exchange or refusal");
+    if (!EVENTS.contains(columns.event())) {
+      throw AuditException.invalid("event: exchange, refusal or tool_call");
+    }
     if (!OUTCOMES.contains(columns.outcome())) {
       throw AuditException.invalid("outcome: answered, dont_know, refused or error");
     }

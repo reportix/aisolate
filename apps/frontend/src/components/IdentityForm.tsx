@@ -10,7 +10,7 @@ import {
   validateRetentionDays,
   validateVersion,
 } from "@/lib/validate";
-import { RoleList, roleProblem } from "./RoleList";
+import { RoleList, clientProblem, roleProblem } from "./RoleList";
 import { FormColumn, useProblems, type Labels } from "./FormProblems";
 
 export type Identity = {
@@ -26,6 +26,11 @@ export type Identity = {
   developers?: string[];
   builders?: string[];
   roles?: string[];
+  /**
+   * An airlock's tool callers (OAuth client ids); only where the form shows them. Named as the
+   * API names it, so a save spreads into the airlock's form and a server error finds its field.
+   */
+  tool_callers?: string[];
   /** An airlock's conversations setting; given, the form shows its two fields, and a space's has none. */
   conversations?: Conversations;
 };
@@ -41,6 +46,7 @@ const FIELDS: Labels = {
   developers: "Developers",
   builders: "Builders",
   roles: "Roles",
+  tool_callers: "Tool callers",
   "conversations.keep": "Keep conversations",
   "conversations.retention_days": "Remove after idle days",
 };
@@ -60,8 +66,11 @@ type Props = {
   versionName?: boolean;
   /** A new version's LLM to pick, from those its airlock sees. */
   llms?: Llm[];
-  /** The chip lists to show after the description: a space has all three, an airlock roles. */
-  lists?: ("developers" | "builders" | "roles")[];
+  /**
+   * The chip lists to show after the description: a space has developers, builders and roles, an
+   * airlock roles and tool callers.
+   */
+  lists?: ("developers" | "builders" | "roles" | "toolCallers")[];
   /** The primary's words: "Save space" on a new one, "Save" in place. */
   label: string;
   errors: string[];
@@ -97,6 +106,7 @@ export function IdentityForm({
     developers: initial.developers ?? [],
     builders: initial.builders ?? [],
     roles: initial.roles ?? [],
+    toolCallers: initial.tool_callers ?? [],
     keep: initial.conversations?.keep ?? false,
     days: initial.conversations?.retention_days?.toString() ?? "",
   });
@@ -126,6 +136,7 @@ export function IdentityForm({
           ...(lists.includes("developers") && { developers: draft.developers }),
           ...(lists.includes("builders") && { builders: draft.builders }),
           ...(lists.includes("roles") && { roles: draft.roles }),
+          ...(lists.includes("toolCallers") && { tool_callers: draft.toolCallers }),
           ...(showsConversations && { conversations: conversationsOf(draft.keep, draft.days) }),
         })
       }
@@ -245,6 +256,22 @@ export function IdentityForm({
             onChange={(roles) => setDraft({ ...draft, roles })}
             check={roleProblem}
             placeholder="a role, then Enter"
+          />
+        </Field>
+      )}
+      {lists.includes("toolCallers") && (
+        <Field
+          {...problems.field("tool_callers")}
+          label="Tool callers"
+          help="OAuth clients that may call this airlock's tools directly, by their exact client id. Rows leave AIsolate through them. None: the tools stay closed."
+          optional
+        >
+          <RoleList
+            control={problems.control("tool_callers")}
+            value={draft.toolCallers}
+            onChange={(toolCallers) => setDraft({ ...draft, toolCallers })}
+            check={clientProblem}
+            placeholder="a client id, then Enter"
           />
         </Field>
       )}

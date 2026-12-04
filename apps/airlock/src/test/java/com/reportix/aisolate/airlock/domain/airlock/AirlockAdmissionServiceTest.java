@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
+import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.Documents;
@@ -48,8 +49,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Discovery: each token sees the airlocks that admit one of its roles (a role of their space or one
  * of their own) and its client, each with its versions, none before its first deploy; a draft is
- * among them for its testers alone. In the fixtures the space lists ceo; hr-assistant lists
- * employee as its own role; founders-finance lists no role of its own.
+ * among them for its testers alone. An airlock whose door admits the token is listed too, each
+ * version with the door's endpoint beside its chat's. In the fixtures the space lists ceo;
+ * hr-assistant lists employee as its own role; founders-finance lists no role of its own.
  *
  * <p>Admission: on a pod with an ingest it takes the asker's audit key, from a stub of the
  * backend's key endpoint, after the buffer and the airlock are checked and before the roles are.
@@ -499,7 +501,8 @@ class AirlockAdmissionServiceTest {
                         "v1",
                         "First version of the HR assistant.",
                         "https://aisolate.example/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat",
-                        List.of("read_records", "aggregate_records")))));
+                        List.of("read_records", "aggregate_records"),
+                        null))));
   }
 
   @ParameterizedTest
@@ -803,5 +806,369 @@ class AirlockAdmissionServiceTest {
 
   private static Jwt machine(String azp) {
     return jwt(Map.of("sub", "sa-1", "azp", azp));
+  }
+
+  /**
+   * An airlock of hr-acme listing employee, whose tools agents reaches through the door; its chat
+   * is asked through the Acme chat, and studio is a client of both. Of its machine clients,
+   * reporting may call its tools too, workflow-tool asks its chat alone. A published version and a
+   * draft that eric tests.
+   */
+  private static final String TOOLS_DESK =
+      """
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: Airlock
+      metadata: {name: tools-desk}
+      spec:
+        space: hr-acme
+        displayName: Tools desk
+        access:
+          roles: [employee]
+          callers: [acme-chat, studio]
+          clients: [workflow-tool, reporting]
+          toolCallers: [agents, studio, reporting]
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: tools-desk-v1}
+      spec:
+        airlock: tools-desk
+        version: v1
+        llm: qwen
+        prompt: You answer through the door.
+      ---
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: tools-desk-trial}
+      spec:
+        airlock: tools-desk
+        version: trial
+        llm: qwen
+        prompt: You answer the testers.
+        draft: {testers: [eric@example.com]}
+      """;
+
+  private static final DoorRequest TOOLS_LIST =
+      new DoorRequest(1, "tools/list", null, null, false, null);
+
+  private static final DoorRequest TOOLS_CALL =
+      new DoorRequest(
+          2, "tools/call", "read_records", Map.of("entity", "hr.compensation"), false, null);
+
+  /** A person's token through {@code azp}, holding {@code roles}. */
+  private static Jwt through(String azp, String email, String... roles) {
+    return jwt(person(azp, email, roles));
+  }
+
+  /** The claims of a person's token through {@code azp}, holding {@code roles}. */
+  private static Map<String, Object> person(String azp, String email, String... roles) {
+    return Map.of(
+        "sub", "u-1", "azp", azp, "email", email, "realm_access", Map.of("roles", List.of(roles)));
+  }
+
+  @Test
+  void givenAToolCaller_whenAdmittedToTools_thenAdmittedWithoutALine() {
+    // Arrange: eric holds tools-desk's own role and comes through agents, its one tool caller
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Admitted admitted = admission.admitToTools("hr-acme", "tools-desk", "v1", eric, TOOLS_LIST);
+
+    // Assert
+    assertThat(admitted.airlock().id()).isEqualTo("tools-desk");
+    assertThat(admitted.airlock().version()).isEqualTo("v1");
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "hr-acme, hr-assistant, v1",
+    "hr-acme, tools-desk, v2",
+    "other-space, tools-desk, v1"
+  })
+  void givenAVersionWithoutADoorOrUnknown_whenAdmittedToTools_thenNotFoundAndNoKeyNorLine(
+      String space, String airlock, String version) throws Exception {
+    // Arrange: hr-assistant lists no tool caller, so its versions have no door at all
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), TOOLS_DESK);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admitToTools(space, airlock, version, eric, TOOLS_LIST));
+
+    // Assert: a door that does not exist answers as an unknown version does, and writes nothing
+    assertThat(thrown).isInstanceOf(AirlockNotFoundException.class);
+    assertThat(backend.keyRequests()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  @Test
+  void givenAFullBuffer_whenAdmittedToTools_thenUnavailableBeforeAnyKeyIsAsked() throws Exception {
+    // Arrange: failing closed, and one line fills the buffer
+    AuditSink full = sink(1, true);
+    full.offer("{}");
+    AirlockAdmissionService service = service(sealing(full, true), TOOLS_DESK);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> service.admitToTools("hr-acme", "tools-desk", "v1", eric, TOOLS_LIST));
+
+    // Assert
+    assertThat(thrown).isInstanceOf(AuditUnavailableException.class);
+    assertThat(backend.keyRequests()).isEmpty();
+  }
+
+  static Stream<Arguments> doorRequests() {
+    return Stream.of(
+        arguments(named("tools/list", TOOLS_LIST), "[]"),
+        arguments(
+            named("tools/call", TOOLS_CALL),
+            "[{\"name\":\"read_records\",\"args\":{\"entity\":\"hr.compensation\"},"
+                + "\"data_source\":null,\"rows\":null,\"rule_version\":null,\"rules\":null,"
+                + "\"obligations_hash\":null,\"sql_hash\":null,\"rows_hash\":null,\"error\":null}]"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("doorRequests")
+  void givenAPersonThroughACallerOfTheChatOnly_whenAdmittedToTools_thenForbiddenAndOneDoorRefusal(
+      DoorRequest request, String tools) {
+    // Arrange: acme-chat may ask tools-desk's chat, and is no tool caller
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+    Jwt eric = through("acme-chat", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> admission.admitToTools("hr-acme", "tools-desk", "v1", eric, request));
+
+    // Assert: the chat's refusal, with no question, and the call it refused when it was one
+    assertThat(thrown)
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessage("hr-acme/tools-desk does not admit client acme-chat");
+    assertThat(audit.lines()).hasSize(1);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("event").asString()).isEqualTo("refusal");
+    assertThat(line.path("outcome").asString()).isEqualTo("refused");
+    assertThat(line.path("reason").asString()).isEqualTo("client");
+    assertThat(line.path("user").asString()).isEqualTo("eric@example.com");
+    assertThat(line.path("client").asString()).isEqualTo("acme-chat");
+    assertThat(line.path("conversation").isNull()).isTrue();
+    assertThat(line.path("question").isNull()).isTrue();
+    assertThat(line.path("answer").isNull()).isTrue();
+    assertThat(line.path("tools")).isEqualTo(JsonMapper.builder().build().readTree(tools));
+  }
+
+  @Test
+  void givenAToolCallerWithoutAListedRole_whenAdmittedToTools_thenForbiddenForTheRole() {
+    // Arrange: ivy is an intern, a role neither tools-desk nor its space lists
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+    Jwt ivy = through("agents", "ivy@example.com", "intern");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(
+            () -> admission.admitToTools("hr-acme", "tools-desk", "v1", ivy, TOOLS_LIST));
+
+    // Assert: the door asks for a role as the chat does
+    assertThat(thrown)
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessage("hr-acme/tools-desk does not admit roles [intern] from client agents");
+    assertThat(audit.events())
+        .extracting(line -> line.path("reason").asString())
+        .containsExactly("role");
+  }
+
+  @Test
+  void givenADraft_whenItsTesterAndANonTesterComeThroughTheDoor_thenItsTesterAlone() {
+    // Arrange: both hold a listed role and come through agents; eric alone tests the draft
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+    Jwt nora = through("agents", "nora@example.com", "ceo");
+
+    // Act
+    Admitted tester = admission.admitToTools("hr-acme", "tools-desk", "trial", eric, TOOLS_CALL);
+    Throwable refused =
+        catchThrowable(
+            () -> admission.admitToTools("hr-acme", "tools-desk", "trial", nora, TOOLS_CALL));
+
+    // Assert
+    assertThat(tester.airlock().version()).isEqualTo("trial");
+    assertThat(refused).isInstanceOf(ForbiddenException.class);
+    assertThat(audit.events())
+        .extracting(line -> line.path("reason").asString(), line -> line.path("user").asString())
+        .containsExactly(tuple("tester", "nora@example.com"));
+  }
+
+  @Test
+  void givenARefusedCall_whenAdmittedToTools_thenItsArgumentsAreSealed() throws Exception {
+    // Arrange: a sealing pod; acme-chat is no tool caller
+    AirlockAdmissionService service = service(sealing(sink(1024, true), true), TOOLS_DESK);
+    Jwt eric = through("acme-chat", "eric@example.com", "employee");
+
+    // Act
+    catchThrowable(() -> service.admitToTools("hr-acme", "tools-desk", "v1", eric, TOOLS_CALL));
+
+    // Assert: sealed for the person as a chat refusal's question is, the tool's name in clear
+    assertThat(audit.lines())
+        .hasSize(1)
+        .allSatisfy(line -> assertThat(line).doesNotContain("hr.compensation"));
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("text").asString()).isEqualTo("sealed");
+    assertThat(line.path("tools").get(0).path("name").asString()).isEqualTo("read_records");
+    assertThat(SealOpener.open(line, AuditBackendStub.privateKey()))
+        .containsEntry("tools[0].args", "{\"entity\":\"hr.compensation\"}");
+  }
+
+  @Test
+  void givenAToolCallerOnly_whenItAsksTheChat_thenTheChatRefusesIt() {
+    // Arrange: agents is the door's, not a caller of tools-desk's chat
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+    Jwt eric = through("agents", "eric@example.com", "employee");
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() -> admission.admit("hr-acme", "tools-desk", "v1", eric, "q", null));
+
+    // Assert: the chat's admission is the chat's, whatever the door admits
+    assertThat(thrown)
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessage("hr-acme/tools-desk does not admit client agents");
+  }
+
+  /** Where a chat client posts to tools-desk's {@code version}. */
+  private static String chatOfToolsDesk(String version) {
+    return "https://aisolate.example/v1/spaces/hr-acme/airlocks/tools-desk/versions/"
+        + version
+        + "/chat";
+  }
+
+  /** The door to tools-desk's {@code version}'s tools. */
+  private static String doorOfToolsDesk(String version) {
+    return "https://aisolate.example/v1/spaces/hr-acme/airlocks/tools-desk/versions/"
+        + version
+        + "/mcp";
+  }
+
+  /** tools-desk's versions as discovery lists them, with the door's endpoint or without. */
+  private static List<AirlockSummaryDTO.Version> toolsDeskVersions(
+      List<String> versions, boolean door) {
+    return versions.stream()
+        .map(version ->
+            new AirlockSummaryDTO.Version(
+                version,
+                "",
+                chatOfToolsDesk(version),
+                List.of(),
+                door ? doorOfToolsDesk(version) : null))
+        .toList();
+  }
+
+  static Stream<Arguments> clientsOfToolsDesk() {
+    Map<String, Object> workflowTool = Map.of("sub", "sa-1", "azp", "workflow-tool");
+    Map<String, Object> reporting = Map.of("sub", "sa-1", "azp", "reporting");
+    return Stream.of(
+        arguments(
+            named(
+                "a person through a caller of its chat alone",
+                person("acme-chat", "eric@example.com", "employee")),
+            List.of("trial", "v1"),
+            false),
+        arguments(
+            named(
+                "a person through a tool caller alone",
+                person("agents", "eric@example.com", "employee")),
+            List.of("trial", "v1"),
+            true),
+        arguments(
+            named(
+                "a person through a client in both",
+                person("studio", "eric@example.com", "employee")),
+            List.of("trial", "v1"),
+            true),
+        arguments(named("a machine client of its chat alone", workflowTool), List.of("v1"), false),
+        arguments(
+            named("a machine client among its clients and tool callers", reporting),
+            List.of("v1"),
+            true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("clientsOfToolsDesk")
+  void givenATokenOfItsChatOrItsDoor_whenListed_thenEachVersionKeepsItsEndpointAndHasTheDoorsIfOpen(
+      Map<String, Object> claims, List<String> versions, boolean door) {
+    // Arrange: a machine client is no tester, so tools-desk's draft is listed to eric alone
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks = admission.listAdmittedAirlocks(claims);
+
+    // Assert: listed when either entrance admits the token, the chat's endpoint kept on every
+    // version and the door's beside it only when the door admits; an airlock without tool callers
+    // names no door to anyone
+    assertThat(airlocks)
+        .filteredOn(airlock -> airlock.id().equals("tools-desk"))
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .isEqualTo(toolsDeskVersions(versions, door));
+    assertThat(airlocks)
+        .filteredOn(airlock -> !airlock.id().equals("tools-desk"))
+        .flatExtracting(AirlockSummaryDTO::versions)
+        .extracting(AirlockSummaryDTO.Version::toolsEndpoint)
+        // allSatisfy, not containsOnlyNulls: a machine client sees tools-desk alone
+        .allSatisfy(toolsEndpoint -> assertThat(toolsEndpoint).isNull());
+  }
+
+  @Test
+  void givenADraftThroughAToolCaller_whenListed_thenItAndItsDoorToItsTestersAlone() {
+    // Arrange: both hold a listed role and come through agents; eric alone tests the draft
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+
+    // Act
+    List<AirlockSummaryDTO> forEric =
+        admission.listAdmittedAirlocks(person("agents", "eric@example.com", "employee"));
+    List<AirlockSummaryDTO> forNora =
+        admission.listAdmittedAirlocks(person("agents", "nora@example.com", "ceo"));
+
+    // Assert: the door answers a draft's testers alone, so discovery names it to them alone
+    assertThat(forEric)
+        .filteredOn(airlock -> airlock.id().equals("tools-desk"))
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .isEqualTo(toolsDeskVersions(List.of("trial", "v1"), true));
+    assertThat(forNora)
+        .filteredOn(airlock -> airlock.id().equals("tools-desk"))
+        .singleElement()
+        .extracting(AirlockSummaryDTO::versions)
+        .isEqualTo(toolsDeskVersions(List.of("v1"), true));
+  }
+
+  static Stream<Arguments> tokensNoEntranceAdmits() {
+    return Stream.of(
+        arguments(
+            named(
+                "a tool caller holding no listed role",
+                person("agents", "ivy@example.com", "intern"))),
+        arguments(
+            named(
+                "a tool caller without an e-mail that is no machine client",
+                Map.of("sub", "sa-1", "azp", "agents"))),
+        arguments(named("a machine client no list names", Map.of("sub", "sa-1", "azp", "n8n"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("tokensNoEntranceAdmits")
+  void givenATokenNeitherTheChatNorTheDoorAdmits_whenListed_thenNothing(
+      Map<String, Object> claims) {
+    // Arrange: no airlock lists ivy's role; agents is a tool caller of tools-desk, none of its
+    // machine clients, so its token needs a role as a person's does
+    AirlockAdmissionService admission = service(TOOLS_DESK);
+
+    // Act
+    List<AirlockSummaryDTO> airlocks = admission.listAdmittedAirlocks(claims);
+
+    // Assert: hidden, as an unknown airlock is, its door included
+    assertThat(airlocks).isEmpty();
   }
 }

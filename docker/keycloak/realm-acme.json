@@ -222,6 +222,26 @@
       ]
     },
     {
+      "clientId": "agents",
+      "name": "Acme's agents: an MCP client that reaches an airlock's tools through its door (a tool caller, not a caller of the chat)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "fullScopeAllowed": true,
+      "protocolMappers": [],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email",
+        "aisolate"
+      ]
+    },
+    {
       "clientId": "expiring-app",
       "name": "Test client: AIsolate audience, 1-second access tokens",
       "enabled": true,

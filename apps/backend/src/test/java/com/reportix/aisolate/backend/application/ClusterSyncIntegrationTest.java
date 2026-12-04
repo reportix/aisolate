@@ -410,6 +410,28 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
+  @Order(10)
+  void givenToolCallersSavedInTheUi_whenApplied_thenTheAirlockNamesThemAndASaveWithoutNoneAtAll() {
+    // Arrange: the form opens the tools to one agent, then a save leaves the list out
+    String opened =
+        form("Again.", "")
+            .replace("\"callers\":[\"*\"],", "\"callers\":[\"*\"],\"tool_callers\":[\"agents\"],");
+
+    // Act
+    HttpResponse<String> saved = put(AIRLOCK_PATH, opened);
+    List<String> named =
+        resource(AIRLOCKS, "cluster-assistant").get("spec", "access", "toolCallers");
+    HttpResponse<String> closed = put(AIRLOCK_PATH, form("Again.", ""));
+    Map<String, Object> access = resource(AIRLOCKS, "cluster-assistant").get("spec", "access");
+
+    // Assert: none leaves no key, so an airlock without tool callers renders as it did before them
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(named).containsExactly("agents");
+    assertThat(closed.statusCode()).as(closed.body()).isEqualTo(200);
+    assertThat(access).containsOnlyKeys("roles", "callers");
+  }
+
+  @Test
   @Order(11)
   void givenJarAboveTheFormerConfigMapCeiling_whenDeployed_thenStoredAndApplied() {
     // Arrange: the same jar with a 1.2 MB random resource (zeros would deflate away), past 1 MiB

@@ -61,8 +61,9 @@ def _sealed(case: dict, runtime: str) -> dict:
 
 
 def _parts(line: dict) -> dict:
-    """What opening must give: each part the line has by its name, as ``open_sealed`` names it."""
-    parts = {field: line[field] for field in ("question", "answer", "grounding") if line[field] is not None}
+    """What opening must give: each part the line has by its name, as ``open_sealed`` names it. A field that is null
+    has no part, nor one its kind does not have: a ``tool_call`` line has no question."""
+    parts = {field: line[field] for field in ("question", "answer", "grounding") if line.get(field) is not None}
     parts |= {f"tools[{call}].args": tool["args"] for call, tool in enumerate(line["tools"])
               if tool["args"] is not None}
     return parts

@@ -8,6 +8,7 @@ import {
   auditFiltersOf,
   auditSearch,
   eventsQuery,
+  exportFormatsOf,
   outcomeLabel,
   traceLink,
 } from "../audit";
@@ -134,6 +135,13 @@ describe("audit words", () => {
     [{ outcome: "answered" as const, reason: null }, "Answered"],
     [{ outcome: "refused" as const, reason: "client" }, "Refused · client not admitted"],
     [{ outcome: "error" as const, reason: "deadline" }, "Error · out of time"],
+    [{ outcome: "refused" as const, reason: "tool" }, "Refused · Tool not listed"],
+    [{ outcome: "refused" as const, reason: "limit" }, "Refused · Tool call limit"],
+    [
+      { event: "tool_call" as const, outcome: "answered" as const, reason: null },
+      "Tool call: answered",
+    ],
+    [{ event: "tool_call" as const, outcome: "error" as const, reason: null }, "Tool call: error"],
   ])("givenAnOutcome_whenLabelled_thenWithItsReason %#", (e, label) => {
     // Arrange / Act
     const said = outcomeLabel(e);
@@ -151,6 +159,20 @@ describe("audit words", () => {
 
     // Assert
     expect(said).toBe("Refused · not a tester of the draft");
+  });
+});
+
+describe("exportFormatsOf", () => {
+  it.each([
+    ["exchange", ["pdf", "json", "xbrl"]],
+    ["refusal", ["pdf", "json", "xbrl"]],
+    ["tool_call", ["pdf", "json"]],
+  ] as const)("givenA_%s_whenExported_thenItsFormats", (event, formats) => {
+    // Arrange / Act: the XBRL report holds exchanges and refusals alone, so a tool_call's is empty
+    const offered = exportFormatsOf({ event });
+
+    // Assert
+    expect(offered).toEqual(formats);
   });
 });
 

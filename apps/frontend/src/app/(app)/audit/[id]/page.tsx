@@ -16,7 +16,14 @@ import { ExportMenu, saveFile } from "@/components/ExportMenu";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/Session";
 import { api, onApiError } from "@/lib/api";
-import { type ChainStatus, type ExportFormat, outcomeLabel, traceLink, utc } from "@/lib/audit";
+import {
+  type ChainStatus,
+  type ExportFormat,
+  exportFormatsOf,
+  outcomeLabel,
+  traceLink,
+  utc,
+} from "@/lib/audit";
 import { getAccessToken } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { useMonitoring } from "@/lib/monitoring";
@@ -140,7 +147,12 @@ export default function AuditEventPage() {
                   </a>
                 ))}
               <RequestOpening detail={detail} requester={requester} />
-              <ExportMenu onExport={(f) => void exportAs(f)} busy={exporting} />
+              {/* A tool_call line's XBRL report would be empty: its item is not offered */}
+              <ExportMenu
+                onExport={(f) => void exportAs(f)}
+                busy={exporting}
+                formats={exportFormatsOf(detail.event)}
+              />
             </div>
           )
         }

@@ -20,6 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
  * @param roles its space's roles and its own, each once
  * @param callers its callers by {@code azp}, {@code *} for any
  * @param clients its machine clients by {@code azp}, exact; none when absent
+ * @param toolCallers the clients that may call its versions' tools through the door, by {@code
+ *     azp}, exact; none when absent, and then left out, so an airlock without a door is projected
+ *     as before doors, and a projection an earlier controller wrote reads as none
  * @param versions in version order; none before its first deploy
  */
 public record DiscoveredAirlock(
@@ -31,6 +34,7 @@ public record DiscoveredAirlock(
     List<String> roles,
     List<String> callers,
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> clients,
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> toolCallers,
     List<Version> versions) {
 
   /**
@@ -49,6 +53,7 @@ public record DiscoveredAirlock(
 
   public DiscoveredAirlock {
     clients = clients == null ? List.of() : List.copyOf(clients);
+    toolCallers = toolCallers == null ? List.of() : List.copyOf(toolCallers);
   }
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -67,6 +72,7 @@ public record DiscoveredAirlock(
               access.roles(),
               access.callers(),
               access.clients(),
+              access.toolCallers(),
               release.versionsOf(airlock.name()).stream()
                   .sorted(
                       Comparator.comparing(

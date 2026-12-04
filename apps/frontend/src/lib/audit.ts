@@ -50,7 +50,7 @@ export type AuditSummary = {
   id: number;
   received_at: string;
   ts: string;
-  event: "exchange" | "refusal";
+  event: "exchange" | "refusal" | "tool_call";
   space: string;
   airlock: string;
   /** The version that answered; null on lines written before versions. */
@@ -126,16 +126,19 @@ export function dataErrorMessage({ data_source, error }: DataError, at: string):
  */
 export type AuditLine = Omit<
   AuditSummary,
-  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id" | "opened"
+  "id" | "received_at" | "input_tokens" | "output_tokens" | "text" | "key_id" | "figures" | "opened"
 > & {
+  /** Absent on a `tool_call` line. */
+  figures?: Figures | null;
   text?: TextMode;
   question?: string | null;
   answer?: string | null;
   tools: AuditTool[];
-  evidence: string[];
-  verifiers: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
+  /** Absent on a `tool_call` line, which has no model, evidence or verdicts. */
+  evidence?: string[];
+  verifiers?: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
   grounding?: Grounding | null;
-  model: {
+  model?: {
     provider: string;
     name: string;
     calls: number;
@@ -179,6 +182,20 @@ export type AuditFilters = { q?: string; period?: Period };
 /** The export's files: a PDF to read, the lines as JSON, the AIsolate Audit XBRL report. */
 export type ExportFormat = "pdf" | "json" | "xbrl";
 
+/**
+ * What one event exports as: a `tool_call` line has no XBRL report, which holds exchanges and
+ * refusals alone, so its item is not offered rather than giving an empty report.
+ */
+export const exportFormatsOf = ({ event }: Pick<AuditLine, "event">): ExportFormat[] =>
+  event === "tool_call" ? ["pdf", "json"] : ["pdf", "json", "xbrl"];
+
+/**
+ * A refusal at the tools' door: a door request has no question, where a chat refusal keeps its
+ * own, sealed or in clear.
+ */
+export const isDoorRefusal = (e: Pick<AuditLine, "event" | "question" | "sealed">) =>
+  e.event === "refusal" && !e.question && !e.sealed?.parts.question;
+
 /** The filters a page address names; a trace viewer's `?trace_id=` link becomes the search. */
 export function auditFiltersOf(search: string): AuditFilters {
   const read = new URLSearchParams(search);
@@ -208,6 +225,9 @@ export const REASONS: Record<string, string> = {
   client: "client not admitted",
   // The airlock admitted the asker; the draft that answered admits its testers alone.
   tester: "not a tester of the draft",
+  // A door request: the tool is not in the version's list, or the airlock's tool call limit is spent.
+  tool: "Tool not listed",
+  limit: "Tool call limit",
   llm_unavailable: "model unavailable",
   no_model_endpoint: "no model endpoint",
   deadline: "out of time",
@@ -217,9 +237,22 @@ export const REASONS: Record<string, string> = {
 /** "Answered": an outcome by its word, the backend's own for one the UI does not know. */
 export const outcomeOf = (o: Outcome) => OUTCOMES[o] ?? o;
 
-/** "Answered", or "Refused · no listed role" with the reason a refusal or an error names. */
-export const outcomeLabel = ({ outcome, reason }: Pick<AuditSummary, "outcome" | "reason">) =>
-  reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+/**
+ * "Answered", or "Refused · no listed role" with the reason a refusal or an error names; a call
+ * through the door reads "Tool call: answered" or "Tool call: error".
+ */
+export function outcomeLabel({
+  event,
+  outcome,
+  reason,
+}: Pick<AuditSummary, "outcome" | "reason"> & { event?: AuditSummary["event"] }): string {
+  if (event === "tool_call") return `Tool call: ${outcomeOf(outcome).toLowerCase()}`;
+  return reason ? `${outcomeOf(outcome)} · ${REASONS[reason] ?? reason}` : outcomeOf(outcome);
+}
+
+/** The list's Outcome cell: the outcome's word, and a door call's own sentence. */
+export const outcomeCell = (e: Pick<AuditSummary, "event" | "outcome" | "reason">) =>
+  e.event === "tool_call" ? outcomeLabel(e) : outcomeOf(e.outcome);
 
 /** The list's query: the search, the period as its first instant counted back from `now`, the cursor. */
 export function eventsQuery(filters: AuditFilters, now: number, cursor?: string | null): string {

@@ -1,12 +1,13 @@
 # Audit
 
-What the airlocks did, kept twice: the audit trail, one line per exchange, which AIsolate keeps itself, and the
-audit report, an XBRL report built from those lines, of one exchange or of every line a search finds.
+What the airlocks did, kept twice: the audit trail, one line per exchange, refused request and tool call, which
+AIsolate keeps itself, and the audit report, an XBRL report built from those lines, of one exchange or of every line a search finds.
 
 ## The audit trail is part of the platform
 
-**The audit record** is one JSON line per exchange and per refused request, written by the airlock pod. It says
-who asked which airlock, what came of it and what it cost; it holds provenance, never rows. The text of the
+**The audit record** is one JSON line per exchange, per refused request and per call made at the door to an
+airlock's tools, written by the airlock pod. It says who asked which airlock, what came of it and what it cost; it
+holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
 key of the person who asked, and AIsolate shows it only within an approved, recorded opening
 ([Openings](#openings)); a development install keeps it in clear ([A development install](#a-development-install)). An
@@ -19,6 +20,29 @@ and through the API. The conversations an airlock keeps are another table, and r
 no backend, so there the stdout line is the only copy, and its text is in clear: such a pod has no key to seal
 with, and its lines say `"text": "clear"`. A development install keeps its text in clear too
 ([A development install](#a-development-install)).
+
+### The three events
+
+A line's `event` says what it records, and each is written by the airlock pod and stored, chained and sealed alike,
+or kept in clear alike on a development install ([A development install](#a-development-install)).
+
+- **`exchange`**: a question put to an airlock, answered or not.
+- **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door,
+  whose request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one
+  call it refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at
+  the chat, or at the door alone `tool` (a call to a tool the version does not list) and `limit` (a call past the
+  calls a person may make in a minute).
+- **`tool_call`**: one call an agent made through the door and the airlock relayed to the version's MCP server
+  ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). Its `outcome` is `answered` when the
+  server returned a result, an empty one included, and `error` when the call failed, its kind in the tool's `error`
+  (`login_refused`, `unreachable` or `failed`). It has no conversation, question, answer, reason, evidence,
+  verifiers, figures, grounding or model: its `tools` holds the one call, an exchange's tool entry, with the data
+  source, the rows, the rule version, the rules that matched, the fingerprint of the restrictions the MCP server
+  applied, the statement's and the rows' hash, and its arguments sealed as an exchange's tool arguments are. The
+  fields: [Security, Audit trail](security.md#audit-trail).
+
+A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
+looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
 
 ### How a line reaches the backend
 
@@ -110,7 +134,14 @@ with the asker's key, and for an auditor or for a developer of the line's space 
 its space and its airlock; [Openings](#openings)), the tools by name with their data sources and row counts, the rules each call matched (**Rules**) and the fingerprint of the restrictions each applied (**Obligations hashes**; [Security, Audit trail](security.md#audit-trail)), the verdicts, the tokens, the key's id,
 its trace (Monitoring's trace page when the install has a trace store, else a configured trace viewer), and whether
 its airlock's chain is intact. A line in clear (stored before sealing, or a development install's) is shown as it was: the question, the answer with each
-figure's provenance and the tools with their arguments. **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
+figure's provenance and the tools with their arguments. A `tool_call` line opens as a **Tool call** (the tool, the data
+source, the rows, the rule version, the two hashes, the error, and a note that its arguments are sealed, or the
+arguments themselves within an opening that opened them or on a line in clear) in place of the question, the answer
+and the model, its rules and fingerprint in **Rules** and **Obligations hashes** as any call's; a refusal at the door
+says it was refused at the tools' door, and its Tools section names the call the request asked for, which never ran.
+`Request opening` is on a sealed `tool_call` line and a sealed refusal at the door as on any sealed line, for an
+auditor or a developer of its space.
+**Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings
 
@@ -173,7 +204,9 @@ longer read their own requests' record or close an approved opening, and reads n
 or without one. The records of their requests stay, unchanged.
 
 **What it serves, and what comes back sealed.** A line the opening covers has `opened` beside the line: its
-question, its answer, its grounding and each tool call's arguments, as the person's key opens them. The stored
+question, its answer, its grounding and each tool call's arguments, as the person's key opens them. A call at the
+door asked no question: a `tool_call` line opens to its call's arguments alone, and a refusal at the door to those of
+the call it refused, if it refused one. The stored
 `event` stays the line as stored, so its hash still verifies from what the reader received. A line opens whole or
 not at all: one that does not open is `{"status": "unreadable"}` and carries no part of its text. A line the opening
 does not cover has no `opened` and stays sealed. The list carries the question alone; the rest is read line by line.
@@ -232,7 +265,7 @@ and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT
 `clear`:
 
 - **The lines carry their text in clear**, with `"text": "clear"`: the question, the answer, the grounding and each
-  tool call's `args`, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
+  tool call's `args`, a call's at the door and a refused one's there included, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
   reader of the audit sees them as they saw those lines: the admin, the auditors and each space's developers, for the
   spaces they develop, in the **Audit** page, the API and every export. The stdout copy holds the text too.
 - **The AIsolate UI shows a warning above every page that cannot be dismissed**: *This install does not seal audit
@@ -285,13 +318,18 @@ tool call's rules, fingerprint and hashes, and the sealed text) stays in the tra
 report has no fact
 for it.
 
+A call made at the door is no exchange: a `tool_call` line has no row in the report, which holds exchanges and
+refusals alone, and a refusal at the door is a refused row with no Question fact and no tool call.
+
 **The one check.** A refused question calls no tool: an exchange whose outcome is `refused` has no tool call. A
 report that breaks it is not a valid AIsolate Audit report; an XBRL processor checks it.
 
 ## Export
 
 **Export as** on an audit event's page downloads that exchange alone, through
-`GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`.
+`GET /v1/audit/events/{id}/export?format=pdf|json|xbrl`: `aisolate-audit-event-<id>.pdf`, `.json` or `.xbrl`. The
+XBRL report holds exchanges and refusals alone, so a `tool_call` event's menu leaves its XBRL item out: through the
+API, its report has no fact.
 The report of every line a search finds over a period comes from the API, and, for an opening's lines, from the opening's page (**Lines**), through `GET /v1/audit/export` with the
 list's `q`, `from`, `to` and `space`, and `airlock` and `key_id`: `aisolate-audit-<UTC date>.xbrl`. Both have the access
 of the audit endpoints ([The audit endpoints](api.md#the-audit-endpoints)), and both take `opening=<id>`: the export
@@ -309,7 +347,7 @@ What each format holds of a line depends on whether it is sealed. A development 
 | Format | A sealed line | A line in clear (stored before sealing, or a development install's) |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The time, space, airlock and version, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
+| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
 Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:
@@ -317,7 +355,7 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 | Format | A covered line | A covered line that cannot be opened |
 |---|---|---|
 | JSON | `opened` beside the stored `event`, which stays as stored | `opened` is `{"status": "unreadable"}` |
-| PDF | The Question and the Answer, and the Tools with their arguments | `Text cannot be opened`, and the Tools without arguments |
+| PDF | The Question and the Answer, and the Tools with their arguments; a `tool_call` line or a refusal at the door, its call with its arguments alone, a refused one `(refused)` | `Text cannot be opened`, and the Tools without arguments |
 | XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
 A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report

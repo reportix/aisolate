@@ -60,6 +60,13 @@ http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat
 
 A refusal is three spans: the HTTP span (403), `exchange` and `admission`, both with status ERROR.
 
+A request at the door to an airlock's tools ([Call an airlock from your workflow](integrate.md#an-agents-own-tools))
+has the same root, named `door <space>/<airlock>` in place of `exchange <space>/<airlock>`, and the same `admission`
+under it; the HTTP span is `http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/mcp`. A call that
+is relayed adds one `tool <name>` span, with `aisolate.tool` and `aisolate.rows`, and the tool server's spans under it
+as for a question. No model, handler or verifier runs, so there is none of their spans. The Monitoring trace tree
+reads a root that starts with `door ` as kind `door`.
+
 A memory's `remember` is optional: in Java a default that does nothing, in Python `@memory` needs `recall` alone
 ([Develop, Conversations](develop.md#conversations)). A memory without one still leaves the same span after the
 answer, and the same `handler_ran stage=memory_remember` line, as one that has it; AIsolate records the exchange in
@@ -98,7 +105,8 @@ log what it sees too ([Residual risks](security.md#residual-risks)).
 ### In the AIsolate UI
 
 **Monitoring > Tracing** shows the traces without a trace viewer: the exchanges newest first, by space, airlock and
-time, each with its outcome, duration, tokens, model calls and tool calls; the list does not search the text
+time, each with its outcome (a call through the door reads as the Audit page reads it, `Tool call: answered`),
+duration, tokens, model calls and tool calls; the list does not search the text
 (sealed on a sealing install). One opens its trace page, titled by the trace id with the user, the airlock and the time, the steps as a tree (admission, each context preparator with its embedding, each model
 call, each tool call down to the tool server's governed query and its SQL, the verifiers, the memory), the
 selected step's attributes, and the steps on a time axis. The admin sees every space's, a developer the spaces
@@ -107,7 +115,9 @@ they develop; the auditor reads the **Audit** pages instead.
 The list is the audit trail's, so who sees which trace is the audit's rule, and what the page shows of the
 exchange comes from the audit line, never from a span. For a sealed line the exchange step shows that its question
 and its answer are sealed, with the outcome, the reason and the figures' counts, and a tool step shows no
-arguments; for a line in clear (stored before sealing, or a development install's), the question, the answer and the tool call's arguments. The steps come from the trace store, which the
+arguments; for a line in clear (stored before sealing, or a development install's), the question, the answer and the tool call's arguments. A request at the
+door, a call it relayed or one it refused, asked no question: what the audit line gives of it is its call, the tool
+and its arguments, sealed or in clear as the line keeps them, with the outcome. The steps come from the trace store, which the
 backend reads in the cluster; the browser never calls it. The chart's `platform.tracing.queryUrl` names its query
 API, Jaeger's (`http://jaeger.monitoring.svc:16686`) or any store that answers Jaeger's `GET /api/traces/{id}`
 alike, and `platform.tracing.egress` the NetworkPolicy peer the backend reaches it at, that host and port only.
@@ -137,7 +147,8 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals with a 403: `role`, `client` or `tester` |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
+| `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |
 | `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used: `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |

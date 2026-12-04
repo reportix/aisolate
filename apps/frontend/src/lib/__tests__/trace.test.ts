@@ -196,6 +196,83 @@ describe("the exchange step of a sealed line says sealed", () => {
   });
 });
 
+describe("a request at the door is shown as its call, never as a question and an answer", () => {
+  // A tool_call line: one call, no question, answer, model or figures
+  const toolCall: AuditLine = {
+    ...sealedDetail.event,
+    event: "tool_call",
+    outcome: "answered",
+    reason: null,
+    question: undefined,
+    answer: undefined,
+    figures: undefined,
+    // Its one sealed part, the call's arguments
+    sealed: { ...sealedDetail.event.sealed!, parts: { tools: [{ n: "bm9uY2U=", c: "Y2lwaGVy" }] } },
+    tools: [
+      {
+        name: "read_my_records",
+        data_source: "hr",
+        rows: 3,
+        rule_version: "1.7b2280eab4b5",
+        rules: ["own-record"],
+        sql_hash: "3f9a1c0d2b7e",
+        rows_hash: "5c1e9b0a",
+        error: null,
+      },
+    ],
+  };
+
+  it("givenASealedToolCall_whenItsIoIsShown_thenItsCallWithItsArgumentsSealed", () => {
+    // Arrange / Act
+    const io = ioOf(toolCall);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ tool: "read_my_records", arguments: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "answered", rows: 3 });
+    expect(io.note).toBe("From the audit record. Its call's arguments are sealed.");
+  });
+
+  it("givenAToolCallInTheClear_whenItsIoIsShown_thenItsCallWithItsArguments", () => {
+    // Arrange: a line stored before sealing, or opened
+    const clear: AuditLine = {
+      ...toolCall,
+      text: "clear",
+      sealed: undefined,
+      tools: [{ ...toolCall.tools[0], args: { entity: "hr.compensation" } }],
+    };
+
+    // Act
+    const io = ioOf(clear);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({
+      tool: "read_my_records",
+      arguments: { entity: "hr.compensation" },
+    });
+    expect(io.note).toBe("From the audit record; the trace itself holds no arguments or rows.");
+  });
+
+  it("givenASealedDoorRefusal_whenItsIoIsShown_thenTheRefusedCallAndNoQuestion", () => {
+    // Arrange: a call refused for its tool, which never ran
+    const refusal: AuditLine = {
+      ...toolCall,
+      event: "refusal",
+      outcome: "refused",
+      reason: "tool",
+      question: null,
+      tools: [{ ...toolCall.tools[0], name: "read_all_records", rows: null, data_source: null }],
+    };
+
+    // Act
+    const io = ioOf(refusal);
+
+    // Assert
+    expect(JSON.parse(io.inputs)).toEqual({ tool: "read_all_records", arguments: "sealed" });
+    expect(JSON.parse(io.outputs)).toEqual({ outcome: "refused", reason: "tool" });
+    expect(io.note).not.toContain("question");
+  });
+});
+
 describe("spansMessage", () => {
   it.each([
     ["held", null],
@@ -290,5 +367,15 @@ describe("the tracing filters keep no question", () => {
     expect(read).toEqual({ space: "acme", period: "7d" });
     expect(search).toBe("?space=acme&period=7d");
     expect(query).toBe("?space=acme&from=2026-10-12T10%3A00%3A00.000Z");
+  });
+});
+
+describe("a door request's root step", () => {
+  it("givenADoorStep_whenRowsBuilt_thenItIsLabelledDoor", () => {
+    // Arrange / Act
+    const rows = rowsOf([step("d", "door acme/hr/v1", "door", 0)]);
+
+    // Assert
+    expect(rows.map((r) => r.label)).toEqual(["Door"]);
   });
 });
