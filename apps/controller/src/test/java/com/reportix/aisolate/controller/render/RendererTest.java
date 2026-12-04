@@ -831,6 +831,38 @@ class RendererTest {
                 Optional.empty()));
   }
 
+  @ParameterizedTest(name = "maxRequestBytes {0}")
+  @CsvSource(
+      value = {"null, 2097152", "2048, 4096"},
+      nullValues = "null")
+  void givenGatewayMaxRequestBytes_whenRendered_thenItsIngressLetsTwiceThatThroughAndAChatsNone(
+      Long maxRequestBytes, String bodySize) {
+    // Arrange: the default, or a configured limit
+    Renderer limited =
+        new Renderer(
+            TestSettings.withGateway(
+                TestSettings.SETTINGS,
+                new ControllerProperties.Gateway(maxRequestBytes, null, null)));
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    Ingress gateway = of(limited.render(release, GW, OWNERS), Ingress.class).getFirst();
+    Ingress chat = of(limited.render(release, HR_V1, OWNERS), Ingress.class).getFirst();
+
+    // Assert: up to twice the limit the pod refuses with its own 413 and refusal line; beyond it
+    // the ingress-controller's 413 answers, no line and no model reached. A chat version's stays
+    // under the controller's default.
+    assertThat(gateway.getMetadata().getAnnotations())
+        .containsExactly(
+            Map.entry("nginx.ingress.kubernetes.io/proxy-body-size", bodySize),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-buffering", "off"),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-read-timeout", "600"));
+    assertThat(chat.getMetadata().getAnnotations())
+        .containsExactly(
+            Map.entry("nginx.ingress.kubernetes.io/proxy-buffering", "off"),
+            Map.entry("nginx.ingress.kubernetes.io/proxy-read-timeout", "600"));
+  }
+
   static Stream<Arguments> changesBesideTheChatVersions() {
     return Stream.of(
         Arguments.of(

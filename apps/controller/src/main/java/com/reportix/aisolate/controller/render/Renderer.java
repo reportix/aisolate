@@ -532,11 +532,20 @@ public final class Renderer {
   private HasMetadata buildIngress(Target t) {
     ObjectMeta meta = buildMeta(t.airlockPod(), buildAirlockSelector(t), t.revision(), t.owner());
     // An exchange streams for minutes: no buffering, a read timeout above the exchange budget.
-    meta.setAnnotations(
+    Map<String, String> annotations =
         new TreeMap<>(
             Map.of(
                 "nginx.ingress.kubernetes.io/proxy-read-timeout", "600",
-                "nginx.ingress.kubernetes.io/proxy-buffering", "off")));
+                "nginx.ingress.kubernetes.io/proxy-buffering", "off"));
+    if (t.gateway()) {
+      // The ingress controller's own limit (1m by default) would refuse a large request with its
+      // 413 before the pod could write a refusal line. Up to twice the pod's limit the pod refuses
+      // it, with its line; beyond that the ingress does, with no line and no model reached.
+      annotations.put(
+          "nginx.ingress.kubernetes.io/proxy-body-size",
+          String.valueOf(2 * settings.gateway().maxRequestBytes()));
+    }
+    meta.setAnnotations(annotations);
     return new IngressBuilder()
         .withMetadata(meta)
         .withNewSpec()
