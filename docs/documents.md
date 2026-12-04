@@ -216,6 +216,56 @@ alone are one). A document that holds U+0085, U+2028 or U+2029, line breaks that
 as they are, is refused by the Python loader; the backend refuses those characters in what a builder writes, the prompt,
 the description and the testers.
 
+## A gateway's document
+
+A version that answers OpenAI's chat completions API for the models of its airlock's catalogue is a **gateway**
+([Concepts](concepts.md#gateways)). It carries a `gateway` block instead of an LLM, a prompt, tools and handlers:
+
+```yaml
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+metadata: {name: models-v1}                      # <airlock>-<version>
+spec:
+  airlock: models
+  version: v1
+  description: The models of Acme's AI platform, for the tools that speak OpenAI's API.
+  gateway:
+    models: [gpt, nova]                          # catalogue ids, at least one, in the order the model list answers in
+    onBehalfOf: [reporting]                      # machine clients that may name the person; none when absent
+```
+
+| Field | Meaning |
+|---|---|
+| `spec.gateway.models` | Required, at least one: the ids of LLMs the version's airlock sees (its own, its space's and the global ones, as for any version), each once. A request names one of them as its `model`. Any provider may be among them, a `bedrock` model included ([Amazon Bedrock](bedrock.md#a-bedrock-model-through-a-gateway)) |
+| `spec.gateway.onBehalfOf` | Optional: client ids, matched exactly against the token's `azp`, with no `*`, that may name the person they ask for in the header `AIsolate-On-Behalf-Of` ([API](api.md#the-gateway-endpoints)). A client that is not listed and sends the header is refused |
+
+The rules the loader checks, in both runtimes (one conformance case, `conformance/cases/documents/gateway.json`), and the one the controller adds:
+
+- **A version is a chat version or a gateway.** A `gateway` block beside `llm`, `prompt`, `tools`, a handler list
+  (`preLLM`, `postLLM`) or `jar` is refused, naming the field. A gateway has no code, so it has no MCP server, and no
+  tool or handler.
+- **A gateway is never a draft.** `spec.draft` beside `spec.gateway` is refused: a tester is an e-mail, and a person
+  whom a client names has none.
+- **A `gateway` key with nothing under it** is a gateway written without its models, refused as such; it is never read
+  as a chat version.
+- **Each model resolves.** An id that no level of the airlock's catalogue defines is refused (`spec.gateway.models gpt is no model of it,
+  of Airlock models, of Space acme or of AIsolate`), as an id listed twice is.
+- **It needs the backend** (the controller's rule, [What the controller checks](release.md#what-the-controller-checks)).
+  The backend keeps a gateway's audit lines whole, so in an install without it (`headless`) the version is `Invalid` and
+  runs nothing: `a gateway needs AIsolate's backend, which keeps its audit lines whole; this install has none`.
+- **Who may call is the airlock's.** The version names no role, caller or client of its own, except
+  `gateway.onBehalfOf`.
+
+In the AIsolate UI the new-version page asks whether the version is a **Chat version** or a **Gateway**; a gateway's
+form holds its name, its description, its models, chosen from the airlock's catalogue, and its `onBehalfOf` clients. The
+form is the API's `gateway: {models, on_behalf_of}` ([API](api.md#endpoints)). A version without code may change kind
+through its form, and the callers of its old endpoint then get 404; a version with code cannot become a gateway, and a
+gateway is never opened for building ([Build a version](build.md)). `aisolate deploy` creates chat versions only.
+
+The controller renders a gateway's pod with the catalogue entries `gateway.models` names and no other model's
+credentials, and its NetworkPolicy reaches those models' hosts alone ([Configuration](configuration.md#a-gateway-pod),
+[Security, Gateways](security.md#gateways)).
+
 ## .env
 
 `.env` at the project root holds what the CLI and `aisolate.yaml` read. A variable set in the shell wins.
@@ -299,6 +349,9 @@ The loader refuses a set of documents and names the file, the document and the f
   `<airlock>-<version>`; without `prompt`; without `llm`, or whose `llm` resolves to nothing (`hr-contracts-v1:
   llm gpt is no model of it, of Airlock hr-contracts, of Space hr-space or of AIsolate`); with an `access`
   or a `dataSources` of its own, unknown fields there;
+- an `AirlockVersion` with a `spec.gateway` that lists no model, lists one twice or one no level of its catalogue
+  defines, that lists a blank, spaced, repeated or `*` client in `onBehalfOf`, or that sits beside `llm`, `prompt`,
+  `tools`, handlers, `jar` or `draft` ([A gateway's document](#a-gateways-document));
 - an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or no
   `@`, or one twice;
 - a second `Global`, or one not named `aisolate`;

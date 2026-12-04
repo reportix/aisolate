@@ -33,7 +33,7 @@ doesn't support this API` for Anthropic Claude and Amazon Nova. Those answer thr
 pointed at it.
 
 Not supported: embeddings (asking a Bedrock model to embed answers `cannot embed`; an airlock that needs passages
-embeds with another model of its catalog), streaming, temperature and other sampling settings, workload identity,
+embeds with another model of its catalog), streaming and sampling settings in an airlock's chat (a gateway streams and passes them: [below](#a-bedrock-model-through-a-gateway)), workload identity,
 temporary credentials issued by the backend, prompt caching, guardrails, knowledge bases and Bedrock's own agents.
 
 ## The URL and the Region
@@ -240,6 +240,75 @@ provider has structured output, and asks for the format in words elsewhere. For 
 
 If a model answers the format request with text that is not the answer format, the loop asks once more in the
 format and then shows the answer as written.
+
+## A Bedrock model through a gateway
+
+A [gateway](concepts.md#gateways) lists a Bedrock model among its `gateway.models` like any other, and a caller asks it in
+OpenAI's chat completions format. The gateway translates the request to Converse, or to ConverseStream for
+`stream: true`, signs it with the model's two keys as any Bedrock call, and translates the answer back; the answer names
+the gateway's model id, and its id is `chatcmpl-` and the request's trace id. The same airlock-pod client, URL, Region
+and egress rules apply ([The URL and the Region](#the-url-and-the-region), [The egress](#the-egress)); ConverseStream
+needs the AWS SDK's asynchronous Netty client, which the airlock image now carries (the jar is 348,241 bytes, 0.22 %,
+larger), pinned to HTTP/1.1: left to the SDK's default negotiation, every TLS connection to Bedrock closed before its
+request (measured live on 2026-12-04).
+
+**The mapping.**
+
+| OpenAI's request | Converse |
+|---|---|
+| `system` and `developer` messages | the system blocks |
+| `user` text | a user message |
+| an `assistant` message | its text and one `toolUse` block per tool call, in order; `arguments` are parsed as a JSON object, and anything else is 400 `field` before any line |
+| consecutive `tool` messages | one user message of `toolResult` blocks |
+| `max_tokens` or `max_completion_tokens`, `temperature`, `top_p`, `stop` | `inferenceConfig` |
+| `tools` | `toolSpec`s (a tool without `parameters` takes an empty object schema); no `toolConfig` for `tools: []` |
+| `tool_choice` `auto`, `required`, a named function | `auto`, `any`, `tool` |
+| `response_format` `json_schema` | `outputConfig`, with the schema as the format request sends it (`additionalProperties: false` on every object), its `name` and `description` kept |
+
+| Converse's answer | OpenAI's |
+|---|---|
+| text blocks | joined into `content`; a text block beside a `toolUse` is kept, Amazon Nova's `<thinking>` text included; a `reasoningContent` block is dropped, as the chat path's Bedrock provider drops it |
+| `toolUse` | `tool_calls`, `arguments` the input's compact JSON |
+| `end_turn`, `stop_sequence` | `finish_reason` `stop` |
+| `max_tokens`, `model_context_window_exceeded` | `length` |
+| `tool_use` | `tool_calls` |
+| `content_filtered`, `guardrail_intervened` | `content_filter` |
+| any other stop reason | `stop` |
+| the token counts | `prompt_tokens` adds the cache's read and written tokens, as the chat path counts input |
+
+**What it refuses.** A request is refused for a Bedrock model, 400 `unsupported` with `param` naming the field and before any
+audit line but a `refusal`, when Converse cannot honour it: `seed`, `frequency_penalty` and `presence_penalty`;
+`tool_choice` `none` (Converse can only forbid tools by offering none), and `required` or a named function without
+`tools`; `response_format` `json_object` (it has no JSON mode without a schema); a tool with `strict: true`; `name` on a
+message; `max_tokens` beside `max_completion_tokens`, or a limit past 2147483647 (Converse's `maxTokens` is 32 bits); tool
+calls or tool results in `messages` while `tools` is absent or empty (Converse refuses `toolUse` and `toolResult` blocks
+without a `toolConfig`, and the gateway invents none: measured on 2026-12-04, `ValidationException`, "The toolConfig
+field must be defined when using toolUse and toolResult content blocks"); a `system` or `developer` message after the
+first other message (the system blocks come first); an assistant message with neither text nor tool calls (Converse
+refuses empty content). A blank text is no block, in every role.
+
+**No fall back to words.** The chat path asks the format request again in words when a model refuses `outputConfig`
+([The format request](#the-format-request)). A gateway does not: the caller wrote the request and the model's refusal is
+the caller's to read, so a model that refuses structured output (Nova Micro, [What the service showed](#what-the-service-showed))
+gives the caller that error: 400, type `invalid_request_error`, the service's message, `code` null.
+
+**Errors.** Read from the AWS error code as the chat path reads it, and relayed in OpenAI's error format:
+
+| Bedrock answers | The caller gets |
+|---|---|
+| A credentials code (the first row of [Errors](#errors)), `AccessDeniedException`, or an HTTP 401 or 403 | 502 `credentials_refused`, with a plain message: never the credentials, and the model's is the account's to fix |
+| `ValidationException` | 400 `invalid_request_error`, the service's message, `code` null |
+| `ThrottlingException` | 429, the service's message, type `requests`, code `rate_limit_exceeded`, as OpenAI writes a 429 |
+| Anything else, or no answer | 502 `upstream_error` naming the status; 504 `timeout` when the read timeout passes |
+
+The log and the audit line's readable part hold the status and the error code alone: the service's message goes back to
+the caller and nowhere else. In a stream the service names its exceptions with a lower-case first letter
+(`modelStreamErrorException`, HTTP 424), and a failure after the stream opened is its last chunk, an error chunk with no
+`[DONE]`. A stream that ends without a `messageStop` event, since the SDK's client reads a dropped connection as the
+stream's end, is an error chunk `upstream_error` and the line's outcome `upstream_error`: `[DONE]` follows a
+`messageStop` only. The live run on 2026-12-04 saw both a stream and a tool round trip through
+`eu.amazon.nova-micro-v1:0` in `eu-central-1`; a Bedrock model that answers 424 `ModelErrorException` is a 502 with
+the outcome `upstream_error`.
 
 ## What was proven
 

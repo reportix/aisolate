@@ -85,6 +85,32 @@ tester alone, its publication, and a salary rule its developer tightens reaching
 that calls tools, so CI does not run it; its header names its options, the people it signs in as and the space it
 leaves behind.
 
+The gateway has two opt-in proofs of its own, neither run in CI:
+
+- `GatewayLiveTest` runs an in-process gateway pod against real models, with OpenAI's Java client and the sealed lines
+  opened again. `AISOLATE_GATEWAY_LIVE` holds comma-separated `<provider>=<url>|<model>` (the URL as the catalogue holds
+  it, a `bedrock` model's runtime endpoint); `AISOLATE_GATEWAY_LIVE_OPENAI_KEY` is an `openai` model's key; a `bedrock`
+  model signs with the static keys of the profile `AWS_PROFILE` names (`default` without it), and a profile with
+  temporary keys is refused. Without the variable the three tests skip, and a live Gradle run is never served from the
+  build cache:
+
+  ```bash
+  AISOLATE_GATEWAY_LIVE='ollama=http://localhost:11434|granite4.1:8b,bedrock=https://bedrock-runtime.eu-central-1.amazonaws.com|eu.amazon.nova-micro-v1:0' \
+    AWS_PROFILE=default ./gradlew :apps:airlock:test --tests '*GatewayLiveTest*' -i
+  ```
+
+  Each model runs a plain answer, a streamed one and a tool round trip, and prints `gateway-live <provider> <model>
+  <case> passed` or `failed: …`; a failure line gives a status and a code or the check that did not hold, never the
+  model's text.
+- `scripts/e2e-gateway.py` drives a running install over its API with OpenAI's Python client: a space and an airlock
+  with one model of each provider, a gateway, the model list, a plain, a streamed and a tool round trip for each
+  provider, a request asked on behalf of a person by the machine client `reporting`, one request past
+  `maxRequestBytes`, and, as the auditor, every line of the run (two lines a request, sealed, one key, no marker text in
+  a readable part). It prints one `PASS` or `FAIL` line a step, leaves its space behind and says so in its last line;
+  its header names the options and the people it signs in as (`E2E_ADMIN_*`, `E2E_DEVELOPER_*`, `E2E_AUDITOR_*`,
+  `E2E_ASKER_*`, `E2E_REPORTING_SECRET`), and it runs with `uv run --no-project --with openai==3.57.0 --with
+  httpx==0.28.1 scripts/e2e-gateway.py`.
+
 ## Conventions
 
 - Tests are named `given<State>_when<Action>_then<Outcome>` and structured with `// Arrange`, `// Act`,
@@ -93,7 +119,7 @@ leaves behind.
 - Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`), one concern
   each. A pull request names the guarantee it touches.
 - Vocabulary: **airlock** (`hr-space/hr-contracts` in messages), **version** (what runs, with the name its developer chooses: `hr-space/hr-contracts/v1`; a project deploys one), **space**, **roles** (what admits: those a space lists may ask every airlock of it, those an airlock lists, that airlock alone), **developers** (the e-mails a space lists, who edit it in the AIsolate UI), **builders** (the e-mails a space lists, who build versions in the AIsolate UI from those a developer opened), **callers** (the OAuth clients an airlock admits), **data source** (a database the version's code reads, by
-  id), **exchange** (one request and its answer), **conversation** (a person's exchanges with one airlock under one id, the client's own), **AIsolate UI**. Not application, app or turn.
+  id), **exchange** (one request and its answer), **gateway** (a version that answers OpenAI's chat completions for systems that are not airlocks, for the models its `gateway` block names), **conversation** (a person's exchanges with one airlock under one id, the client's own), **AIsolate UI**. Not application, app or turn.
 - No new dependency for what a few lines do. Versions are pinned (`gradle.lockfile`,
   `package-lock.json`) and scanned in CI.
 

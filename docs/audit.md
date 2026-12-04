@@ -29,7 +29,7 @@ with, and its lines say `"text": "clear"`.
    key the pod holds is not held up, in either runtime. In the Python runtime at most 16 askers without a key wait on
    the backend at once, on threads of the key client's own; the others queue behind them.
 2. The airlock pod seals the line and writes it to its buffer: one file per line on an `emptyDir` of the pod
-   (`/var/lib/aisolate/audit`, at most 64 MB of lines), so a restarted container keeps what was not sent. The sealed
+   (`/var/lib/aisolate/audit`, at most 64 MB of lines; a gateway's pod keeps `platform.gateway.auditBufferBytes`, 268435456 by default, since a line of its holds a whole request or answer), so a restarted container keeps what was not sent. The sealed
    line is also what goes to stdout. An exchange that was admitted is sealed with the key admission took; nothing
    asks for it again.
 3. One sender hands the oldest line to the backend's ingest, `POST /v1/audit/events` on its ingest port 8085,
@@ -88,6 +88,74 @@ the backend keeps no column for it and no filter on it. Removing a conversation 
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
 (`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, every line with its
 question, sealed or, on a line stored before sealing, in clear. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
+
+### Gateway lines
+
+A request that reaches a model of a gateway ([Concepts](concepts.md#gateways)) leaves **two lines**, joined by their
+trace id; a request the gateway refuses leaves one `refusal` line, below. A gateway needs the backend, so its lines
+are always sealed (`"text": "sealed"`).
+
+**The request line**, event `gateway_request`, is in the pod's buffer before the model is called: with
+`platform.audit.failClosed` on, a request whose line the buffer did not keep is refused with 503 `audit unavailable` and
+reaches no model; with it off the call goes ahead and the drop is counted in `aisolate.audit.dropped`, as for an airlock.
+**The answer line**, event `gateway_answer`, follows when the call ends. Each holds its fields in this order, every
+field the line's kind has always present, `null` when it has nothing:
+
+| | `gateway_request` | `gateway_answer` |
+|---|---|---|
+| Identifiers | `ts`, `event`, `trace_id`, `space`, `airlock`, `version`, `revision`, `user`, `client`, `text`, `asserted_by` | the same |
+| The model | `model`: `{"id", "name", "provider"}`: the gateway's id of the model, the catalogue's name of it (what its server is asked for) and its provider; `stream` | `model`: `{"id", "name", "provider", "input_tokens", "output_tokens"}` (the counts `null` when the server reported none), so the backend's token columns read it as they read an exchange's; `stream` |
+| What came of it | `message_count`, `tool_count` (the tools the caller offered), `request_bytes` (the body's size in bytes) | `outcome`, `status`, `tool_call_count` (the tool calls the model asked for), `answer_bytes`, `duration_ms` |
+| Sealed | `sealed`, last: `request`, the body as the caller sent it | `sealed`, last: `answer`, the assistant message as delivered, text and tool calls |
+
+- **`user` and `client`** are the person and the client that asked. `asserted_by` is `null`, except when a client the
+  gateway lists in `onBehalfOf` named the person in `AIsolate-On-Behalf-Of`: `user` is then that subject, the line is
+  sealed with that person's key, and `asserted_by` is the client ([API](api.md#the-gateway-endpoints)). `client` is
+  the token's `azp` either way.
+- **The counts are `message_count`, `tool_count` and `tool_call_count`**, never `tools`: on a gateway's line the name
+  `tools` is the seal's list of an exchange's tool calls, which a gateway line has as the empty list `[]`.
+- **`outcome`**, on the answer line alone (the request line has none; it is written before there is one): `answered`;
+  `upstream_error`, the model's server rejected the request or failed; `cut`, the answer passed
+  `platform.gateway.maxAnswerBytes` and the line holds what was delivered; `aborted`, the caller disconnected and the line
+  holds what was delivered; `timeout`, the model read timeout or the exchange's maximum duration passed. `status` is the
+  HTTP status the caller got, `null` when the caller left before any was sent. The `answer` part holds what was
+  delivered and is absent when nothing was (an `upstream_error`, or a plain answer past the limit, which is 502
+  `answer_too_large`).
+  `answer_bytes` and `maxAnswerBytes` measure the part: the UTF-8 length of the canonical JSON of the assistant
+  message as delivered.
+- **The order.** The answer line's `ts` is when the call ended, and at least one millisecond after the request line's.
+  The two lines share the trace id and the person's key, so with one `ts` a part's additional authenticated data
+  ([Security, Sealed text](security.md#sealed-text)) would be the same on both, and a part copied from one line to the
+  other would open there; with two it does not. The sealed part is named `request` on the one and `answer` on the other,
+  and they differ in `ts`.
+- **"No answer recorded".** A request line without an answer line means the pod stopped mid-call (or the call has not
+  ended). The AIsolate UI shows **No answer recorded** on such a request, and Monitoring lists the call as one row with
+  the outcome `no_answer`: it is a reader's word, never a stored outcome.
+- **The size.** A line can pass a megabyte: it holds the whole request or answer, sealed (base64, so a third larger).
+  The backend's ingest takes a line up to `max(1048576, 4 × ⌈(max(maxRequestBytes, maxAnswerBytes) + 16) / 3⌉ + 65536)`
+  bytes (1,463,660 at the defaults): base64 of the largest part with its tag, plus room for the readable part. It
+  follows the gateway's two limits, which the chart gives the backend as well (`AISOLATE_GATEWAY_MAX_REQUEST_BYTES`,
+  `AISOLATE_GATEWAY_MAX_ANSWER_BYTES`, [Configuration](configuration.md#backend)). A larger line is refused with 400 and
+  the pod drops it, as any refused line (step 3 above).
+- **The stdout copy** of a gateway line is the sealed line with each part's `n` and `c` replaced by `{"sha256": <hex>}`,
+  the SHA-256 of the part's `c` as stored: a megabyte of ciphertext does not survive a log pipeline, and the digest
+  ties a SIEM entry to the stored line and, unlike a hash of the plain text, confirms no guess. The backend holds the
+  whole line.
+
+**A refusal** is the existing `refusal` event: the readable facts, the `reason` and no text (no `request`: the body was
+never trusted). It reaches no model, and holds the token's own `user`, `client` and key, never an asserted identity, and
+no `asserted_by`, so no key is made for a subject whose request was refused. The reasons of a gateway are a closed
+set: `role` and `client` (403, as for an airlock), `on_behalf_of_unlisted` (403), `on_behalf_of_person` (400),
+`on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8), `field` (400), `unsupported`
+(400: a field the model's provider cannot honour), `model` (404) and `size` (413). A 401 writes no line, and nor does a
+503 `audit unavailable`, a request to a version that is no gateway of the pod (404) or `GET …/models`.
+
+In the **Audit** page a gateway's lines are listed with the model's id (`model_id` in the list, [API](api.md#get-v1auditevents)):
+a request line reads **Request · <model>**, an answer line **Answer · <model> · <outcome>**, and the event page shows a
+request with its answer. The outcomes read **Answered**, **Model server error**, **Cut at the answer limit**, **Caller
+left** and **Timed out**. Within an opening ([Openings](#openings)) the request line's page shows the request and the
+answer line's the assistant message, each as a JSON object (an airlock's answer is a string), and a list read within an
+opening records the gateway lines it covers while showing their `status` only. Reports: [Export](#export).
 
 ### Reading it
 
@@ -262,7 +330,7 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 | PDF | The Question and the Answer, and the Tools with their arguments | `Text cannot be opened`, and the Tools without arguments |
 | XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
-A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report
+A gateway's lines are in the JSON export as stored (sealed, with `request` or `answer` among the parts) and **not in the PDF or the XBRL report**: the report's tables and the taxonomy are made for exchanges and refusals, and a request in OpenAI's format has no Question, no tool calls of its own and no verifiers. A gateway's refusal is the existing event, so it is in all three. An export of one gateway line (`GET /v1/audit/events/{id}/export`) is offered as JSON alone, and a PDF or XBRL export within an opening records reads only of the lines its file holds, so the opening's record names no gateway line that the file leaves out. A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report
 of lines stored before sealing holds the question and the answer as they were asked and given: a hospital's report
 holds what its doctors asked about patients and what they were told, so it stays inside the organisation, as the
 audit trail does.

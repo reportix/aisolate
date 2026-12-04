@@ -6,6 +6,9 @@ integrations in the [`aisolate-integrations`](https://github.com/reportix/aisola
 on: an n8n community node (also an AI Agent tool) and an n8n workflow, a KNIME workflow and a KNIME extension whose
 AIsolate Connector, Airlock Selector and Airlock Prompter nodes list the airlocks a client may ask.
 
+A system that speaks OpenAI's chat completions API asks a **gateway** instead, with OpenAI's own client: [Point an OpenAI
+client at a gateway](#point-an-openai-client-at-a-gateway).
+
 ## The JSON answer
 
 The chat endpoint streams server-sent events unless the caller asks for JSON. A tool that cannot read a stream
@@ -119,3 +122,68 @@ The templates sign in as a person to keep a demonstration short. A workflow that
   the PDF export and the XBRL `User` fact show the client id.
 - Keep the question text in the workflow, not in a column it receives from outside, so a source system cannot
   steer what the model is asked.
+
+## Point an OpenAI client at a gateway
+
+A gateway ([Concepts](concepts.md#gateways)) is a version that answers OpenAI's chat completions API for the models its
+airlock offers, so a system that already speaks that API needs a base URL and a key, and nothing else installed:
+
+- **The base URL** is the gateway's `endpoint` in discovery (`GET /v1/airlocks`, `kind: gateway`), or the base URL the
+  AIsolate UI shows on the version: `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`. The client
+  appends `/chat/completions` and `/models`.
+- **The API key is the person's token**, signed in as on this page's [Sign in](#sign-in) (the same token as for a chat, the
+  same admission: a role the space or the airlock lists, a caller the airlock admits). A token lives for minutes, so a
+  long-running system renews the key, as it renews any bearer token.
+- **The `model` is one of the gateway's models**, the ids discovery lists as `models` and `GET …/models` returns (`gpt`
+  and `nova` below). Any other is 404 `model_not_found`.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=token,            # the person's access token from the identity provider
+)
+
+answer = client.chat.completions.create(
+    model="gpt",
+    messages=[{"role": "user", "content": "Summarise the notice period in two sentences."}],
+)
+print(answer.choices[0].message.content)
+```
+
+`stream=True`, tools (the client's own: the gateway runs none, the model's call comes back to the client to run) and
+`response_format` work as OpenAI defines them, within [what a gateway admits](api.md#the-gateway-endpoints); a field it
+does not admit is 400, never dropped, and a field the model's provider cannot honour is 400 for that model.
+
+**A system that keeps one fixed key.** A product with a single configured key for every user cannot hand each person's
+token to the gateway. Register it as a machine client at the identity provider, list it in the gateway's
+`spec.gateway.onBehalfOf` ([Documents](documents.md#a-gateways-document)), and have it name the person on every request in
+the header `AIsolate-On-Behalf-Of`, with the person's subject (`sub`) as the identity provider issues it:
+
+```python
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/models/versions/v1/openai/v1",
+    api_key=client_credentials_token,                 # the machine client's own token: no e-mail
+    default_headers={"AIsolate-On-Behalf-Of": person_sub},   # or extra_headers=… on one call
+)
+```
+
+The audit lines then name that person as `user`, are sealed with that person's key and record the client as
+`asserted_by`. AIsolate has not seen that person's token, so the line is as good as the system that names the person
+([Security, Gateways](security.md#gateways)). The header from a client that is not listed is 403; beside a person's own
+token it is 400. A listed client that sends no header asks as itself, and needs a place in the airlock's
+`access.clients` for it.
+
+**Retries.** OpenAI's clients retry by default: the Python client twice, with a backoff, on a connection error, a 408, a
+409, a 429 and any status from 500, the 503 included. That is safe against a gateway for the status it matters most
+for: a 503 `audit unavailable` means the pod could not keep the request's audit line, so **it wrote no line and reached
+no model**, and the retry is the first attempt as far as the trail and the model are concerned. Every other retried
+status is a request that left lines: a 502 or a 504 is a `gateway_request` line and a `gateway_answer` line with the
+outcome `upstream_error` or `timeout`, and a retry leaves a second pair. A system that wants one pair of lines per call sets `max_retries=0` (`maxRetries(0)` in the Java
+client) and decides itself which failures to repeat. A 429 is the model provider's, relayed as it came, so the client's
+backoff is the right answer to it.
+
+A request is at most `platform.gateway.maxRequestBytes` (1 MiB by default): a longer history is 413, and the
+system sends less of it. The same token and key rules apply to `GET …/models`, which a client reads to list the
+models and which writes no audit line.
