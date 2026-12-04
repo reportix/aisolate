@@ -90,15 +90,20 @@ class GatewayLiveTest {
 
   static final String VARIABLE = "AISOLATE_GATEWAY_LIVE";
 
-  /** Small, so that a run costs cents; the questions need a few words. */
-  static final long MAX_TOKENS = 64;
+  /**
+   * Room for a reasoning model to answer, and still cents a run: the questions need a few words,
+   * but a model such as gpt-oss spends its tokens on reasoning first, which the answer does not
+   * carry. Measured on 2026-12-04 with gpt-oss-20b on Bedrock, cut at 64, both cases spent all 64:
+   * the plain answer was empty and the streamed one came in a single piece.
+   */
+  static final long MAX_TOKENS = 512;
 
   /**
-   * Room for a call: Amazon Nova writes its reasoning before the call. Measured on 2026-12-04 with
-   * Nova Micro, a call took 53 to 74 tokens; cut at 64, two calls in eight were refused, Bedrock's
-   * 424 ModelErrorException, and two came without a call.
+   * Room for a call, as for an answer: Amazon Nova writes its reasoning before the call. Measured
+   * on 2026-12-04 with Nova Micro, a call took 53 to 74 tokens; cut at 64, two calls in eight were
+   * refused, Bedrock's 424 ModelErrorException, and two came without a call.
    */
-  static final long TOOL_MAX_TOKENS = 256;
+  static final long TOOL_MAX_TOKENS = 512;
 
   /** How long OpenAI's client waits: a local model may load first. */
   static final Duration CLIENT_TIMEOUT = Duration.ofMinutes(3);
