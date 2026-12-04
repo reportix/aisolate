@@ -28,7 +28,8 @@ import org.springframework.stereotype.Service;
  * no role among them, and for a draft its testers after those; the tool server repeats it on its
  * own reading of the token. The door to a version's tools is admitted in the same order by {@link
  * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers. Discovery
- * shows each token the airlocks that would admit it, with the versions it may ask.
+ * shows each token the airlocks whose chat or door would admit it, with the versions it may use,
+ * and names a version's door only to a token the door would admit.
  */
 @Service
 @RequiredArgsConstructor
@@ -147,6 +148,12 @@ public class AirlockAdmissionService {
             airlock.access().clients(),
             airlock.testers());
       }
+
+      @Override
+      boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
+        return user.admissionFailure(airlock.roles(), airlock.callers(), airlock.clients(), testers)
+            .isEmpty();
+      }
     },
     DOOR {
       @Override
@@ -162,6 +169,15 @@ public class AirlockAdmissionService {
             airlock.access().clients(),
             airlock.testers());
       }
+
+      // No opens() here: an airlock without tool callers admits nobody at the door, so discovery
+      // names no door it does not have.
+      @Override
+      boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
+        return user.toolCallerAdmissionFailure(
+                airlock.roles(), airlock.toolCallers(), airlock.clients(), testers)
+            .isEmpty();
+      }
     };
 
     /** Whether the version has this entrance at all: one without is unknown here. */
@@ -169,6 +185,15 @@ public class AirlockAdmissionService {
 
     abstract Optional<Principal.AdmissionFailure> failure(
         Principal user, AirlockDefinition airlock);
+
+    /**
+     * The same admission on discovery's projection, so a listing never promises what the request
+     * would refuse.
+     *
+     * @param testers a draft's testers; null judges the airlock itself, as a version that is no
+     *     draft
+     */
+    abstract boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers);
   }
 
   /** The line of a refusal at one entrance, from what admission knows when it refuses. */
@@ -235,10 +260,12 @@ public class AirlockAdmissionService {
   }
 
   /**
-   * The airlocks this token may use, each with the versions it may ask, by label, and the endpoint
-   * a chat client posts to: a draft is listed to its testers alone. An airlock that refuses the
-   * token stays hidden, like an unknown one, and so does one whose every version is a draft the
-   * token does not test; one before its first deploy is listed with none.
+   * The airlocks this token may use, each with the versions it may use, by label: an airlock or a
+   * version is listed when its chat or its door admits the token, and a draft to its testers alone.
+   * Every listed version has the endpoint a chat client posts to, and the door's where the door
+   * admits the token, so a token learns of a door only when it may open it. An airlock that refuses
+   * the token at both stays hidden, like an unknown one, and so does one whose every version is a
+   * draft the token does not test; one before its first deploy is listed with none.
    */
   public List<AirlockSummaryDTO> listAdmittedAirlocks(Map<String, Object> claims) {
     Principal user = Principal.of(claims, properties.rolesClaim());
@@ -250,9 +277,10 @@ public class AirlockAdmissionService {
         .toList();
   }
 
+  /** At either entrance. */
   private static boolean admits(Principal user, DiscoveredAirlock airlock, List<String> testers) {
-    return user.admissionFailure(airlock.roles(), airlock.callers(), airlock.clients(), testers)
-        .isEmpty();
+    return Entrance.CHAT.admits(user, airlock, testers)
+        || Entrance.DOOR.admits(user, airlock, testers);
   }
 
   /** Empty when the airlock has versions and the token may ask none of them. */
@@ -260,7 +288,7 @@ public class AirlockAdmissionService {
     List<AirlockSummaryDTO.Version> versions =
         airlock.versions().stream()
             .filter(version -> admits(user, airlock, version.testers()))
-            .map(version -> summarize(airlock, version))
+            .map(version -> summarize(airlock, version, user))
             .toList();
     if (versions.isEmpty() && !airlock.versions().isEmpty()) {
       return Optional.empty();
@@ -270,12 +298,19 @@ public class AirlockAdmissionService {
             airlock.id(), airlock.space(), airlock.name(), airlock.description(), versions));
   }
 
+  /**
+   * The chat's endpoint whichever entrance admits the token, as every version had it before the
+   * door: a client reads one shape, and the chat's own admission still decides a question.
+   */
   private AirlockSummaryDTO.Version summarize(
-      DiscoveredAirlock airlock, DiscoveredAirlock.Version version) {
+      DiscoveredAirlock airlock, DiscoveredAirlock.Version version, Principal user) {
     return new AirlockSummaryDTO.Version(
         version.version(),
         version.description(),
         properties.chatEndpoint(airlock.space(), airlock.id(), version.version()),
-        version.tools());
+        version.tools(),
+        Entrance.DOOR.admits(user, airlock, version.testers())
+            ? properties.toolsEndpoint(airlock.space(), airlock.id(), version.version())
+            : null);
   }
 }
