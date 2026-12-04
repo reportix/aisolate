@@ -130,7 +130,7 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used: `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |
 | `aisolate_tool_queries_total` | `airlock`, `version`, `tool`, `outcome` | Tool server calls: `rows`, `empty`, `denied`, `invalid` or `error`; `airlock` and `version` are `none` when the call named no version the tool server serves |
 | `aisolate_conversation_opens_total` | `airlock`, `version`, `result` | Airlock pods: the opens of a conversation, for an airlock that keeps conversations at a backend: `opened`, `refused` (the backend answered 401) or `unavailable` (anything else) |
-| `aisolate_conversation_appends_total` | `airlock`, `version`, `result` | Airlock pods: the appends of an answered exchange to its conversation, once each whatever the attempts: `stored` or `failed` |
+| `aisolate_conversation_appends_total` | `airlock`, `version`, `result` | Airlock pods: the appends of every exchange that was answered, "I don't know" included, to its conversation, once each whatever the attempts: `stored` or `failed` |
 | `aisolate_conversations_unreadable_total` | none | Backend: stored questions that did not open, skipped when a conversation was recalled |
 | `aisolate_conversations_keys_replaced_total` | none | Backend: memory keys replaced because they did not open ([Security, Conversations](security.md#conversations)) |
 
@@ -144,7 +144,7 @@ closed set: the names the documents give, the tools a version lists, the outcome
 tool series (`spring_ai_tool_seconds`) name a tool the model invents `unknown`. No
 e-mail, question or answer is ever a label. The trace's own observations (`aisolate.trace.*`) make no meters.
 
-A conversation leaves no span of its own, and the pod logs three lines about it. No line, series or span of a
+A conversation leaves no span of its own, and the pod logs four lines about it. No line, series or span of a
 conversation carries a question, a conversation id, a ticket or a token:
 
 | Level | Line | When |
@@ -152,11 +152,14 @@ conversation carries a question, a conversation id, a ticket or a token:
 | INFO | `conversation_opened airlock=<space>/<airlock> questions=<n>` | A conversation was opened at the backend, with the count of questions recalled |
 | WARN | `conversation not opened for <space>/<airlock>: <the status, or the exception's class>` | The open failed: the exchange went on with an empty conversation |
 | WARN | `conversation exchange not stored for <space>/<airlock>: <the status, or the exception's class>` | An append was given up after its attempts |
+| WARN | `conversation exchange not recorded for <space>/<airlock>: <the exception's class>` | The recording itself raised, which is a fault |
 
-A fourth, WARN `conversation exchange not recorded for <space>/<airlock>: <the exception's class>`, means the
-recording itself raised, which is a fault. The backend logs, at INFO, `conversation retention: removed <n>
-conversations and <m> exchanges` when a run removed any, and, at WARN, `memory key <key id> did not open (<reason>):
-replaced` for each memory key it replaced, the key's id and never the person.
+The backend logs, at INFO, `conversation retention: removed <n> conversations and <m> exchanges` when a run removed
+any, and `conversation retention: the reset removed <n> conversations and <m> exchanges` after `DELETE /v1/spaces`;
+at WARN, `memory key <key id> did not open (<reason>): replaced` for each memory key it replaced, the key's id and
+never the person, `conversation not opened for <space>/<airlock>: the users' identity provider is unavailable
+(<the cause's class>)` and `conversation of <space>/<airlock> not served: the key service is unavailable (<the
+exception's class>)`.
 
 The chart's `examples/grafana-dashboard.json` is an optional Grafana 11 dashboard over Prometheus: exchanges per
 minute and tokens by airlock, refusals by reason, tool calls by tool and the p95 exchange duration, each by space

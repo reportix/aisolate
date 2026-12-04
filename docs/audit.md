@@ -59,7 +59,7 @@ A line's `conversation` is the id the chat request named, `null` when it named n
 /v1/audit/events/{id}`, and the backend keeps no column for it and no filter on it. Removing a conversation removes
 no line: the retention of conversations, which removes a conversation idle past its days, and an admin's erasure
 (`DELETE /v1/conversations`, [API](api.md#delete-v1conversations)) leave the trail whole, with every line's
-`question`. Only the install's clean slate, `DELETE /v1/spaces`, removes both.
+`question`. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
 
 ### Reading it
 

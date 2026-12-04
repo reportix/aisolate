@@ -139,14 +139,14 @@ developer's invariant ([Context preparators](security.md#context-preparators)).
 ### Conversations
 
 An airlock whose `Airlock` says `conversations: {keep: true}` ([The project file](documents.md#the-project-file)) keeps
-each person's questions, one conversation at a time, and AIsolate records every answered exchange in it itself. A
+each person's questions, one conversation at a time, and AIsolate records every exchange that was answered, "I don't know" included, in it itself. A
 memory handler reads the conversation of the exchange: `exchange.conversation()` in Java, `exchange.conversation` in
-Python. Its `id()` is the id the request named, `default` when it named none; its `questions()` are the person's
+Python. Its `id()` (Python `id`) is the id the request named, `default` when it named none; its `questions()` (Python `questions`) are the person's
 earlier questions in that conversation, oldest first, the last 20 at most, each a `PastQuestion` with its `text` and
 its `at` (UTC). Never an answer. On an airlock that keeps none the conversation is empty. A handler sees the
 conversation in use and nothing else: no call lists the person's other conversations or another person's.
 
-`recall` decides what the model is told, usually by `exchange.addContext(…)`. `remember` is optional: in Java it does
+`recall` decides what the model is told, usually by `exchange.addContext(…)` (Python `exchange.add_context(…)`). `remember` is optional: in Java it does
 nothing unless overridden, and in Python a `@memory` class needs `recall` alone. Define it only to keep something of
 the memory's own; recording the exchange is not its job. The template's `SessionMemory` tells the model the last
 three questions, each cut to its first 200 characters.
@@ -155,7 +155,7 @@ A test hands the handler a conversation already holding questions: `Conversation
 fakes the templates write take it as a second argument.
 
 ```java
-// FakeExchange, in tests/support: the empty conversation `default`, or one with its earlier questions
+// FakeExchange, in src/test/java/<package>/support/: the empty conversation `default`, or one with its earlier questions
 public FakeExchange(String question) {
   this(question, Conversation.of(Conversation.DEFAULT_ID, List.of()));
 }

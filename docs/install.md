@@ -22,7 +22,7 @@ databases and the model server must provide comes first.
 
 AIsolate ships no identity provider. Two groups of people sign in, and they may come from two providers: the
 **operators** (AIsolate's own users: admins, auditors, developers) sign in to the AIsolate UI and the CLI, and the
-**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust;
+**application users** (who ask airlocks through a chat or any client) sign in to the application's chat. The chart's `platform.identity` is the application users' provider, which the airlock and MCP pods trust, and the backend for a conversation's open;
 `platform.identity.operators` is the operators' one, which the backend trusts and the UI and the CLI sign in at. Leave it empty and one provider serves both.
 A space and an airlock list the roles they admit, and the provider must put the organisation's roles in the token's roles claim: a space's roles may ask every airlock of the space, an airlock's own roles that airlock only
 ([Roles](concepts.md#vocabulary)). Any OpenID Connect provider authenticates the people (Keycloak, Microsoft Entra ID, Okta).
@@ -41,7 +41,7 @@ A role every token carries (Keycloak's `default-roles-<realm>`, `offline_access`
 
 The demo has two realms on one Keycloak: `aisolate` (`docker/keycloak/realm-aisolate.json`) for the operators, with the clients `aisolate-ui` and `aisolate-cli`, and `acme` (`docker/keycloak/realm-acme.json`) for the application users, with the chat's clients. Both are complete examples.
 
-Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); a provider outside the cluster is reached through the public HTTPS rule. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
+Two providers on one host share the egress peer `platform.identity.egress`. A separate operators' host needs its own `platform.identity.operators.egress`, or the backend cannot reach it. The backend also reaches the users' identity provider, at the peer `platform.identity.egress` names as the pods do, to check a person's token when a pod opens their conversation (`AISOLATE_USERS_ISSUER_URI`, [Configuration](configuration.md#backend)); the backend's rule for HTTPS to a public address is rendered, once for both providers, whenever either provider has no peer in the cluster. The release host's `/.well-known/oauth-protected-resource` always names the application users' issuer; the backend host's names the operators'.
 
 ## Database roles
 
@@ -107,7 +107,7 @@ conversation is unrecoverable: the sealed questions stay in the database and ope
 
 An airlock whose `Airlock` sets `spec.conversations.keep` has each person's questions kept there, sealed under their
 memory key ([Conversations](security.md#conversations)). The chart's `platform.conversations.retentionDays` (30),
-`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500) are the install's bounds: the days a
+`.maxRetentionDays` (90), `.maxExchanges` (200) and `.maxPerPerson` (500), each a whole number from 1 to 2147483647 or the chart refuses it, are the install's bounds: the days a
 conversation may sit idle before it is removed for an airlock that names none, the most days any airlock's
 retention may be, the exchanges a conversation keeps and the conversations a person keeps in one airlock
 ([Configuration](configuration.md#backend)). A removed conversation can survive, sealed, in a database backup,

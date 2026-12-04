@@ -46,10 +46,10 @@ from your workflow](integrate.md).
 | `POST /credentials/{secretRef}/reveal` | backend | admin, signed in within five minutes | A stored API key, Bedrock access key or data source login in clear, `{values: {apiKey}}`, `{values: {accessKeyId, secretAccessKey}}` or `{values: {username, password}}`, `Cache-Control: no-store`; every call is recorded ([below](#post-v1credentialssecretrefreveal)) |
 | `GET /spaces/{space}` | backend | admin, developer of the space | The space with its `developers` (e-mails) and `roles` (the roles that may ask every airlock of it), its own `llms` and `data_sources`, and `caller_role`, what the caller may do there: `admin` or `developer` |
 | `POST /spaces`, `PUT /spaces/{space}` | backend | admin | Create a space, with no developer yet if need be; edit its name, description, developers, roles, LLMs and data sources |
-| `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; then every person's conversations with their exchanges, once the pods are gone (the answer counts `conversations`); last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). No confirmation and no undo: the install's clean slate. |
+| `DELETE /spaces` | backend | admin | Every space with its airlocks and versions and their code, the rows in one transaction (the answer counts `spaces`, `airlocks` and `versions`); then, with a cluster, their resources and Secrets; then every person's conversations with their exchanges, once the pods are gone (the answer counts `conversations`; the records of erasures, `conversation_events`, which hold persons' `sub`, survive: the table is append-only); last, Monitoring's stores: every audit line (the Tracing list and the Audit page) and the product's series in the metrics store, through Prometheus's admin API (`--web.enable-admin-api`; refused, the answer's `monitoring.problem` says so and the rest stands). No confirmation and no undo: the install's clean slate. |
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
-| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), own `llms` and `data_sources` |
+| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `conversations`, own `llms` and `data_sources` |
 | `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them |
 | `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code |
 | `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools and no handlers until a deploy brings them; a save keeps the code the last deploy brought |
@@ -169,6 +169,29 @@ none: the AIsolate UI is the way. Refusals, checked in this order, each recorded
 
 A token without the admin role is 403 `forbidden` and is not recorded. A reveal that succeeds is recorded as
 `revealed`. No value is in a log line or an event.
+
+### `DELETE /v1/conversations`
+
+An admin erases a person's conversations without reading them. On the API port; the ingest port answers it 404.
+
+```
+DELETE /v1/conversations?subject=<the person's sub>&space=hr-space&airlock=hr-contracts
+Authorization: Bearer <an admin's token>
+```
+
+`subject` is required: the person's `sub` at the users' identity provider. `space` and `airlock` each narrow the
+erasure, to that space or that airlock; both left out, it is every conversation the person has in every space. A
+`subject` that is absent is the framework's own 400; one that is blank, longer than 1,024 bytes or not well-formed
+text, and a `space` or an `airlock` that is no id a space or an airlock can have, are 400 with the parameter's name
+as `detail`.
+Nothing is erased or recorded then. 200 `{"conversations": 2, "exchanges": 4}`, how many conversations went and how
+many exchanges with them; `0` and `0` when the person had none. A token without the admin role is 403.
+
+Each call writes one row of the `conversation_events` table, also when it removed nothing, in the transaction of the
+erasure: when it was done, the admin who did it, the `subject`, the `space` and the `airlock` (null for every), and
+the two counts, never a text. The table is append-only, as `credential_events` is. The person's memory key stays,
+so what they ask next is kept in conversations begun afresh. No audit line goes
+([Audit](audit.md#conversations)).
 
 ## The chat endpoint
 
@@ -458,28 +481,6 @@ audit line (no `ts`, `event`, `space`, `airlock`, `version` or `outcome`, or an 
 is 400. The token is no user's: this, the code fetch and the conversations' append take no person's token, and the
 conversations' open alone takes one ([Security, Audit trail](security.md#audit-trail)).
 
-### `DELETE /v1/conversations`
-
-An admin erases a person's conversations without reading them. On the API port; the ingest port answers it 404.
-
-```
-DELETE /v1/conversations?subject=<the person's sub>&space=hr-space&airlock=hr-contracts
-Authorization: Bearer <an admin's token>
-```
-
-`subject` is required: the person's `sub` at the users' identity provider. `space` and `airlock` each narrow the
-erasure, to that space or that airlock; both left out, it is every conversation the person has in every space. A
-`subject` that is absent is 400; so is one that is blank, longer than 1,024 bytes or not well-formed text, and a
-`space` or an `airlock` that is no id a space or an airlock can have, each with the parameter's name as `detail`.
-Nothing is erased or recorded then. 200 `{"conversations": 2, "exchanges": 4}`, how many conversations went and how
-many exchanges with them; `0` and `0` when the person had none. A token without the admin role is 403.
-
-Each call writes one row of the `conversation_events` table, also when it removed nothing, in the transaction of the
-erasure: when it was done, the admin who did it, the `subject`, the `space` and the `airlock` (null for every), and
-the two counts, never a text. The table is append-only, as `credential_events` is. The person's memory key stays,
-so what they ask next is kept in conversations begun afresh. No audit line goes
-([Audit](audit.md#conversations)).
-
 ## The conversation endpoints
 
 How an airlock pod keeps a person's conversation at the backend. These two calls are the pods' and no client's: a
@@ -512,7 +513,7 @@ Content-Type: application/json
 the instant its exchange began; never an answer. A question stored under a memory key since replaced, or one that
 does not open, is left out of them and counted. `ticket` is what the append comes back with: valid for 30 minutes,
 it names the version, the person and the conversation, and the pod never reads it. The person's token is the only
-one of its kind that any ingest call takes ([Security, The ingest port](security.md#conversations)); it is
+one of its kind that any ingest call takes ([Security, Conversations](security.md#conversations)); it is
 checked against the users' identity provider (RS256, audience `aisolate`). The first check to fail answers:
 
 | Order | Check | Status, `detail` |

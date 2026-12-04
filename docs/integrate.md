@@ -29,7 +29,7 @@ The header must be exactly `Accept: application/json` (or `application/*`): an `
 `text/event-stream`, as many HTTP clients send by default, gets the stream, so set it explicitly in the tool.
 
 The request body is `{"message": …}`, at most 4,000 characters. A request that names no conversation is in the
-conversation `default` of the token's `sub`, so every call made with tokens of one `sub` shares that conversation. A workflow
+conversation `default` of the token's `sub`, so every call made with tokens of one `sub` shares that conversation at that airlock. A workflow
 that wants several conversations names each: `{"message": …, "conversation": "<8 to 64 letters, digits, - or _>"}`,
 an id of its own ([API](api.md#the-chat-endpoint)); whether the airlock keeps conversations at all is its
 `spec.conversations.keep`. A workflow that continues a conversation waits for the end of the previous call's answer

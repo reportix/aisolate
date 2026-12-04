@@ -41,7 +41,7 @@ runtime is the reference.
 
 The guard is the conformance suite, `conformance/cases/*.json`: admission, token checks, the tool server's gates,
 rule evaluation and the compiled statement, SQL safety, grounding, the audit line, the LLM catalog, the code fetch,
-the conversation a chat request names and the calls a pod makes for it,
+the airlock's `conversations` setting, the conversation a chat request names and the calls a pod makes for it,
 written as data once and fed to each runtime by a thin runner of its own. Neither image ships unless both runners
 pass; a case that fails for one runtime is a divergence to fix, never a case to edit for one side.
 
