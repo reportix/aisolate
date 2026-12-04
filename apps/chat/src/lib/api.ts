@@ -136,7 +136,11 @@ export async function listConversations(
   );
 }
 
-/** Every exchange of one of the person's conversations, oldest first, page after page. */
+/**
+ * Every exchange of one of the person's conversations, oldest first, page after page. A page that
+ * brings none, or names a cursor already asked with, ends the read with what it has: asking again
+ * would never end.
+ */
 export async function readConversation(
   token: string,
   base: string,
@@ -144,15 +148,18 @@ export async function readConversation(
 ): Promise<KeptExchange[]> {
   const url = `${base}/${encodeURIComponent(id)}`;
   const exchanges: KeptExchange[] = [];
+  const asked = new Set<string>();
   let cursor: string | undefined;
-  do {
+  for (;;) {
     const page = await historyJson<{ exchanges: KeptExchange[]; next_cursor: string | null }>(
       await fetch(withCursor(url, cursor), { method: "GET", headers: authHeaders(token) }),
     );
     exchanges.push(...page.exchanges);
-    cursor = page.next_cursor ?? undefined;
-  } while (cursor);
-  return exchanges;
+    const next = page.next_cursor;
+    if (!next || asked.has(next) || page.exchanges.length === 0) return exchanges;
+    asked.add(next);
+    cursor = next;
+  }
 }
 
 /** Deletes one of the person's conversations at the airlock; one already gone (404) is deleted too. */

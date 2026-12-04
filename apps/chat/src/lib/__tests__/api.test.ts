@@ -427,4 +427,32 @@ describe("the history requests", () => {
     expect(failure).toMatchObject({ status: 401 });
     expect(endsSession(failure)).toBe(false);
   });
+
+  it.each([
+    {
+      name: "givenAPodThatNamesTheCursorItWasAskedWith_whenReadConversation_thenTheReadEnds",
+      second: { exchanges: [exchange(3)], next_cursor: "2" },
+      positions: [1, 2, 3],
+    },
+    {
+      name: "givenAPageWithNoExchanges_whenReadConversation_thenTheReadEnds",
+      second: { exchanges: [], next_cursor: "3" },
+      positions: [1, 2],
+    },
+  ])("$name", async ({ second, positions }) => {
+    // Arrange: a third request is a read that would never end
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        ok({ id: CONVERSATION, exchanges: [exchange(1), exchange(2)], next_cursor: "2" }),
+      )
+      .mockResolvedValueOnce(ok({ id: CONVERSATION, ...second }))
+      .mockRejectedValue(new Error("asked a third time"));
+    vi.stubGlobal("fetch", fetchMock);
+    // Act
+    const exchanges = await readConversation("t1", BASE, CONVERSATION);
+    // Assert
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(exchanges.map((x) => x.position)).toEqual(positions);
+  });
 });
