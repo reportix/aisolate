@@ -145,9 +145,14 @@ export function AuditEventView({
         <Section
           title="Tools"
           description={
-            sealed
-              ? "Each call the model made. Its arguments are sealed."
-              : "Each call the model made, with the arguments it ran with."
+            // No model asks at the door, and a refused call never ran
+            doorRefusal
+              ? sealed
+                ? "What the request asked to call, if anything. The door refused it, so nothing ran; its arguments are sealed."
+                : "What the request asked to call, if anything, with the arguments it sent. The door refused it, so nothing ran."
+              : sealed
+                ? "Each call the model made. Its arguments are sealed."
+                : "Each call the model made, with the arguments it ran with."
           }
         >
           <Table>

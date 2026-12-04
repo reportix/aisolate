@@ -659,6 +659,65 @@ describe("AuditEventView", () => {
       expect(html).toContain("read_all_records(entity: hr.compensation)");
     });
 
+    it("givenASealedDoorRefusalThatNamedACall_whenRendered_thenItsToolsSayTheCallNeverRan", () => {
+      // Arrange: a call refused for its tool, its arguments sealed
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "tool",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_all_records", data_source: null, rows: null }],
+        },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert: no model was asked and nothing ran: the section says what the request named
+      expect(html).toContain(
+        "What the request asked to call, if anything. The door refused it, so nothing ran; its arguments are sealed.",
+      );
+      expect(html).not.toContain("the model made");
+      expect(html).not.toContain("ran with");
+    });
+
+    it("givenADoorRefusalReadWithinItsOpening_whenRendered_thenItsToolsSayTheArgumentsWereSentNotRun", () => {
+      // Arrange: an opening opened the refused call's arguments
+      const refusal: AuditDetail = {
+        ...call,
+        event: {
+          ...call.event,
+          event: "refusal",
+          outcome: "refused",
+          reason: "limit",
+          question: null,
+          tools: [{ ...toolEntry, name: "read_my_records", data_source: null, rows: null }],
+        },
+        opened: { status: "opened", tools: [{ entity: "hr.compensation" }] },
+      };
+
+      // Act
+      const html = read(view(intact, refusal));
+
+      // Assert
+      expect(html).toContain(
+        "What the request asked to call, if anything, with the arguments it sent. The door refused it, so nothing ran.",
+      );
+      expect(html).not.toContain("the model made");
+      expect(html).not.toContain("ran with");
+    });
+
+    it("givenAnExchange_whenRendered_thenItsToolsAreTheCallsTheModelMade", () => {
+      // Arrange / Act: a chat's exchange keeps its own words
+      const html = read(view(intact, detail));
+
+      // Assert
+      expect(html).toContain("Each call the model made, with the arguments it ran with.");
+    });
+
     it("givenADoorRefusalItsOpeningCouldNotOpen_whenRendered_thenItSaysSo", () => {
       // Arrange
       const refusal: AuditDetail = {

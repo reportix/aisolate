@@ -173,6 +173,41 @@ class AuditExportTest {
         .doesNotContain("Question", "Answer", "Text sealed");
   }
 
+  @Test
+  void givenADoorRefusal_whenPdfExported_thenItsCallRefusedNeverRunAndItsTextSealed()
+      throws IOException {
+    // Arrange: a call the door refused for its tool, as the ingest stores it: its arguments sealed
+    AuditRepository.Row row = row(1, "refusal-door");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(), heading("acme", null));
+
+    // Assert: the call it named never ran, so it neither failed nor read a row
+    assertThat(text(pdf))
+        .contains(
+            "Event refusal",
+            "Outcome refused, tool",
+            "Tools read_all_records (refused)",
+            "Text sealed")
+        .doesNotContain("(failed)", "Question", "Answer");
+  }
+
+  @Test
+  void givenAnOpenedDoorRefusal_whenPrinted_thenItsRefusedCallWithItsArgumentsAndNoQuestion()
+      throws Exception {
+    // Arrange: the export's opening opened the refused call's one part, its arguments
+    AuditRepository.Row row = row(1, "refusal-door");
+
+    // Act
+    byte[] pdf = export.pdf(List.of(row), Map.of(1L, opened("refusal-door")), heading("acme", 7L));
+
+    // Assert: a request at the door asked no question and got no answer: neither is printed
+    assertThat(text(pdf))
+        .contains(
+            "Event refusal", "Tools read_all_records {\"entity\":\"hr.compensation\"} (refused)")
+        .doesNotContain("(failed)", "Question", "Answer", "Text sealed");
+  }
+
   @ParameterizedTest
   @CsvSource({"exchange, ''", "refusal, refusal", "refusal-door, refusal"})
   void givenALineOfTheVectors_whenPdfExported_thenItsEventNamedUnlessAnExchange(

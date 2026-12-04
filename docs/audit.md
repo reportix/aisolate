@@ -133,7 +133,8 @@ its airlock's chain is intact. A line stored before sealing is shown as it was: 
 figure's provenance and the tools with their arguments. A `tool_call` line opens as a **Tool call** (the tool, the data
 source, the rows, the rule version, the rules, the two hashes, the error, and a note that its arguments are sealed,
 or the arguments themselves within an opening that opened them) in place of the question, the answer and the model; a
-refusal at the door says it was refused at the tools' door.
+refusal at the door says it was refused at the tools' door, and its Tools section names the call the request asked
+for, which never ran.
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)). Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings
@@ -285,7 +286,7 @@ What each format holds of a line depends on whether it is sealed:
 | Format | A sealed line | A line stored before sealing |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer | The question and the answer too |
+| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
 Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:
@@ -293,7 +294,7 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 | Format | A covered line | A covered line that cannot be opened |
 |---|---|---|
 | JSON | `opened` beside the stored `event`, which stays as stored | `opened` is `{"status": "unreadable"}` |
-| PDF | The Question and the Answer, and the Tools with their arguments; a `tool_call` line, its call with its arguments alone | `Text cannot be opened`, and the Tools without arguments |
+| PDF | The Question and the Answer, and the Tools with their arguments; a `tool_call` line or a refusal at the door, its call with its arguments alone, a refused one `(refused)` | `Text cannot be opened`, and the Tools without arguments |
 | XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
 A line the opening does not cover is as in the first table, and without an opening no format holds sealed text in clear. The report

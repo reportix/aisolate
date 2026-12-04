@@ -151,9 +151,9 @@ public class AuditExport {
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
-          // the line does. A call at the door asked no question: its call's arguments, under
-          // Tools, are its text
-          if (!"tool_call".equals(c.event())) {
+          // the line does. A request at the door, a call it relayed or one it refused, asked no
+          // question and got no answer: its call's arguments, under Tools, are its text
+          if (!"tool_call".equals(c.event()) && !doorRefusal(c, line)) {
             pdf.field("Question", text(line.path("question")));
             pdf.field("Answer", text(line.path("answer")));
           }
@@ -203,6 +203,14 @@ public class AuditExport {
     return value.length() == 10 ? value : UTC.format(Instant.parse(value));
   }
 
+  /**
+   * A refusal at the door: a refusal whose line has no question, as the AIsolate UI tells one. A
+   * chat refusal keeps its question, sealed or in clear.
+   */
+  private static boolean doorRefusal(AuditLine.Columns c, JsonNode line) {
+    return "refusal".equals(c.event()) && !line.path("question").isString();
+  }
+
   /** The value when it is text; null for none. */
   private static String text(JsonNode value) {
     return value.isString() ? value.asString() : null;
@@ -210,13 +218,18 @@ public class AuditExport {
 
   /**
    * "read_records (2 rows), read_my_records (unreachable)"; with the arguments, {@code read_records
-   * {"id":3} (2 rows)} for a call that has them. Null without a tool call.
+   * {"id":3} (2 rows)} for a call that has them. A refusal's call, which neither read a row nor
+   * failed, never ran: {@code (refused)}. Null without a tool call.
    */
   private static String tools(JsonNode line, boolean withArguments) {
+    boolean refused = "refusal".equals(line.path("event").asString(""));
     List<String> calls = new ArrayList<>();
     for (JsonNode tool : line.path("tools")) {
       JsonNode rows = tool.path("rows");
       JsonNode args = tool.path("args");
+      JsonNode error = tool.path("error");
+      // No error named: a call that failed without a kind, or on a refusal's line one never run
+      String outcome = error.isString() ? error.asString() : refused ? "refused" : "failed";
       calls.add(
           tool.path("name").asString("?")
               // the arguments' JSON as opened, in its order, written as a stored line is
@@ -225,7 +238,7 @@ public class AuditExport {
                   : "")
               + (rows.isIntegralNumber()
                   ? " (" + rows.asLong() + (rows.asLong() == 1 ? " row)" : " rows)")
-                  : " (" + tool.path("error").asString("failed") + ")"));
+                  : " (" + outcome + ")"));
     }
     return calls.isEmpty() ? null : String.join(", ", calls);
   }
