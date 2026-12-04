@@ -62,6 +62,7 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 | `AISOLATE_AUDIT_BUFFER_DIR` | `/var/lib/aisolate/audit` | The lines not yet handed over, one file each, on the pod's `emptyDir`; at most 64 MB (`aisolate.audit.buffer-max`) |
 | `AISOLATE_AUDIT_FAIL_CLOSED` | `true` | With the buffer full, refuse new questions with 503 `audit unavailable`; `false` answers on and drops the lines that do not fit |
 | `AISOLATE_AUDIT_STDOUT` | `true` | Print every audit line to stdout too, for a SIEM; always on without an ingest |
+| `AISOLATE_CONVERSATIONS_URL` | empty | The backend's conversation endpoints, `http://backend.<namespace>.svc:8085/v1/conversations`, where an airlock that keeps conversations keeps them: the pod adds `/open` and `/exchanges` and calls both with the ingest token of `AISOLATE_AUDIT_TOKEN_FILE`, so a URL without that file refuses the start. The controller sets it from its `conversations.url` when the audit ingest is on too. Empty (headless): the pod's own memory, which a restart empties |
 
 ## MCP server
 
@@ -127,7 +128,10 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 
 The controller derives both tokens from the install's ingest key (`AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, the chart's
 Secret `audit-ingest`),
-so each admits one version's lines or one version's code and nothing else. A pod only reads the file. An
+so each admits one version's lines and conversations, or one version's code, and nothing else. The controller sets
+`AISOLATE_CONVERSATIONS_URL` on the airlock pod's `airlock` container alone, and only when its `conversations.url` is
+set and the audit ingest is on: the pod calls the conversation endpoints with the audit token, and refuses to start
+given the URL without `AISOLATE_AUDIT_TOKEN_FILE`. A pod only reads the file. An
 `openai` LLM's API key, a `bedrock` LLM's two keys and a data source's login reach the pods as variables from
 their own Secrets, never as files: `AISOLATE_LLM_<i>_API_KEY` from the Secret's `apiKey`;
 `AISOLATE_LLM_<i>_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from its `accessKeyId` and `secretAccessKey`;

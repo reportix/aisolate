@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -56,6 +57,9 @@ class RendererTest {
   private static final String HR_MCP = "hr-acme-hr-assistant-v1-mcp-server";
   private static final String FF_V1 = "founders-finance-v1";
   private static final String FF_POD = "hr-acme-founders-finance-v1-airlock";
+  private static final String CONVERSATIONS = "AISOLATE_CONVERSATIONS_URL";
+  private static final String CONVERSATIONS_URL =
+      "http://backend.aisolate.svc:8085/v1/conversations";
 
   static final Owners OWNERS =
       new Owners(
@@ -567,6 +571,132 @@ class RendererTest {
     assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_URL"))
         .isEqualTo("http://backend.aisolate.svc:8085/v1/audit/events");
     assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_FAIL_CLOSED")).isEqualTo("true");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"java, aisolate/airlock:dev", "python, aisolate/airlock-python:dev"})
+  void givenConversationsUrlAndAuditIngest_whenRendered_thenOnlyTheAirlockContainerIsToldIt(
+      String language, String airlockImage) throws IOException {
+    // Arrange: the chart's default install, the version's code in either language
+    Configuration release =
+        parse(
+            "airlock-versions.yaml",
+            y ->
+                y.replaceFirst(
+                    "(jar: \\{digest: \"sha256:784c[^}]*)\\}", "$1, language: " + language + "}"));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, HR_V1, OWNERS);
+    List<HasMetadata> discovery =
+        renderer.renderDiscovery(List.of(release), List.of(spaceOwner("hr-acme")));
+
+    // Assert: the URL as the chart wrote it, the pod adds /open and /exchanges; the MCP server
+    // and the discovery pods hold no ingest token to call it with
+    assertThat(
+            findDeployment(objects, HR_POD)
+                .getSpec()
+                .getTemplate()
+                .getSpec()
+                .getContainers()
+                .getFirst()
+                .getImage())
+        .isEqualTo(airlockImage);
+    assertThat(findConversationsUrls(objects, discovery))
+        .isEqualTo(
+            Map.of(
+                HR_POD + "/airlock",
+                Optional.of(CONVERSATIONS_URL),
+                HR_MCP + "/tools",
+                Optional.empty(),
+                Renderer.DISCOVERY + "/discovery",
+                Optional.empty()));
+  }
+
+  static Stream<Arguments> installsWithoutConversationsAtTheBackend() {
+    ControllerProperties headless = TestSettings.withoutAuditIngest(TestSettings.SETTINGS);
+    return Stream.of(
+        Arguments.of("headless", headless),
+        Arguments.of(
+            "a URL without the audit ingest",
+            TestSettings.withConversations(
+                headless, new ControllerProperties.Conversations(CONVERSATIONS_URL))),
+        Arguments.of(
+            "the audit ingest and no conversations setting",
+            TestSettings.withConversations(TestSettings.SETTINGS, null)),
+        Arguments.of(
+            "the audit ingest and no URL",
+            TestSettings.withConversations(
+                TestSettings.SETTINGS, new ControllerProperties.Conversations(null))),
+        Arguments.of(
+            "the audit ingest and a blank URL",
+            TestSettings.withConversations(
+                TestSettings.SETTINGS, new ControllerProperties.Conversations(" "))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("installsWithoutConversationsAtTheBackend")
+  void givenNoConversationsUrlOrNoAuditIngest_whenRendered_thenNoContainerIsToldOne(
+      String install, ControllerProperties settings) {
+    // Arrange: without the audit ingest no ingest token is mounted, and a pod given the URL
+    // without one refuses to start
+    Renderer without = new Renderer(settings);
+
+    // Act
+    List<HasMetadata> objects = without.render(RELEASE, HR_V1, OWNERS);
+    List<HasMetadata> discovery =
+        without.renderDiscovery(List.of(RELEASE), List.of(spaceOwner("hr-acme")));
+
+    // Assert: an airlock that keeps conversations keeps them in its pod's memory
+    assertThat(findConversationsUrls(objects, discovery))
+        .isEqualTo(
+            Map.of(
+                HR_POD + "/airlock",
+                Optional.empty(),
+                HR_MCP + "/tools",
+                Optional.empty(),
+                Renderer.DISCOVERY + "/discovery",
+                Optional.empty()));
+  }
+
+  @Test
+  void givenConversationsUrl_whenRendered_thenTheNetworkPoliciesAreThoseWithoutIt() {
+    // Arrange
+    Renderer without = new Renderer(TestSettings.withConversations(TestSettings.SETTINGS, null));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(RELEASE, HR_V1, OWNERS);
+    List<NetworkPolicy> before = of(without.render(RELEASE, HR_V1, OWNERS), NetworkPolicy.class);
+
+    // Assert: the conversations are on the backend's ingest port, already the airlock pod's egress
+    // for its audit lines
+    assertThat(findEnv(findDeployment(objects, HR_POD), CONVERSATIONS))
+        .isEqualTo(CONVERSATIONS_URL);
+    assertThat(of(objects, NetworkPolicy.class)).hasSize(2).isEqualTo(before);
+    assertThat(egressPeers(findPolicy(objects, HR_POD)))
+        .contains("app=backend:" + Renderer.AUDIT_INGEST_PORT);
+  }
+
+  /**
+   * {@code <deployment>/<container>} of every container of every Deployment, init containers too,
+   * to its {@code AISOLATE_CONVERSATIONS_URL}.
+   */
+  @SafeVarargs
+  private static Map<String, Optional<String>> findConversationsUrls(List<HasMetadata>... objects) {
+    Map<String, Optional<String>> urls = new HashMap<>();
+    for (List<HasMetadata> some : objects) {
+      for (Deployment deployment : of(some, Deployment.class)) {
+        var pod = deployment.getSpec().getTemplate().getSpec();
+        Stream.concat(pod.getInitContainers().stream(), pod.getContainers().stream())
+            .forEach(container ->
+                urls.put(
+                    deployment.getMetadata().getName() + "/" + container.getName(),
+                    container.getEnv().stream()
+                        .filter(e -> e.getName().equals(CONVERSATIONS))
+                        .map(EnvVar::getValue)
+                        .findFirst()));
+      }
+    }
+    return urls;
   }
 
   private static List<String> secretVolumes(Deployment deployment) {

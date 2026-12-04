@@ -23,6 +23,8 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  *     when absent
  * @param audit where the airlock pods hand their audit lines over; none without the AIsolate UI
  * @param code where an airlock's pods fetch its code; none without the AIsolate UI
+ * @param conversations where the airlock pods keep the conversations of an airlock that keeps them;
+ *     none without the AIsolate UI
  * @param scheduling the chart's {@code platform.scheduling}, a nodeSelector and tolerations on
  *     every pod rendered; none: the scheduler's choice
  * @param llms the chart's {@code platform.llms}, by provider: the Bedrock models a version may see,
@@ -41,6 +43,7 @@ public record ControllerProperties(
     PodResources resources,
     Audit audit,
     Code code,
+    Conversations conversations,
     Scheduling scheduling,
     Llms llms) {
 
@@ -80,6 +83,27 @@ public record ControllerProperties(
         && audit != null
         && audit.ingestKey() != null
         && !audit.ingestKey().isBlank();
+  }
+
+  /**
+   * @param url the backend's conversation endpoints in the cluster, as a pod calls them: the pod
+   *     adds {@code /open} and {@code /exchanges} to it, so {@code
+   *     http://backend.<ns>.svc:8085/v1/conversations}, on the ingest port the airlock pod reaches
+   *     for its audit lines; null or blank: no backend (headless), and an airlock that keeps
+   *     conversations keeps them in its pod's memory
+   */
+  public record Conversations(String url) {}
+
+  /**
+   * The airlock pods keep conversations at the backend: a URL, and the audit's ingest, whose token
+   * authorises the pods' calls there. A pod given the URL without that token does not start, so a
+   * URL without the audit is no error and reaches no pod.
+   */
+  public boolean conversationsEnabled() {
+    return conversations != null
+        && conversations.url() != null
+        && !conversations.url().isBlank()
+        && auditEnabled();
   }
 
   /** The OTLP/HTTP base URL the pods send traces to; blank when they send none. */
