@@ -1,0 +1,645 @@
+"""The door to an airlock version's tools, as ``DoorEndpointSecurityTest`` and ``DoorIntegrationTest`` have it for the
+Java airlock: what it refuses, in which order, with which bodies, and the one line a refusal leaves; and the official
+MCP client, in its default mode, over the pod's ASGI callable in-process, connecting, listing and calling."""
+
+import dataclasses
+import json
+import logging
+
+import httpx2
+import mcp_types
+import pytest
+from aisolate import Stage
+from aisolate.build import Handler
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
+from support import (AIRLOCK, DOOR_AIRLOCK, DOOR_PATH, SALARY, SCHEMA, AuditBackend, Model, People, Reply, Tools,
+                     door_app, door_pod, lines, person)
+
+from aisolate_airlock import audit, door, jsonw
+from aisolate_airlock.audit_keys import AuditKeys
+from aisolate_airlock.mcp_client import ToolCallFailedException, ToolServer, ToolSpec
+from conftest import SPANS
+
+pytestmark = pytest.mark.anyio
+
+# eric holds a role of acme and comes through agents, the version's one tool caller; or through acme-chat, a caller of
+# its chat alone, whom the door's admission refuses with a line
+AGENTS = person("u-eric", "eric@example.com", ["employee"], azp="agents")
+CHAT = person("u-eric", "eric@example.com", ["employee"], azp="acme-chat")
+INITIALIZE = ('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",'
+              '"capabilities":{},"clientInfo":{"name":"an agent","version":"1.0"}}}')
+LIST = '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+CALL = ('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_my_records",'
+        '"arguments":{"entity":"hr.compensation"}}}')
+INITIALIZED = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+DISCOVER = '{"jsonrpc":"2.0","id":4,"method":"server/discover"}'
+# The bound on a body, in bytes: one byte more is refused
+BOUND = 65_536
+PARSE_ERROR = '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}'
+INVALID_REQUEST = '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}'
+INVALID_PARAMS = '{"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Invalid params"}}'
+# The version lists two tools, in its order; its MCP server lists them in another, with one the version does not list
+READ_SCHEMA = json.dumps({"type": "object", "properties": {"entity": {"type": "string",
+                                                                     "description": "the entity to read"}},
+                          "required": ["entity"], "additionalProperties": False})
+AGGREGATE_SCHEMA = json.dumps({"type": "object", "properties": {"entity": {"type": "string"},
+                                                                "group_by": {"type": "array",
+                                                                             "items": {"type": "string"}}},
+                               "required": ["entity"]})
+TWO_TOOLS = dataclasses.replace(DOOR_AIRLOCK, tools=("read_my_records", "aggregate_records"))
+LISTED = (ToolSpec("aggregate_records", "Totals", AGGREGATE_SCHEMA),
+          ToolSpec("read_all_records", "Every record", '{"type":"object","properties":{}}'),
+          ToolSpec("read_my_records", "Read my records", READ_SCHEMA))
+EVIDENCE = jsonw.dumps({**SALARY, "rules": ["own-row"]})
+
+
+def _call(name: str, arguments: str | None = '{"entity":"hr.compensation"}') -> str:
+    sent = "" if arguments is None else f',"arguments":{arguments}'
+    return f'{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":{json.dumps(name)}{sent}}}}}'
+
+
+def _padded(body: str, size: int) -> str:
+    """``body`` followed by spaces up to ``size`` bytes: still one JSON value."""
+    return body + " " * (size - len(body.encode("utf-8")))
+
+
+async def _post(client, body: str | bytes, bearer: str | None = AGENTS, content_type: str | None = "application/json",
+                protocol: str | None = None, path: str = DOOR_PATH) -> httpx2.Response:
+    headers = {"Accept": "application/json, text/event-stream"}
+    if bearer is not None:
+        headers["Authorization"] = f"Bearer {bearer}"
+    if content_type is not None:
+        headers["Content-Type"] = content_type
+    if protocol is not None:
+        headers["MCP-Protocol-Version"] = protocol
+    return await client.post(path, content=body if isinstance(body, bytes) else body.encode("utf-8"), headers=headers)
+
+
+# ── before admission ──
+
+@pytest.mark.parametrize("method", ["POST", "GET", "DELETE"])
+async def test_given_no_token_when_any_method_at_the_door_then_401_as_at_the_chat_and_no_line(method):
+    # Arrange
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await client.request(method, DOOR_PATH, headers={"Content-Type": "application/json"},
+                                        content=LIST.encode() if method == "POST" else None)
+
+    # Assert: the token is looked at before anything else, and the challenge is the chat's
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == (
+        'Bearer resource_metadata="http://aisolate.localhost/.well-known/oauth-protected-resource"')
+    assert response.text == '{"status":401,"title":"Unauthorized"}'
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE", "PUT", "PATCH"])
+async def test_given_a_tool_caller_when_any_method_but_post_then_405_allowing_post_and_no_line(method):
+    # Arrange: the door is stateless, so it opens no stream and has no session to end
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await client.request(method, DOOR_PATH, headers={"Authorization": f"Bearer {AGENTS}"})
+
+    # Assert: the Java pod's problem document, whole
+    assert response.status_code == 405
+    assert response.headers["allow"] == "POST"
+    assert response.json() == {"title": "Method Not Allowed", "status": 405}
+    assert out.getvalue() == ""
+
+
+BODIES_THE_DOOR_REFUSES = [
+    pytest.param("application/json", None, '{"jsonrpc":"2.0",', 400, PARSE_ERROR, id="not JSON"),
+    pytest.param("application/json", None, "", 400, PARSE_ERROR, id="no body"),
+    pytest.param("application/json", None, LIST + " " + LIST, 400, PARSE_ERROR, id="two messages"),
+    pytest.param("application/json", None, "[" + LIST + "]", 400, INVALID_REQUEST, id="a batch"),
+    pytest.param("application/json", None, '{"id":2,"method":"tools/list"}', 400, INVALID_REQUEST, id="no jsonrpc"),
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":null,"method":"tools/list"}', 400, INVALID_REQUEST,
+                 id="a null id, which MCP does not allow"),
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":true,"method":"tools/list"}', 400,
+                 INVALID_REQUEST, id="a boolean id, which a Python int would take"),
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":99999999999999999999,"method":"tools/list"}', 400,
+                 INVALID_REQUEST, id="an integer id beyond a long, which the Java SDK cannot answer"),
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"arguments":{}}}',
+                 400, INVALID_PARAMS, id="a tools/call without a name"),
+    pytest.param("application/json", None, _call("read_my_records", '["hr"]'), 400, INVALID_PARAMS,
+                 id="a tools/call whose arguments are no object"),
+    pytest.param("application/json", None, _call("read_my_records", "null"), 400, INVALID_PARAMS,
+                 id="a tools/call whose arguments are null"),
+    pytest.param("application/json", None, _call(""), 400, INVALID_PARAMS, id="a tool named by nothing"),
+    pytest.param("application/json", None, _call("a" * 129), 400, INVALID_PARAMS, id="a tool name of 129 characters"),
+    pytest.param("application/json", None, _call("read records"), 400, INVALID_PARAMS, id="a tool name with a space"),
+    pytest.param("application/json", None, _call("reаd_records"), 400, INVALID_PARAMS,
+                 id="a tool name with a letter outside ASCII, a Cyrillic a"),
+    pytest.param("application/json", None, _call("read_records\n"), 400, INVALID_PARAMS,
+                 id="a tool name with a final newline, which $ would take"),
+    pytest.param("application/json", "2026-07-28", DISCOVER, 400,
+                 '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,'
+                 '"message":"Unsupported protocol version: 2026-07-28"}}',
+                 id="a protocol of the 2026-07-28 era, as a client's probe sends it"),
+    # Jackson's reader, as both pods read a body: no NaN, 500 levels at most, 1,000 digits to a number at most
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":NaN}}', 400,
+                 PARSE_ERROR, id="NaN, which Python's json would take"),
+    pytest.param("application/json", None, '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":-Infinity}}',
+                 400, PARSE_ERROR, id="Infinity, which Python's json would take"),
+    pytest.param("application/json", None,
+                 '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":' + "[" * 499 + "]" * 499 + "}}", 400,
+                 PARSE_ERROR, id="501 levels"),
+    pytest.param("application/json", None,
+                 '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":' + "1" * 1001 + "}}", 400,
+                 PARSE_ERROR, id="a number of 1001 digits"),
+]
+
+
+@pytest.mark.parametrize(("content_type", "protocol", "body", "status", "expected"), BODIES_THE_DOOR_REFUSES)
+async def test_given_a_body_the_door_refuses_when_a_refused_person_posts_it_then_the_exact_body_and_no_line(
+        content_type, protocol, body, status, expected):
+    # Arrange: eric through acme-chat, whom admission would refuse with a line, so the body is shown to be judged first
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, body, CHAT, content_type, protocol)
+
+    # Assert: the door's own JSON-RPC error, byte for byte, in its key order
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/json"
+    assert response.text == expected
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(("content_type", "body", "status", "expected"), [
+    pytest.param("application/json", _padded(LIST, BOUND + 1), 413,
+                 {"title": "Content Too Large", "status": 413, "detail": "the body is over 65536 bytes"},
+                 id="one byte over the bound"),
+    pytest.param("text/plain", LIST, 415,
+                 {"title": "Unsupported Media Type", "status": 415, "detail": "the body is not application/json"},
+                 id="text/plain"),
+    pytest.param(None, LIST, 415,
+                 {"title": "Unsupported Media Type", "status": 415, "detail": "the body is not application/json"},
+                 id="no content type"),
+    pytest.param("application/json-patch+json", LIST, 415,
+                 {"title": "Unsupported Media Type", "status": 415, "detail": "the body is not application/json"},
+                 id="another JSON type"),
+])
+async def test_given_a_body_too_large_or_not_json_when_a_refused_person_posts_it_then_the_java_problem_and_no_line(
+        content_type, body, status, expected):
+    # Arrange: as above, admission would refuse eric with a line
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, body, CHAT, content_type)
+
+    # Assert: the Java pod's problem document, whole, and what is taken when it is the type
+    assert response.status_code == status
+    assert response.json() == expected
+    if status == 415:
+        assert response.headers["accept"] == "application/json"
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("not_utf8", [b"\x80", b"\xc0\xaf", b"\xed\xa0\x80", b"\xff", b"\xe2\x82"],
+                         ids=["a continuation byte alone", "an overlong form", "an encoded surrogate",
+                              "a byte that never starts a character", "a sequence cut short"])
+async def test_given_bytes_that_are_no_utf8_in_a_calls_arguments_when_a_refused_person_posts_them_then_parse_error(
+        not_utf8):
+    # Arrange: read with a replacement character, a refused call's sealed arguments would not be what was sent
+    body = (b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_my_records",'
+            b'"arguments":{"entity":"hr.' + not_utf8 + b'"}}}')
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, body, CHAT)
+
+    # Assert
+    assert (response.status_code, response.text) == (400, PARSE_ERROR)
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("name", ["Read.records-v2_9", "x", "a" * 128])
+async def test_given_a_tool_name_within_the_grammar_when_a_refused_person_calls_it_then_it_reaches_admission(name):
+    # Arrange: admission refuses eric through acme-chat, so the line naming the tool shows it passed the body's check
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, _call(name), CHAT)
+
+    # Assert
+    assert response.status_code == 403
+    [line] = lines(out)
+    assert line["tools"][0]["name"] == name
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":' + "[" * 498 + "]" * 498 + "}}",
+                 id="500 levels"),
+    pytest.param('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":' + "9" * 1000 + "}}",
+                 id="a number of 1000 digits"),
+    pytest.param('{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"x":"\\ud800"}}',
+                 id="a lone surrogate's escape in a value"),
+])
+async def test_given_a_body_within_the_readers_limits_when_a_refused_person_posts_it_then_it_reaches_admission(body):
+    # Arrange: the edge of each of Jackson's limits, which the door reads as Jackson does
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, body, CHAT)
+
+    # Assert
+    assert response.status_code == 403
+    assert len(lines(out)) == 1
+
+
+async def test_given_a_body_of_exactly_the_bound_when_a_tool_caller_posts_it_then_answered():
+    # Arrange: the bound itself is allowed; only a byte more is refused
+    body = _padded(LIST, BOUND)
+    async with door_pod(Tools(), verifier=People()) as (client, _):
+
+        # Act
+        response = await _post(client, body)
+
+    # Assert
+    assert len(body.encode("utf-8")) == BOUND
+    assert response.status_code == 200
+    assert isinstance(response.json()["result"]["tools"], list)
+
+
+async def test_given_a_json_type_with_a_charset_when_a_tool_caller_posts_then_taken():
+    # Arrange: Spring's consumes takes application/json with any parameter
+    async with door_pod(Tools(), verifier=People()) as (client, _):
+
+        # Act
+        response = await _post(client, LIST, content_type="Application/JSON; charset=UTF-8")
+
+    # Assert
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(("airlock", "path"), [
+    pytest.param(AIRLOCK, DOOR_PATH, id="a version that names no tool caller"),
+    pytest.param(DOOR_AIRLOCK, "/v1/spaces/acme/airlocks/no-such/versions/v1/mcp", id="another airlock"),
+    pytest.param(DOOR_AIRLOCK, "/v1/spaces/acme/airlocks/hr/versions/v2/mcp", id="another version"),
+    pytest.param(DOOR_AIRLOCK, "/v1/spaces/strict-space/airlocks/hr/versions/v1/mcp", id="another space"),
+])
+async def test_given_no_door_there_when_a_tool_caller_posts_then_404_and_no_line(airlock, path):
+    # Arrange
+    tools = Tools()
+    async with door_pod(tools, verifier=People(), airlock=airlock) as (client, out):
+
+        # Act
+        response = await _post(client, LIST, path=path)
+
+    # Assert: a version without a door is an unknown one, and its MCP server is not asked
+    assert response.status_code == 404
+    assert response.json()["detail"] == "unknown airlock"
+    assert out.getvalue() == ""
+    assert tools.listings == 0
+
+
+async def test_given_a_full_buffer_when_a_tool_caller_posts_then_503_and_no_line(tmp_path):
+    # Arrange: failing closed, and the buffer holds nothing more
+    backend = AuditBackend()
+    token = tmp_path / "token"
+    token.write_text("the-ingest-token\n")
+    sink = audit.AuditSink(backend.ingest_url, str(token), str(tmp_path / "buffer"), 0, True)
+    sink.dir.mkdir()
+    keys = AuditKeys(backend.keys_url, str(token))
+    try:
+        async with door_pod(Tools(), verifier=People(), sink=sink, keys=keys) as (client, out):
+
+            # Act
+            response = await _post(client, LIST)
+    finally:
+        keys.close()
+        backend.close()
+
+    # Assert: before any key is asked
+    assert (response.status_code, response.json()["detail"]) == (503, "audit unavailable")
+    assert backend.key_requests == []
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(("body", "tools"), [
+    pytest.param(INITIALIZE, [], id="initialize"),
+    pytest.param(INITIALIZED, [], id="notifications/initialized"),
+    pytest.param(LIST, [], id="tools/list"),
+    pytest.param(CALL, [{"name": "read_my_records", "args": {"entity": "hr.compensation"}, "data_source": None,
+                         "rows": None, "rule_version": None, "sql_hash": None, "rows_hash": None, "error": None}],
+                 id="tools/call"),
+])
+async def test_given_a_person_through_a_caller_of_the_chat_only_when_at_the_door_then_403_and_one_refusal_line(
+        body, tools, caplog):
+    # Arrange: acme-chat is among the version's callers, not its tool callers
+    SPANS.clear()
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        with caplog.at_level(logging.WARNING, logger="aisolate_airlock.app"):
+            response = await _post(client, body, CHAT)
+
+    # Assert: the chat's 403, whatever the method; the line names no question, and the call when it was one
+    assert response.status_code == 403
+    assert response.json()["detail"] == "forbidden"
+    [line] = lines(out)
+    assert {k: line[k] for k in ("event", "outcome", "reason", "user", "client", "space", "airlock", "version",
+                                 "conversation", "question", "answer", "tools")} == {
+        "event": "refusal", "outcome": "refused", "reason": "client", "user": "eric@example.com",
+        "client": "acme-chat", "space": "acme", "airlock": "hr", "version": "v1", "conversation": None,
+        "question": None, "answer": None, "tools": tools}
+    assert f"403 POST {DOOR_PATH}: acme/hr does not admit client acme-chat" in caplog.text
+    # The refusal's trace is the door's: its root, and admission under it
+    spans = [s for s in SPANS.get_finished_spans() if format(s.context.trace_id, "032x") == line["trace_id"]]
+    root = next(s for s in spans if s.name == "door acme/hr")
+    admission = next(s for s in spans if s.name == "admission")
+    server = next(s for s in spans if s.name == "http post " + door.DOOR_ROUTE)
+    assert root.parent.span_id == server.context.span_id
+    assert admission.parent.span_id == root.context.span_id
+    assert admission.attributes["aisolate.reason"] == "client"
+    assert root.attributes["aisolate.outcome"] == "refused"
+
+
+# ── the official client, and what the door serves ──
+
+class Recorded:
+    """What the client sent and what it got, request by request: the HTTP method, the method of its body, its
+    protocol header and the status."""
+
+    def __init__(self):
+        self.seen: list[tuple[str, str | None, str | None, int]] = []
+
+    async def response(self, response: httpx2.Response) -> None:
+        request = response.request
+        method = json.loads(request.content).get("method") if request.content else None
+        self.seen.append((request.method, method, request.headers.get("mcp-protocol-version"), response.status_code))
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_given_the_official_client_when_it_connects_lists_and_calls_then_the_versions_tools_alone(mode):
+    # Arrange: its default mode probes the 2026-07-28 era first, which the door does not speak
+    tools = Tools(EVIDENCE, listed=LISTED)
+    recorded = Recorded()
+    app, out = door_app(tools, verifier=People(), airlock=TWO_TOOLS)
+    async with app.router.lifespan_context(app), httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://airlock",
+            headers={"Authorization": f"Bearer {AGENTS}"}, event_hooks={"response": [recorded.response]}) as http:
+
+        # Act
+        async with Client(streamable_http_client("http://airlock" + DOOR_PATH, http_client=http), mode=mode) as client:
+            shook = (client.protocol_version, client.server_info, client.server_capabilities)
+            listed = await client.list_tools()
+            result = await client.call_tool("read_my_records", {"entity": "hr.compensation"})
+
+    # Assert: refused the probe, it shook hands; the version's tools in its order, each as its server lists it
+    if mode == "auto":
+        assert recorded.seen[0] == ("POST", "server/discover", "2026-07-28", 400)
+    assert ("POST", "initialize", None, 200) in recorded.seen
+    protocol_version, server_info, capabilities = shook
+    assert protocol_version == "2025-11-25"
+    assert (server_info.name, server_info.version) == ("acme/hr", "v1")
+    assert capabilities.tools.list_changed is False
+    assert [(t.name, t.description, t.input_schema) for t in listed.tools] == [
+        ("read_my_records", "Read my records", json.loads(READ_SCHEMA)),
+        ("aggregate_records", "Totals", json.loads(AGGREGATE_SCHEMA))]
+    # The server's text as it wrote it, its parse beside it, no _meta passed on; relayed as eric, with the door's mark
+    assert result.is_error is False
+    assert [c.text for c in result.content] == [EVIDENCE]
+    assert result.structured_content == json.loads(EVIDENCE)
+    assert result.meta is None
+    assert tools.relays == [("read_my_records", {"entity": "hr.compensation"}, AGENTS,
+                             {"airlock": "hr", "version": "v1", "revision": "7b2280eab4b5"})]
+    [line] = lines(out)
+    assert (line["event"], line["outcome"], line["tools"][0]["rules"]) == ("tool_call", "answered", ["own-row"])
+
+
+async def test_given_a_tool_caller_of_the_handshakes_first_era_when_it_connects_then_its_version_is_kept():
+    # Arrange: an initialize of 2024-11-05, as the oldest client of the handshake era sends it
+    initialize = INITIALIZE.replace("2025-11-25", "2024-11-05")
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, initialize)
+
+    # Assert: answered in that version, the door's name and capabilities as the design gives them; no line
+    assert response.status_code == 200
+    assert response.json() == {"jsonrpc": "2.0", "id": 1, "result": {
+        "protocolVersion": "2024-11-05", "capabilities": {"tools": {"listChanged": False}},
+        "serverInfo": {"name": "acme/hr", "version": "v1"}}}
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("initialize", [
+    pytest.param('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}',
+                 id="no capabilities nor client info"),
+    pytest.param('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":7,'
+                 '"clientInfo":{"name":"\\ud800"}}}', id="a version that is no text, a lone surrogate's escape"),
+])
+async def test_given_a_handshake_the_java_sdk_takes_as_it_is_when_sent_then_answered_in_the_version_it_offers(
+        initialize):
+    # Arrange: the Java SDK reads a handshake's protocol version alone, the latest it speaks when it names none it does
+    async with door_pod(Tools(), verifier=People()) as (client, _):
+
+        # Act
+        response = await _post(client, initialize)
+
+    # Assert
+    assert response.status_code == 200
+    expected = "2025-06-18" if "2025-06-18" in initialize else "2025-11-25"
+    assert response.json()["result"]["protocolVersion"] == expected
+
+
+@pytest.mark.parametrize("id_", ["7", "5000000000", "9223372036854775807", "-9223372036854775808", '"q-7"'])
+async def test_given_a_tool_caller_when_it_lists_with_any_id_the_door_takes_then_the_answer_carries_that_id(id_):
+    # Arrange: an int, a long, the largest and the smallest long and a string
+    async with door_pod(Tools(), verifier=People()) as (client, _):
+
+        # Act
+        response = await _post(client, f'{{"jsonrpc":"2.0","id":{id_},"method":"tools/list"}}')
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json()["id"] == json.loads(id_)
+    assert isinstance(response.json()["result"]["tools"], list)
+
+
+@pytest.mark.parametrize("method", ["ping", "server/discover", "resources/list", "notifications/initialized"])
+async def test_given_a_tool_caller_when_a_method_the_door_does_not_serve_then_method_not_found_and_no_line(method):
+    # Arrange: the SDK's server would answer ping and server/discover itself; the door serves its three methods alone,
+    # and a notification's name sent as a request is no notification
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, f'{{"jsonrpc":"2.0","id":"q-7","method":"{method}"}}')
+
+    # Assert
+    assert response.status_code == 200
+    assert response.text == ('{"jsonrpc":"2.0","id":"q-7","error":{"code":-32601,"message":"Method not found: '
+                             + method + '"}}')
+    assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize("method", ["notifications/initialized", "notifications/cancelled"])
+async def test_given_a_tool_caller_when_it_notifies_then_202_with_no_body_and_no_line(method):
+    # Arrange: a notification has no id, and nothing answers it
+    async with door_pod(Tools(), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, f'{{"jsonrpc":"2.0","method":"{method}"}}')
+
+    # Assert
+    assert (response.status_code, response.content) == (202, b"")
+    assert out.getvalue() == ""
+
+
+async def test_given_numbers_beyond_a_double_in_a_calls_arguments_when_relayed_then_sent_and_recorded_as_written():
+    # Arrange: the real MCP client, over a transport that answers as the version's MCP server and keeps what it got;
+    # the SDK's own parser would take the decimal as a double and lose its digits
+    sent = []
+
+    def server(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if body["method"] == "tools/list":
+            result = {"tools": [{"name": "read_my_records", "description": "", "inputSchema": json.loads(SCHEMA)}]}
+        else:
+            sent.append(request.content.decode("utf-8"))
+            result = {"content": [{"type": "text", "text": EVIDENCE}], "isError": False}
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    tools = ToolServer("http://localhost:8081/mcp", transport=httpx2.MockTransport(server))
+    arguments = '{"min":12345678901234567890.123456789,"count":99999999999999999999,"at":1E+3}'
+    async with door_pod(tools, verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, _call("read_my_records", arguments))
+
+    # Assert: the arguments as written reach the MCP server and the line
+    assert response.json()["result"]["isError"] is False
+    [relayed] = sent
+    assert f'"arguments":{arguments},' in relayed
+    assert f'"args":{arguments},' in out.getvalue()
+
+
+async def test_given_a_tool_caller_when_it_calls_a_listed_tool_then_the_call_s_spans_nest_under_the_door():
+    # Arrange
+    SPANS.clear()
+    async with door_pod(Tools(EVIDENCE), verifier=People()) as (client, out):
+
+        # Act
+        response = await _post(client, CALL)
+
+    # Assert: the line's trace is the door's, the tool's span under its root, which holds the outcome
+    assert response.status_code == 200
+    [line] = lines(out)
+    spans = [s for s in SPANS.get_finished_spans() if format(s.context.trace_id, "032x") == line["trace_id"]]
+    root = next(s for s in spans if s.name == "door acme/hr")
+    tool = next(s for s in spans if s.name == "tool read_my_records")
+    assert tool.parent.span_id == root.context.span_id
+    assert (tool.attributes["aisolate.tool"], tool.attributes["aisolate.rows"]) == ("read_my_records", "1")
+    assert root.attributes["aisolate.outcome"] == "answered"
+    # The SDK's own span, which would read a caller's traceparent from _meta, is not made
+    assert not [s for s in spans if s.name.startswith("tools/call")]
+
+
+async def test_given_the_tool_servers_first_listing_fails_when_the_next_request_comes_then_it_lists_again():
+    # Arrange: down at the first request, up at the second
+    class FirstListingFails(Tools):
+        async def list_tools(self, bearer, pin):
+            self.listings += 1
+            if self.listings == 1:
+                raise ToolCallFailedException("the tool server could not be reached")
+            return self.listed
+
+    tools = FirstListingFails()
+    async with door_pod(tools, verifier=People()) as (client, out):
+
+        # Act
+        first = await _post(client, LIST)
+        second = await _post(client, LIST)
+
+    # Assert
+    assert first.text == ('{"jsonrpc":"2.0","id":2,"error":{"code":-32603,'
+                          '"message":"the tool server could not be reached"}}')
+    assert [t["name"] for t in second.json()["result"]["tools"]] == ["read_my_records"]
+    assert tools.listings == 2
+    assert out.getvalue() == ""
+
+
+async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each_is_left_out_and_logged(caplog):
+    # Arrange: one its MCP server does not list, one whose name is outside MCP's grammar, which its server lists
+    airlock = dataclasses.replace(DOOR_AIRLOCK, tools=("count_records", "read records", "read_my_records"))
+    listed = (*Tools().listed, ToolSpec("read records", "A name outside the grammar", "{}"))
+    async with door_pod(Tools(listed=listed), verifier=People(), airlock=airlock) as (client, _):
+
+        # Act
+        with caplog.at_level(logging.WARNING, logger="aisolate_airlock.door"):
+            response = await _post(client, LIST)
+
+    # Assert
+    assert [t["name"] for t in response.json()["result"]["tools"]] == ["read_my_records"]
+    assert "acme/hr/v1: its MCP server does not list tool count_records, so its door leaves it out" in caplog.text
+    assert "acme/hr/v1: tool 'read records' is no MCP tool name, so its door leaves it out" in caplog.text
+
+
+async def test_given_a_version_with_a_preparator_a_memory_and_a_verifier_when_a_tool_caller_calls_then_none_runs():
+    # Arrange: one handler of each stage, as the version's code would give them; a question would run them all
+    ran = []
+
+    class Counting:
+        def prepare(self, exchange, aisolate):
+            ran.append("prepare")
+
+        def recall(self, exchange, aisolate):
+            ran.append("recall")
+
+        def verify(self, answer, evidence, aisolate):
+            ran.append("verify")
+
+    handlers = [Handler("Preparation", Stage.CONTEXT_PREPARATOR, 0, None, Counting()),
+                Handler("Memory", Stage.CONVERSATION_MEMORY, 0, None, Counting()),
+                Handler("Verifier", Stage.ANSWER_VERIFIER, 0, None, Counting())]
+    airlock = dataclasses.replace(DOOR_AIRLOCK, context_preparators=("Preparation",), memories=("Memory",),
+                                  verifiers=("Verifier",))
+    model = Model(Reply("an answer", [], 1, 1))
+    tools = Tools(EVIDENCE)
+    async with door_pod(tools, verifier=People(), airlock=airlock, model=model, handlers=handlers) as (client, _):
+
+        # Act
+        response = await _post(client, CALL)
+
+    # Assert: the call is the tool's alone; nothing else of an exchange runs
+    assert response.json()["result"]["isError"] is False
+    assert len(tools.relays) == 1
+    assert ran == []
+    assert model.calls == []
+
+
+def test_given_the_door_when_its_versions_are_compared_with_the_sdks_handshake_era_then_they_are_the_same():
+    # Arrange, Act: the SDK negotiates within its handshake era, the door refuses any header outside its own four
+
+    # Assert: should the SDK's era change, the door would answer what the Java door does not
+    assert HANDSHAKE_PROTOCOL_VERSIONS == door.PROTOCOL_VERSIONS == (
+        "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+
+
+def test_given_the_door_when_the_sdks_server_would_log_at_info_or_warn_then_nothing_is_logged():
+    # Arrange: it logs malformed params and a failing handler's message as given; a newline in either could start a
+    # line that reads as audit on stdout
+    logger = logging.getLogger("mcp.server.runner")
+
+    # Act
+    warns = logger.isEnabledFor(logging.WARNING)
+
+    # Assert
+    assert warns is False
+
+
+def test_given_the_sdks_call_result_when_built_by_the_door_then_its_types_hold_what_the_wire_needs():
+    # Arrange, Act: a result as the door makes it, its numbers as the SDK writes them
+    result = mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text=EVIDENCE)],
+                                      structured_content=json.loads(EVIDENCE), is_error=False)
+
+    # Assert: no _meta unless the door gives one, which it never does
+    dumped = result.model_dump(by_alias=True, mode="json", exclude_none=True)
+    assert "_meta" not in dumped
+    assert dumped["structuredContent"]["rows"][0]["gross_salary"] == 78000.0

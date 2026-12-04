@@ -115,6 +115,21 @@ def read_request(body: bytes):
     return value
 
 
+def read_text(text: str):
+    """A JSON text as Jackson 3.3 reads one from a string, as the door reads its request once decoded strictly:
+    ValueError for a text it refuses (no JSON, a second value, NaN or Infinity, or past one of the reader's limits on
+    depth, a number's digits and a name), a decimal as a ``Decimal`` and an integer as an ``int``, so that a value
+    keeps what was sent. A byte-order mark is no JSON text, as there."""
+    try:
+        value = json.loads(text, parse_int=lambda digits: int(_digits(digits)),
+                           parse_float=lambda digits: decimal.Decimal(_digits(digits)),
+                           parse_constant=_not_a_number)
+    except RecursionError:
+        raise ValueError("nested deeper than the reader takes") from None
+    _walk(value, _utf16_length, strings=False)
+    return value
+
+
 class Number:
     """A number of the open's answer, as its source text: never a ``str``, so that it is never mistaken for one, and
     never converted, since Jackson's reader takes a value that neither a ``Decimal`` nor a float holds

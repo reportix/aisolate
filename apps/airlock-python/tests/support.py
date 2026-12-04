@@ -1,10 +1,13 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
-the egress proxy, the backend's ingest port and its conversation calls; and the opener of a sealed audit line, with the
-changes after which a line must not open."""
+the egress proxy, the backend's ingest port and its conversation calls; the pod with its door open; and the opener of a
+sealed audit line, with the changes after which a line must not open."""
 
 import base64
+import contextlib
 import copy
+import dataclasses
 import functools
+import hashlib
 import io
 import json
 import threading
@@ -25,12 +28,16 @@ from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.exchange import AgentLoop, Airlock
 from aisolate_airlock.llm import ModelUnavailable, Reply
-from aisolate_airlock.mcp_client import ToolCallFailedException, ToolSpec
+from aisolate_airlock.door import DoorLimit
+from aisolate_airlock.mcp_client import Relayed, ToolCallFailedException, ToolSpec
 
 AIRLOCK = Airlock(space="acme", id="hr", version="v1", revision="7b2280eab4b5", model="ollama",
                   roles=("employee",), callers=("acme-chat",), tools=("read_my_records",),
                   data_sources=("hr",), system_prompt="You answer HR questions.", testers=None)
 PATH = "/v1/spaces/acme/airlocks/hr/versions/v1/chat"
+# The same version with its door open to one tool caller, agents
+DOOR_AIRLOCK = dataclasses.replace(AIRLOCK, tool_callers=("agents",))
+DOOR_PATH = "/v1/spaces/acme/airlocks/hr/versions/v1/mcp"
 GOOD = {"Authorization": "Bearer good"}
 SCHEMA = json.dumps({"type": "object", "properties": {"entity": {"type": "string"}, "limit": {"type": "integer"}}})
 SALARY = {"entity": "hr.compensation", "row_count": 1, "columns": ["self", "employee_id", "full_name", "gross_salary"],
@@ -69,13 +76,25 @@ class Model:
         return reply if isinstance(reply, Reply) else Reply(reply, [], 100, 10)
 
 
+LISTED = (ToolSpec("read_my_records", "Read my records", SCHEMA), ToolSpec("other", "Not listed", "{}"))
+
+
 class Tools:
-    def __init__(self, *results):
+    """The version's MCP server as the pod's client meets it: it lists ``listed`` and answers each call and each relay
+    from the door with the next result, a text, a value written as its JSON, a ``Relayed`` as it is, or an exception
+    raised. ``on_relay``, when set, is awaited as each relay arrives, before it is answered."""
+
+    def __init__(self, *results, listed=LISTED):
         self.results = list(results)
+        self.listed = list(listed)
         self.calls = []
+        self.relays = []
+        self.listings = 0
+        self.on_relay = None
 
     async def list_tools(self, bearer, pin):
-        return [ToolSpec("read_my_records", "Read my records", SCHEMA), ToolSpec("other", "Not listed", "{}")]
+        self.listings += 1
+        return self.listed
 
     async def call_tool(self, name, arguments, bearer, pin):
         self.calls.append((name, arguments, bearer, pin))
@@ -83,6 +102,17 @@ class Tools:
         if isinstance(result, Exception):
             raise result
         return result if isinstance(result, str) else jsonw.dumps(result)
+
+    async def relay(self, name, arguments, bearer, pin):
+        self.relays.append((name, arguments, bearer, pin))
+        if self.on_relay is not None:
+            await self.on_relay()
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        if isinstance(result, Relayed):
+            return result
+        return Relayed(result if isinstance(result, str) else jsonw.dumps(result), False, None, None)
 
 
 class Verifier:
@@ -270,6 +300,30 @@ def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AI
     return client, out
 
 
+def door_app(tools, verifier=None, model=None, sink=None, airlock=DOOR_AIRLOCK, keys=None, fail_closed=True,
+             limit=None, handlers=()):
+    """The airlock's ASGI callable, its lifespan not yet entered, and its stdout. Without ``sink`` a pod without an
+    ingest; with one, ``keys`` go with it. ``model`` is asked by nothing the door does: by default one with no reply,
+    which a question would find empty."""
+    out = io.StringIO()
+    audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out, keys=keys,
+                               fail_closed=fail_closed)
+    agent = AgentLoop(model or Model(), tools, list(handlers), audit_log)
+    app = create_app(airlock, agent, verifier or Verifier(azp="agents"), audit_log,
+                     Settings("http://aisolate.localhost", "http://idp/realms/acme"), limit=limit or DoorLimit(30, 1))
+    return app, out
+
+
+@contextlib.asynccontextmanager
+async def door_pod(tools, **pod):
+    """:func:`door_app` over ASGI with its lifespan entered, as uvicorn runs it, so its door's MCP server runs; and its
+    stdout."""
+    app, out = door_app(tools, **pod)
+    async with app.router.lifespan_context(app), httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://airlock") as client:
+        yield client, out
+
+
 def lines(out) -> list[dict]:
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
@@ -376,6 +430,12 @@ def _backend_pair() -> rsa.RSAPrivateKey:
     return rsa.generate_private_key(public_exponent=65537, key_size=3072)
 
 
+@functools.cache
+def _persons_pair(subject: str) -> rsa.RSAPrivateKey:
+    """A person's own pair, made once per run."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+
 def key_answer(key_id: str, spki: bytes, algorithm: str) -> str:
     """The body of a 200 from the key endpoint."""
     return json.dumps({"key_id": key_id, "public_key": base64.b64encode(spki).decode("ascii"), "algorithm": algorithm})
@@ -413,6 +473,17 @@ class AuditBackend:
         """The stub's key as the pod takes it, which the backend would answer for the asker."""
         return seal.sealing_key(cls.KEY_ID, cls.public_key())
 
+    @staticmethod
+    def key_id_of(subject: str) -> str:
+        """The id of a person's own key, when :meth:`answer_keys_per_person` hands them out."""
+        return "pk_" + hashlib.sha256(subject.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def private_key_of(subject: str) -> bytes:
+        """A person's own private key, as DER PKCS#8, which opens only what the pod sealed for them."""
+        return _persons_pair(subject).private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                                     serialization.NoEncryption())
+
     @property
     def keys_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/v1/audit/keys"
@@ -424,6 +495,12 @@ class AuditBackend:
     def answer_keys(self, status: int, body: str) -> "AuditBackend":
         """From now on the key endpoint answers this."""
         self.keys_status, self.keys_body = status, body
+        return self
+
+    def answer_keys_per_person(self) -> "AuditBackend":
+        """From now on the key endpoint answers each person a key of their own (``answerKeysPerPerson``), so a line
+        sealed for one person does not open with another's private key."""
+        self.per_person = True
         return self
 
     def fail_keys_from(self, request: int) -> "AuditBackend":
@@ -454,6 +531,7 @@ class AuditBackend:
         self.keys_body = key_answer(self.KEY_ID, self.public_key(), seal.ALGORITHM)
         self.keys_fail_from = None
         self.ingest_status = 201
+        self.per_person = False
 
     def pause(self) -> None:
         """Nothing listens on its port until :meth:`resume`: a closed port."""
@@ -506,7 +584,14 @@ class AuditBackend:
             self._hold.wait(5)
         failing = self.keys_fail_from is not None and len(self.key_requests) >= self.keys_fail_from
         self.keys_answered += 1
-        return (503, "") if failing else (self.keys_status, self.keys_body)
+        if failing:
+            return 503, ""
+        if self.per_person:
+            subject = json.loads(body)["subject"]
+            spki = _persons_pair(subject).public_key().public_bytes(serialization.Encoding.DER,
+                                                                    serialization.PublicFormat.SubjectPublicKeyInfo)
+            return 200, key_answer(self.key_id_of(subject), spki, seal.ALGORITHM)
+        return self.keys_status, self.keys_body
 
     def _events(self, body: bytes) -> tuple[int, str]:
         status = self.ingest_status

@@ -833,11 +833,13 @@ instead of `POST`, a `GET` or a `DELETE` without a body; and `expect`:
 - `line`: the one audit line the request left, clear (the pod has no ingest), without `ts`, `trace_id` and
   `duration_ms`, compared in wire order; absent when it left none.
 
-Numbers compare as decimals throughout. Each runner also checks that no model was asked, and the Java one that each
-relayed call carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod
-whose clock it moves a day between cases, so no window of the limit carries over, except a case with `listing` or
-`tools`: a version's first listing happens once per pod, and its door's tools are added from it, so each such case gets
-a pod of its own.
+Numbers compare as decimals throughout. Each runner also checks that no model was asked, and that each relayed call
+carried the case's bearer, which the file cannot name. The Java runner serves every case from one pod whose clock it
+moves a day between cases, so no window of the limit carries over, except a case with `listing` or `tools`: a version's
+first listing happens once per pod, and its door's tools are added from it, so each such case gets a pod of its own.
+The Python runner gives every case a pod of its own, in-process: the ASGI callable with its lifespan entered, the real
+token check over a JWKS it serves, and the real MCP client (`ToolServer`) over a transport that plays the version's MCP
+server and records each call it receives.
 
 What is pinned:
 

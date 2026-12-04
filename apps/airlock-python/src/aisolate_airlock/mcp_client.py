@@ -1,7 +1,7 @@
 """The airlock's tool server over MCP streamable HTTP (``McpSyncToolClient``): stateless, one JSON-RPC POST
 per call, each carrying the asking user's bearer, the ``_meta`` pin of the admitted airlock and the W3C trace
-of the ``tool <name>`` span. Every transport failure becomes one of two fixed sentences: the SDK's errors
-quote headers and bodies."""
+of the ``tool <name>`` span; a call relayed from the door carries the door's mark beside the pin. Every transport
+failure becomes one of two fixed sentences: the SDK's errors quote headers and bodies."""
 
 from __future__ import annotations
 
@@ -29,6 +29,11 @@ ERRORS = ("login_refused", "unreachable", "failed")
 DATA_UNREADABLE = ("login_refused", "unreachable")
 
 
+def category_of(error) -> str:
+    """The tool server's word for a failed call, as the airlock takes it: anything unknown is ``failed``."""
+    return error if isinstance(error, str) and error in ERRORS else "failed"
+
+
 # Named as the Java exception: the name is the tool span's error.type.
 class ToolCallFailedException(Exception):
     """A tool error the model is told of as ``Error: <message>``: a fixed sentence or the server's text;
@@ -36,13 +41,25 @@ class ToolCallFailedException(Exception):
 
     def __init__(self, message: str, error=None, data_source=None):
         super().__init__(message)
-        self.error = error if isinstance(error, str) and error in ERRORS else "failed"
+        self.error = category_of(error)
         self.data_source = data_source if isinstance(data_source, str) else None
 
     @property
     def data_unreadable(self) -> bool:
         """The data source could not be read: the user should hear so, not "I don't know"."""
         return self.error in DATA_UNREADABLE
+
+
+@dataclass(frozen=True)
+class Relayed:
+    """What the tool server answered a call relayed from the door (``McpToolClient.Relayed``): its text, whether it is
+    an error and, for one, its category and the data source its ``_meta`` named. A result's ``_meta`` goes no further
+    than this: the door builds its own answer."""
+
+    text: str
+    is_error: bool
+    error: str | None
+    data_source: str | None
 
 
 @dataclass(frozen=True)
@@ -75,12 +92,24 @@ class ToolServer:
 
     async def call_tool(self, name: str, arguments: dict, bearer: str, pin: dict) -> str:
         result = await self._rpc("tools/call", {"name": name, "arguments": arguments, "_meta": pin}, bearer)
-        text = next((c.get("text", "") for c in result.get("content") or [] if c.get("type") == "text"), "")
+        text = _text(result)
         if result.get("isError") is True:
             # The tool server's category and data source travel in _meta; its text is for the model.
-            meta = result.get("_meta") if isinstance(result.get("_meta"), dict) else {}
+            meta = _meta(result)
             raise ToolCallFailedException(text, meta.get("error"), meta.get("data_source"))
         return text
+
+    async def relay(self, name: str, arguments: dict, bearer: str, pin: dict) -> Relayed:
+        """A call from the door to the version's tools, with ``"door": true`` beside the pin, as the caller whose
+        ``bearer`` it is. A tool error is answered, not raised; a transport failure raises
+        :class:`ToolCallFailedException` with one of the two fixed sentences."""
+        result = await self._rpc("tools/call", {"name": name, "arguments": arguments, "_meta": {**pin, "door": True}},
+                                 bearer)
+        meta = _meta(result)
+        is_error = result.get("isError") is True
+        data_source = meta.get("data_source")
+        return Relayed(_text(result), is_error, category_of(meta.get("error")) if is_error else None,
+                       data_source if isinstance(data_source, str) else None)
 
     async def _rpc(self, method: str, params: dict, bearer: str) -> dict:
         if not bearer:
@@ -108,6 +137,15 @@ class ToolServer:
         except Exception as e:  # noqa: BLE001 - only the type: the exception may quote the request
             log.warning("call to the tool server failed with %s", type(e).__name__)
             raise ToolCallFailedException(UNREACHABLE) from None
+
+
+def _text(result: dict) -> str:
+    """The result's first text content; empty when it has none."""
+    return next((c.get("text", "") for c in result.get("content") or [] if c.get("type") == "text"), "")
+
+
+def _meta(result: dict) -> dict:
+    return result.get("_meta") if isinstance(result.get("_meta"), dict) else {}
 
 
 def _message(response: httpx2.Response, request_id: int) -> dict:
