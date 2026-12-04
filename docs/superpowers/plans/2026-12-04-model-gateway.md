@@ -1026,3 +1026,38 @@ sends a request, are admitted for each provider.
 - *The test JVM resolves `.test` hosts to 127.0.0.1* (`AT/support/TestHosts`, an `InetAddressResolverProvider`
   registered in the test resources). A Bedrock catalogue URL must name its Region in its host, so the stub is reached
   at `bedrock-runtime.us-east-1.amazonaws.test`. Every other name resolves as it would.
+
+
+**Task 18, the version, the suites, the merge requests and the end-to-end path** (2026-12-04).
+- *Main was merged in six times while the plan ran*: plan D's conversation memory, the aws-kms key service, plan C's
+  audit openings, the conversation history, plan G's clear audit text and plan K's door to tools. The gateway's
+  migration followed main's: V7 became V8 after the conversations' V7, V9 after the openings' V8, and
+  `V10__gateway_lines.sql` after the door's `V9__tool_call_lines.sql`, its event check listing main's `tool_call`. The version is 0.1.45, the chart's 0.2.20.
+- *Plan G's clear mode* (ruling T18-d): a gateway follows the install's audit text mode as an airlock pod does. A
+  development install's gateway asks for no key and writes its request, answer and refusal lines in clear, and the
+  backend takes a clear gateway line exactly when it takes clear lines.
+- *Plan K's door*: a gateway version opens no door to tools (a door call is 404, discovery shows a gateway to no
+  door-only token, and the controller gives its pod none of the door's settings). An admission refusal at a gateway
+  and one at the door write the same `refusal` line (ruling T18-g); the UI says "at the tools' door or at a gateway".
+- *A number too long to read back* (ruling T18-e): a number whose plain written form would pass 1,000 characters,
+  `1e1000` or `1e-1200`, is 400 `invalid` with its refusal line. Main's backend writer stores such a number in plain
+  form, and its reader refuses it back.
+- *Each decimal counted in full* (review finding I-1): the backend stores a line in clear with each decimal written in
+  full, so `1e999`, six characters as sent, is a thousand there, and a request within `maxRequestBytes` canonically
+  could be stored some 140 times past it. A gateway now measures its 413 (`size`, with its refusal line as before) and
+  a plain answer's `answer_bytes` with each decimal written in full (`WrittenInFull`), so the line stored stays within
+  the size its limits give it. A plain answer holding a number no reader would read back written in full is the
+  server's failure (finding M-2): 502 `upstream_error`, nothing of it relayed and no answer on the line.
+- *Live, on x570e* (`GatewayLiveTest`, on the merge of plan G): Ollama could not load `granite4.1:8b` on the GPU, which
+  another workload held, so `ollama` and `openai` (through Ollama's `/v1`) ran `granite4.1-cpu:8b`, the same model with
+  `num_gpu 0`. Both passed plain, tools and stream. Bedrock ran `openai.gpt-oss-20b-1:0` in eu-central-1: plain and
+  tools passed; stream failed, since Bedrock sent the whole answer as one delta, and is recorded as failed (ruling
+  T18-c). Task 15's run with `amazon.nova-micro-v1:0` passed all three. The token limits are 512, since a reasoning
+  model spends 64 on its reasoning (ruling T18-a).
+- *End to end* (`scripts/e2e-gateway.py`, OpenAI's client 3.57.0, httpx 0.28.1) on a kind cluster, with the branch's
+  CRDs applied server-side (the chart's predate the gateway) and the chart MR's demo client `reporting`, whose secret
+  is the keycloak Secret's `reporting-secret`: 12 of 12 steps passed on d3b5956 and chart 4067e4f, as on 6b20699 twice
+  before. The `openai` provider ran against Ollama's `/v1` with no key: the catalogue key's path is covered by
+  `GatewayForwardIntegrationTest`.
+- *The merge requests*: https://gitlab.reportix.com/aisolate/aisolate/-/merge_requests/57 and
+  https://gitlab.reportix.com/aisolate/charts/aisolate/-/merge_requests/56, merged in that order.
