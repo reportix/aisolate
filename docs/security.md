@@ -262,6 +262,15 @@ the person, each time the key endpoint serves such a key. A `memory` key that do
 replaced, for good, the next time a conversation of theirs is opened or appended to, and counted
 ([Conversations](#conversations)); neither the ERROR nor the WARN counts it.
 
+With the `aws-kms` provider the master key is a symmetric KMS key of the customer's, and never leaves KMS. The backend
+has KMS make each key already wrapped (`GenerateDataKeyPairWithoutPlaintext`, RSA_3072, for `audit-text`;
+`GenerateDataKeyWithoutPlaintext`, AES_256, for `memory`), so it never sees a key when one is made, and has KMS open
+one with `Decrypt`. Every call carries the encryption context `aisolate:subject` (the person) and `aisolate:purpose`:
+KMS opens a wrapped key for its own person and purpose alone, and writes the context into the customer's CloudTrail
+log, an independent record of whose key was opened and when. Each row records the key's ARN, and the backend opens
+only rows of the key it is configured with. The key policy can treat the two purposes differently, and can leave
+every opening of an audit key to a grant an approver issues ([The master key in AWS KMS](install.md#the-master-key-in-aws-kms)).
+
 This keeps out whoever reads the database alone. An airlock pod asks for the public half of a person's
 `audit-text` key to seal the text of the audit lines it writes ([Sealed text](#sealed-text)); the private half is
 never handed out, and AIsolate opens a sealed line for nobody yet. The memory key seals an airlock's conversations
@@ -630,9 +639,15 @@ line already names the version that answered, and a draft's refusal is one more 
 - Whoever reads the backend pod's environment, or the `credentials-key` Secret, and the database reads every
   credential. The key opens the rows; the Secrets hold the same values in clear for the pods. Keep the Secret
   and the pod's `exec` to the operators who already hold the install.
-- Whoever reads the `audit-key` Secret, or the backend pod's environment, and the database unwraps every person's
-  keys, and opens every person's conversations. Lose that Secret and no person's key opens again, and no
-  conversation: back it up, and keep it and the pod's `exec` to the operators who already hold the install.
+- With the `secret` provider, whoever reads the `audit-key` Secret, or the backend pod's environment, and the database
+  unwraps every person's keys, and opens every person's conversations. Lose that Secret and no person's key opens
+  again, and no conversation: back it up, and keep it and the pod's `exec` to the operators who already hold the
+  install.
+- With the `aws-kms` provider, whoever acts as the backend's AWS role (the pod's credentials, or Java code a deploy
+  runs in the backend) can have KMS open what the key policy lets that role decrypt: every memory key, and with them
+  every person's conversations, and every audit key unless the policy leaves audit keys to per-opening grants, in
+  which case only those with a live grant. KMS logs each call with the person's subject. Lose the KMS key, or let its
+  deletion complete, and no person's key opens again, and no conversation.
 - An airlock that keeps conversations has the limits [Conversations](#conversations) lists: the backend can open
   anyone's conversations, the developer's code shares the pod that holds the ingest token and the people's tokens,
   a question is unsealed between the pod and the backend, a memory key that no longer opens is replaced (for each
@@ -642,15 +657,16 @@ line already names the version that answered, and a draft's refusal is one more 
   ([Identity provider requirements](install.md#identity-provider-requirements)).
 - A developer of a space can replace a credential of the space or its airlocks without seeing it through the
   API. A Java deploy runs the developer's code inside
-  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` and the
-  database password: a developer who deploys Java code can decrypt every credential of the install and unwrap
-  every person's keys, until deploys stop running code in the backend.
+  the backend process (next bullet), which holds `AISOLATE_CREDENTIALS_KEY`, `AISOLATE_AUDIT_KEY` (or, with
+  `aws-kms`, the backend's AWS credentials) and the database password: a developer who deploys Java code can
+  decrypt every credential of the install and unwrap every person's keys, until deploys stop running code in the
+  backend.
 - A deploy runs a Java airlock's code in the backend. To list a jar's tools and handlers, the backend loads its
   plugin and handler classes
   inside the backend's process and before any check. That
   code holds what the backend holds: its ServiceAccount token (the namespace's Spaces, Airlocks
-  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY`, and
-  the requests and tokens of everyone using the AIsolate UI.
+  and the Secrets it creates), its database password, `AISOLATE_CREDENTIALS_KEY` and `AISOLATE_AUDIT_KEY` (or, with
+  `aws-kms`, the backend's AWS credentials), and the requests and tokens of everyone using the AIsolate UI.
   Being made Developer of a space is therefore code execution in the backend, whichever space. A Python project
   no longer does this: `aisolate build` imports its package on the developer's machine and writes
   `aisolate-manifest.json` into the zip, and the backend reads that manifest and the rule files without

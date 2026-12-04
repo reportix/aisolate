@@ -123,6 +123,167 @@ dependencies), which each pod fetches from the backend at start. No size limit a
 Ingress takes a body of any size, and `platform.backend.maxArtifactSize` (for example `500MB`) makes the backend
 refuse a larger artifact before storing it. Size the PersistentVolumeClaim for the artifacts too.
 
+### The master key in AWS KMS
+
+`platform.audit.keys.provider: aws-kms` keeps the master key in a KMS key of the customer's, and has KMS wrap and open
+every person's keys ([Person keys](security.md#person-keys)); no `audit-key` Secret is rendered then. The key is a
+symmetric encryption key (`SYMMETRIC_DEFAULT`, usage `ENCRYPT_DECRYPT`) in KMS's own key store, not a CloudHSM or an
+external one, named by its key ARN in `platform.audit.keys.awsKms.keyId`:
+`arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab`. An alias or a bare key id stops the
+backend at start. Set `.region` only to state the ARN's Region, and `.endpoint` only for an emulator
+([Configuration](configuration.md#backend)).
+
+Automatic key rotation can stay on: the ARN does not change. A different key never replaces it on an install: the keys
+wrapped under the former one do not open under the new one, and the backend logs an ERROR at start, as with a new
+master key.
+
+- **Credentials**, the backend's AWS role, through the AWS SDK's default chain: IAM roles for service accounts
+  (`platform.audit.keys.awsKms.serviceAccountAnnotations: {eks.amazonaws.com/role-arn: <role ARN>}`); or EKS Pod
+  Identity (an association for the ServiceAccount `backend`, and
+  `platform.audit.keys.awsKms.credentialsEgress: {cidr: 169.254.170.23/32, port: 80}`); or, as a last resort, static
+  keys in a Secret (`platform.audit.keys.awsKms.credentialsSecret`), which are long-lived. The role needs no IAM
+  policy for this key: the key policy below grants it what it needs, and an IAM policy that allowed `kms:Decrypt` on
+  the key would get around the split by purpose.
+- **Egress**: empty, `platform.audit.keys.awsKms.egress` is public HTTPS, which also reaches STS for IAM roles for
+  service accounts. With KMS's VPC endpoint, name its subnets as the peer (`cidr`, `port: 443`), and give STS its own
+  endpoint through `credentialsEgress`; `.endpoint` stays empty, since with private DNS the Region's name resolves to
+  the VPC endpoint.
+- **Quotas**: a new person costs one `GenerateDataKeyPairWithoutPlaintext` (RSA_3072), limited by default to 4 a
+  second per account and Region (0.5 in the China Regions) and shared with the account's other callers. Beyond that,
+  a new person's first exchange is refused with 503 `audit unavailable` until KMS admits the call (with
+  `platform.audit.failClosed` off, answered and its line dropped). Raise the quota in Service Quotas before many
+  people start at once. `Decrypt` and `GenerateDataKeyWithoutPlaintext` share the symmetric quota of 10,000 a second
+  or more.
+- **Deletion**: scheduling the key's deletion (a waiting period of 7 to 30 days) at once stops new persons and every
+  opening (503); cancel it within the period. A deleted key takes every sealed text and conversation with it.
+- **The key policy**, by purpose, as below, merged into the customer's own. It leaves out the account's default
+  statement (`arn:aws:iam::<account>:root` with `kms:*`), which would let any IAM policy of the account allow
+  `kms:Decrypt` on the key. The administrators' statement holds no cryptographic operation and no `kms:CreateGrant`;
+  an administrator can still change the policy, and KMS logs that too.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KeyAdministrators",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/kms-key-administrators" },
+      "Action": [
+        "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy", "kms:GetKeyRotationStatus",
+        "kms:EnableKeyRotation", "kms:ListGrants", "kms:ListResourceTags", "kms:TagResource",
+        "kms:UntagResource", "kms:EnableKey", "kms:DisableKey", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AIsolateMakesAuditKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:GenerateDataKeyPairWithoutPlaintext",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "audit-text", "kms:DataKeyPairSpec": "RSA_3072" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateMakesMemoryKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:GenerateDataKeyWithoutPlaintext",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "memory" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateOpensMemoryKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "memory" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AIsolateOpensAuditKeys",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-backend" },
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:EncryptionContext:aisolate:purpose": "audit-text" },
+        "ForAllValues:StringEquals": { "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"] },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    }
+  ]
+}
+```
+
+AIsolate opens no audit key yet. Planned: openings, approved under a two-person rule by holders of the realm role
+`aisolate-audit-approver`. The key policy chosen at install decides how KMS takes part in them.
+
+- **By default** (the policy above), the backend's role may open audit keys at any time, AIsolate's two-person rule
+  decides when it does, and KMS logs every opening.
+- **Two-person approval enforced by KMS** (optional): leave out `AIsolateOpensAuditKeys` and add the approvers'
+  statements below. Then, for each opening, an approver issues a grant with their own AWS identity, and retires it
+  when the opening ends. AIsolate creates no grants; until a grant takes effect (up to five minutes), the opening
+  waits for the key service. A grant opens every audit line of that person for as long as it lives: the period and
+  the scope are AIsolate's to enforce, so retire it promptly. The approvers' AWS role belongs to the same people as
+  the realm role `aisolate-audit-approver`.
+
+```json
+    {
+      "Sid": "AuditApproversGrantOneOpening",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-audit-approvers" },
+      "Action": "kms:CreateGrant",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:GranteePrincipal": "arn:aws:iam::111122223333:role/aisolate-backend",
+          "kms:GrantConstraintType": "EncryptionContextEquals",
+          "kms:EncryptionContext:aisolate:purpose": "audit-text"
+        },
+        "ForAllValues:StringEquals": {
+          "kms:GrantOperations": ["Decrypt"],
+          "kms:EncryptionContextKeys": ["aisolate:subject", "aisolate:purpose"]
+        },
+        "Null": { "kms:EncryptionContext:aisolate:subject": "false" }
+      }
+    },
+    {
+      "Sid": "AuditApproversEndOpenings",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/aisolate-audit-approvers" },
+      "Action": ["kms:ListGrants", "kms:RevokeGrant"],
+      "Resource": "*"
+    }
+```
+
+```bash
+aws kms create-grant \
+  --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab \
+  --grantee-principal arn:aws:iam::111122223333:role/aisolate-backend \
+  --retiring-principal arn:aws:iam::111122223333:role/aisolate-audit-approvers \
+  --operations Decrypt \
+  --constraints '{"EncryptionContextEquals":{"aisolate:subject":"<subject>","aisolate:purpose":"audit-text"}}' \
+  --name aisolate-opening-<opening id>
+# when the opening ends
+aws kms retire-grant --key-id arn:aws:kms:eu-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab \
+  --grant-id <the grant id create-grant answered>
+```
+
+`<subject>` is the person's `sub`, exactly. This grant is what each opening will need.
+
 ## Builders
 
 With the AIsolate UI (`headless: false`) an admin can name a space's builders, who build versions in the AIsolate UI
