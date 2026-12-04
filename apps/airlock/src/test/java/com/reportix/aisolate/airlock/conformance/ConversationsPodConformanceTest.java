@@ -82,7 +82,8 @@ class ConversationsPodConformanceTest {
           millis("append_ms"),
           stream(POD.path("waits").path("pauses_ms"))
               .map(pause -> Duration.ofMillis(pause.asLong()))
-              .toList());
+              .toList(),
+          BackendConversations.Waits.DEFAULT.history());
 
   /** Every address the process's proxy selector was asked about. */
   private static final List<URI> ASKED = new CopyOnWriteArrayList<>();
@@ -279,7 +280,35 @@ class ConversationsPodConformanceTest {
           .containsExactly("Bearer " + POD.path("ingest_token").asString());
       assertThat(received.headers().get("content-type")).containsExactly("application/json");
       assertThat(received.headers()).doesNotContainKey("aisolate-user-token");
+      // Compared as JSON, an escape and the character it stands for are one: the text tells them
+      // apart. The backend's bound on the body holds only if each is written as itself.
+      String lowerCase = received.body().toLowerCase(Locale.ROOT);
+      beyondAscii(expected.path("body"))
+          .forEach(character -> {
+            assertThat(received.body()).contains(character);
+            escapes(character)
+                .forEach(escape -> assertThat(lowerCase).as(character).doesNotContain(escape));
+          });
     }
+  }
+
+  /**
+   * The JSON escapes a character could be written as, in lower case: a backslash, a {@code u} and
+   * four hex digits for each of its UTF-16 units, so both halves of a pair for a character beyond
+   * U+FFFF.
+   */
+  private static Stream<String> escapes(String character) {
+    return character.chars().mapToObj(unit -> String.format(Locale.ROOT, "\\u%04x", unit));
+  }
+
+  /** Every character beyond ASCII in the strings of a JSON value, each once. */
+  private static Stream<String> beyondAscii(JsonNode json) {
+    Stream<String> own =
+        json.isString()
+            ? json.asString().codePoints().filter(c -> c > 0x7F).mapToObj(Character::toString)
+            : Stream.empty();
+    return Stream.concat(own, json.values().stream().flatMap(value -> beyondAscii(value)))
+        .distinct();
   }
 
   private static void assertView(Conversation view, JsonNode expected) {
@@ -343,7 +372,7 @@ class ConversationsPodConformanceTest {
         .toList();
   }
 
-  /** What no line may carry: both tokens, the ticket, the id and every question. */
+  /** What no line may carry: both tokens, the ticket, the id, every question and the answer. */
   private static String[] secretsOf(JsonNode c) {
     List<String> secrets = new ArrayList<>();
     secrets.add(POD.path("user_token").asString());
@@ -353,6 +382,9 @@ class ConversationsPodConformanceTest {
     }
     if (c.path("record").isObject()) {
       secrets.add(c.path("record").path("question").asString());
+      if (c.path("record").path("answer").isString()) {
+        secrets.add(c.path("record").path("answer").asString());
+      }
     }
     JsonNode body = c.path("open").path("body");
     if (body.path("ticket").isString() && !body.path("ticket").asString().isBlank()) {
@@ -370,7 +402,8 @@ class ConversationsPodConformanceTest {
     conversation.record(
         Instant.parse(record.path("at").asString()),
         text(record.path("trace_id")),
-        record.path("question").asString());
+        record.path("question").asString(),
+        text(record.path("answer")));
   }
 
   private static AirlockDefinition airlock(boolean keep) {

@@ -9,11 +9,17 @@ import static com.reportix.aisolate.backend.application.ConversationPod.payload;
 import static com.reportix.aisolate.backend.application.ConversationPod.signed;
 import static com.reportix.aisolate.backend.application.ConversationPod.subject;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.audit.NewKeyLimiter;
+import com.reportix.aisolate.backend.domain.conversation.MemoryKeys;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal.Address;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationSeal.Part;
+import com.reportix.aisolate.backend.infrastructure.crypto.ConversationUnreadableException;
 import com.reportix.aisolate.backend.infrastructure.keys.CreatedKey;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyPurpose;
 import com.reportix.aisolate.backend.infrastructure.keys.KeyService;
@@ -38,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -45,9 +52,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import javax.crypto.SecretKey;
 import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,7 +85,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * A pod opens a person's conversation and appends to it on the ingest port (C2, C4): each refusal
  * is the first failing check's and holds no stored question; what is stored is the person's alone,
- * in that airlock and that conversation, sealed; and nothing of a question is kept in clear.
+ * in that airlock and that conversation, sealed; and nothing of a question or its answer is kept in
+ * clear.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -88,8 +99,12 @@ class ConversationIngestIntegrationTest {
 
   static final String QUESTION = "What is my notice period? ZXQJ-7731";
 
-  /** What of {@link #QUESTION} no table may hold in clear. */
-  private static final List<String> MARKERS = List.of("ZXQJ-7731", "notice period");
+  /** The exchange's answer document, as the pod writes it and sends it as text. */
+  static final String ANSWER = "{\"answer\":\"Three months. QWRT-5519\",\"dont_know\":false}";
+
+  /** What of {@link #QUESTION} and {@link #ANSWER} no table may hold in clear. */
+  private static final List<String> MARKERS =
+      List.of("ZXQJ-7731", "notice period", "QWRT-5519", "Three months");
 
   /** Where a conversation or a person's key is kept. */
   private static final List<String> CONVERSATION_TABLES =
@@ -115,6 +130,7 @@ class ConversationIngestIntegrationTest {
   @Autowired JdbcClient db;
   @Autowired MeterRegistry meters;
   @Autowired NewKeyLimiter newKeys;
+  @Autowired MemoryKeys memoryKeys;
 
   private final String admin = Tokens.forOperator("andrew", "password");
   private final String eric = Tokens.forUser("eric", "password");
@@ -316,6 +332,81 @@ class ConversationIngestIntegrationTest {
       expected.add(question("question " + i, AT.plusSeconds(i)));
     }
     assertThat(opened.path("questions")).isEqualTo(expected);
+  }
+
+  @Test
+  void givenAnOpen_whenAnswered_thenItCarriesTheAnswerLimit() {
+    // Arrange
+    String token = token(KEEPS, "v1");
+
+    // Act
+    HttpResponse<String> response = pod.open(token, eric, body(KEEPS, "v1"));
+
+    // Assert: a whole number, the install's, after the ticket
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode opened = JSON.readTree(response.body());
+    assertThat(opened.propertyNames())
+        .containsExactly("conversation", "questions", "ticket", "max_answer_bytes");
+    assertThat(opened.get("max_answer_bytes")).isEqualTo(JSON.getNodeFactory().numberNode(262_144));
+  }
+
+  // The answer
+
+  @Test
+  void givenAnAppendWithAnAnswer_whenStored_thenTheAnswerOpensAtItsPositionAsSent() {
+    // Arrange: an exchange before it, so that the answer's position is not the conversation's first
+    store(eric, CONVERSATION, "first", AT);
+    String token = token(KEEPS, "v1");
+    String ticket = pod.ticket(token, eric, body(KEEPS, "v1"));
+
+    // Act
+    HttpResponse<String> appended =
+        pod.append(
+            token,
+            appendJson(ticket, AT.plusSeconds(1), QUESTION).put("answer", ANSWER).toString());
+
+    // Assert: sealed under the person's memory key for its own place, and no other
+    assertThat(appended.statusCode()).as(appended.body()).isEqualTo(201);
+    assertThat(JSON.readTree(appended.body())).isEqualTo(JSON.readTree("{\"position\":2}"));
+    String subject = subject(eric);
+    SecretKey key = memoryKeys.of(subject).key();
+    byte[] sealed = answerAt(2);
+    Address itsOwn = new Address(space, airlock(KEEPS), CONVERSATION, 2, subject);
+    Address theOneBefore = new Address(space, airlock(KEEPS), CONVERSATION, 1, subject);
+    assertThat(ConversationSeal.open(key, itsOwn, Part.ANSWER, sealed))
+        .isEqualTo(ANSWER.getBytes(StandardCharsets.UTF_8));
+    assertThatThrownBy(() -> ConversationSeal.open(key, itsOwn, Part.QUESTION, sealed))
+        .isInstanceOf(ConversationUnreadableException.class);
+    assertThatThrownBy(() -> ConversationSeal.open(key, theOneBefore, Part.ANSWER, sealed))
+        .isInstanceOf(ConversationUnreadableException.class);
+  }
+
+  /** Each makes an append's body carry no answer. */
+  static Stream<Arguments> noAnswer() {
+    return Stream.of(
+        arguments(named("the key left out", (UnaryOperator<ObjectNode>) json -> json)),
+        arguments(
+            named(
+                "the key null, as a pod sends an answer larger than the open's limit",
+                (UnaryOperator<ObjectNode>) json -> json.putNull("answer"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("noAnswer")
+  void givenAnAppendWithoutAnAnswer_whenStored_thenTheAnswerIsNull(
+      UnaryOperator<ObjectNode> withoutAnAnswer) {
+    // Arrange
+    String token = token(KEEPS, "v1");
+    String ticket = pod.ticket(token, eric, body(KEEPS, "v1"));
+
+    // Act
+    HttpResponse<String> appended =
+        pod.append(token, withoutAnAnswer.apply(appendJson(ticket, AT, QUESTION)).toString());
+
+    // Assert: the question is kept all the same
+    assertThat(appended.statusCode()).as(appended.body()).isEqualTo(201);
+    assertThat(answerAt(1)).isNull();
+    assertThat(opened(eric, CONVERSATION).path("questions")).isEqualTo(questions(QUESTION, AT));
   }
 
   // The open's checks, in their order
@@ -632,14 +723,14 @@ class ConversationIngestIntegrationTest {
             "not a JSON object",
             (t, ticket) -> t.pod.append(t.token(KEEPS, "v1"), ticket)),
         failing(
-            "a body larger than 1 MiB",
+            "a body larger than 1 MiB and twice the largest answer kept",
             400,
-            "larger than 1 MiB",
+            "larger than 1572864 bytes",
             (t, ticket) ->
                 t.pod.append(
                     t.token(KEEPS, "v1"),
                     appendJson(ticket, AT, QUESTION)
-                        .put("padding", "a".repeat(1024 * 1024))
+                        .put("padding", "a".repeat(1024 * 1024 + 2 * 262_144))
                         .toString())),
         failing(
             // the reader would choose one: such a body is not the request
@@ -798,7 +889,30 @@ class ConversationIngestIntegrationTest {
         failingTraceId("an empty trace_id", ""),
         failingTraceId("the trace id with a space before it", " " + TRACE_ID),
         failingTraceId("the trace id and a line break", TRACE_ID + "\n"),
-        failingTraceId("the question itself as the trace_id", QUESTION));
+        failingTraceId("the question itself as the trace_id", QUESTION),
+        // The answer travels as text: the document itself, byte for byte, and nothing else
+        failingAnswer("an answer that is a number", json -> json.put("answer", 42).toString()),
+        failingAnswer(
+            "an answer that is the object itself, not its text",
+            json -> json.set("answer", JSON.readTree(ANSWER)).toString()),
+        failingAnswer(
+            "an answer that is a list",
+            json -> json.set("answer", JSON.createArrayNode().add(ANSWER)).toString()),
+        failingAnswer(
+            "an answer whose text is no JSON", json -> json.put("answer", "not json").toString()),
+        failingAnswer(
+            "an answer whose text is a JSON list", json -> json.put("answer", "[1,2]").toString()),
+        failingAnswer(
+            // what follows the object would be embedded with it, and no reader could parse both
+            "an answer whose text is a JSON object and more",
+            json -> json.put("answer", ANSWER + " {}").toString()),
+        failingAnswer(
+            // its UTF-8 would hold ? in its place: not the document the pod wrote
+            "an answer no UTF-8 can carry: a lone surrogate",
+            json ->
+                json.put("answer", "{\"answer\":\"LONE\"}")
+                    .toString()
+                    .replace("LONE", "a\\ud800b")));
   }
 
   /** An append right but for its trace_id. */
@@ -811,6 +925,16 @@ class ConversationIngestIntegrationTest {
             t.pod.append(
                 t.token(KEEPS, "v1"),
                 appendJson(ticket, AT, QUESTION).put("trace_id", traceId).toString()));
+  }
+
+  /** An append right but for its answer: the body as the function writes it. */
+  private static Arguments failingAnswer(String name, Function<ObjectNode, String> body) {
+    return failing(
+        name,
+        400,
+        "answer",
+        (t, ticket) ->
+            t.pod.append(t.token(KEEPS, "v1"), body.apply(appendJson(ticket, AT, QUESTION))));
   }
 
   @ParameterizedTest
@@ -863,6 +987,17 @@ class ConversationIngestIntegrationTest {
                 t.pod.append(
                     t.token(KEEPS, "v2"),
                     appendJson(ticket, AT, QUESTION).put("trace_id", 42).toString())),
+        failing(
+            "a trace_id that is a number, and an answer that is a number: trace_id first",
+            400,
+            "trace_id",
+            (t, ticket) ->
+                t.pod.append(
+                    t.token(KEEPS, "v1"),
+                    appendJson(ticket, AT, QUESTION)
+                        .put("trace_id", 42)
+                        .put("answer", 42)
+                        .toString())),
         failing(
             "a blank question, on an airlock that keeps none since the open: check 4",
             400,
@@ -1116,25 +1251,25 @@ class ConversationIngestIntegrationTest {
   @Test
   void givenAKnownQuestion_whenStored_thenNoTableHoldsItInClear() {
     // Arrange
-    store(eric, CONVERSATION, QUESTION, AT);
-    store(ivy, CONVERSATION, QUESTION, AT.plusSeconds(1));
+    store(eric, CONVERSATION, QUESTION, ANSWER, AT);
+    store(ivy, CONVERSATION, QUESTION, ANSWER, AT.plusSeconds(1));
 
     // Act
     Map<String, List<String>> rows = rowsAsJson();
     Map<String, List<byte[]>> bytes = byteColumns();
 
-    // Assert: the questions are there, sealed
+    // Assert: the questions and their answers are there, sealed
     assertThat(rows.get("conversation_exchanges")).hasSizeGreaterThanOrEqualTo(2);
-    assertThat(bytes).containsKey("conversation_exchanges.question");
+    assertThat(bytes.get("conversation_exchanges.question")).hasSizeGreaterThanOrEqualTo(2);
+    assertThat(bytes.get("conversation_exchanges.answer")).hasSizeGreaterThanOrEqualTo(2);
     assertNoneHolds(MARKERS, rows, bytes);
   }
 
-  /** Plan E adds {@code answer} to the append; until then no key of the kind is read, or kept. */
   @Test
   void givenKeysOutsideTheContract_whenOpenedAndAppended_thenIgnoredAndNotKept() {
-    // Arrange
+    // Arrange: an answer's text under a key the append does not name is no answer
     String token = token(KEEPS, "v1");
-    String answer = "Your notice period is three months. QWPV-2208";
+    String reply = "Your notice period is three months. QWPV-2208";
     String trace = "trace-of-the-test-" + suffix;
 
     // Act
@@ -1148,7 +1283,7 @@ class ConversationIngestIntegrationTest {
             token,
             appendJson(JSON.readTree(opened.body()).path("ticket").asString(), AT, QUESTION)
                 .putNull("trace_id")
-                .put("answer", answer)
+                .put("reply", reply)
                 .put("hint", trace)
                 .toString());
 
@@ -1307,6 +1442,24 @@ class ConversationIngestIntegrationTest {
   /** In v1 of the airlock that keeps. */
   private void store(String person, String conversation, String question, Instant at) {
     pod.store(token(KEEPS, "v1"), person, body(conversation), at, question);
+  }
+
+  /** The same, with its answer document. */
+  private void store(
+      String person, String conversation, String question, String answer, Instant at) {
+    pod.store(token(KEEPS, "v1"), person, body(conversation), at, question, answer);
+  }
+
+  /** The answer column of the test's one conversation at that position: null when none is kept. */
+  private byte[] answerAt(long position) {
+    return db.sql(
+            "SELECT e.answer FROM conversation_exchanges e JOIN conversations c"
+                + " ON c.id = e.conversation WHERE c.space = ? AND e.position = ?")
+        .params(space, position)
+        // an Optional for each row: a NULL is a row all the same
+        .query((rs, n) -> Optional.ofNullable(rs.getBytes(1)))
+        .single()
+        .orElse(null);
   }
 
   /** The open of v1 of the airlock that keeps, which must succeed. */

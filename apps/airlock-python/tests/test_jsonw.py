@@ -161,3 +161,19 @@ def test_given_keys_outside_the_basic_plane_when_dumped_sorted_then_in_java_stri
     # Assert
     assert text == '{"a":3,"\U0001F600":1,"\uffff":2}'
     assert at_depth == '[{"row":' + text + "}]"
+
+
+# Jackson's UTF-8 generator, the JSON answer's writer on the Java airlock: a lone surrogate is its escape, upper-case
+# as the request body's (utf8_body); the two halves of a pair, whichever strings brought them together, one character.
+@pytest.mark.parametrize(("text", "written"), [
+    ("Drei Monate – für Führungskräfte 📅", '"Drei Monate – für Führungskräfte 📅"'),
+    ("a\ud800b", '"a\\uD800b"'), ("\udfff", '"\\uDFFF"'), ("\ud83d" + "\ude00", '"😀"'),
+    ("\ude00\ud83d", '"\\uDE00\\uD83D"'), ("tab\there", '"tab\\there"')],
+    ids=["beyond-ascii", "lone-high", "lone-low", "split-pair", "reversed-pair", "escape"])
+def test_given_a_text_when_dumped_as_utf8_then_as_jackson_writes_it_to_bytes(text: str, written: str) -> None:
+    # Act
+    dumped = jsonw.dumps_utf8({"answer": text})
+
+    # Assert: UTF-8 holds it whole
+    assert dumped == '{"answer":' + written + "}"
+    assert dumped.encode("utf-8").decode("utf-8") == dumped

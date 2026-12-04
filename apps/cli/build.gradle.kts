@@ -61,6 +61,8 @@ tasks.test {
     systemProperty("aisolate.template.build", System.getProperty("aisolate.template.build", "false"))
     // TemplateBuildTest loads the templates' plugins from here, apart from its own classpath.
     inputs.files(templates.output.classesDirs)
+    // TemplatesTest compares the documents page with the HR template's project file.
+    inputs.file(rootProject.file("docs/documents.md")).withPropertyName("documentsPage").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aisolate.templates.classes", templates.output.classesDirs.asPath)
     // The tests pin their endpoint and space in the project's .env; a developer's shell must not
     // override them.

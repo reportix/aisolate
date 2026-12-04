@@ -385,7 +385,7 @@ class SpacesResetIntegrationTest {
       transactions.executeWithoutResult(s -> {
         Slot slot = conversations.take("reset-lab", "reset-assistant", subject, id, "pk_test");
         conversations.insert(
-            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29]);
+            slot, Instant.now(), "v1", null, UUID.randomUUID().toString(), new byte[29], null);
       });
     }
   }

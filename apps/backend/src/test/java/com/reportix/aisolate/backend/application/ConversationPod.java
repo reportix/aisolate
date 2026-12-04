@@ -22,9 +22,9 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * What an airlock pod does with conversations on the ingest port (C2, C4), and the space it asks
- * in, made through the API by an admin. Tickets are also signed here, as the contract says, apart
- * from the backend's code: for the tests that need one the backend would not issue.
+ * What an airlock pod does with conversations on the ingest port (C2, C4, H3, H5), and the space it
+ * asks in, made through the API by an admin. Tickets are also signed here, as the contract says,
+ * apart from the backend's code: for the tests that need one the backend would not issue.
  */
 final class ConversationPod {
 
@@ -130,6 +130,23 @@ final class ConversationPod {
     return Http.send(request.build());
   }
 
+  /**
+   * A history request of H5, no body: the bearer when given, the person's token in its header when
+   * given; pathAndQuery from {@code /v1/conversations} on, its query as given.
+   */
+  HttpResponse<String> history(
+      String method, String ingestToken, String userToken, String pathAndQuery) {
+    HttpRequest.Builder request =
+        Http.bearer(
+            HttpRequest.newBuilder(URI.create("http://localhost:" + ingestPort + pathAndQuery))
+                .method(method, HttpRequest.BodyPublishers.noBody()),
+            ingestToken);
+    if (userToken != null) {
+      request.header(UserTokens.HEADER, userToken);
+    }
+    return Http.send(request.build());
+  }
+
   /** The ticket of an open that must succeed. */
   String ticket(String ingestToken, String userToken, String body) {
     HttpResponse<String> opened = open(ingestToken, userToken, body);
@@ -139,8 +156,27 @@ final class ConversationPod {
 
   /** An exchange stored as a pod stores it: an open, then the append with its ticket. */
   long store(String ingestToken, String userToken, String openBody, Instant at, String question) {
-    HttpResponse<String> appended =
-        append(ingestToken, appendBody(ticket(ingestToken, userToken, openBody), at, question));
+    return stored(
+        append(ingestToken, appendBody(ticket(ingestToken, userToken, openBody), at, question)));
+  }
+
+  /** The same, the append carrying the exchange's answer document as text. */
+  long store(
+      String ingestToken,
+      String userToken,
+      String openBody,
+      Instant at,
+      String question,
+      String answer) {
+    return stored(
+        append(
+            ingestToken,
+            appendJson(ticket(ingestToken, userToken, openBody), at, question)
+                .put("answer", answer)
+                .toString()));
+  }
+
+  private static long stored(HttpResponse<String> appended) {
     assertThat(appended.statusCode()).as(appended.body()).isEqualTo(201);
     return JSON.readTree(appended.body()).path("position").asLong();
   }

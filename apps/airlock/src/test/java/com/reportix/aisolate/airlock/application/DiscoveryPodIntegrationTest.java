@@ -47,10 +47,21 @@ class DiscoveryPodIntegrationTest {
     public void initialize(ConfigurableApplicationContext context) {
       try {
         Path mount = Files.createTempDirectory("aisolate-discovery");
+        // hr-assistant keeps conversations here; founders-finance says nothing of them
+        Path documents = Files.createTempDirectory("aisolate-documents");
+        try (var files = Files.list(Documents.DIR)) {
+          for (Path file : files.toList()) {
+            Files.writeString(
+                documents.resolve(file.getFileName()),
+                Files.readString(file)
+                    .replace(
+                        "displayName: Acme HR assistant",
+                        "displayName: Acme HR assistant\n  conversations: {keep: true}"));
+          }
+        }
         Files.writeString(
             mount.resolve("hr-acme.json"),
-            DiscoveredAirlock.toJson(
-                DiscoveredAirlock.of(ConfigurationLoader.load(Documents.DIR))));
+            DiscoveredAirlock.toJson(DiscoveredAirlock.of(ConfigurationLoader.load(documents))));
         TestPropertyValues.of("aisolate.config.discovery-dir=" + mount).applyTo(context);
       } catch (IOException e) {
         throw new UncheckedIOException(e);
@@ -78,6 +89,24 @@ class DiscoveryPodIntegrationTest {
         .contains("founders-finance")
         .contains("\"space\":\"hr-acme\"")
         .contains("/v1/spaces/hr-acme/airlocks/hr-assistant/versions/v1/chat");
+  }
+
+  @Test
+  void givenDiscoveryPod_whenListAirlocks_thenConversationsFollowsDescription() {
+    // Arrange
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/airlocks")).GET();
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, nora).build());
+
+    // Assert: the airlock that keeps them says true, the other false, each right after its
+    // description (founders-finance has none, so right after its name)
+    assertThat(response.body())
+        .contains(
+            "\"description\":\"Answers people, pay and HR document questions.\","
+                + "\"conversations\":true")
+        .contains("\"name\":\"Founders finance\",\"description\":\"\",\"conversations\":false");
   }
 
   @Test

@@ -8,6 +8,7 @@ import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Conversation;
 import com.reportix.aisolate.sdk.LlmException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -126,9 +127,12 @@ public class AgentLoopService {
             client,
             conversation.requested(),
             userMessage);
+    // What the caller was handed, which the conversation records as a JSON caller is sent it
+    List<ChatEvent> handed = new ArrayList<>();
     Consumer<ChatEvent> watched =
         event -> {
           audit.accept(event);
+          handed.add(event);
           eventSink.accept(event);
         };
     try {
@@ -154,22 +158,26 @@ public class AgentLoopService {
       // that failed is no earlier question.
       if (line.outcome() == AuditEvent.Outcome.ANSWERED
           || line.outcome() == AuditEvent.Outcome.DONT_KNOW) {
-        record(airlock, conversation, line);
+        record(airlock, conversation, line, handed);
       }
     }
   }
 
   /**
    * The exchange goes into the conversation with the line's own instant and trace, so the two can
-   * be matched. Also when the line was dropped (a pod that does not fail closed and could not have
-   * the asker's key): the person was answered, so their next question recalls this one. Whatever
-   * goes wrong here, the person already has the answer: a conversation that misses one exchange is
-   * the lesser harm.
+   * be matched, and with its answer document. Also when the line was dropped (a pod that does not
+   * fail closed and could not have the asker's key): the person was answered, so their next
+   * question recalls this one. Whatever goes wrong here, the person already has the answer: a
+   * conversation that misses one exchange is the lesser harm.
    */
-  private static void record(
-      AirlockDefinition airlock, OpenConversation conversation, AuditEvent line) {
+  private void record(
+      AirlockDefinition airlock,
+      OpenConversation conversation,
+      AuditEvent line,
+      List<ChatEvent> events) {
     try {
-      conversation.record(line.ts(), line.traceId(), line.question());
+      conversation.record(
+          line.ts(), line.traceId(), line.question(), document(airlock, events, line.traceId()));
     } catch (RuntimeException failed) {
       // The type alone: a message could quote the question or name the conversation.
       log.warn(
@@ -177,6 +185,29 @@ public class AgentLoopService {
           airlock.spaceId(),
           airlock.id(),
           failed.getClass().getSimpleName());
+    }
+  }
+
+  /**
+   * The JSON answer document {@link #collectAnswer} answers, from the same events and with the same
+   * trace, in the very bytes a caller asking for JSON is sent: written with the mapper Spring MVC
+   * writes that answer with, to bytes as it writes them. A String writer would differ on a lone
+   * surrogate in the model's text, which it keeps and the bytes escape. Null when it cannot be
+   * written: the question is kept all the same.
+   */
+  private String document(AirlockDefinition airlock, List<ChatEvent> events, String traceId) {
+    try {
+      return new String(
+          jsonMapper.writeValueAsBytes(ChatAnswer.from(events, airlock.revision(), traceId)),
+          StandardCharsets.UTF_8);
+    } catch (RuntimeException unwritable) {
+      // The type alone: a message could quote the answer.
+      log.warn(
+          "conversation answer not kept for {}/{}: {}",
+          airlock.spaceId(),
+          airlock.id(),
+          unwritable.getClass().getSimpleName());
+      return null;
     }
   }
 

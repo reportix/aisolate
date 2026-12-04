@@ -1,6 +1,6 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
-the egress proxy, the backend's ingest port and its conversation calls; and the opener of a sealed audit line, with the
-changes after which a line must not open."""
+the egress proxy, the backend's ingest port, its conversation calls and a person's history; and the opener of a sealed
+audit line, with the changes after which a line must not open."""
 
 import base64
 import copy
@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
+from urllib.parse import parse_qsl
 
 import httpx2
 from aisolate_runtime.identity import Principal, Unauthorized
@@ -129,17 +130,25 @@ class People:
 
 
 class ConversationBackend:
-    """The backend's two conversation calls on 127.0.0.1, kept in memory (``ConversationBackendStub``): the open (C2)
-    answers the last 20 questions of the conversation and a ticket, the append (C4) stores a question under its ticket.
-    A conversation is the person's, by the ``sub`` of the person's token it is handed (read, not verified: the pod's own
-    check admitted the token), and its space, airlock and id. It takes the one ingest token it was given and keeps
-    every request it receives: path, header names lower-case with the first value of each, body. Stopped, nothing
-    listens on its port. ``at_append``, when set, is called as each append arrives, its result kept in ``seen``;
-    ``open_answer``, when set, is the open's answer, these bytes as they are."""
+    """The backend's conversation calls on 127.0.0.1, kept in memory (``ConversationBackendStub``): the open (C2)
+    answers the last 20 questions of the conversation, a ticket and the largest answer kept (H2), the append (C4)
+    stores a question and its answer document (H3) under its ticket, refusing an answer the backend refuses, and the
+    history (H5) lists, reads and deletes a person's conversations in an airlock. A conversation is the person's, by
+    the ``sub`` of the person's token it is handed (read, not verified: the pod's own check admitted the token), and
+    its space, airlock and id. It takes the one ingest token it was given and keeps every request it receives: raw
+    path (its query too), header names lower-case with the first value of each, body; a history request also in
+    ``history_requests``, with its method; and every exchange it stored in ``stored``. Stopped, nothing listens on its
+    port. ``at_append``, when set, is called as each append arrives, its result kept in ``seen``; ``open_answer``,
+    when set, is the open's answer, these bytes as they are."""
+
+    MAX_ANSWER_BYTES = 262_144
+    """The backend's own default, which its open answers."""
 
     def __init__(self, ingest_token: str):
         self.ingest_token = ingest_token
         self.requests: list[tuple[str, dict[str, str], str]] = []
+        self.history_requests: list[tuple[str, str, dict[str, str]]] = []
+        self.stored: list[dict] = []
         self.at_append = None
         self.seen: list = []
         self.open_answer: bytes | None = None
@@ -150,6 +159,8 @@ class ConversationBackend:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 backend._handle(self)
+
+            do_GET = do_DELETE = do_POST
 
             def log_message(self, *args):
                 pass
@@ -176,6 +187,9 @@ class ConversationBackend:
         self.requests.append((request.path, headers, body))
         if headers.get("authorization") != f"Bearer {self.ingest_token}":
             return self._answer(request, 403, {"status": 403, "detail": "forbidden"})
+        if request.command in ("GET", "DELETE"):
+            self.history_requests.append((request.command, request.path, headers))
+            return self._history(request, headers.get("aisolate-user-token"))
         sent = json.loads(body)
         if request.path == "/v1/conversations/open" and self.open_answer is not None:
             return self._send(request, 200, self.open_answer)
@@ -188,17 +202,66 @@ class ConversationBackend:
             ticket = str(uuid.uuid4())
             self._tickets[ticket] = key
             kept = self._conversations.get(key, [])
-            return self._answer(request, 200, {"conversation": conversation, "questions": kept[-20:], "ticket": ticket})
+            # The questions alone: an open recalls no answer.
+            questions = [{"text": exchange["question"], "at": exchange["at"]} for exchange in kept[-20:]]
+            return self._answer(request, 200, {"conversation": conversation, "questions": questions, "ticket": ticket,
+                                               "max_answer_bytes": self.MAX_ANSWER_BYTES})
         if request.path == "/v1/conversations/exchanges":
             if self.at_append is not None:
                 self.seen.append(self.at_append())
             key = self._tickets.get(sent.get("ticket"))
             if key is None:
                 return self._answer(request, 403, {"status": 403, "detail": "ticket refused"})
+            if sent.get("answer") is not None and not _json_object(sent["answer"]):
+                return self._answer(request, 400, {"status": 400, "detail": "answer"})
+            exchange = {"at": sent["at"], "trace_id": sent.get("trace_id"), "question": sent["question"],
+                        "answer": sent.get("answer")}
             kept = self._conversations.setdefault(key, [])
-            kept.append({"text": sent["question"], "at": sent["at"]})
+            kept.append(exchange)
+            self.stored.append(exchange)
             return self._answer(request, 201, {"position": len(kept)})
         return self._answer(request, 404, {"status": 404})
+
+    def _history(self, request: BaseHTTPRequestHandler, user_token: str | None) -> None:
+        """H5: ``GET`` and ``DELETE`` of ``/v1/conversations/{space}/{airlock}[/{id}]``, the version named in the
+        query. The list holds the person's conversations of that airlock, the one whose last exchange is the latest
+        first; a read, every exchange of one, each answer document embedded. One page, always."""
+        path, _, query = request.path.partition("?")
+        named = path.removeprefix("/v1/conversations/").split("/")
+        if not path.startswith("/v1/conversations/") or len(named) not in (2, 3):
+            return self._answer(request, 404, {"status": 404})
+        version = dict(parse_qsl(query)).get("version")
+        if not version:
+            return self._answer(request, 400, {"status": 400, "detail": "version"})
+        claims = claims_of(user_token)
+        if claims is None:
+            return self._answer(request, 401, {"status": 401, "detail": "user token refused"})
+        airlock = (claims["sub"], named[0], named[1])
+        one = (*airlock, named[2]) if len(named) == 3 else None
+        if request.command == "GET" and one is None:
+            return self._answer(request, 200, {"conversations": self._list(airlock), "next_cursor": None})
+        if request.command == "GET":
+            kept = self._conversations.get(one)
+            if kept is None:
+                return self._answer(request, 404, {"status": 404, "detail": "no such conversation"})
+            exchanges = [{"position": position, "at": exchange["at"], "version": version,
+                          "trace_id": exchange["trace_id"], "unreadable": False, "question": exchange["question"],
+                          "answer": None if exchange["answer"] is None else json.loads(exchange["answer"])}
+                         for position, exchange in enumerate(kept, start=1)]
+            return self._answer(request, 200, {"id": named[2], "exchanges": exchanges, "next_cursor": None})
+        if one is not None:
+            if self._conversations.pop(one, None) is None:
+                return self._answer(request, 404, {"status": 404, "detail": "no such conversation"})
+            return self._send(request, 204, b"")
+        for key in [key for key in self._conversations if key[:3] == airlock]:
+            del self._conversations[key]
+        return self._send(request, 204, b"")
+
+    def _list(self, airlock: tuple[str, ...]) -> list[dict]:
+        kept = [(key, exchanges) for key, exchanges in self._conversations.items() if key[:3] == airlock and exchanges]
+        kept.sort(key=lambda conversation: conversation[1][-1]["at"], reverse=True)
+        return [{"id": key[3], "title": exchanges[0]["question"], "created_at": exchanges[0]["at"],
+                 "last_exchange_at": exchanges[-1]["at"], "exchanges": len(exchanges)} for key, exchanges in kept]
 
     @staticmethod
     def _answer(request: BaseHTTPRequestHandler, status: int, body: dict) -> None:
@@ -211,11 +274,26 @@ class ConversationBackend:
             request.send_header("Content-Type", "application/json")
             # Never a connection kept open: one would outlive a stop.
             request.send_header("Connection", "close")
-            request.send_header("Content-Length", str(len(data)))
+            if status != 204:
+                request.send_header("Content-Length", str(len(data)))
             request.end_headers()
             request.wfile.write(data)
         except OSError:
             pass  # the pod gave up and closed the connection, as an append cancelled while held
+
+
+def _json_object(answer) -> bool:
+    """As the backend judges an answer: a string whose whole text is one JSON object, no key given twice in it."""
+
+    def once(pairs: list[tuple]) -> dict:
+        if len({name for name, _ in pairs}) != len(pairs):
+            raise ValueError("a key given twice")
+        return dict(pairs)
+
+    try:
+        return isinstance(answer, str) and isinstance(json.loads(answer, object_pairs_hook=once), dict)
+    except ValueError:
+        return False
 
 
 class Trickling:
@@ -272,6 +350,13 @@ def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AI
 
 def lines(out) -> list[dict]:
     return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def pod_log(caplog) -> str:
+    """What the pod logged, as caplog formats it: every captured line but the test client's own, which logs each
+    request it sends the pod (``http://airlock/…``), its path whole, where no pod writes a line."""
+    return "\n".join(caplog.handler.format(record) for record in caplog.records
+                     if not (record.name == "httpx2" and "http://airlock/" in record.getMessage()))
 
 
 def frames(text: str) -> list[tuple[str, dict]]:

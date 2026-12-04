@@ -39,6 +39,7 @@ import type {
   BuildSpace,
   BuiltState,
   BuiltVersion,
+  ConversationStats,
   Counts,
   DataSource,
   DataSourceInput,
@@ -332,6 +333,9 @@ export const api = {
   airlocks: {
     list: (t: string, spaceId: string) => call<Airlock[]>(t, "GET", `${space(spaceId)}/airlocks`),
     get: (t: string, spaceId: string, id: string) => call<Airlock>(t, "GET", airlock(spaceId, id)),
+    /** How many conversations it holds, of how many people: numbers alone. */
+    conversationStats: (t: string, spaceId: string, id: string) =>
+      call<ConversationStats>(t, "GET", `${airlock(spaceId, id)}/conversations/stats`),
     /** Its versions come from `aisolate deploy`, or from its page. */
     create: (t: string, spaceId: string, form: AirlockForm) =>
       call<Airlock>(t, "POST", `${space(spaceId)}/airlocks`, { ...bodyOf(form), id: undefined }),

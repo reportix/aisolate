@@ -1,6 +1,8 @@
-"""The airlock's API on 8080 (``ChatController``, ``AirlockAdmissionService``, ``GlobalExceptionHandler``,
-``SecurityConfig``): the chat endpoint as SSE or one JSON document, the RFC 9728 document, the errors in
-Java's order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403."""
+"""The airlock's API on 8080 (``ChatController``, ``ConversationHistoryController``, ``AirlockAdmissionService``,
+``GlobalExceptionHandler``, ``SecurityConfig``): the chat endpoint as SSE or one JSON document, the errors in Java's
+order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403; a person's own conversations beside it
+(H4), in its order: token 401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's
+answer as H6 relays it; the RFC 9728 document."""
 
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from starlette.routing import Route
 from aisolate_airlock import audit, jsonw, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
 from aisolate_airlock.audit_keys import AuditKeyUnavailable
-from aisolate_airlock.conversations import ID, Conversations
+from aisolate_airlock.conversations import DEFAULT_ID, ID, Conversations
 from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
 from aisolate_airlock.seal import SealingKey
 
@@ -35,8 +37,23 @@ log = logging.getLogger("aisolate_airlock.app")
 MAX_QUESTION_LENGTH = 4000
 CHAT_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
 _SERVER_SPAN = "http post " + CHAT_ROUTE
+HISTORY_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/conversations"
+"""The person's conversations in an airlock version (H4)."""
+CONVERSATION_ROUTE = HISTORY_ROUTE + "/{id}"
+"""One of them."""
 MESSAGE_INVALID = "message is blank or too long"
 CONVERSATION_INVALID = "conversation is not 8 to 64 letters, digits, - or _"
+
+# A page's size as the backend reads it: 1 to 100, never with a leading zero; where a page starts, the backend's own
+# opaque text, base64url without its padding. Each the whole value (fullmatch), ASCII alone.
+_LIMIT = re.compile(r"[1-9][0-9]{0,2}", re.ASCII)
+_MAX_LIMIT = 100
+_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,200}", re.ASCII)
+
+_NO_STORE = "no-store"
+# What Spring Security's default headers write on the Java airlock's 401, whichever the route: a refusal is cached
+# nowhere either.
+_NO_CACHE = "no-cache, no-store, max-age=0, must-revalidate"
 
 
 @dataclass
@@ -57,7 +74,8 @@ def problem(status: int, detail: str | None, instance: str) -> Response:
 def unauthorized(public_url: str) -> Response:
     return Response('{"status":401,"title":"Unauthorized"}', 401, media_type="application/problem+json",
                     headers={"WWW-Authenticate": f'Bearer resource_metadata="{public_url}'
-                                                 '/.well-known/oauth-protected-resource"'})
+                                                 '/.well-known/oauth-protected-resource"',
+                             "Cache-Control": _NO_CACHE})
 
 
 def _java(value) -> str:
@@ -88,6 +106,14 @@ def _chat_request(body: bytes) -> tuple[str, str | None]:
     if conversation is not None and (not isinstance(conversation, str) or ID.fullmatch(conversation) is None):
         raise _BadRequest(CONVERSATION_INVALID)
     return message, conversation
+
+
+def _query_value(request: Request, key: str) -> str | None:
+    """The query's value of ``key``, None when not given. A key given twice is one value to Spring, the two joined by a
+    comma, which no limit and no cursor holds, so neither is taken; Starlette would keep the last, so the values are
+    joined here as Spring joins them."""
+    values = request.query_params.getlist(key)
+    return None if not values else values[0] if len(values) == 1 else ",".join(values)
 
 
 def _as_text(value):
@@ -141,6 +167,27 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         return await asyncio.get_running_loop().run_in_executor(
             audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
 
+    def served(space_id: str, airlock_id: str, version: str, path: str) -> None:
+        """The version this pod serves under that label, in that space, else 404."""
+        if (airlock_id, version, space_id) != (airlock.id, airlock.version, airlock.space):
+            raise AirlockNotFoundException(problem(404, "unknown airlock", path))
+
+    def failure(user) -> str | None:
+        """Admission (``Principal.admissionFailure``): the roles, callers and clients, then a draft's testers; None
+        when admitted, else why not."""
+        return user.admission_failure(airlock.roles, airlock.callers, airlock.clients, testers=airlock.testers)
+
+    def forbidden(user, reason: str, method: str, route: str, path: str) -> ForbiddenException:
+        """The 403, its reason in the pod's log, which names the airlock and the route the request matched and never
+        the person or the request's path: a history request's path holds the conversation's id, which no line may
+        carry."""
+        # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
+        who = {"role": f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}",
+               "client": f"client {_java(user.azp)}",
+               "tester": f"client {_java(user.azp)}: not a tester of draft {airlock.version}"}[reason]
+        log.warning("403 %s %s: %s/%s does not admit %s", method, route, airlock.space, airlock.id, who)
+        return ForbiddenException(problem(403, "forbidden", path))
+
     async def admit(space_id: str, airlock_id: str, version: str, user, question: str, conversation: str | None,
                     path: str, exchange_span) -> SealingKey | None:
         """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
@@ -152,8 +199,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
             began = datetime.now(UTC)
             started = time.monotonic()
-            if (airlock_id, version, space_id) != (airlock.id, airlock.version, airlock.space):
-                raise AirlockNotFoundException(problem(404, "unknown airlock", path))
+            served(space_id, airlock_id, version, path)
             for target in (exchange_span, span):
                 for key, value in tracing.describe(airlock).items():
                     tracing.tag(target, key, value)
@@ -164,7 +210,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 sealing_key = await sealing_key_of(user.sub)
             except AuditKeyUnavailable:
                 raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
-            reason = user.admission_failure(airlock.roles, airlock.callers, airlock.clients, testers=airlock.testers)
+            reason = failure(user)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)
                 tracing.tag(span, "aisolate.reason", reason)
@@ -174,13 +220,19 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
                                                airlock.revision, asked_by, user.azp, conversation, question,
                                                reason, int((time.monotonic() - started) * 1000)), sealing_key)
-                # the reason, not the token's shape, picks the text: a machine client can be refused on its roles too
-                who = {"role": f"roles [{', '.join(sorted(user.roles))}] from client {_java(user.azp)}",
-                       "client": f"client {_java(user.azp)}",
-                       "tester": f"client {_java(user.azp)}: not a tester of draft {airlock.version}"}[reason]
-                log.warning("403 POST %s: %s/%s does not admit %s", path, airlock.space, airlock.id, who)
-                raise ForbiddenException(problem(403, "forbidden", path))
+                raise forbidden(user, reason, "POST", CHAT_ROUTE, path)
             return sealing_key
+
+    def admit_to_history(space_id: str, airlock_id: str, version: str, user, method: str, route: str,
+                         path: str) -> None:
+        """H4's checks 3 and 4: the version (404), then the roles, callers and clients, and a draft's testers (403),
+        exactly as a question is admitted. No audit key is asked, no line written and the audit buffer not looked at
+        (decision 2): the audit trail records exchanges, and reading one's own history is none, so a trail that
+        cannot keep a line does not keep a person from their history."""
+        served(space_id, airlock_id, version, path)
+        reason = failure(user)
+        if reason is not None:
+            raise forbidden(user, reason, method, route, path)
 
     def manager_for(user) -> Manager:
         return Manager(SdkPrincipal(user.sub, user.email, frozenset(user.roles)),
@@ -240,11 +292,72 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                     end(500, broken)
                     return problem(500, prompts.ERROR_COULD_NOT_COMPLETE, path)
                 end(200)
-                return Response(jsonw.dumps(answer), media_type="application/json")
+                # As Jackson writes it to bytes: the conversation records this very text
+                return Response(jsonw.dumps_utf8(answer), media_type="application/json")
             return _stream(agent, airlock, message, manager, user.azp, token, conversation, exchange_span, end,
                            sealing_key)
         finally:
             context.detach(attached)
+
+    async def history(request: Request) -> Response:
+        """H4: a person's own conversations in the version this pod serves. The person is the token's ``sub``, which
+        the backend reads from the token itself: no parameter names anyone. Every answer, refusals included, carries
+        ``no-store``."""
+        user = await principal_of(request)
+        if user is None:
+            return unauthorized(settings.public_url)
+        conversation_id = request.path_params.get("id")
+        route = HISTORY_ROUTE if conversation_id is None else CONVERSATION_ROUTE
+        # Every request starts a trace of its own: a caller's traceparent is never read. Named by the route, never
+        # the path, which holds the conversation's id.
+        server_span = tracing.tracer.start_span(f"http {request.method.lower()} {route}", context=context.Context(),
+                                                attributes={"http.route": route, "http.request.method": request.method})
+        status = 500
+        try:
+            try:
+                response = await serve_history(request, user, route, conversation_id)
+            except _Refused as refused:
+                response = refused.response
+            response.headers["Cache-Control"] = _NO_STORE
+            status = response.status_code
+            return response
+        finally:
+            server_span.set_attribute("http.response.status_code", status)
+            if status >= 500:
+                server_span.set_status(trace.Status(trace.StatusCode.ERROR))
+            server_span.end()
+
+    async def serve_history(request: Request, user, route: str, conversation_id: str | None) -> Response:
+        """H4 from its second check on, the token being valid; raises the version's 404 and admission's 403."""
+        path = request.url.path
+        # HEAD is a GET whose body is not sent, as Spring serves it
+        method = "DELETE" if request.method == "DELETE" else "GET"
+        if method == "GET":
+            # A delete takes neither: keys of its query are ignored, as any key nobody reads
+            limit, cursor = _query_value(request, "limit"), _query_value(request, "cursor")
+            if limit is not None and not (_LIMIT.fullmatch(limit) and int(limit) <= _MAX_LIMIT):
+                return problem(400, "limit", path)
+            if cursor is not None and not _CURSOR.fullmatch(cursor):
+                return problem(400, "cursor", path)
+        else:
+            limit = cursor = None
+        p = request.path_params
+        admit_to_history(p["spaceId"], p["airlockId"], p["version"], user, request.method, route, path)
+        if not airlock.keeps_conversations or conversations.backend is None:
+            return problem(404, "no conversation history", path)
+        # Checked before it goes into the backend's URL: an id that is none names no conversation
+        if conversation_id is not None and conversation_id != DEFAULT_ID and not ID.fullmatch(conversation_id):
+            return problem(404, "no such conversation", path)
+        token = bearer(request.headers.get("authorization"))
+        status, body = await conversations.backend.history(method, airlock, token, conversation_id, limit, cursor)
+        if status == 200:
+            return Response(body, 200, media_type="application/json")
+        if status == 204:
+            return Response(status_code=204)
+        # The backend refused the cursor: the pod checked the limit and the id, not what a cursor decodes to
+        detail = {400: "cursor", 401: "token refused", 404: "no such conversation"}.get(
+            status, "conversation history unavailable")
+        return problem(status, detail, path)
 
     async def protected_resource(request: Request) -> Response:
         return Response(jsonw.dumps({"resource": settings.public_url, "authorization_servers": [settings.issuer],
@@ -260,11 +373,14 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
     methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
     return Starlette(
         routes=[Route(CHAT_ROUTE, chat, methods=["POST"]),
+                Route(HISTORY_ROUTE, history, methods=["GET", "DELETE"]),
+                Route(CONVERSATION_ROUTE, history, methods=["GET", "DELETE"]),
                 Route("/.well-known/oauth-protected-resource", protected_resource, methods=["GET"]),
                 Route("/{path:path}", anything_else, methods=methods)],
         middleware=[Middleware(_RevisionHeader, revision=airlock.revision),
+                    # DELETE: the sample chat deletes a person's conversation from its own origin
                     Middleware(CORSMiddleware, allow_origin_regex=_origins(settings.cors_origins),
-                               allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+                               allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
                                allow_headers=["Authorization", "Content-Type", "Accept", "If-Match"],
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
 

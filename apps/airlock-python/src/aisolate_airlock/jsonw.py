@@ -76,6 +76,15 @@ def utf8_text(text: str) -> str:
     return _SURROGATE.sub("?", text)
 
 
+def dumps_utf8(value) -> str:
+    """:func:`dumps`, as Jackson's UTF-8 generator writes it, the JSON answer Spring MVC sends: text that UTF-8 holds
+    whole. A high and a low surrogate that two strings brought together are one character, as Java's UTF-16 holds
+    them; a lone surrogate, which UTF-8 cannot hold, is its escape (``\\uD800``). Encoded, these are the bytes the
+    Java airlock writes."""
+    joined = dumps(value).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+    return _SURROGATE.sub(lambda m: "\\u%04X" % ord(m.group()), joined)
+
+
 def utf8_body(value) -> bytes:
     """A request body as Jackson's UTF-8 generator writes it: compact, non-ASCII as UTF-8, and a lone surrogate, which
     UTF-8 cannot hold, as its escape (``\\uD800``)."""

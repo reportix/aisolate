@@ -86,12 +86,14 @@ describe("followLink", () => {
       id: "clients",
       name: "Clients",
       description: "",
+      conversations: false,
       versions: [{ version: "v2", description: "", endpoint: "", tools: [] }],
     },
     {
       id: "acme-hr",
       name: "HR",
       description: "",
+      conversations: false,
       versions: [
         { version: "v1", description: "", endpoint: "", tools: [] },
         { version: "trial", description: "", endpoint: "", tools: [] },
@@ -258,7 +260,13 @@ describe("fromQuery", () => {
 });
 
 describe("pickAirlock", () => {
-  const airlock = (id: string): AirlockListing => ({ id, name: id, description: "", versions: [] });
+  const airlock = (id: string): AirlockListing => ({
+    id,
+    name: id,
+    description: "",
+    conversations: false,
+    versions: [],
+  });
   const listing = [airlock("acme-hr"), airlock("hr-app-1")];
 
   it.each([
@@ -300,6 +308,7 @@ describe("pickAirlockVersion", () => {
     id,
     name: id,
     description: "",
+    conversations: false,
     versions: versions.map((version) => ({ version, description: "", endpoint: "", tools: [] })),
   });
   const listing = [airlock("acme-hr", "v9", "v10", "v2"), airlock("hr-app-1", "pilot")];
@@ -354,6 +363,7 @@ describe("openChatVersion", () => {
     id: "acme-hr",
     name: "HR",
     description: "",
+    conversations: false,
     versions: versions.map((version) => ({ version, description: "", endpoint: "", tools: [] })),
   });
   /** The open chat: a builder's Try it on their draft trial. */
