@@ -779,7 +779,11 @@ that are no object, or `parts.tools` not as long as `tools`), or a gateway's lin
 delivered. An install that seals takes no other line: one whose `text` is not `sealed` is 400 `text: sealed is
 required`. A development install (`platform.audit.text: clear`) takes a clear line too: a line that says `"text":
 "clear"` and holds no `sealed` is stored as it is, one that holds a `sealed` is 400 `sealed: not on a clear line`, and
-one without `text` is 400 `text: sealed or clear is required`. The 400 names the field, never a value. A name that holds
+one without `text` is 400 `text: sealed or clear is required`. A gateway's clear line holds its own text alone: a
+`gateway_request` without its `request`, or with it `null`, is 400 `request: required on a gateway_request`, and either
+line holding another kind's text (`question` or `grounding`, `answer` on a request line, `request` on an answer line)
+is 400 `<field>: none on a gateway_request` or `… gateway_answer`; an answer line's `answer` is `null` when nothing was
+delivered. The 400 names the field, never a value. A name that holds
 a slash is no version's, so it is 403 whatever the token. The token is no user's: this, the key endpoint, the code
 fetch and the conversations' append take no person's token; the conversations' open and history requests take one
 ([Security, Audit trail](security.md#audit-trail)).

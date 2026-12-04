@@ -438,10 +438,11 @@ so this section says what it promises and, as the design does, what it does not.
 - **The text is sealed.** The request, as the caller sent it, and the answer, as delivered, are sealed with the person's
   key, one part to a line, as any line's text ([Sealed text](#sealed-text)); the readable part says who asked which
   model,
-  how large the request and the answer were, what it cost and how it ended. A gateway has no clear line: it runs only
-  with the backend. The pod's stdout copy is the readable line with the SHA-256 of each sealed part's ciphertext in its
-  place, so a SIEM ties its entry to the stored line and confirms no guess, and the megabyte of ciphertext stays in the
-  backend.
+  how large the request and the answer were, what it cost and how it ended. A gateway runs only with the backend, so
+  it writes no clear line, but in a development install, which writes every line in clear, a gateway's request and
+  answer whole, its stdout copy included ([Audit, A development install](audit.md#a-development-install)). A sealing
+  pod's stdout copy is the readable line with the SHA-256 of each sealed part's ciphertext in its place, so a SIEM ties
+  its entry to the stored line and confirms no guess, and the megabyte of ciphertext stays in the backend.
 - **The catalogue's credentials never reach the caller, and the caller's token never reaches the model's server.** A
   gateway's pod holds only the models its block names, with their credentials, and its NetworkPolicy reaches those
   models' hosts alone; the release checks those models alone. The model's key is sent as the bearer of the forwarded
@@ -652,7 +653,9 @@ which tools ran, without what was said.
 - **A development install seals nothing.** With `platform.audit.text: clear` ([Audit, A development
   install](audit.md#a-development-install)) none of the layers above holds: its pods ask for no key and write
   every line in clear, to stdout, to their buffer and to the backend, which takes a clear line (one that says
-  `"text": "clear"` and holds no `sealed`) and still takes a sealed one. The key directory and the openings stay
+  `"text": "clear"` and holds no `sealed`, and on a gateway's line its own text alone) and still takes a sealed one. A
+  gateway's pod is one of them: it asks for no key, the token's or a named person's, and writes its request, answer
+  and refusal lines in clear. The key directory and the openings stay
   unused, and the admin, the auditors and each space's developers read every question, answer, grounding and
   tool argument as the line holds them. The setting is the install's alone: no space, airlock or version changes
   it, and a value that is neither `sealed` nor `clear` stops what starts with it, so an absent or mistyped setting
@@ -757,7 +760,7 @@ line already names the version that answered, and a draft's refusal is one more 
   airlock, and a listed client's stolen secret, or a token it got with it, lets its holder ask as any person, with
   `asserted_by` naming the client.
 - **Tool results in a gateway's requests** can hold data from the caller's systems. They are sealed in the request line
-  and an opening shows them to the requester; the gateway cannot tell what a caller's tool returned.
+  (in clear on a development install) and an opening shows them to the requester; the gateway cannot tell what a caller's tool returned.
 - **Growth.** A conversation of ten requests stores its history ten times, since a gateway keeps no conversation and
   the caller sends it whole: the audit trail's retention bounds it, and the two size limits bound each line.
 - **A relayed rejection may name the model provider's account or organisation.** A rejection of the model's server
@@ -792,8 +795,8 @@ line already names the version that answered, and a draft's refusal is one more 
   names, data sources, row counts, rules, fingerprints and hashes, a tool's error, the evidence ids, the verifiers' verdicts, the figures'
   counts, the model, the tokens, the duration and the key id. A reader of the trail learns which tools on which data sources an exchange
   used, how it was judged and what it cost, not its words, which only an opening reads.
-- A development install keeps every question, answer, grounding and tool argument in clear in the audit table, its
-  buffer and the pods' stdout, for every one of its readers: the admin, the auditors and each space's developers, and
+- A development install keeps every question, answer, grounding and tool argument, and every request a gateway
+  relays with its answer, in clear in the audit table, its buffer and the pods' stdout, for every one of its readers: the admin, the auditors and each space's developers, and
   whoever reads the database or a SIEM's copy. Never use it on an install that answers real people.
 - The fingerprint (`obligations_hash`) hashes values a reader may guess among few candidates: a row filter that binds
   an identity value (a person's e-mail, an employee number) hashes that value, so a reader who can name the few

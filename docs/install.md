@@ -345,9 +345,9 @@ is what each opening needs.
 
 ## A development install
 
-`platform.audit.text` is `sealed`, the default, or `clear`. With `clear` the airlock pods write the text of every audit
-line (the question, the answer, the grounding and each tool call's arguments) in clear, to stdout, to their buffer and to
-the backend, and ask for no key: the admin, the auditors and each space's developers read it, and the key directory and the
+`platform.audit.text` is `sealed`, the default, or `clear`. With `clear` the airlock pods, gateways' included, write the
+text of every audit line (the question, the answer, the grounding and each tool call's arguments, and a gateway's request
+and answer) in clear, to stdout, to their buffer and to the backend, and ask for no key: the admin, the auditors and each space's developers read it, and the key directory and the
 openings stay unused ([Audit, A development install](audit.md#a-development-install)). **Never set it on an install that
 answers real people.** The chart refuses any value but exactly `sealed` or `clear` (`Clear`, `CLEAR`, ` clear` and `plain` among
 them), headless installs included, so an unset or mistyped value never makes an install clear; the backend, the controller

@@ -100,7 +100,8 @@ on the audit buffer, and nothing in the trail records that a person read or dele
 
 A request that reaches a model of a gateway ([Concepts](concepts.md#gateways)) leaves **two lines**, joined by their
 trace id; a request the gateway refuses leaves one `refusal` line, below. A gateway needs the backend, so its lines
-are always sealed (`"text": "sealed"`).
+are sealed (`"text": "sealed"`), but in a development install, which writes them in clear as it writes every line
+([A development install](#a-development-install)).
 
 **The request line**, event `gateway_request`, is in the pod's buffer before the model is called: with
 `platform.audit.failClosed` on, a request whose line the buffer did not keep is refused with 503 `audit unavailable` and
@@ -114,7 +115,7 @@ field the line's kind has always present, `null` when it has nothing:
 | Identifiers | `ts`, `event`, `trace_id`, `space`, `airlock`, `version`, `revision`, `user`, `client`, `text`, `asserted_by` | the same |
 | The model | `model`: `{"id", "name", "provider"}`: the gateway's id of the model, the catalogue's name of it (what its server is asked for) and its provider; `stream` | `model`: `{"id", "name", "provider", "input_tokens", "output_tokens"}` (the counts `null` when the server reported none), so the backend's token columns read it as they read an exchange's; `stream` |
 | What came of it | `message_count`, `tool_count` (the tools the caller offered), `request_bytes` (the body's size in bytes) | `outcome`, `status`, `tool_call_count` (the tool calls the model asked for), `answer_bytes`, `duration_ms` |
-| Sealed | `sealed`, last: `request`, the body as the caller sent it | `sealed`, last: `answer`, the assistant message as delivered, text and tool calls |
+| Its text | `sealed`, last: `request`, the body as the caller sent it; in clear, `request` itself in that place | `sealed`, last: `answer`, the assistant message as delivered, text and tool calls; in clear, `answer` itself in that place, `null` when nothing was delivered |
 
 - **`user` and `client`** are the person and the client that asked. `asserted_by` is `null`, except when a client the
   gateway lists in `onBehalfOf` named the person in `AIsolate-On-Behalf-Of`: `user` is then that subject, the line is
@@ -156,7 +157,12 @@ field the line's kind has always present, `null` when it has nothing:
 - **The stdout copy** of a gateway line is the sealed line with each part's `n` and `c` replaced by `{"sha256": <hex>}`,
   the SHA-256 of the part's `c` as stored: a megabyte of ciphertext does not survive a log pipeline, and the digest
   ties a SIEM entry to the stored line and, unlike a hash of the plain text, confirms no guess. The backend holds the
-  whole line.
+  whole line. A development install's pod prints its clear line whole, as it prints an exchange's: the request or the
+  answer in clear, on a line that can pass a megabyte.
+- **In clear**, on a development install, a line holds its own text in place: a request line its `request`, an answer
+  line its `answer`, and neither an exchange's question or grounding nor the other line's text. The backend refuses
+  any other clear gateway line with 400, as it refuses a seal not of its kind, and takes none at all in a sealing
+  install.
 
 **A refusal** is the existing `refusal` event: the readable facts, the `reason` and no text (no `request`: the body was
 never trusted). It reaches no model, and holds the token's own `user`, `client` and key, never an asserted identity, and
@@ -174,7 +180,8 @@ a request line reads **Request · <model>**, an answer line **Answer · <model> 
 request with its answer. The outcomes read **Answered**, **Model server error**, **Cut at the answer limit**, **Caller
 left** and **Timed out**. Within an opening ([Openings](#openings)) the request line's page shows the request and the
 answer line's the assistant message, each as a JSON object (an airlock's answer is a string), and a list read within an
-opening records the gateway lines it covers while showing their `status` only. Reports: [Export](#export).
+opening records the gateway lines it covers while showing their `status` only. A development install's lines show
+them without an opening, as they show an exchange's text. Reports: [Export](#export).
 
 ### Reading it
 
@@ -314,15 +321,17 @@ and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT
 `clear`:
 
 - **The lines carry their text in clear**, with `"text": "clear"`: the question, the answer, the grounding and each
-  tool call's `args`, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)). Every
-  reader of the audit sees them as they saw those lines: the admin, the auditors and each space's developers, for the
-  spaces they develop, in the **Audit** page, the API and every export. The stdout copy holds the text too.
+  tool call's `args`, as a line stored before sealing does ([Security, Audit trail](security.md#audit-trail)), and a
+  gateway's request and answer ([Gateway lines](#gateway-lines)). Every reader of the audit sees them as they saw
+  those lines: the admin, the auditors and each space's developers, for the spaces they develop, in the **Audit**
+  page, the API and every export. The stdout copy holds the text too, a gateway's whole line rather than its digest.
 - **The AIsolate UI shows a warning above every page that cannot be dismissed**: *This install does not seal audit
   text. Every question, answer and tool argument is kept in clear, and the admin, the auditors and each space's
   developers read it. Use it for development only.* It asks `GET /v1/audit/text` once per sign-in
   ([API](api.md#get-v1audittext)); a failed ask shows nothing. The backend logs one WARN at its start, and Helm's
   notes say the same.
-- **The key directory and the openings are unused.** A pod asks for no key, and no clear line names one. Nothing is
+- **The key directory and the openings are unused.** A pod asks for no key, and no clear line names one: a gateway's
+  pod neither, not the token's key and not the key of a person a client names. Nothing is
   switched off: the key endpoint and the openings answer as in a sealing install, and sealed lines stored earlier stay
   readable through an opening.
 - **Switching does not rewrite what was written.** A line is as it was written, and the table is append-only. The
@@ -332,7 +341,7 @@ and the backend, the controller or a pod at its start, with `AISOLATE_AUDIT_TEXT
   step 3). A clear line must say `"text": "clear"` and hold no `sealed`: one without `text` is 400 `text: sealed or
   clear is required`.
 - **A pod without an ingest** (`headless`) writes clear lines whatever the setting: it has no backend, so no key
-  directory.
+  directory. A gateway needs the backend: a headless install runs none.
 
 A sealing install never writes a clear line, in the table, the buffer or stdout, once every airlock pod runs with
 `sealed`. After a switch from `clear`, a pod started while the install was clear writes clear lines to its stdout and its
@@ -402,7 +411,8 @@ Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's h
 | PDF | The Question and the Answer, and the Tools with their arguments | `Text cannot be opened`, and the Tools without arguments |
 | XBRL | The exchange's facts with a Question and, when answered, an Answer fact | The facts of a sealed line, without those two |
 
-A gateway's lines are in the JSON export as stored (sealed, with `request` or `answer` among the parts) and **not in
+A gateway's lines are in the JSON export as stored (sealed, with `request` or `answer` among the parts, or in clear
+on a development install) and **not in
 the PDF or the XBRL report**: the report's tables and the taxonomy are made for exchanges and refusals, and a request
 in OpenAI's format has no Question, no tool calls of its own and no verifiers. A gateway's refusal is the existing
 event, so it is in all three. The opening's page says so beside its PDF and XBRL. An export of one gateway line

@@ -129,7 +129,7 @@ for any version, and the caller's token is its API key.
 | Who holds the conversation | AIsolate, when the airlock keeps conversations | the caller, which sends its whole history each time |
 | Rules, grounding, verifiers | the rules in the MCP server, the answer format and the verifiers | none |
 | Code and MCP server | the version's, when it has code | none |
-| Audit | one line per exchange | two lines per request, `gateway_request` and `gateway_answer`, each with one sealed part |
+| Audit | one line per exchange | two lines per request, `gateway_request` and `gateway_answer`, each with one sealed part (in clear on a development install, as every line there) |
 
 A version is one or the other: a version with a `gateway` block and a prompt, tools, handlers or code is refused. A
 gateway needs the backend, which keeps its audit lines whole: in a headless install it is `Invalid` and runs nothing.
