@@ -189,11 +189,15 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         return ForbiddenException(problem(403, "forbidden", path))
 
     async def admit(space_id: str, airlock_id: str, version: str, user, question: str, conversation: str | None,
-                    path: str, exchange_span) -> SealingKey | None:
+                    path: str, exchange_span, *, route: str = CHAT_ROUTE,
+                    request_format: audit.RequestFormat = audit.CHAT) -> SealingKey | None:
         """In this order: the buffer (503), the airlock version (404), the asker's audit key (503), the token's roles
         and client, then a draft's testers (403). The key is asked once the version is known, since a 404 writes no
         line, and before the roles, since a refusal's line is sealed for its asker too. Answers the key the exchange's
-        line is sealed with: None when the pod does not seal, or could not have the key and does not fail closed."""
+        line is sealed with: None when the pod does not seal, or could not have the key and does not fail closed.
+
+        ``route`` is the one the request matched, which a 403 names in the pod's log; ``request_format`` how the
+        request came, which a refusal's line names as an exchange's does."""
         with tracing.span("admission") as span:
             if not audit_log.accepting():
                 raise AuditUnavailableException(problem(503, "audit unavailable", path))
@@ -219,8 +223,9 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 asked_by = user.email if user.email is not None else user.sub
                 audit_log.record(audit.refusal(began, tracing.trace_id(), airlock.space, airlock.id, airlock.version,
                                                airlock.revision, asked_by, user.azp, conversation, question,
-                                               reason, int((time.monotonic() - started) * 1000)), sealing_key)
-                raise forbidden(user, reason, "POST", CHAT_ROUTE, path)
+                                               reason, int((time.monotonic() - started) * 1000),
+                                               request_format=request_format), sealing_key)
+                raise forbidden(user, reason, "POST", route, path)
             return sealing_key
 
     def admit_to_history(space_id: str, airlock_id: str, version: str, user, method: str, route: str,
@@ -371,7 +376,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         return problem(404, None, request.url.path)
 
     methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
-    return Starlette(
+    app = Starlette(
         routes=[Route(CHAT_ROUTE, chat, methods=["POST"]),
                 Route(HISTORY_ROUTE, history, methods=["GET", "DELETE"]),
                 Route(CONVERSATION_ROUTE, history, methods=["GET", "DELETE"]),
@@ -383,6 +388,10 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
                                allow_headers=["Authorization", "Content-Type", "Accept", "If-Match"],
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
+    # The one admission every question goes through, whatever its route and format, as AirlockAdmissionService is
+    # Java's; reachable here as that bean is, so a test admits a request of any format without a route for it
+    app.state.admit = admit
+    return app
 
 
 def _stream(agent, airlock, message, manager, client, token, conversation, exchange_span, end,

@@ -13,7 +13,7 @@ from conftest import conformance_dir, read_case
 
 AUDIT = conformance_dir() / "audit"
 SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-8"))
-EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "error.json", "tool-error.json"]
+EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "error.json", "tool-error.json", "openai.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
@@ -22,10 +22,12 @@ AIRLOCK = SimpleNamespace(space="acme", id="hr", version="v1", revision="7b2280e
 
 
 def _event(example: str) -> dict:
-    """The example's line without ``text``, which AuditLog adds: the line as the airlock builds it."""
+    """The example's line without ``text``, which AuditLog adds: the line as the airlock builds it, the fields of a
+    request's format by their keywords, which a line has only when they are set."""
     fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
     del fields["text"]
-    return audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values())
+    request_format = {name: fields.pop(name) for name in ("format", "caller_system_text") if name in fields}
+    return audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values(), **request_format)
 
 
 def _headless() -> tuple[audit.AuditLog, io.StringIO]:
@@ -46,6 +48,12 @@ def _sealing(directory) -> tuple[audit.AuditLog, io.StringIO]:
 
 def _without(names, *left: str) -> list[str]:
     return [name for name in names if name not in left]
+
+
+def _had(names, line: dict) -> list[str]:
+    """The names the line has, in their order among ``names``: a key the schema does not require is left off a line
+    that has nothing to say in it, and keeps its place on one that does."""
+    return [name for name in names if name in line]
 
 
 def _required(text: str) -> set[str]:
@@ -71,13 +79,13 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     # Act
     log.record(_event(example))
 
-    # Assert: a clear line's keys are the schema's properties without sealed
+    # Assert: a clear line's keys are the schema's properties without sealed, those it has
     assert out.getvalue() == text + "\n"
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "clear"
-    assert list(line) == _without(SCHEMA["properties"], "sealed")
-    assert set(line) == _required("clear")
+    assert list(line) == _had(_without(SCHEMA["properties"], "sealed"), line)
+    assert _required("clear") <= set(line)
     tool = SCHEMA["properties"]["tools"]["items"]
     assert all(list(entry) == list(tool["properties"]) for entry in line["tools"])
 
@@ -91,12 +99,16 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     # Act
     log.record(_event(example), key)
 
-    # Assert: a sealed line's keys are the properties without question, answer and grounding
+    # Assert: a sealed line's keys are the properties without question, answer and grounding, those it has
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "sealed"
-    assert list(line) == _without(SCHEMA["properties"], "question", "answer", "grounding")
-    assert set(line) == _required("sealed")
+    assert list(line) == _had(_without(SCHEMA["properties"], "question", "answer", "grounding"), line)
+    assert _required("sealed") <= set(line)
+    # and the example's readable fields as they are, no more: format and caller_system_text where it has them
+    clear = json.loads((AUDIT / example).read_text(encoding="utf-8"))
+    assert {name: line[name] for name in _without(line, "text", "tools", "sealed")} == {
+        name: clear[name] for name in _without(clear, "text", "question", "answer", "grounding", "tools")}
     tool = SCHEMA["properties"]["tools"]["items"]
     assert all(list(entry) == _without(tool["properties"], "args") for entry in line["tools"])
     sealed = SCHEMA["properties"]["sealed"]

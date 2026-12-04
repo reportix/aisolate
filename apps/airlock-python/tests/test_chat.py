@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import re
@@ -9,16 +10,19 @@ from datetime import UTC, datetime
 
 import jsonschema
 import pytest
-from aisolate import Conversation, Stage
+from aisolate import AirlockRef, Conversation, Stage
+from aisolate import Principal as SdkPrincipal
 from aisolate.build import Handler
+from aisolate_runtime.identity import Principal
 from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, PATH, SALARY, AuditBackend, ConversationBackend, Model,
                      ModelUnavailable, People, Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames,
                      harness, lines, open_sealed, person, pod_log, record_submissions, tool_call)
 
-from aisolate_airlock import audit, prompts
+from aisolate_airlock import audit, conversations, prompts, tracing
+from aisolate_airlock.app import ForbiddenException, Settings, create_app
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
-from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE
+from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager
 from conftest import SPANS, conformance_dir
 
 pytestmark = pytest.mark.anyio
@@ -618,6 +622,72 @@ async def test_given_token_without_email_when_refused_then_audit_user_is_sub():
     assert response.status_code == 403
     [line] = lines(out)
     assert line["user"] == "sa-1"
+
+
+# ── a request in OpenAI's format, as the exchange and admission take it ──
+
+OPENAI_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/chat/completions"
+
+
+def headless_agent(model, tools) -> tuple[AgentLoop, audit.AuditLog, io.StringIO]:
+    """The exchange of a pod without an ingest, and its stdout."""
+    out = io.StringIO()
+    audit_log = audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=out)
+    return AgentLoop(model, tools, [], audit_log), audit_log, out
+
+
+async def test_given_the_openai_format_when_answered_then_the_line_names_it_and_the_model_is_returned():
+    # Arrange: a request in OpenAI's format whose caller sent system text; two model calls, each reporting its tokens
+    agent, _, out = headless_agent(Model(Reply("", [tool_call()], 100, 20), Reply(IN_FORMAT, [], 100, 20)),
+                                   Tools(SALARY))
+    manager = Manager(SdkPrincipal("u-1", "elena@acme.example", frozenset({"employee"})),
+                      AirlockRef(AIRLOCK.space, AIRLOCK.id, AIRLOCK.version, AIRLOCK.revision))
+    events = []
+
+    # Act
+    used = await agent.answer_user_message(AIRLOCK, ASK["message"], manager, "acme-chat", events.append, "good",
+                                           conversation=conversations.none(None),
+                                           request_format=audit.RequestFormat.openai(True))
+
+    # Assert: the line says how the request came, after client; the caller is handed what the line says the model
+    # used, so the two never disagree
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["outcome"], line["format"], line["caller_system_text"]) == ("answered", "openai", "ignored")
+    keys = list(line)
+    assert keys[keys.index("client"):keys.index("client") + 5] == [
+        "client", "format", "caller_system_text", "conversation", "text"]
+    assert used == {"provider": "ollama", "name": "qwen3.6:27b-q4_K_M", "calls": 2, "input_tokens": 200,
+                    "output_tokens": 40}
+    assert used == line["model"]
+
+
+async def test_given_an_openai_request_the_airlock_refuses_when_admitted_then_its_refusal_line_names_the_format(caplog):
+    # Arrange: the airlock admits employees, not an intern; the request came in OpenAI's format without system text,
+    # on a route of its own
+    agent, audit_log, out = headless_agent(Model(), Tools())
+    pod = create_app(AIRLOCK, agent, Verifier(), audit_log,
+                     Settings("http://aisolate.localhost", "http://idp/realms/acme"))
+    intern = Principal.of({**Verifier.claims, "realm_access": {"roles": ["intern"]}})
+    path = "/v1/spaces/acme/airlocks/hr/versions/v1/openai/v1/chat/completions"
+
+    # Act
+    with tracing.tracer.start_as_current_span("exchange acme/hr") as exchange_span, \
+            pytest.raises(ForbiddenException) as refused:
+        await pod.state.admit("acme", "hr", "v1", intern, ASK["message"], None, path, exchange_span,
+                              route=OPENAI_ROUTE, request_format=audit.RequestFormat.openai(False))
+
+    # Assert: 403, and its one line names the format after client and no system text at all; the pod's log names the
+    # route the request came by
+    assert refused.value.response.status_code == 403
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["event"], line["reason"], line["format"]) == ("refusal", "role", "openai")
+    assert "caller_system_text" not in line
+    keys = list(line)
+    assert keys[keys.index("client"):keys.index("client") + 4] == ["client", "format", "conversation", "text"]
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("403 ")] == [
+        f"403 POST {OPENAI_ROUTE}: acme/hr does not admit roles [intern] from client acme-chat"]
 
 
 # ── a person's conversation, kept at the backend (the twins of ConversationChatIntegrationTest) ──

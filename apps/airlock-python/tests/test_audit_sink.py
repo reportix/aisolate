@@ -14,8 +14,9 @@ from typing import NamedTuple
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from aisolate_airlock import audit, seal
+from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
+from conftest import conformance_dir
 from support import AuditBackend, open_sealed
 
 
@@ -155,8 +156,9 @@ TEXTS = (QUESTION, ANSWER, ARGUMENT, QUOTE)
 SUBJECT = "8f2c-eric"
 
 
-def _exchange() -> dict:
-    """An exchange with each of the four texts: question, answer, a tool argument, a quote."""
+def _exchange(**request_format) -> dict:
+    """An exchange with each of the four texts: question, answer, a tool argument, a quote; ``request_format`` the
+    fields of the format it was asked in, none for the chat endpoint."""
     return audit._line(datetime(2026, 10, 16, 20, 15, 30, 123000, tzinfo=UTC), "exchange",
                        "4bf92f3577b34da6a3ce929d0e0e4736", "acme", "hr", "v1", "7b2280eab4b5", "eric@example.com",
                        "acme-chat", None, QUESTION, ANSWER, "answered", None,
@@ -167,7 +169,7 @@ def _exchange() -> dict:
                        {"segments": [{"text": ANSWER}], "figures": [], "tables": [],
                         "quotes": [{"id": "q1", "status": "quoted", "evidence": "ev-2", "text": QUOTE}]},
                        {"provider": "ollama", "name": "qwen3", "calls": 2, "input_tokens": 200, "output_tokens": 40},
-                       1840)
+                       1840, **request_format)
 
 
 class Pod(NamedTuple):
@@ -316,6 +318,46 @@ def test_given_no_ingest_when_recorded_then_the_clear_line_says_so():
     assert line["text"] == "clear"
     assert line["question"] == QUESTION
     assert "sealed" not in line
+
+
+def test_given_a_chat_endpoint_line_when_written_then_it_holds_neither_key():
+    # Arrange: exchange.json's event, which names no format, as an exchange of the chat endpoint
+    example = (conformance_dir() / "audit" / "exchange.json").read_text(encoding="utf-8").strip()
+    fields = jsonw.loads(example)
+    del fields["text"]
+    chat = audit.CHAT
+    pod = _headless()
+
+    # Act
+    pod.log.record(audit._line(datetime.fromisoformat(fields.pop("ts")), *fields.values(), format=chat.format,
+                               caller_system_text=chat.caller_system_text))
+
+    # Assert: the very bytes it had before OpenAI's format, not even a null in their place
+    assert pod.out.getvalue() == example + "\n"
+    line = json.loads(pod.out.getvalue())
+    assert "format" not in line
+    assert "caller_system_text" not in line
+
+
+def test_given_an_openai_line_when_sealed_then_both_keys_are_readable_after_client(tmp_path):
+    # Arrange: a request in OpenAI's format whose caller sent system text
+    pod = _sealing(tmp_path, fail_closed=True)
+    openai = audit.RequestFormat.openai(True)
+
+    # Act
+    pod.log.record(_exchange(format=openai.format, caller_system_text=openai.caller_system_text), AuditBackend.key())
+
+    # Assert: readable beside who asked, and text still right after conversation
+    line = json.loads(pod.out.getvalue())
+    keys = list(line)
+    assert keys[keys.index("user"):keys.index("user") + 6] == [
+        "user", "client", "format", "caller_system_text", "conversation", "text"]
+    assert (line["text"], line["format"], line["caller_system_text"]) == ("sealed", "openai", "ignored")
+    # The parts open under the additional authenticated data the scheme has always named, which holds neither field
+    opened = open_sealed(line, AuditBackend.private_key())
+    assert json.loads(opened["question"]) == QUESTION
+    assert json.loads(opened["answer"]) == ANSWER
+    assert {"grounding", "tools[0].args"} <= set(opened)
 
 
 @pytest.mark.parametrize("fail_closed", [True, False], ids=["fail-closed", "fail-open"])
