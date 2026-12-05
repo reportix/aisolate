@@ -1,7 +1,6 @@
 package com.reportix.aisolate.controller.reconciler.airlockversion;
 
 import com.reportix.aisolate.config.Names;
-import com.reportix.aisolate.controller.api.v1.Airlock;
 import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.Global;
 import com.reportix.aisolate.controller.api.v1.ResourceStatus;
@@ -108,8 +107,10 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
 
   /**
    * The Global changes every release; a Space changes its own release, and the versions hold no map
-   * of airlocks to spaces, so every version hears of it; an Airlock reaches its versions; a
-   * Deployment's status changes its owner's readiness.
+   * of airlocks to spaces, so every version hears of it; an Airlock reaches its versions and the
+   * versions of the airlocks it lends to; a lending Secret, which the lender's pass writes when a
+   * lending is made or changes and deletes when it is withdrawn, reaches the versions of both its
+   * airlocks; a Deployment's status changes its owner's readiness.
    */
   @Override
   public List<EventSource<?, AirlockVersion>> prepareEventSources(
@@ -117,8 +118,8 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
     return List.of(
         ReleaseEvents.all(Global.class, context),
         ReleaseEvents.all(Space.class, context),
-        ReleaseEvents.keyed(
-            Airlock.class, a -> a.getMetadata().getName(), ReleaseEvents::airlockNamedBy, context),
+        ReleaseEvents.airlockAndItsBorrowers(context),
+        ReleaseEvents.lendingSecretsOfVersions(context),
         ReleaseEvents.owned(Deployment.class, context));
   }
 }

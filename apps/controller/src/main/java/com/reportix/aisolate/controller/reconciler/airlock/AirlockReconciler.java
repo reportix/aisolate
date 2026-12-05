@@ -88,7 +88,11 @@ public class AirlockReconciler implements Reconciler<Airlock> {
 
   /**
    * The Global changes every release; a Space or an Airlock changes the release of its own space,
-   * so it reaches that space's airlocks; a version reaches the airlock it names.
+   * so it reaches that space's airlocks; a version reaches the airlock it names, so a lending
+   * version stopped, made a draft or deployed without a lent tool reaches its lender. An Airlock
+   * also reaches the airlocks that lend to it, whatever space they name, so a borrower that left
+   * that space or was deleted ends its lendings; a lending Secret reaches the airlock that owns it,
+   * which makes it anew when it is deleted by hand.
    */
   @Override
   public List<EventSource<?, Airlock>> prepareEventSources(EventSourceContext<Airlock> context) {
@@ -98,6 +102,8 @@ public class AirlockReconciler implements Reconciler<Airlock> {
             Space.class, s -> s.getMetadata().getName(), ReleaseEvents::spaceNamedBy, context),
         ReleaseEvents.keyed(
             Airlock.class, ReleaseEvents::spaceNamedBy, ReleaseEvents::spaceNamedBy, context),
-        ReleaseEvents.oneNamed(AirlockVersion.class, Airlock.class, ReleaseEvents::airlockNamedBy));
+        ReleaseEvents.lenders(context),
+        ReleaseEvents.oneNamed(AirlockVersion.class, Airlock.class, ReleaseEvents::airlockNamedBy),
+        ReleaseEvents.lendingSecretsOwned(context));
   }
 }
