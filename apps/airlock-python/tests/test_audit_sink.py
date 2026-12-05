@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
+from aisolate_runtime.config import Borrower
 from conftest import conformance_dir
 from support import AIRLOCK, AuditBackend, open_sealed
 
@@ -908,6 +909,49 @@ def test_given_a_borrower_without_one_of_its_names_when_made_then_refused_naming
 
     # Assert: never a null on a stored line, nor a label of the lending counters that is no name
     assert str(refused.value) == f"a borrower's {missing} is no text"
+
+
+# What a builder may be handed as a borrower that audit.borrower never makes: two other values of the name reach the
+# lending entry, the mark's string and the lending's entry.
+NOT_BORROWERS = {
+    "the mark's string": lambda: "workforce-cost",
+    "the lending's entry": lambda: Borrower("planning", "workforce-cost", ("read_headcount",)),
+    "an empty object": dict,
+    "a null airlock": lambda: {"space": "planning", "airlock": None, "version": "v1"},
+    "its keys in another order": lambda: {"airlock": "workforce-cost", "space": "planning", "version": "v1"},
+    "a key of its own": lambda: {**BORROWER, "tools": ["read_headcount"]},
+    "an airlock that is an object": lambda: {"space": "planning", "airlock": {"id": "workforce-cost"}, "version": "v1"},
+}
+
+# Each builder of a line that names a borrower, given one.
+LENDING_LINES = {
+    "a lent call": lambda given: audit.tool_call_line(
+        datetime(2026, 12, 5, 9, 21, 7, 642000, tzinfo=UTC), "7d4deef3dc15c5233aabbc34c02b1d31", "acme",
+        "hr-contracts", "v2", "25d47e24e424", "eric@example.com", "workforce-chat", "answered",
+        audit.tool_entry("read_headcount", {"entity": ARGUMENT}, "hr", 1, "v2.25d47e24e424", ["department-totals"],
+                         FINGERPRINT, "410046b31209", ROWS_HASH, None), 388, borrower=given),
+    "a lent call's refusal": lambda given: _lending_refusal(given),
+}
+
+
+@pytest.mark.parametrize("line", LENDING_LINES)
+@pytest.mark.parametrize("given", NOT_BORROWERS)
+def test_given_a_borrower_audit_borrower_never_makes_when_a_line_is_built_then_refused_and_nothing_recorded(given,
+                                                                                                         line):
+    # Arrange: Java's record cannot be made of these; a dict can, so the builder checks again what it writes
+    pod = _headless()
+    meters = (audit.LENDING_CALLS, audit.LENDING_REFUSALS, audit.DOOR_CALLS, audit.EXCHANGES, audit.REFUSALS)
+    before, dropped = _samples(*meters), audit.DROPPED._value.get()
+
+    # Act
+    with pytest.raises(ValueError):
+        pod.log.record(LENDING_LINES[line](NOT_BORROWERS[given]()))
+
+    # Assert: refused while built, so no line the schema refuses, no record that raises after it is written, and no
+    # count by a borrower that is none
+    assert pod.out.getvalue() == ""
+    assert _samples(*meters) == before
+    assert audit.DROPPED._value.get() == dropped
 
 
 def _as_the_door_builds_it(example: str) -> dict:

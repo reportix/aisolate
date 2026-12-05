@@ -469,7 +469,7 @@ failed call, its `borrower` when it names one, a refusal that names a `borrower`
 builder, and any other refusal whose `question` is null by the door's refusal builder; for outcomes: an exchange that
 ends with that answer or failure) and compares the line it writes. It also records each example's event on a pod
 with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above and its
-readable fields against the example's, which they equal. The Java runner holds the schema to its rules on
+readable fields against the example's, which they equal. Each airlock's runner holds the schema to its rules on
 `borrower`: `exchange.json`, `tool-call-lent.json` and `refusal-lent.json`, valid as they are, are refused once
 changed to an exchange naming a borrower, a lent call's refusal for `client`, without its call or in OpenAI's format,
 or a `borrower` that is `null`, has a key of its own, has no `version` or a `version` that is no label.

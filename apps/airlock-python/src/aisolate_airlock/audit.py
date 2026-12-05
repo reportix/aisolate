@@ -87,10 +87,24 @@ def borrower(space: str, airlock: str, version: str) -> dict:
 
     ``ValueError`` for a name that is None or no ``str``, naming which: the schema has no null in a borrower, and its
     airlock labels the lending counters, which count a line once it is written, too late to refuse it."""
-    for name, value in (("space", space), ("airlock", airlock), ("version", version)):
-        if not isinstance(value, str):
+    return _checked_borrower({"space": space, "airlock": airlock, "version": version})
+
+
+_BORROWER_NAMES = ("space", "airlock", "version")
+
+
+def _checked_borrower(given) -> dict:
+    """``given`` as :func:`borrower` makes it, a copy of its own for the line: a ``dict`` of exactly ``space``,
+    ``airlock`` and ``version``, in that order, each a ``str``. Java's ``Borrower`` is a type whose constructor checks
+    this; a dict can be made without :func:`borrower`, so each builder checks again what it writes, as :func:`seal.seal`
+    checks a key made without its factory. ``ValueError`` otherwise, naming the name whose value is no text when that is
+    what is wrong."""
+    if not isinstance(given, dict) or tuple(given) != _BORROWER_NAMES:
+        raise ValueError("a borrower is its space, airlock and version, in that order")
+    for name in _BORROWER_NAMES:
+        if not isinstance(given[name], str):
             raise ValueError(f"a borrower's {name} is no text")
-    return {"space": space, "airlock": airlock, "version": version}
+    return dict(given)
 
 
 def _line(ts, event, trace_id, space, airlock, version, revision, user, client, conversation, question, answer,
@@ -100,11 +114,11 @@ def _line(ts, event, trace_id, space, airlock, version, revision, user, client, 
     after ``client`` only when it is set: absent, not null, where it is not, so ``borrower`` on every line but the
     lending entry's, the other two on a line of the chat endpoint. The three come last, as keywords, so a caller
     passing the other fields in their order passes them as before. ``conversation`` the id the request named, None for
-    none."""
+    none; ``borrower`` as :func:`borrower` makes it, ``ValueError`` for any other."""
     line = {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
             "version": version, "revision": revision, "user": user, "client": client}
     if borrower is not None:
-        line["borrower"] = borrower
+        line["borrower"] = _checked_borrower(borrower)
     if format is not None:
         line["format"] = format
     if caller_system_text is not None:
@@ -151,8 +165,9 @@ def lending_refusal(ts, trace_id, space, airlock, version, revision, user, clien
     it sent none. ``reason`` is ``role``, ``tester``, ``tool`` or ``limit``: the entry admits no client, so never
     ``client``.
 
-    ``ValueError`` without a borrower or a tool, and for a reason of no other set, None included, naming it: the schema
-    has no such line, and the reason labels ``aisolate_lending_refusals``, whose labels are of a closed set."""
+    ``ValueError`` without a borrower or a tool, for a borrower :func:`borrower` would not make, and for a reason of no
+    other set, None included, naming it: the schema has no such line, and the borrower's airlock and the reason label
+    ``aisolate_lending_refusals``, whose labels are of a closed set."""
     if borrower is None:
         raise ValueError("a lent call's refusal names its borrower")
     if tool is None:
@@ -200,14 +215,14 @@ def tool_call_line(ts, trace_id, space, airlock, version, revision, user, client
     which the schema has no line for.
 
     ``borrower`` is the airlock a call the lending entry relayed came from, as :func:`borrower` makes it, written right
-    after ``client``; None on a line of the door, which then has no such key at all, so its bytes stay those every
-    reader of the trail already takes."""
+    after ``client``, ``ValueError`` for any other; None on a line of the door, which then has no such key at all, so
+    its bytes stay those every reader of the trail already takes."""
     if outcome not in _TOOL_CALL_OUTCOMES:
         raise ValueError("a tool call is answered or an error")
     line = {"ts": instant(ts), "event": "tool_call", "trace_id": trace_id, "space": space, "airlock": airlock,
             "version": version, "revision": revision, "user": user, "client": client}
     if borrower is not None:
-        line["borrower"] = borrower
+        line["borrower"] = _checked_borrower(borrower)
     line.update({"outcome": outcome, "tools": [tool], "duration_ms": duration_ms})
     return line
 
@@ -608,14 +623,16 @@ class AuditLog:
     @staticmethod
     def _count(line: dict) -> None:
         airlock, version = line["airlock"], line["version"]
-        # By the borrowing airlock alone: the airlocks a version lends to are a closed set, the version a borrowing pod
-        # states is not
-        lent_to = line["borrower"]["airlock"] if line.get("borrower") is not None else None
+        # The key alone says the call was lent: the builders write no borrower as absent and refuse any audit.borrower
+        # would not make. Labelled by the borrowing airlock alone: the airlocks a version lends to are a closed set, the
+        # version a borrowing pod states is not
+        lent = "borrower" in line
+        lent_to = line["borrower"]["airlock"] if lent else None
         if line["event"] == "tool_call":
             # By the version's tool: neither the door nor the lending entry relays a call to a tool the version does
             # not serve
             tool = line["tools"][0]["name"]
-            if lent_to is not None:
+            if lent:
                 LENDING_CALLS.labels(airlock=airlock, version=version, borrower=lent_to, tool=tool,
                                      outcome=line["outcome"]).inc()
             else:
@@ -625,7 +642,7 @@ class AuditLog:
         if line["event"] == "refusal":
             REFUSALS.labels(airlock=airlock, version=version, reason=line["reason"]).inc()
             # Never by the tool the refused call named: that is the caller's text, no closed set
-            if lent_to is not None:
+            if lent:
                 LENDING_REFUSALS.labels(airlock=airlock, version=version, borrower=lent_to,
                                         reason=line["reason"]).inc()
             return
