@@ -127,19 +127,19 @@ those marks is `admission/tool-server.json`'s. That runner refuses the file when
 and `lending`, as `libs/runtime-python`'s does, rather than judge it by whichever mark it reads first.
 
 A case marked `"lending": true` is judged by the lending form instead (`Principal.lendingAdmissionFailure`, Python
-`Principal.lending_admission_failure`): the admission at the lending entry of the version an airlock lends from, and
-the tool server's of a call that version's airlock pod relays from there, marked as lent. The runner passes the roles
-and the clients as above and the case's testers, and neither the airlock's `callers` nor its `toolCallers`: the
-lending, proved by its secret, stands in the place of every caller list. A token without a string `email` whose `azp`
-is one of the clients is admitted, roles not consulted, whether or not it is a tool caller as well
-(`lending-machine-client-listed`, `lending-machine-client-that-is-no-tool-caller`); a tool caller is no machine
-client, and nor is a client the airlock does not list (`lending-tool-caller-is-no-machine-client`,
-`lending-machine-client-not-listed`), `*` among the clients no wildcard. Any other token, one without an e-mail among
-them (`lending-token-without-an-email-holding-a-role`, as `email-not-needed` in the other two forms), needs one of its
-roles listed, else `role`; its `azp` is not looked at, so a client on no list, a caller, a tool caller and a token
-without one are
-judged alike, and the refusal is never `client`: `libs/identity` `PrincipalTest` runs every case of the file through
-the lending form to hold that. A draft's testers are then checked as at the chat.
+`Principal.lending_admission_failure`): the admission at the lending entry of the version an airlock lends from, and the
+tool server's of a call that version's airlock pod relays from there, marked as lent. The runner passes the roles and
+the clients as above and the case's testers, and neither the airlock's `callers` nor its `toolCallers`: the lending,
+proved by its secret, stands in the place of every caller list. A token without a string `email` whose `azp` is one of
+the clients is admitted, roles not consulted, whether or not it is a tool caller as well
+(`lending-machine-client-listed`, `lending-machine-client-that-is-no-tool-caller`); a caller or a tool caller is no
+machine client, and nor is a client the airlock does not list (`lending-caller-is-no-machine-client`,
+`lending-tool-caller-is-no-machine-client`, `lending-machine-client-not-listed`), `*` among the clients no wildcard. Any
+other token, one without an e-mail among them (`lending-token-without-an-email-holding-a-role`, as `email-not-needed` in
+the other two forms), needs one of its roles listed, else `role`; its `azp` is not looked at, so a client on no list, a
+caller, a tool caller and a token without one are judged alike, and the refusal is never `client`: `libs/identity`
+`PrincipalTest` runs every case of the file through the lending form to hold that. A draft's testers are then checked as
+at the chat.
 
 The airlock's chat and door answer a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
@@ -194,16 +194,17 @@ lending version's airlock pod adds to a call it relays from its lending entry, i
 (`Principal.lendingAdmissionFailure`, see admission/airlock.json): the policy's roles, its clients and a draft's
 testers, neither its `callers` nor its `tool_callers` read, so a person is admitted through a client on no list
 (`lending-admitted`) and refused through it without the mark (`lending-without-the-mark-is-judged-by-callers`). A
-machine client is one the policy's `clients` name, and no other: a token without an e-mail through a tool caller holds
-no role and is refused (`lending-tool-caller-is-no-machine-client`). The tool must be among the policy's `tools` and
-among those `lent` lends the airlock the mark names, the file read at that call: a tool lent and not listed by the
-version, listed and not lent, lent to another airlock, or a mark naming an airlock nothing is lent to is refused, and so
-is any call when `lent` lends nothing. Each runner counts the reads of `lent`: at most one, and none for a call that
-does not carry the lending's mark alone or whose pin finds no policy, so a call without the mark costs no read. The mark
-is a JSON string that is not empty (Java `GovernedToolsConfig.readBorrower`, Python `PolicySource.borrower`): `true`, a
-number, an object, `""` and `null` are no mark, and the call is judged as any other, by its callers, so a call carrying
-one is refused through a client on no list (`lending-mark-true`, `-number`, `-object`, `-empty-string`, `-null`) and
-admitted through a caller (`lending-mark-that-is-no-mark-is-a-question` for `true`, `lending-mark-number-is-a-question`,
+machine client is one the policy's `clients` name, and no other: a token without an e-mail through a caller or a tool
+caller holds no role and is refused (`lending-caller-is-no-machine-client`, `lending-tool-caller-is-no-machine-client`).
+The tool must be among the policy's `tools` and among those `lent` lends the airlock the mark names, the file read at
+that call: a tool lent and not listed by the version, listed and not lent, lent to another airlock, or a mark naming an
+airlock nothing is lent to is refused, and so is any call when `lent` lends nothing. Each runner counts the reads of
+`lent`: at most one, and none for a call that does not carry the lending's mark alone or whose pin finds no policy, so a
+call without the mark costs no read. The mark is a JSON string that is not empty (Java
+`GovernedToolsConfig.readBorrower`, Python `PolicySource.borrower`): `true`, a number, an object, `""` and `null` are no
+mark, and the call is judged as any other, by its callers, so a call carrying one is refused through a client on no list
+(`lending-mark-true`, `-number`, `-object`, `-empty-string`, `-null`) and admitted through a caller
+(`lending-mark-that-is-no-mark-is-a-question` for `true`, `lending-mark-number-is-a-question`,
 `lending-mark-object-is-a-question`, `lending-mark-empty-string-is-a-question`, `lending-mark-null-is-a-question`).
 White space is a string that is not empty: `" "` is a mark naming an airlock nothing is lent to, so its call is refused
 through a caller all the same, the lending form never falling back to the callers

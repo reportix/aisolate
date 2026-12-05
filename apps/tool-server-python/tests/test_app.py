@@ -35,6 +35,9 @@ LENT_TO_BUDGET_VIEW = json.dumps({"to": [{
     "space": "finance", "airlock": "budget-view", "tools": ["read_records"],
     "secretSha256": "8c5eea4fac5973c35158bc015f536aa9fafd5fc80cba92799145b678464b73ba"}]})
 """The same version's file once workforce-cost's lending is withdrawn: another one is left."""
+SILENT_DENY = {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": REVISION, "rules": [],
+               "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "hr"}
+"""hr's answer to a call its policy turns away: the empty result, never an error."""
 ENTITY = Entity("hr.e", "hr.e e", "id", Column("id", "e.id", ColumnType.NUMBER), Column("name", "e.name", ColumnType.TEXT))
 RULES = RuleSet.parse(json.dumps({"entity": "hr.e", "rules": [
     {"name": "all", "principals": {"role": "staff"}, "actions": ["read"], "effect": "allow", "row_filter": "true"}]}))
@@ -220,11 +223,6 @@ async def test_given_unpublished_tool_when_called_then_json_rpc_error(served: An
 
     # Assert
     assert refused.group_contains(MCPError, match="Unknown tool: unlisted", depth=None)
-
-
-SILENT_DENY = {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": REVISION, "rules": [],
-               "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "hr"}
-"""hr's answer to a call its policy turns away: the empty result, never an error."""
 
 
 @pytest.mark.anyio

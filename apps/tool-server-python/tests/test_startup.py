@@ -1,8 +1,9 @@
+import contextlib
 import dataclasses
 import json
 import platform
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx2
@@ -156,6 +157,31 @@ def _revision(env: dict[str, str]) -> str:
     return config.load(env["AISOLATE_CONFIG_DIR"], None).revision
 
 
+@contextlib.asynccontextmanager
+async def _session(deployed: dict[str, Any], env: dict[str, str], name: str) -> AsyncIterator[ClientSession]:
+    """An MCP session with the server ``start`` builds from ``env``, the staff user's token its bearer."""
+    issuer = Starlette(routes=[Route("/certs", lambda _: JSONResponse(jwks()))])
+    with Running(issuer) as idp:
+        env = env | {"SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI": f"{idp}/certs"}
+        with Running(_start(deployed, env, name)) as url:
+            async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token(CLAIMS)}"}) as http:
+                async with streamable_http_client(f"{url}/mcp", http_client=http) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        yield session
+
+
+def _lent_to(deployed: dict[str, Any]) -> dict[str, str]:
+    """The ``_meta`` of a call a's airlock pod relays from its lending entry, lent to workforce-cost."""
+    return {"airlock": "a", "version": "v1", "revision": _revision(deployed["env"]), "borrower": "workforce-cost"}
+
+
+def _refused(revision: str) -> dict[str, Any]:
+    """The answer to a call the server turns away: the empty result, never an error."""
+    return {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": revision, "rules": [],
+            "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "staff"}
+
+
 @pytest.mark.anyio
 async def test_given_a_lending_directory_when_the_server_starts_then_it_reads_the_file_at_each_marked_call(
         deployed: dict[str, Any], tmp_path: Path) -> None:
@@ -167,31 +193,38 @@ async def test_given_a_lending_directory_when_the_server_starts_then_it_reads_th
     lent_to_budget_view = json.dumps({"to": [{
         "space": "finance", "airlock": "budget-view", "tools": ["read_people"],
         "secretSha256": "8c5eea4fac5973c35158bc015f536aa9fafd5fc80cba92799145b678464b73ba"}]})
-    issuer = Starlette(routes=[Route("/certs", lambda _: JSONResponse(jwks()))])
-    with Running(issuer) as idp:
-        env = deployed["env"] | {"AISOLATE_LENDING_DIR": str(tmp_path),
-                                 "SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI": f"{idp}/certs"}
-        marked = {"airlock": "a", "version": "v1", "revision": _revision(env), "borrower": "workforce-cost"}
-        with Running(_start(deployed, env, "lending")) as url:
-            async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token(CLAIMS)}"}) as http:
-                async with streamable_http_client(f"{url}/mcp", http_client=http) as (read, write):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
+    env = deployed["env"] | {"AISOLATE_LENDING_DIR": str(tmp_path)}
+    marked = _lent_to(deployed)
 
-                        # Act: a marked call before the file, one once it lends read_people to workforce-cost, and
-                        # one once that lending is withdrawn, on the server started before all three
-                        before = await session.call_tool("read_people", {}, meta=marked)
-                        (tmp_path / lent.FILE).write_text(lent_to_workforce_cost)
-                        lent_call = await session.call_tool("read_people", {}, meta=marked)
-                        (tmp_path / lent.FILE).write_text(lent_to_budget_view)
-                        withdrawn = await session.call_tool("read_people", {}, meta=marked)
+    # Act: a marked call before the file, one once it lends read_people to workforce-cost, and one once that lending
+    # is withdrawn, on the server started before all three
+    async with _session(deployed, env, "lending") as session:
+        before = await session.call_tool("read_people", {}, meta=marked)
+        (tmp_path / lent.FILE).write_text(lent_to_workforce_cost)
+        lent_call = await session.call_tool("read_people", {}, meta=marked)
+        (tmp_path / lent.FILE).write_text(lent_to_budget_view)
+        withdrawn = await session.call_tool("read_people", {}, meta=marked)
 
     # Assert: refused, admitted, refused: the file of AISOLATE_LENDING_DIR, read at each call
-    refused = {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": marked["revision"], "rules": [],
-               "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "staff"}
-    assert not before.is_error and json.loads(before.content[0].text) == refused
+    assert not before.is_error and json.loads(before.content[0].text) == _refused(marked["revision"])
     assert lent_call.is_error and lent_call.meta == {"error": "unreachable", "data_source": "staff"}
-    assert not withdrawn.is_error and json.loads(withdrawn.content[0].text) == refused
+    assert not withdrawn.is_error and json.loads(withdrawn.content[0].text) == _refused(marked["revision"])
+
+
+@pytest.mark.anyio
+async def test_given_no_lending_directory_when_the_server_starts_then_a_marked_call_is_denied(
+        deployed: dict[str, Any]) -> None:
+    # Arrange: AISOLATE_LENDING_DIR unset, as a local run. The staff user holds the space's role and a's callers admit
+    # any client, so the call is refused by its mark alone, and one admitted would reach the data source.
+    env = {key: value for key, value in deployed["env"].items() if key != "AISOLATE_LENDING_DIR"}
+    marked = _lent_to(deployed)
+
+    # Act
+    async with _session(deployed, env, "no-lending") as session:
+        result = await session.call_tool("read_people", {}, meta=marked)
+
+    # Assert: no directory lends nothing: the silent empty result, never a tool error
+    assert not result.is_error and json.loads(result.content[0].text) == _refused(marked["revision"])
 
 
 @pytest.mark.parametrize(
