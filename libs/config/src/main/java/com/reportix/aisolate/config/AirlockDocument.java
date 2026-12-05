@@ -6,8 +6,8 @@ import java.util.List;
 /**
  * An airlock as the AIsolate UI defines it: the space it belongs to, its name, its description, who
  * may ask it, the LLMs and data sources its versions see beside the space's and the global ones,
- * and whether it keeps conversations. What runs is its versions', which name it; before the first
- * deploy it has none.
+ * whether it keeps conversations, and the tools of one of its versions it lends to other airlocks.
+ * What runs is its versions', which name it; before the first deploy it has none.
  */
 public record AirlockDocument(Metadata metadata, Spec spec) {
 
@@ -17,6 +17,8 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
    * @param dataSources its own data sources, beside its space's and the global ones
    * @param conversations what it keeps of conversations; null, as every airlock written before the
    *     setting, keeps none and is written back without the key
+   * @param lending the tools it lends to other airlocks; null, as every airlock written before the
+   *     block, lends none and is written back without the key, so its revision stays as it was
    */
   public record Spec(
       String space,
@@ -25,13 +27,26 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
       Access access,
       List<Llm> llms,
       List<DataSource> dataSources,
-      Conversations conversations) {
+      Conversations conversations,
+      Lending lending) {
     public Spec {
       llms = llms == null ? List.of() : List.copyOf(llms);
       dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
     }
 
-    /** An airlock that says nothing of conversations. */
+    /** An airlock that lends nothing. */
+    public Spec(
+        String space,
+        String displayName,
+        String description,
+        Access access,
+        List<Llm> llms,
+        List<DataSource> dataSources,
+        Conversations conversations) {
+      this(space, displayName, description, access, llms, dataSources, conversations, null);
+    }
+
+    /** An airlock that says nothing of conversations and lends nothing. */
     public Spec(
         String space,
         String displayName,
@@ -39,12 +54,52 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
         Access access,
         List<Llm> llms,
         List<DataSource> dataSources) {
-      this(space, displayName, description, access, llms, dataSources, null);
+      this(space, displayName, description, access, llms, dataSources, null, null);
+    }
+
+    /**
+     * The same spec without its lending block: what a version's pods are served, since their
+     * revision hashes the Airlock and a new revision restarts them, and a lending must restart
+     * neither airlock.
+     */
+    public Spec withoutLending() {
+      return new Spec(space, displayName, description, access, llms, dataSources, conversations);
     }
   }
 
   /** keep: null reads false. retentionDays: null for the install's. */
   public record Conversations(Boolean keep, Integer retentionDays) {}
+
+  /**
+   * The tools of one version of this airlock that other airlocks may call, each through its own
+   * airlock pod. The loader checks the block alone: whether the version can lend, whether it has
+   * the tools and whether each borrowing airlock is in the named space change without the block
+   * changing, so the controller tells them.
+   *
+   * @param version the label of the version whose tools are lent; required once {@code to} holds an
+   *     entry
+   * @param to an entry per borrowing airlock, in the order written; none lends nothing
+   */
+  public record Lending(String version, List<Borrower> to) {
+    public Lending {
+      to = to == null ? List.of() : List.copyOf(to);
+    }
+  }
+
+  /**
+   * One borrowing airlock and what it is lent.
+   *
+   * @param space the borrowing airlock's space: an airlock id can be freed and taken by another
+   *     team, so the space ties the lending to the team it was meant for
+   * @param airlock the borrowing airlock's id, never this airlock's
+   * @param tools the tools lent to it, by the names the lending version lists, at least one; no
+   *     wildcard, and no borrowed tool, which would lend it onward
+   */
+  public record Borrower(String space, String airlock, List<String> tools) {
+    public Borrower {
+      tools = tools == null ? List.of() : List.copyOf(tools);
+    }
+  }
 
   /**
    * Who may ask every version of the airlock besides holders of its space's roles: holders of its
@@ -90,5 +145,15 @@ public record AirlockDocument(Metadata metadata, Spec spec) {
   /** False unless the document says spec.conversations.keep: true. */
   public boolean keepsConversations() {
     return spec.conversations() != null && Boolean.TRUE.equals(spec.conversations().keep());
+  }
+
+  /** The block is there and lends to at least one airlock. */
+  public boolean lends() {
+    return spec != null && spec.lending() != null && !spec.lending().to().isEmpty();
+  }
+
+  /** The same document without its lending block ({@link Spec#withoutLending}). */
+  public AirlockDocument withoutLending() {
+    return spec == null ? this : new AirlockDocument(metadata, spec.withoutLending());
   }
 }

@@ -22,6 +22,11 @@ GLOBAL = "aisolate"
 """The one ``Global`` document's name."""
 LLM_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 LLM_ID_RULE = "1 to 41 lowercase letters, digits, _ or -, starting with a letter or digit"
+# Java's Names.SLUG and Names.VERSION_LABEL, each taken whole (fullmatch), as Java's matches() takes it.
+SLUG = re.compile(r"[a-z]([a-z0-9-]{0,39}[a-z0-9])")
+SLUG_RULE = "use 2 to 41 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen"
+VERSION_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?")
+VERSION_RULE = "1 to 31 lowercase letters, digits or dashes, not starting or ending with a dash"
 _LLMS = [{"id": str, "provider": str, "url": str, "model": str, "secretRef": str}]
 _DATA_SOURCES = [{"id": str, "url": str, "secretRef": str}]
 _HANDLERS = {"handlers": [str]}
@@ -34,7 +39,8 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
     "Airlock": {"metadata": {"name": str}, "spec": {
         "space": str, "displayName": str, "description": str, "access": {
             "roles": [str], "callers": [str], "clients": [str], "toolCallers": [str]},
-        "llms": _LLMS, "dataSources": _DATA_SOURCES, "conversations": {"keep": bool, "retentionDays": int}}},
+        "llms": _LLMS, "dataSources": _DATA_SOURCES, "conversations": {"keep": bool, "retentionDays": int},
+        "lending": {"version": str, "to": [{"space": str, "airlock": str, "tools": [str]}]}}},
     # No dataSources: a data source needs a login, and a version holds no credential.
     "AirlockVersion": {"metadata": {"name": str}, "spec": {
         "airlock": str, "version": str, "description": str,
@@ -115,6 +121,27 @@ class Gateway:
 
 
 @dataclass(frozen=True, slots=True)
+class Borrower:
+    """One airlock an airlock lends tools to (Java: ``AirlockDocument.Borrower``)."""
+
+    space: str
+    """Its space: an airlock id can be freed and taken by another team, so the space ties the lending to the team it
+    was meant for."""
+    airlock: str
+    tools: tuple[str, ...]
+    """The tools lent to it, by the names the lending version lists, as written, in their order."""
+
+
+@dataclass(frozen=True, slots=True)
+class Lending:
+    """``spec.lending`` of an Airlock: the version whose tools are lent and an entry per borrowing airlock (Java:
+    ``AirlockDocument.Lending``). Without an entry it lends nothing."""
+
+    version: str | None
+    to: tuple[Borrower, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Version:
     """One served AirlockVersion with everything resolved."""
 
@@ -147,6 +174,8 @@ class Version:
     for a draft nobody can ask. None for a version that is no draft, which is why it has no default."""
     gateway: Gateway | None = None
     """None for a chat version."""
+    lending: Lending | None = None
+    """Its airlock's ``spec.lending`` as written; None when the Airlock has none or the key has nothing under it."""
 
     @property
     def main_llm(self) -> Llm:
@@ -459,6 +488,68 @@ def _gateway(spec: dict[str, Any], tools: tuple[str, ...], handlers: Mapping[Sta
     return Gateway(tuple(models), tuple(on_behalf_of))
 
 
+def _blank_as_java(value: Any) -> bool:
+    """Blank as Java's ``String.isBlank`` tells it, which a no-break space is not: an id Java refuses by its rule must
+    be refused here by the same sentence, never as missing."""
+    return not isinstance(value, str) or not value.strip(_JAVA_WHITESPACE)
+
+
+def _lending_problems(lending: dict[str, Any] | None, airlock: str) -> list[str]:
+    """Java's ``validateLending``: the block alone, as written. What it names that does not hold now (a version that
+    cannot lend, a tool it lacks, an airlock not in its space) is the controller's to tell, and lends nothing or less.
+    An airlock stands in one entry, whatever the spaces, so what it is lent never depends on which entry is read."""
+    if lending is None:
+        return []
+    version, to = lending.get("version"), lending.get("to") or []
+    problems = []
+    if _blank_as_java(version):
+        if to:
+            problems.append("spec.lending.version is required")
+    elif not VERSION_LABEL.fullmatch(version):
+        problems.append(f"spec.lending.version {version}: {VERSION_RULE}")
+    seen: set[str] = set()
+    repeated: dict[str, None] = {}
+    for i, entry in enumerate(to):
+        at = f"spec.lending.to[{i}]"
+        space, borrower = _get(entry, "space"), _get(entry, "airlock")
+        if _blank_as_java(space):
+            problems.append(f"{at}.space is required")
+        elif not SLUG.fullmatch(space):
+            problems.append(f"{at}.space {space}: {SLUG_RULE}")
+        if _blank_as_java(borrower):
+            problems.append(f"{at}.airlock is required")
+        else:
+            if not SLUG.fullmatch(borrower):
+                problems.append(f"{at}.airlock {borrower}: {SLUG_RULE}")
+            elif borrower == airlock:
+                problems.append(f"{at}.airlock {borrower} is this airlock: an airlock cannot lend to itself")
+            if borrower in seen:
+                repeated[borrower] = None  # told once, however many times
+            seen.add(borrower)
+        problems += _lent_tool_problems(_get(entry, "tools") or [], f"{at}.tools")
+    return problems + [f"spec.lending.to lists {listed} twice" for listed in repeated]
+
+
+def _lent_tool_problems(tools: list[str | None], at: str) -> list[str]:
+    """At least one, held to the names every version's tools are held to; a tool with ``/`` is a borrowed one, never
+    lent onward, and ``*`` is no wildcard, since it would lend tools nobody named."""
+    if not tools:
+        return [f"{at} needs at least one tool"]
+    problems = [f"{at} {p}" for p in _name_problems("name", tuple(tools))]
+    named = [t for t in tools if isinstance(t, str)]
+    problems += [f"{at} {t} is a borrowed tool: no tool is lent onward" for t in dict.fromkeys(named) if "/" in t]
+    return problems + ([f"{at} * is no wildcard: list each tool"] if "*" in named else [])
+
+
+def _lending(block: dict[str, Any] | None) -> Lending | None:
+    """``spec.lending`` as written; None when absent or with nothing under it, as Java reads it."""
+    if block is None:
+        return None
+    return Lending(block.get("version"), tuple(
+        Borrower(_get(entry, "space"), _get(entry, "airlock"), tuple(_get(entry, "tools") or ()))
+        for entry in block.get("to") or ()))
+
+
 def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], problems: list[str]) -> dict[str, Version]:
     """The references the pods must not serve without, and every version resolved."""
     spaces, airlocks = documents["Space"], documents["Airlock"]
@@ -483,6 +574,7 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         days = _get(spec, "conversations", "retentionDays")
         if days is not None and days < 1:
             problems.append(f"{where}: spec.conversations.retentionDays must be at least 1")
+        problems += [f"{where}: {p}" for p in _lending_problems(spec.get("lending"), name)]
     versions = {}
     for name, version in documents["AirlockVersion"].items():
         where = f"{file_of[f'AirlockVersion/{name}']}: AirlockVersion {name}"
@@ -549,6 +641,6 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
             tuple(llms[k] for k in sorted(llms)), tuple(data_sources[k] for k in sorted(data_sources)), access, code,
             # Off unless said: true alone keeps, never a value Python would merely take for true.
             _get(airlock_spec, "conversations", "keep") is True,
-            testers, gateway,
+            testers, gateway, _lending(airlock_spec.get("lending")),
         )
     return versions

@@ -332,6 +332,7 @@ public final class ConfigurationLoader {
         }
         validateAirlockAccess(spec.access(), where);
         validateConversations(spec.conversations(), where);
+        validateLending(airlock, where);
         validateLlms(spec.llms(), where + ": spec.llms");
         validateDataSources(spec.dataSources(), where + ": spec.dataSources");
       }
@@ -389,6 +390,74 @@ public final class ConfigurationLoader {
           && conversations.retentionDays() != null
           && conversations.retentionDays() < 1) {
         problems.add(where + ": spec.conversations.retentionDays must be at least 1");
+      }
+    }
+
+    /**
+     * The block alone, as written: what it names that does not hold now (a version that cannot
+     * lend, a tool it lacks, an airlock not in its space) is the controller's to tell, and lends
+     * nothing or less. An airlock stands in one entry, whatever the spaces, so what it is lent
+     * never depends on which entry is read. A tool with a {@code /} is a borrowed one, never lent
+     * onward; a {@code *} is no wildcard, since it would lend tools nobody named.
+     */
+    private void validateLending(AirlockDocument airlock, String where) {
+      AirlockDocument.Lending lending = airlock.spec().lending();
+      if (lending == null) {
+        return;
+      }
+      if (blank(lending.version())) {
+        if (!lending.to().isEmpty()) {
+          problems.add(where + ": spec.lending.version is required");
+        }
+      } else if (!Names.VERSION_LABEL.matcher(lending.version()).matches()) {
+        problems.add(
+            where + ": spec.lending.version " + lending.version() + ": " + Names.VERSION_RULE);
+      }
+      Set<String> seen = new HashSet<>();
+      Set<String> repeated = new LinkedHashSet<>();
+      for (int i = 0; i < lending.to().size(); i++) {
+        AirlockDocument.Borrower borrower = lending.to().get(i);
+        String entry = where + ": spec.lending.to[" + i + "]";
+        if (blank(borrower.space())) {
+          problems.add(entry + ".space is required");
+        } else if (!Names.SLUG.matcher(borrower.space()).matches()) {
+          problems.add(entry + ".space " + borrower.space() + ": " + Names.SLUG_RULE);
+        }
+        if (blank(borrower.airlock())) {
+          problems.add(entry + ".airlock is required");
+        } else {
+          if (!Names.SLUG.matcher(borrower.airlock()).matches()) {
+            problems.add(entry + ".airlock " + borrower.airlock() + ": " + Names.SLUG_RULE);
+          } else if (borrower.airlock().equals(airlock.name())) {
+            problems.add(
+                entry
+                    + ".airlock "
+                    + borrower.airlock()
+                    + " is this airlock: an airlock cannot lend to itself");
+          }
+          if (!seen.add(borrower.airlock())) {
+            repeated.add(borrower.airlock());
+          }
+        }
+        validateLentTools(borrower.tools(), entry + ".tools");
+      }
+      repeated.forEach(
+          borrowed -> problems.add(where + ": spec.lending.to lists " + borrowed + " twice"));
+    }
+
+    private void validateLentTools(List<String> tools, String at) {
+      if (tools.isEmpty()) {
+        problems.add(at + " needs at least one tool");
+        return;
+      }
+      validateNames("name", tools, at);
+      tools.stream()
+          .filter(tool -> tool.contains("/"))
+          .distinct()
+          .forEach(tool ->
+              problems.add(at + " " + tool + " is a borrowed tool: no tool is lent onward"));
+      if (tools.contains("*")) {
+        problems.add(at + " * is no wildcard: list each tool");
       }
     }
 

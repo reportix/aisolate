@@ -961,6 +961,71 @@ class ConfigurationLoaderTest {
     assertThat(configuration.revision()).isEqualTo("bc236b3f290a");
   }
 
+  @Test
+  void givenAnAirlockWithoutLending_whenWritten_thenItsCanonicalFormIsAsBeforeTheField() {
+    // Arrange: the fixture's Airlock, and the same one built as every caller built it before the
+    // field, with the seven-argument constructor
+    AirlockDocument airlock = ConfigurationLoader.load(FIXTURES).airlocks().get("hr-assistant");
+    AirlockDocument.Spec spec = airlock.spec();
+    AirlockDocument before =
+        new AirlockDocument(
+            airlock.metadata(),
+            new AirlockDocument.Spec(
+                spec.space(),
+                spec.displayName(),
+                spec.description(),
+                spec.access(),
+                spec.llms(),
+                spec.dataSources(),
+                spec.conversations()));
+
+    // Act
+    String canonical = ConfigurationLoader.canonical(airlock);
+
+    // Assert: byte for byte, since one more key would give every airlock already deployed another
+    // revision
+    assertThat(canonical)
+        .doesNotContain("lending")
+        .isEqualTo(ConfigurationLoader.canonical(before));
+  }
+
+  @Test
+  void
+      givenAnAirlockWithLending_whenWithoutLending_thenTheDocumentAndTheRevisionOfTheSetAreThoseWithoutTheBlock()
+          throws IOException {
+    // Arrange: the fixtures, and the same with hr-assistant lending one tool of its version
+    Configuration plain = ConfigurationLoader.load(FIXTURES);
+    Configuration lending =
+        ConfigurationLoader.parse(
+            edited(
+                "displayName: Acme HR assistant",
+                "displayName: Acme HR assistant\n"
+                    + "  lending:\n"
+                    + "    version: v1\n"
+                    + "    to:\n"
+                    + "    - {space: planning, airlock: workforce-cost, tools: [read_records]}"));
+    AirlockDocument lender = lending.airlocks().get("hr-assistant");
+
+    // Act
+    AirlockDocument without = lender.withoutLending();
+    Map<String, AirlockDocument> airlocks = new LinkedHashMap<>(lending.airlocks());
+    airlocks.replaceAll((name, airlock) -> airlock.withoutLending());
+    String revision =
+        ConfigurationLoader.revision(
+            lending.global(), lending.spaces(), airlocks, lending.airlockVersions());
+
+    // Assert: the pods are served the documents without the block, so a lending changes no
+    // revision and restarts no pod
+    assertThat(lender.lends()).isTrue();
+    assertThat(lending.revision()).isNotEqualTo(plain.revision());
+    assertThat(without.lends()).isFalse();
+    assertThat(without.spec().lending()).isNull();
+    assertThat(without).isEqualTo(plain.airlocks().get("hr-assistant"));
+    assertThat(ConfigurationLoader.canonical(without))
+        .isEqualTo(ConfigurationLoader.canonical(plain.airlocks().get("hr-assistant")));
+    assertThat(revision).isEqualTo(plain.revision());
+  }
+
   @ParameterizedTest
   @CsvSource(
       delimiter = '|',
