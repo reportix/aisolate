@@ -161,6 +161,29 @@ class AuditTextOpenerTest {
         .containsEntry("tools[2].args", calls.get(2).get("args"));
   }
 
+  @Test
+  void givenASealedLentCall_whenOpened_thenItsArgumentsAreReadAndItsBorrowerIsAsStored()
+      throws Exception {
+    // Arrange: a call the lending entry relayed, as the table keeps it
+    JsonNode stored = stored("tool-call-lent");
+    JsonNode written = line("tool-call-lent");
+
+    // Act
+    Map<String, JsonNode> parts = AuditTextOpener.open(stored, privateKey("key"));
+    ObjectNode clear = AuditTextOpener.clear(stored, parts);
+
+    // Assert: its one part is the call's arguments; the borrower is no part, and the line before
+    // sealing names it as the stored line does, the three names the pod wrote
+    assertThat(parts)
+        .containsExactly(Map.entry("tools[0].args", written.path("tools").path(0).path("args")));
+    assertThat(clear.path("tools").path(0).path("args"))
+        .isEqualTo(written.path("tools").path(0).path("args"));
+    assertThat(clear.path("borrower"))
+        .isEqualTo(stored.path("borrower"))
+        .isEqualTo(written.path("borrower"));
+    assertThat(clear.path("text").asString()).isEqualTo("clear");
+  }
+
   static Stream<Arguments> forms() {
     List<Arguments> forms = new ArrayList<>();
     for (String id : SealedLines.cases()) {

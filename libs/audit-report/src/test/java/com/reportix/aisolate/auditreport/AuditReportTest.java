@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,6 +19,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** A context per row, its keys as typed dimensions, and the row's facts in it. */
 class AuditReportTest {
@@ -27,6 +31,11 @@ class AuditReportTest {
 
   private static final AuditReport.Period OCTOBER =
       new AuditReport.Period(LocalDate.parse("2026-10-01"), LocalDate.parse("2026-10-31"));
+
+  /** The day of the lending entry's two example lines. */
+  private static final LocalDate EXAMPLES_DAY = LocalDate.parse("2026-12-05");
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   @Test
   void givenAuditLine_whenReported_thenAContextOfItsExchangeOverThePeriodAndItsFacts() {
@@ -166,6 +175,30 @@ class AuditReportTest {
         .contains("<aisolate:Outcome contextRef=\"c-1\">dont_know</aisolate:Outcome>");
   }
 
+  @Test
+  void givenALentCallAndItsRefusal_whenReported_thenTheCallIsLeftOutAndTheRefusalIsARefusal()
+      throws IOException {
+    // Arrange: the two lines of the lending entry, as its pod writes them; and the same two
+    // without their borrower, as the door writes a call and a refusal of its own
+    List<String> lent = List.of(example("tool-call-lent.json"), example("refusal-lent.json"));
+    List<String> atTheDoor = lent.stream().map(AuditReportTest::withoutBorrower).toList();
+
+    // Act
+    String reported = xml(lent);
+    String reportedAtTheDoor = xml(atTheDoor);
+
+    // Assert: the report reads exchanges and refusals alone, so the call adds no row, as a call at
+    // the door adds none; the refusal is one row, reported as any refusal, nothing of its borrower
+    assertThat(reported)
+        .isEqualTo(reportedAtTheDoor)
+        .contains(
+            "<aisolate:ExchangeId>7893fc148c67a1c51ee4abc71fbafe56</aisolate:ExchangeId>",
+            "<aisolate:User contextRef=\"c-1\">jasmine@example.com</aisolate:User>",
+            "<aisolate:Outcome contextRef=\"c-1\">refused</aisolate:Outcome>")
+        .doesNotContain(
+            "7d4deef3dc15c5233aabbc34c02b1d31", "context id=\"c-2\"", "planning", "workforce-cost");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"space", "airlock"})
   void givenAuditLineWithoutAnIdentifier_whenParsed_thenRefused(String field) {
@@ -186,22 +219,44 @@ class AuditReportTest {
    * of the line's key out, which no report reads.
    */
   private static String sealed(String caseId) {
-    String cases = System.getProperty("aisolate.conformance.dir");
-    if (cases == null) {
-      throw new IllegalStateException("the build passes aisolate.conformance.dir");
-    }
-    JsonMapper json = JsonMapper.builder().build();
-    for (JsonNode c :
-        json.readTree(Path.of(cases, "audit", "sealing.json").toFile()).path("cases")) {
+    for (JsonNode c : JSON.readTree(audit("sealing.json").toFile()).path("cases")) {
       if (c.path("id").asString().equals(caseId)) {
-        return json.writeValueAsString(c.path("expect").path("line"));
+        return JSON.writeValueAsString(c.path("expect").path("line"));
       }
     }
     throw new IllegalStateException("sealing.json has no case " + caseId);
   }
 
+  /** An example line of {@code conformance/cases/audit}, one line as its pod writes it. */
+  private static String example(String file) throws IOException {
+    return Files.readString(audit(file)).strip();
+  }
+
+  private static String withoutBorrower(String line) {
+    ObjectNode written = (ObjectNode) JSON.readTree(line);
+    written.remove("borrower");
+    return JSON.writeValueAsString(written);
+  }
+
+  private static Path audit(String file) {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    return Path.of(cases, "audit", file);
+  }
+
   private static String xml(AuditLine line) {
     return AuditReport.of(List.of(line), OCTOBER, AuditReport.Entity.parse("529900ALDERMOORHSP32"))
+        .xml();
+  }
+
+  /** The report of these log lines over the examples' day, as the backend's export builds it. */
+  private static String xml(List<String> logLines) {
+    return AuditReport.of(
+            logLines.stream().map(AuditLine::parse).filter(Objects::nonNull).toList(),
+            new AuditReport.Period(EXAMPLES_DAY, EXAMPLES_DAY),
+            AuditReport.Entity.parse("529900ALDERMOORHSP32"))
         .xml();
   }
 }

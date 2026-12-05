@@ -1,6 +1,8 @@
 package com.reportix.aisolate.backend.domain.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.opening.Opened;
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
@@ -15,24 +17,30 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The PDF names who asked, a person by e-mail and a machine client by its client id, names the
- * event of a line that is no exchange, and prints the text of a line stored before sealing from its
- * body. A sealed line's text is printed and reported only when the export's opening opened it. The
- * XBRL report holds exchanges and refusals alone. The PDF and the XBRL report are an airlock's: a
- * gateway's lines are in the JSON export alone, with an opening or without.
+ * The PDF names who asked, a person by e-mail and a machine client by its client id, and the
+ * airlock a lent call came from, names the event of a line that is no exchange, and prints the text
+ * of a line stored before sealing from its body. A sealed line's text is printed and reported only
+ * when the export's opening opened it. The XBRL report holds exchanges and refusals alone. The PDF
+ * and the XBRL report are an airlock's: a gateway's lines are in the JSON export alone, with an
+ * opening or without.
  */
 class AuditExportTest {
 
@@ -307,6 +315,76 @@ class AuditExportTest {
     }
   }
 
+  static Stream<Arguments> linesWithAndWithoutABorrower() throws GeneralSecurityException {
+    String lent = SealedLines.sealed("tool-call-lent");
+    String block = "User eric@example.com Borrower planning/workforce-cost/v1 Outcome answered";
+    String none = "User eric@example.com Outcome answered";
+    return Stream.of(
+        arguments(named("a lent call", lent), Map.of(), block),
+        arguments(
+            named("a lent call the export's opening opened", lent),
+            Map.of(1L, opened("tool-call-lent")),
+            block),
+        arguments(
+            named(
+                "a lent call's refusal", SealedLines.sealedExample("refusal-lent.json", Map.of())),
+            Map.of(),
+            "User jasmine@example.com Borrower planning/workforce-cost/v1 Outcome refused, role"),
+        arguments(named("a call at the door", SealedLines.sealed("tool-call")), Map.of(), none),
+        // The ingest stores the field as the pod wrote it, unchecked: any value but an object of
+        // three names prints nothing of it
+        arguments(
+            named("borrower null", lentCall(line -> line.putNull("borrower"))), Map.of(), none),
+        arguments(
+            named(
+                "borrower a string",
+                lentCall(line -> line.put("borrower", "planning/workforce-cost/v1"))),
+            Map.of(),
+            none),
+        arguments(
+            named(
+                "borrower an array of the three",
+                lentCall(line ->
+                    line.putArray("borrower").add("planning").add("workforce-cost").add("v1"))),
+            Map.of(),
+            none),
+        arguments(
+            named(
+                "borrower without its version", lentCall(line -> borrower(line).remove("version"))),
+            Map.of(),
+            none),
+        arguments(
+            named(
+                "borrower whose airlock is null",
+                lentCall(line -> borrower(line).putNull("airlock"))),
+            Map.of(),
+            none),
+        arguments(
+            named(
+                "borrower whose version is a number",
+                lentCall(line -> borrower(line).put("version", 1))),
+            Map.of(),
+            none));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("linesWithAndWithoutABorrower")
+  void givenALentCall_whenExportedAsPdf_thenItsBlockNamesTheBorrower(
+      String body, Map<Long, Opened> opened, String block) throws IOException {
+    // Arrange
+    AuditRepository.Row row =
+        new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
+
+    // Act
+    String text = text(export.pdf(List.of(row), opened, heading("acme", null)));
+
+    // Assert: the borrower right after who asked, when the line names it as three names; beside
+    // that block, nothing of a borrower, neither a part of one nor its value as stored. No other
+    // field of these lines holds the label or the two names
+    assertThat(text).contains(block);
+    assertThat(text.replace(block, "")).doesNotContain("Borrower", "planning", "workforce-cost");
+  }
+
   @Test
   void givenAnExchangeAndAToolCallLine_whenXbrlExported_thenTheReportHoldsTheExchangeAlone()
       throws Exception {
@@ -332,6 +410,17 @@ class AuditExportTest {
 
   private static AuditExport.Heading heading(String space, Long opening) {
     return new AuditExport.Heading(space, null, null, null, Instant.now(), "eric", opening);
+  }
+
+  /** The lent call's sealed line, as a pod sends it, after {@code change}. */
+  private static String lentCall(Consumer<ObjectNode> change) {
+    ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.sealed("tool-call-lent"));
+    change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  private static ObjectNode borrower(ObjectNode line) {
+    return (ObjectNode) line.path("borrower");
   }
 
   /** The case's sealed line, as a pod sends it. */
