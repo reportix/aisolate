@@ -2,8 +2,8 @@
 caller reads it and as a log line prints it; what a completion begins with. Then a chat version's two OpenAI paths, over
 the pod (the twins of OpenAiChatIntegrationTest): the answer, plain and streamed, the conversation the caller carries
 and that nothing stores, each refusal with its body and its line, a failed exchange, a caller who leaves, the model
-list, the 401 on every path under a version's OpenAI base, and no log line carrying a key the caller chose or a
-question."""
+list, the 401 on every path under a version's OpenAI base, and no log line or span carrying a key the caller chose, a
+system message, an earlier question or the question."""
 
 import asyncio
 import json
@@ -21,7 +21,7 @@ from support import (APPENDED, ERIC, IN_FORMAT, IVY, OPENED, PATH, SALARY, Conve
                      Reply, Tools, Verifier, door_app, harness, lab, lines, pod_log, prompt, tool_call)
 
 from aisolate_airlock import audit, completions, prompts
-from aisolate_airlock.app import OPENAI_COMPLETIONS_ROUTE, _BadRequest, _chat_request
+from aisolate_airlock.app import OPENAI_COMPLETIONS_ROUTE, _RUNNING, _BadRequest, _chat_request
 from aisolate_airlock.completions import CompletionRefused
 from aisolate_airlock.conversations import DEFAULT_ID
 from aisolate_airlock.exchange import AgentLoop, IllegalStateException
@@ -506,9 +506,13 @@ async def test_given_the_caller_leaves_mid_stream_when_the_exchange_ends_then_it
             head.set()
 
     # Act: the stream opens before the exchange runs; the caller reads its head and leaves, and the pod is done with
-    # it before the model answers
+    # it before the model answers. The exchange runs on, detached: it is waited for to its end, so that whatever it
+    # logs as it ends is logged before the log is read
+    running = set(_RUNNING)
     await pod(_scope("POST", COMPLETIONS), receive, send)
+    detached = _RUNNING - running
     left.set()
+    await asyncio.wait_for(asyncio.gather(*detached), 10)
     for _ in range(1000):
         if out.getvalue():
             break
@@ -516,6 +520,7 @@ async def test_given_the_caller_leaves_mid_stream_when_the_exchange_ends_then_it
 
     # Assert: the exchange ran to its line, which names the format; nothing was thrown out of it, nor written after
     # the caller left
+    assert len(detached) == 1
     assert [(m["type"], m.get("status")) for m in sent] == [("http.response.start", 200)]
     [line] = lines(out)
     assert (line["event"], line["outcome"], line["format"]) == ("exchange", "answered", "openai")
@@ -596,40 +601,48 @@ async def test_given_a_path_no_version_of_the_pod_serves_when_asked_then_404_not
     assert (out.getvalue(), model.calls) == ("", [])
 
 
-async def test_given_a_callers_key_and_a_question_that_fails_when_refused_and_failed_then_no_log_line_carries_either(
+async def test_given_a_callers_key_and_a_failing_requests_messages_when_refused_and_failed_then_no_log_or_span_has_any(
         caplog):
-    # Arrange: a key only the caller chose, a question only the person typed; every record the pod logs is kept
+    # Arrange: a key only the caller chose; a system message, an earlier question and a question only the caller and
+    # the person wrote; every record the pod logs is kept
     caplog.set_level(logging.DEBUG)
     key = "zz_probe_key_zz"
+    system = "Answer as the probe-system-4d1b would."
+    earlier = "Which clause did the probe-earlier-5e8c name?"
     question = "Which clause binds the probe-question-7f3a?"
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": earlier},
+                {"role": "user", "content": question}]
     client, out = harness(Model(ModelUnavailable("ConnectError")))
     SPANS.clear()
 
     # Act
     refused = await client.post(COMPLETIONS, content=_body((), "Hi", model="hr", **{key: 1}), headers=bearer("good"))
-    failed = await client.post(COMPLETIONS, content=_body((), question, model="hr"), headers=bearer("good"))
+    failed = await client.post(COMPLETIONS, content=json.dumps({"model": "hr", "messages": messages}).encode("utf-8"),
+                               headers=bearer("good"))
 
     # Assert: the caller is told the key, which it must remove, and the question failed
     assert (refused.status_code, refused.json()) == (
         400, error(f"{key} is not a field this airlock takes", "invalid_request_error", "field", key))
     assert failed.status_code == 502
     # The audit trail carries the question by design; the pod's log, which logged the refusal by its code, and the
-    # spans carry neither
+    # spans carry none of the four
     logged = pod_log(caplog)
     for line in out.getvalue().splitlines():
         logged = logged.replace(line, "")
     assert "field (400)" in logged
-    assert [said for said in (key, question) if said in logged] == []
+    probes = ("zz_probe_key_zz", "probe-system-4d1b", "probe-earlier-5e8c", "probe-question-7f3a")
+    assert [probe for probe in probes if probe in logged] == []
     spans = json.dumps([{"name": s.name, "attributes": dict(s.attributes or {}), "status": s.status.description}
                         for s in SPANS.get_finished_spans()])
-    assert [said for said in (key, question) if said in spans] == []
+    assert [probe for probe in probes if probe in spans] == []
 
 
 @pytest.mark.parametrize(("stream", "status", "framed"), [(False, 502, "{}"), (True, 200, "data: {}\n\n")],
                          ids=["plain", "streamed"])
 async def test_given_an_exception_thrown_out_of_the_exchange_when_asked_then_exchange_failed_and_its_class_alone_logged(
         stream, status, framed, caplog, monkeypatch):
-    # Arrange: a bug of AIsolate's own, whose message quotes the question
+    # Arrange: a bug of AIsolate's own, whose message quotes the question; every record the pod logs is kept
+    caplog.set_level(logging.DEBUG)
     question = "Which clause binds the probe-question-9c2e?"
 
     async def broken(*args, **kwargs):

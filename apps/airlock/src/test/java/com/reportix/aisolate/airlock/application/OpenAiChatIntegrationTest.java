@@ -40,6 +40,9 @@ import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.HandlerJars;
 import com.reportix.aisolate.plugins.testing.PluginJars;
 import io.micrometer.observation.ObservationRegistry;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -65,6 +68,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -191,12 +195,20 @@ class OpenAiChatIntegrationTest {
     ScriptedChatModel scriptedChatModel() {
       return new ScriptedChatModel();
     }
+
+    /** The spans the pod would send to the OTLP endpoint. */
+    @Bean
+    InMemorySpanExporter spans() {
+      return InMemorySpanExporter.create();
+    }
   }
 
   @RegisterExtension final AuditCapture audit = new AuditCapture();
 
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
+  @Autowired InMemorySpanExporter spans;
+  @Autowired SdkTracerProvider tracerProvider;
 
   /** The pod's own, which a test can make say its buffer is full. */
   @MockitoSpyBean AuditLog auditLog;
@@ -210,6 +222,7 @@ class OpenAiChatIntegrationTest {
   void reset() {
     model.reset();
     BACKEND.reset();
+    spans.reset();
   }
 
   @AfterAll
@@ -613,7 +626,9 @@ class OpenAiChatIntegrationTest {
     }
     left.countDown();
 
-    // Assert: the exchange ran to its line, which names the format; nothing was thrown out of it
+    // Assert: the exchange ran to its line, which names the format; nothing was thrown out of it,
+    // and neither the pod nor its container logged an error for the writes that found no caller,
+    // a moment given after the line for whatever the container logs as the request ends
     assertThat(head).startsWith("HTTP/1.1 200");
     await().atMost(Duration.ofSeconds(10)).until(() -> !audit.lines().isEmpty());
     assertThat(audit.events())
@@ -623,7 +638,20 @@ class OpenAiChatIntegrationTest {
           assertThat(line.path("outcome").asString()).isEqualTo("answered");
           assertThat(line.path("format").asString()).isEqualTo("openai");
         });
-    assertThat(output.getAll()).doesNotContain("exchange failed for");
+    await()
+        .during(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(() -> {
+          assertThat(output.getAll().lines().filter(line -> line.contains(" ERROR ")))
+              .as("lines logged at ERROR")
+              .isEmpty();
+          assertThat(output.getAll())
+              .doesNotContain(
+                  "exchange failed for",
+                  "ClientAbortException",
+                  "Failed to complete",
+                  "Servlet.service()");
+        });
   }
 
   @Test
@@ -693,10 +721,13 @@ class OpenAiChatIntegrationTest {
   }
 
   @Test
-  void givenACallersKeyAndAQuestionThatFails_whenRefusedAndFailed_thenNoLogLineCarriesEither(
+  void givenACallersKeyAndAFailingRequestsMessages_whenRefusedAndFailed_thenNoLogOrSpanCarriesAny(
       CapturedOutput output) {
-    // Arrange: a key only the caller chose, a question only the person typed
+    // Arrange: a key only the caller chose; a system message, an earlier question and a question
+    // only the caller and the person wrote
     String key = "zz_probe_key_zz";
+    String system = "Answer as the probe-system-4d1b would.";
+    String earlier = "Which clause did the probe-earlier-5e8c name?";
     String question = "Which clause binds the probe-question-7f3a?";
     model.onCall(() -> {
       throw new TransientAiException("connection refused");
@@ -709,7 +740,13 @@ class OpenAiChatIntegrationTest {
             "{\"model\":\"keeper\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\""
                 + key
                 + "\":1}");
-    HttpResponse<String> failed = post(eric, body(question, false));
+    HttpResponse<String> failed =
+        post(
+            eric,
+            "{\"model\":\"keeper\",\"messages\":[{\"role\":\"system\",\"content\":\"%s\"},"
+                    .formatted(system)
+                + "{\"role\":\"user\",\"content\":\"%s\"},".formatted(earlier)
+                + "{\"role\":\"user\",\"content\":\"%s\"}]}".formatted(question));
 
     // Assert: the caller is told the key, which it must remove, and the question failed
     assertThat(refused.statusCode()).isEqualTo(400);
@@ -719,9 +756,20 @@ class OpenAiChatIntegrationTest {
     assertThat(error.path("message").asString()).contains(key);
     assertThat(failed.statusCode()).isEqualTo(502);
     // The audit trail carries the question by design; the pod's log, which logged the refusal by
-    // its code, carries neither
+    // its code, and the spans carry none of the four
     String log = withoutAuditLines(output.getAll());
-    assertThat(log).contains("field (400)").doesNotContain(key).doesNotContain(question);
+    List<String> probes =
+        List.of(
+            "zz_probe_key_zz", "probe-system-4d1b", "probe-earlier-5e8c", "probe-question-7f3a");
+    assertThat(log).contains("field (400)");
+    assertThat(probes).filteredOn(log::contains).isEmpty();
+    tracerProvider.forceFlush().join(10, TimeUnit.SECONDS);
+    String traced =
+        spans.getFinishedSpanItems().stream()
+            .map(OpenAiChatIntegrationTest::exposed)
+            .collect(Collectors.joining("\n"));
+    assertThat(traced).isNotEmpty();
+    assertThat(probes).filteredOn(traced::contains).isEmpty();
   }
 
   @ParameterizedTest
@@ -775,6 +823,21 @@ class OpenAiChatIntegrationTest {
       log = log.replace(line, "");
     }
     return log;
+  }
+
+  /** What a span carries out of the pod: its name, its attributes, its events with theirs. */
+  private static String exposed(SpanData span) {
+    String events =
+        span.getEvents().stream()
+            .map(event -> event.getName() + " " + event.getAttributes())
+            .collect(Collectors.joining(" "));
+    return span.getName()
+        + " "
+        + span.getAttributes()
+        + " "
+        + events
+        + " "
+        + span.getStatus().getDescription();
   }
 
   /** A person's token by name; {@code nobody} none, {@code forged} eric's under leo's signature. */
