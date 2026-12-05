@@ -615,8 +615,8 @@ async def test_given_a_version_that_borrows_when_its_door_lists_then_the_borrowe
         borrowing, caplog):
     # Arrange: the airlock version_of maps from the documents (conftest). Its MCP server lists the borrowed tool too,
     # as written and under the name a model is offered it, as code that published both would, so the version's own
-    # tools alone decide what the door serves. A call cannot name it as written, a name outside MCP's grammar refused
-    # before admission: it names it as a model is offered it
+    # tools alone decide what the door serves. A call names it as written, outside MCP's grammar, and as a model is
+    # offered it, within it
     airlock = version_of(borrowing, "hr", "v1")
     [borrowed] = borrowing.version("hr", "v1").borrowed_tools
     listed = (ToolSpec("read_records", "Read records", READ_SCHEMA), ToolSpec(borrowed.name, "Headcount", "{}"),
@@ -627,12 +627,18 @@ async def test_given_a_version_that_borrows_when_its_door_lists_then_the_borrowe
         # Act
         with caplog.at_level(logging.WARNING):
             listing = await _post(client, LIST)
+            written = await _post(client, _call(borrowed.name))
+            written_lines = lines(out)
             called = await _post(client, _call(borrowed.model_name))
 
-    # Assert: no lending onward. The version's own tool alone; the call turned away as any tool the version does not
-    # list (door.json's unlisted-tool): -32602, nothing relayed, one refusal line, reason tool. The borrowed name was
-    # never taken for one of the version's tools, so the door has nothing to leave out of its listing, and says nothing
+    # Assert: no lending onward. The version's own tool alone. The call naming it as written is refused before
+    # admission as any name outside the grammar (door.json's invalid-params): 400, nothing relayed, no line. The call
+    # naming it as a model is offered it is turned away as any tool the version does not list (door.json's
+    # unlisted-tool): -32602, nothing relayed, one refusal line, reason tool. The borrowed name was never taken for one
+    # of the version's tools, so the door has nothing to leave out of its listing, and says nothing of it
     assert [t["name"] for t in listing.json()["result"]["tools"]] == ["read_records"]
+    assert (written.status_code, written.text) == (400, INVALID_PARAMS)
+    assert written_lines == []
     assert called.status_code == 200
     assert called.json() == {"jsonrpc": "2.0", "id": 3,
                              "error": {"code": -32602, "message": f"Unknown tool: {borrowed.model_name}"}}
