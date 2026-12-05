@@ -223,6 +223,47 @@ class AirlockDefinitionTest {
   }
 
   @Test
+  void givenAVersionThatBorrows_whenMapped_thenItsToolsAreItsOwnAlone() {
+    // Arrange: a tool of its own code, and one hr-contracts lends it
+    Configuration configuration =
+        parse(
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Space
+            metadata: {name: planning}
+            spec:
+              access: {roles: [employee]}
+              llms: [{id: granite, provider: ollama, url: http://localhost:11434, model: m}]
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: workforce-cost}
+            spec:
+              space: planning
+              access: {callers: ["*"]}
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: workforce-cost-v1}
+            spec:
+              airlock: workforce-cost
+              version: v1
+              llm: granite
+              prompt: p
+              tools: [read_records, hr-contracts/read_headcount]
+              jar: {digest: "sha256:9f2c", tools: [read_records]}
+            """);
+
+    // Act
+    AirlockDefinition airlock =
+        AirlockDefinition.from(
+            configuration, configuration.airlockVersions().get("workforce-cost-v1"));
+
+    // Assert: the borrowed name is hr-contracts' tool, never one the pod takes for its own
+    assertThat(airlock.tools()).containsExactly("read_records");
+  }
+
+  @Test
   void givenAnAirlockThatKeepsConversations_whenMapped_thenTheDefinitionSaysSo() {
     // Arrange
     Configuration configuration = parse(oneVersion("conversations: {keep: true}"));

@@ -142,6 +142,44 @@ class Lending:
 
 
 @dataclass(frozen=True, slots=True)
+class BorrowedTool:
+    """A tool another airlock lends a version, as the version's ``spec.tools`` names it: ``<airlock>/<tool>`` (Java:
+    ``BorrowedTool``). The name is the lending airlock's: no pod takes it for a tool of its own."""
+
+    airlock: str
+    """The lending airlock's id."""
+    tool: str
+    """The tool's name in the lending version."""
+
+    @property
+    def name(self) -> str:
+        """``<airlock>/<tool>``: as the documents, the events and the audit trail write it."""
+        return f"{self.airlock}/{self.tool}"
+
+    @property
+    def model_name(self) -> str:
+        """``<airlock>__<tool>``: as the model is offered it, a model's tool names taking no ``/``."""
+        return f"{self.airlock}__{self.tool}"
+
+    @staticmethod
+    def is_borrowed(name: str | None) -> bool:
+        """Whether the name is a borrowed one: it holds a ``/``. Such a name is never read as a tool of the version's
+        own code, whatever its code publishes."""
+        return isinstance(name, str) and "/" in name
+
+    @staticmethod
+    def parse(name: str | None) -> BorrowedTool | None:
+        """The borrowed tool the name is; None unless it is one ``/`` with an airlock id before it (``SLUG``, the whole
+        id) and a tool after it that is not blank as Java tells it."""
+        if not BorrowedTool.is_borrowed(name):
+            return None
+        airlock, _, tool = name.partition("/")
+        if "/" in tool or not SLUG.fullmatch(airlock) or _blank_as_java(tool):
+            return None
+        return BorrowedTool(airlock, tool)
+
+
+@dataclass(frozen=True, slots=True)
 class Version:
     """One served AirlockVersion with everything resolved."""
 
@@ -155,7 +193,7 @@ class Version:
     prompt: str
     """``spec.prompt``; ``""`` for a gateway, which has none."""
     tools: tuple[str, ...]
-    """``spec.tools``: the tools the model may call."""
+    """``spec.tools`` as written: the tools the model may call, its own and borrowed ones."""
     handlers: Mapping[Stage, tuple[str, ...]]
     """Handler names per stage, every stage present (empty when none)."""
     llm: str
@@ -180,6 +218,19 @@ class Version:
     @property
     def main_llm(self) -> Llm:
         return next(llm for llm in self.llms if llm.id == self.llm)
+
+    @property
+    def own_tools(self) -> tuple[str, ...]:
+        """The tools of its own code: ``tools`` without the names that hold a ``/``, in order (Java: ``ownTools``).
+        What a pod serves as its version's tools reads these alone, so a borrowed name never becomes a tool of the pod
+        that lists it."""
+        return _own_tools(self.tools)
+
+    @property
+    def borrowed_tools(self) -> tuple[BorrowedTool, ...]:
+        """The tools other airlocks lend it, in order: the names of ``tools`` that :meth:`BorrowedTool.parse` takes
+        (Java: ``borrowedTools``)."""
+        return tuple(b for b in map(BorrowedTool.parse, self.tools) if b is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,6 +592,18 @@ def _lent_tool_problems(tools: list[str | None], at: str) -> list[str]:
     return problems + ([f"{at} * is no wildcard: list each tool"] if "*" in named else [])
 
 
+def _own_tools(tools: tuple[str, ...]) -> tuple[str, ...]:
+    """A version's tools without the borrowed names, in order: the tools of its own code."""
+    return tuple(t for t in tools if not BorrowedTool.is_borrowed(t))
+
+
+def _borrowed_tool_problems(tools: tuple[str | None, ...]) -> list[str]:
+    """Java's ``BorrowedTool.problems``: the names that hold ``/`` and are no borrowed tool, each once, in list order. A
+    name with ``/`` is never the code's, so one :meth:`BorrowedTool.parse` refuses would name nothing at all."""
+    refused = [t for t in tools if BorrowedTool.is_borrowed(t) and BorrowedTool.parse(t) is None]
+    return [f"{t} is no borrowed tool: write it as <airlock>/<tool>" for t in dict.fromkeys(refused)]
+
+
 def _lending(block: dict[str, Any] | None) -> Lending | None:
     """``spec.lending`` as written; None when absent or with nothing under it, as Java reads it."""
     if block is None:
@@ -607,6 +670,7 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
                           ("spec.tools", tools),
                           ("spec.postLLM.answerVerifier.handlers", handlers[Stage.ANSWER_VERIFIER])):
             problems += [f"{where}: {at} {p}" for p in _name_problems("name", names)]
+        problems += [f"{where}: spec.tools {p}" for p in _borrowed_tool_problems(tools)]
         levels = (global_spec, _get(space, "spec") or {}, airlock_spec, spec)
         llms = {e["id"]: Llm(e["id"], e.get("provider"), e.get("url"), e.get("model"), e.get("secretRef"))
                 for level in levels for e in level.get("llms") or () if e and not _blank(e.get("id"))}
@@ -615,15 +679,18 @@ def _resolve(documents: dict[str, dict[str, Any]], file_of: dict[str, str], prob
         gateway = _gateway(spec, tools, handlers, set(llms) if space_id in spaces else None, nowhere, where, problems)
         code = None
         if gateway is None:
+            # Its own tools and its handlers are the code's; a borrowed tool is the lending airlock's, so a version
+            # without code may list one (Java: validateCode)
+            own = _own_tools(tools)
             jar = spec.get("jar")
             if jar is None:
-                if tools or any(handlers.values()):
+                if own or any(handlers.values()):
                     problems.append(f"{where}: lists tools or handlers but has no jar")
             else:
                 if not jar.get("digest"):
                     problems.append(f"{where}: spec.jar.digest is required")
                 code = Code(jar.get("digest") or "", tuple(jar.get("tools") or ()), jar.get("language") or "java")
-                missing = [t for t in tools if t not in code.tools]
+                missing = [t for t in own if t not in code.tools]
                 if missing:
                     problems.append(f"{where}: spec.tools {', '.join(missing)} not in the code")
             if _blank(llm):

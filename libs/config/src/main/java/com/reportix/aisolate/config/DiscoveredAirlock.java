@@ -40,7 +40,8 @@ public record DiscoveredAirlock(
 
   /**
    * @param version its label within the airlock, the chat path's last segment
-   * @param tools the tools its model may call
+   * @param tools the tools its model may call, as the version names them: one another airlock lends
+   *     it as {@code <airlock>/<tool>}
    * @param testers a draft's testers, none for a draft nobody can ask; null for a version that is
    *     no draft, and then left out, so such a version is listed as it was
    * @param models a gateway's models, in its order; null for a chat version, and then left out, so

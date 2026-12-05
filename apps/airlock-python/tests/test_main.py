@@ -134,6 +134,17 @@ def test_given_a_gateway_version_when_the_pod_starts_then_it_exits_1(tmp_path: P
             "Java airlock's image") in ran.stdout
 
 
+def test_given_a_version_that_borrows_when_mapped_then_its_tools_are_its_own_alone(
+        borrowing: config.Configuration) -> None:
+    # Arrange: hr's v1 lists a tool of its own code and one hr-contracts lends it (conftest)
+
+    # Act
+    airlock = version_of(borrowing, "hr", "v1")
+
+    # Assert: the borrowed name is hr-contracts' tool, never one the pod takes for its own
+    assert airlock.tools == ("read_records",)
+
+
 @pytest.mark.parametrize("tool_callers", [(), ("agents", "knime")], ids=["none", "two"])
 def test_given_served_version_when_mapped_then_the_airlock_carries_its_tool_callers(tool_callers):
     # Arrange: knime is one of the airlock's machine clients too; each list is read on its own

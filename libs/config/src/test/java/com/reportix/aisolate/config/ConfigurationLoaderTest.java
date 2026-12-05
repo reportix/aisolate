@@ -603,6 +603,24 @@ class ConfigurationLoaderTest {
   }
 
   @Test
+  void givenAVersionThatBorrows_whenDiscovered_thenItsToolsAreListedAsNamed() throws IOException {
+    // Arrange: hr-assistant's v1 lists a tool of its own code and one hr-contracts lends it
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            edited(
+                "tools: [read_records, aggregate_records]",
+                "tools: [read_records, hr-contracts/read_headcount]"));
+
+    // Act
+    List<DiscoveredAirlock> discovered = DiscoveredAirlock.of(configuration);
+
+    // Assert: discovery lists what the version names, the borrowed tool in its documents' form
+    assertThat(discovered.get(0).versions())
+        .extracting(DiscoveredAirlock.Version::tools)
+        .containsExactly(List.of("read_records", "hr-contracts/read_headcount"));
+  }
+
+  @Test
   void givenOneAirlockThatKeepsConversations_whenDiscovered_thenOnlyItSaysSo() throws IOException {
     // Arrange: hr-assistant keeps conversations; founders-finance says nothing of them
     Configuration configuration =

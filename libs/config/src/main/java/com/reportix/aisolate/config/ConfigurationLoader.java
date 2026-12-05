@@ -503,6 +503,8 @@ public final class ConfigurationLoader {
         problems.add(where + ": spec.prompt is required");
       }
       validateNames("name", spec.tools(), where + ": spec.tools");
+      BorrowedTool.problems(spec.tools())
+          .forEach(problem -> problems.add(where + ": spec.tools " + problem));
       validateLlms(spec.llms(), where + ": spec.llms");
       validateNames(
           "name", version.verifierHandlers(), where + ": spec.postLLM.answerVerifier.handlers");
@@ -595,12 +597,15 @@ public final class ConfigurationLoader {
           .forEach(problem -> problems.add(where + ": spec.gateway.onBehalfOf " + problem));
     }
 
-    /** Tools and handlers are the code's: none without a jar, only the jar's tools with one. */
+    /**
+     * Its own tools and its handlers are the code's: none without a jar, only the jar's tools with
+     * one. A borrowed tool is the lending airlock's, so a version without code may list one.
+     */
     private void validateCode(AirlockVersionDocument version, String where) {
       AirlockVersionDocument.Jar jar = version.spec().jar();
       if (jar == null) {
         if (Stream.of(
-                version.tools(),
+                version.ownTools(),
                 version.contextPreparatorHandlers(),
                 version.memoryHandlers(),
                 version.verifierHandlers())
@@ -617,7 +622,7 @@ public final class ConfigurationLoader {
           && !jar.python()) {
         problems.add(where + ": spec.jar.language " + jar.language() + " is not java or python");
       }
-      Names.notInCode("a tool", version.tools(), jar.tools())
+      Names.notInCode("a tool", version.ownTools(), jar.tools())
           .forEach(problem -> problems.add(where + ": spec.tools " + problem));
     }
 

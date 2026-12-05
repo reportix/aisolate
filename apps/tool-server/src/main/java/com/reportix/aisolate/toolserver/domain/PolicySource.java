@@ -13,7 +13,8 @@ import java.util.Optional;
  * AIsolate's database. Only that revision answers: another revision, an unknown version or an
  * unknown airlock is empty, a silent deny. Who may call is its space's roles and its airlock's own,
  * its airlock's calling clients and machine clients, and of those a draft's testers alone; the
- * tools are the version's. The rules are not in the documents: they ship in the version's code.
+ * tools are the version's own, never one another airlock lends it. The rules are not in the
+ * documents: they ship in the version's code.
  */
 public final class PolicySource {
 
@@ -33,7 +34,9 @@ public final class PolicySource {
               version.spec().version(),
               revision,
               configuration.accessOf(airlock),
-              version.tools(),
+              // Its own alone: a borrowed name is the lending airlock's tool, so gate 3 turns a
+              // call naming it away, whatever tool of that name this version's code publishes
+              version.ownTools(),
               version.spec().draftTesters()));
     }
   }
