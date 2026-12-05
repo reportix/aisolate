@@ -233,8 +233,8 @@ and at which address comes from the Airlocks and versions; a lending Secret give
 `lent.json` is that value's.
 
 Making, changing or withdrawing a lending restarts no pod of either airlock and changes no Deployment, no ConfigMap and
-no version's revision (the `status.revision` of the `Airlock` and of its `Space`, their release's, does change). The
-kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
+no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
+change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
 ([Documents](documents.md#what-a-lending-leaves-out)). The controller prepares a lending; nothing answers on 8082 yet.
 
@@ -277,11 +277,13 @@ takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEW
   when the limit or the replicas change; the pods of a version without a door are untouched, and serve no door (404).
   The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP server's
   NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
-  NetworkPolicy. - **Lending.** A lending adds an ingress rule to the NetworkPolicy of the lending version's airlock
+  NetworkPolicy.
+- **Lending.** A lending adds an ingress rule to the NetworkPolicy of the lending version's airlock
   pod, from the airlock pods of the borrowing airlock (every version of it, selected by its airlock's id), and an
   egress rule to that of each chat version of the borrowing airlock, to the lending version's airlock pod alone, not
   its MCP server and not another version, both on 8082 alone. A gateway of the borrowing airlock gets no egress rule.
-  The MCP server's NetworkPolicy does not change, and no Ingress routes to 8082. - With the proxy, the Java pods get
+  The MCP server's NetworkPolicy does not change, and no Ingress routes to 8082.
+- With the proxy, the Java pods get
   `JDK_JAVA_OPTIONS` (`-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=…`); the Python pods get
   `HTTPS_PROXY=http://egress:3128` and the same exceptions as `NO_PROXY`. The exceptions are the admin's mapped hosts,
   the identity provider's issuer and JWKS hosts (unless proxied), `localhost`, `*.svc` and `*.cluster.local`.

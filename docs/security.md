@@ -582,7 +582,7 @@ a Python airlock's code never runs there.
 
 The isolation is only as real as the cluster's CNI: a CNI without NetworkPolicy support enforces nothing and
 says nothing. `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable
-except through the ingress (a lending version's airlock pod is also reachable from its borrowers' pods on 8082, which
+except through the ingress (a lending version's airlock pod is also reachable from its borrowers' airlock pods on 8082, which
 the test does not probe).
 
 ## Network policies
@@ -620,10 +620,10 @@ neither mapped nor proxied is Invalid and runs nothing.
 ### Lending between airlocks
 
 A lending adds an ingress rule to the policy of the lending version's airlock pod and an egress rule to that of each
-chat version of the borrowing airlock, one pair per lending, on 8082 alone. A gateway of the borrowing airlock gets
-none. The MCP server's policy is unchanged: its own airlock pod alone. The lending's secret
-is a Secret of the namespace, `lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending
-secrets. The controller prepares a lending; nothing answers on 8082 yet, so no lent tool can be called.
+chat version of the borrowing airlock, on 8082 alone. A gateway of the borrowing airlock gets none. The MCP server's
+policy is unchanged: its own airlock pod alone. The lending's secret is a Secret of the namespace,
+`lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending secrets. The controller
+prepares a lending; nothing answers on 8082 yet, so no lent tool can be called.
 
 ## Where an airlock's code comes from
 

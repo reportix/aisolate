@@ -297,12 +297,13 @@ spec:
 | `spec.lending.to[].tools` | The tools lent to that airlock, by the names the lending version lists, at least one. There is no wildcard, and no name with a `/`: a tool an airlock borrowed is not lent onward |
 
 An airlock with no `lending` block, or with a block whose `to` is empty or absent, lends nothing: no lending Secret and
-no network rule is made for it as a lender. Its versions' pods still carry the lending files, empty, and the port, as
-every chat version's do ([Configuration, Lending](configuration.md#lending)). The loader checks the block alone, as
-written; what it names that does not hold now (a version that cannot lend, a tool that version lacks, a borrowing
-airlock that is not in the named space) lends nothing or less, which the controller tells ([What a lending leaves
-out](#what-a-lending-leaves-out)). A `lending` block does not change a version's [revision](#names-ids-and-revision):
-the version's pods are served the `Airlock` without it, so making, changing or withdrawing a lending restarts no pod.
+no network rule is made for it as a lender. Its chat versions' pods still carry the lending files, its `lent.json`
+listing nothing, and the port, as every chat version's do ([Configuration, Lending](configuration.md#lending)). The
+loader checks the block alone, as written; what it names that does not hold now (a version that cannot lend, a tool
+that version lacks, a borrowing airlock that is not in the named space) lends nothing or less, which the controller
+tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` block does not change a version's
+[revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it, so making, changing or
+withdrawing a lending restarts no pod.
 
 Nothing is lent by default. A lending is the lending team's trust in the borrowing team: once a lent tool can be
 called, its rows reach the borrowing airlock's pod, its handlers and its model.

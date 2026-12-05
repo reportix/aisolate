@@ -499,6 +499,6 @@ kubectl -n aisolate get spaces,airlocks
 helm test aisolate --namespace aisolate
 ```
 
-`helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except through
-the ingress. It does not probe the lending port, 8082, which a lending version's airlock pod also opens to the pods of
-its borrowers ([Security, Network policies](security.md#lending-between-airlocks)).
+`helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except through the
+ingress. It does not probe the lending port, 8082, which a lending version's airlock pod also opens to the airlock pods
+of its borrowers ([Security, Lending between airlocks](security.md#lending-between-airlocks)).
