@@ -222,7 +222,7 @@ set: `role` and `client` (403, as for an airlock), `on_behalf_of_unlisted` (403)
 `on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8, nested deeper than 128
 levels, a number longer than 1,000 characters written in full), `field` (400), `unsupported` (400: a field the model's provider cannot honour), `model` (404) and `size` (413:
 the body, its canonical form, or that form with each decimal written in full, past `maxRequestBytes`). A 401 writes no line, and nor does a
-503 `audit unavailable` or a request to a version that is no gateway of the pod (404). `GET …/models` writes no line
+503 `audit unavailable` or a request to a path that names no version of the pod (404). `GET …/models` writes no line
 when it is admitted, and its `refusal` line when it is refused at admission.
 
 In the **Audit** page a gateway's lines are listed with the model's id (`model_id` in the list,

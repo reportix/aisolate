@@ -269,13 +269,13 @@ stream always carries the usage. A field set to `null` counts as absent.
 
 | Code | When | `param` |
 |---|---|---|
-| `unsupported` | `tools` or `tool_choice`, whatever their value (an airlock runs its own tools); `response_format` other than `{"type": "text"}`; `n` above 1; a content part that is not `text` (an image, audio or a file) | the field's path |
+| `unsupported` | `tools` or `tool_choice`, whatever their value (an airlock runs its own tools); `response_format` other than `{"type": "text"}`; `n` other than 1; a content part that is not `text` (an image, audio or a file) | the field's path |
 | `field` | any other field, `user` among them: the person comes from the token | the field's path |
 | `invalid` | a body that is not one JSON object in UTF-8 with each key once, a value of the wrong shape, a last message that is not a `user` message, a question that is blank or too long | the value's path, or null for the body |
 
 **The answer.** A `chat.completion` with one choice: the answer's text as `message.content` (`role` `assistant`,
 `finish_reason` `stop`), `usage` (the tokens the airlock's model used over the whole exchange: `prompt_tokens`,
-`completion_tokens`, `total_tokens`; `null` when the provider reported none), and a member OpenAI's format does not
+`completion_tokens`, `total_tokens`; a count the provider did not report is 0, and `usage` is `null` when it reported neither), and a member OpenAI's format does not
 have, `aisolate`: the chat endpoint's JSON answer document ([The JSON answer](#the-json-answer)), whole, with its
 figures, sources, quotes and provenance. A client that reads only `choices` gets the answer's text; one that wants the
 grounding reads `aisolate`. The `id` is `chatcmpl-` and the exchange's trace id, `created` the second the request
@@ -284,7 +284,7 @@ arrived, and `model` the airlock's id.
 **The stream.** `stream: true` answers 200 as soon as the request has passed admission, and then sends `data: <JSON>`
 events: one chunk whose delta is `{"role": "assistant", "content": <the answer>}` with `finish_reason` `stop`, then a
 last chunk with `"choices": []`, the `usage` and `aisolate`, then `data: [DONE]`. The answer comes whole in its one
-chunk, once the airlock's checks have judged it: the stream is not the model's tokens. An exchange that fails after
+chunk, once the airlock has grounded it: the stream is not the model's tokens. An exchange that fails after
 the stream opened ends it with OpenAI's error object as its last event, and no `[DONE]`, so OpenAI's client raises an
 error instead of returning an empty answer.
 
@@ -294,13 +294,13 @@ error instead of returning an empty answer.
 |---|---|---|
 | 400 | `invalid_request_error` / `invalid`, `field`, `unsupported` | The body, as above |
 | 401 | `invalid_request_error` / `invalid_api_key` | No token, or an invalid one |
-| 403 | `permission_error` / `forbidden` | The person, the caller or the client is not admitted |
+| 403 | `permission_error` / `forbidden` | Admission refused: a role, a caller, a client or a tester |
 | 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model that is not the airlock's id; a path that names no version of the pod |
 | 502 | `server_error` / `exchange_failed` | The exchange could not complete: the message is the sentence the chat endpoint tells |
 | 503 | `server_error` / `audit_unavailable` | The audit trail could not take the exchange's line: nothing ran, so asking again is safe |
 
 **Nothing is stored.** The airlock opens no conversation and appends nothing, even when it keeps conversations: the
-caller carries its own, and a person's history in the AIsolate UI does not show these exchanges. The audit trail does:
+caller carries its own, and the person's history does not show these exchanges: neither the airlock's history endpoints nor the chat that reads them. The audit trail does:
 an exchange in this format leaves the line any exchange leaves, and a refusal the line any refusal leaves.
 
 ## An agent's own tools

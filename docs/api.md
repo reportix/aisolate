@@ -4,7 +4,8 @@ Every path sits under `/v1`. On the release host, `/airlocks` and each version's
 `/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by
 the airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the
 AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves
-OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat version's pod answers it on the same two paths ([An airlock in OpenAI's format](#an-airlock-in-openais-format)).
+OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat
+version's pod answers it on the same two paths ([An airlock in OpenAI's format](#an-airlock-in-openais-format)).
 
 ## Connect a client
 
@@ -573,7 +574,8 @@ a chat version's `endpoint` is still its chat path, and its OpenAI base is that 
 A gateway relays to a provider's model ([The gateway endpoints](#the-gateway-endpoints)); a chat version runs the
 exchange of a question to the chat endpoint, through every gate, and answers in OpenAI's format
 ([Integrate](integrate.md#openais-format)). The bearer is the person's token, admitted as for the chat path: roles, callers,
-clients, a draft's testers.
+clients, a draft's testers. `AIsolate-On-Behalf-Of` is not read on these paths: a listed machine client that sends it is
+answered as itself.
 
 **The order of the checks**, each ending the request where it fails: the token (401); a path that names no version of the
 pod (404 `not_found`); the body, its top-level keys in the body's order first, then its values (400); `model` (404
@@ -604,7 +606,7 @@ conversation at the backend and appends nothing.
 |---|---|
 | `invalid` | The body is no UTF-8, no JSON object or holds a key twice or a lone surrogate; a value of the wrong shape; the last message is no `user` message; the question or an earlier one is blank or longer than 4,000 characters |
 | `field` | Any key the airlock does not take, `user` among them: `<path> is not a field this airlock takes` |
-| `unsupported` | `tools` and `tool_choice` (`<key>: an airlock runs its own tools`); `response_format` of another type; `n` above 1; a content part that is not `text` |
+| `unsupported` | `tools` and `tool_choice` (`<key>: an airlock runs its own tools`); `response_format` of another type; `n` other than 1; a content part that is not `text` |
 
 **The answer.** A `chat.completion`, in this order of keys:
 

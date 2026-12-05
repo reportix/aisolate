@@ -83,15 +83,24 @@ the conversation itself, under no span of its own.
 
 ### What a request in OpenAI's format shows
 
-A chat version also answers OpenAI's chat completions API ([Call an airlock from your workflow](integrate.md#openais-format)),
-and such a request is an exchange: the same trace as above, rooted in `exchange <space>/<airlock>` with its `admission`,
-its model calls, tools and verifiers, the same metrics (`aisolate_exchanges_total`, `aisolate_refusals_total` with the
-reasons `role`, `client` and `tester`, the token usage) and the same log lines. Only its route is named: the HTTP span is
-`http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/chat/completions`, and the model list's
-`http get …/openai/v1/models`, which is no exchange and has no `exchange` span below it. The body's own faults (400) and a model that is not the airlock's id (404) write no audit
-line, so no exchange or refusal counts; the pod logs `openai request refused: <code> (<status>)`, the code and the
-status alone, never the key or the value the caller sent. A caller that leaves mid-stream does not stop the exchange.
-Nothing a caller sent is in a span, a metric or a log line.
+A chat version also answers OpenAI's chat completions API
+([Call an airlock from your workflow](integrate.md#openais-format)), and such a request is an exchange: the same trace
+as above, rooted in `exchange <space>/<airlock>` with its `admission`, its model calls, tools and verifiers, and the
+same metrics (`aisolate_exchanges_total`, `aisolate_refusals_total` with the reasons `role`, `client` and `tester`, the
+token usage). Only its route is named, and each runtime names it in its own template. The HTTP span of the Java pod is
+`http post /v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions`, the model list's
+`http get /v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models`; the Python pod's are
+`http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/chat/completions` and
+`http get /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/models`.
+
+The model list has an `exchange` span of its own in both runtimes, with its `admission` under it, and no model call, no
+tool and no audit line, so it counts in no exchange metric. The body's own faults (400) and a model that is not the
+airlock's id (404) write no audit line, so no exchange or refusal counts either; the pod logs
+`openai request refused: <code> (<status>)`, the code and the status alone, never the key or the value the caller
+sent. A 403 on these paths is logged differently by the two runtimes: the Java pod writes
+`403 on an OpenAI path: <space>/<airlock> does not admit …`, the Python pod `403 <method> <route>: …` as for the chat
+endpoint. Its other log lines are an exchange's. A caller that leaves mid-stream does not stop the exchange. Nothing a
+caller sent is in a span, a metric or a log line.
 
 ### What a gateway's request shows
 
@@ -127,8 +136,9 @@ quote any of these. A request's path can hold a conversation id (a person's hist
 `…/versions/<v>/conversations/<id>`), so the airlock pod's server span never carries the path. The Java pod's carries
 the route the request matched in `http.url`, `UNKNOWN` when none did; the span's name and its other tags were the route
 already. The Python pod's carries the route in its name (`http get <route>`) and in `http.route`, and has no
-`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request, the chat
-endpoint's included, and never the path.
+`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request but one on a
+chat version's OpenAI paths in the Java pod (which writes `403 on an OpenAI path: …`, [above](#what-a-request-in-openais-format-shows)),
+the chat endpoint's included, and never the path.
 The question and the answer are in the audit line
 only, and there, on a sealing install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool
