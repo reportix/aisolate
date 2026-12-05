@@ -1056,7 +1056,8 @@ public final class Renderer {
         .forEach(entry -> {
           ObjectNode json =
               to.addObject().put("space", entry.space()).put("airlock", entry.airlock());
-          entry.tools().forEach(json.putArray("tools")::add);
+          ArrayNode tools = json.putArray("tools");
+          entry.tools().forEach(tools::add);
           json.put("secretSha256", entry.secretSha256());
         });
     ObjectNode borrowed = JSON.createObjectNode();
@@ -1076,7 +1077,8 @@ public final class Renderer {
                           + LENDING_PORT
                           + "/lending/mcp")
                   .put("secret", entry.secret());
-          entry.tools().forEach(json.putArray("tools")::add);
+          ArrayNode tools = json.putArray("tools");
+          entry.tools().forEach(tools::add);
         });
     return new SecretBuilder()
         .withMetadata(

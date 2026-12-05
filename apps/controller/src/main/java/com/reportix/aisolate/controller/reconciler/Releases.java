@@ -1,6 +1,5 @@
 package com.reportix.aisolate.controller.reconciler;
 
-import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.Borrowing;
 import com.reportix.aisolate.config.Configuration;
@@ -52,7 +51,9 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * What every reconciler shares: a space as one release, the render, create-or-apply, the prune.
- * Each pass reads the API (not a cache) so the four kinds are seen together.
+ * Each pass reads the API (not a cache) so the four kinds are seen together. It also resolves what
+ * a version lends and what its airlock is lent, and keeps the lending Secrets a lending Airlock's
+ * pass writes.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -300,7 +301,8 @@ public class Releases {
     List<Lendings.Live> lendings = new ArrayList<>();
     for (Airlock lender : snapshot.airlocks()) {
       String name = name(lender);
-      if (name.equals(airlock) || !namesInItsBlock(lender, airlock)) {
+      // The very rule that wakes this pass on the lender's change, so the two never drift apart
+      if (name.equals(airlock) || !ReleaseEvents.borrowersNamedBy(lender).contains(airlock)) {
         continue;
       }
       snapshot
@@ -312,14 +314,6 @@ public class Releases {
                   .forEach(lendings::add));
     }
     return lendings;
-  }
-
-  /** Whether {@code lender}'s block names {@code airlock}, whatever space it names. */
-  private static boolean namesInItsBlock(Airlock lender, String airlock) {
-    AirlockDocument.Spec spec = lender.getSpec();
-    return spec != null
-        && spec.lending() != null
-        && spec.lending().to().stream().anyMatch(entry -> airlock.equals(entry.airlock()));
   }
 
   /**

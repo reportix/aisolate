@@ -107,7 +107,7 @@ public final class ReleaseEvents {
       Set<String> keys, Function<P, String> keyOf, Stream<P> primaries) {
     return primaries
         .filter(p -> {
-          // An immutable set throws on contains(null): a version without a spec is keyed by none
+          // An immutable set throws on contains(null): a primary without a spec is keyed by none
           String key = keyOf.apply(p);
           return key != null && keys.contains(key);
         })
@@ -218,7 +218,9 @@ public final class ReleaseEvents {
 
   /**
    * The airlocks {@code lender}'s block names, whatever space each entry names; none while it has
-   * no spec or no block, and an entry naming none adds none.
+   * no spec or no block, and an entry naming none adds none. A version's pass finds its lenders by
+   * this same rule ({@link Releases#lendingOf}), so a lender's change wakes the versions whose pass
+   * reads its lendings.
    */
   static Set<String> borrowersNamedBy(Airlock lender) {
     AirlockDocument.Spec spec = lender.getSpec();
