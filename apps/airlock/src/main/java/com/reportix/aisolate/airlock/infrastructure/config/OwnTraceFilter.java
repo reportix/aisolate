@@ -1,5 +1,6 @@
 package com.reportix.aisolate.airlock.infrastructure.config;
 
+import com.reportix.aisolate.airlock.infrastructure.lending.LendingGate;
 import io.opentelemetry.context.propagation.TextMapPropagator;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -24,6 +25,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * observation reads it. The trace id keys the audit line and the JSON answer, so a caller must
  * neither choose it nor sample the exchange out of the trace store. The pod's own calls to its tool
  * server still carry its context on.
+ *
+ * <p>One caller is trusted with its trace: a borrowing airlock's pod, once the lending port's gate
+ * has proven the request, so that the lent call's spans join the borrowing exchange's trace and its
+ * line carries that trace's id. Its {@code traceparent} and {@code tracestate} alone are taken; its
+ * baggage and B3 headers stay hidden.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -45,43 +51,58 @@ public class OwnTraceFilter extends OncePerRequestFilter {
           "x-b3-sampled",
           "x-b3-flags");
 
+  /** W3C's trace context, what a proven borrowing pod's trace is taken from. */
+  private static final Set<String> TAKEN_FROM_A_PROVEN_POD = Set.of("traceparent", "tracestate");
+
   private final Set<String> hidden;
 
-  public OwnTraceFilter(ObjectProvider<TextMapPropagator> propagator) {
+  private final Set<String> hiddenFromAProvenPod;
+
+  /** Null in a pod that lends nothing: no request of it is proven. */
+  private final LendingGate gate;
+
+  public OwnTraceFilter(
+      ObjectProvider<TextMapPropagator> propagator, ObjectProvider<LendingGate> gate) {
     Set<String> all = new TreeSet<>(ALWAYS_HIDDEN);
     propagator.ifAvailable(
         p -> p.fields().forEach(field -> all.add(field.toLowerCase(Locale.ROOT))));
     this.hidden = Set.copyOf(all);
+    all.removeAll(TAKEN_FROM_A_PROVEN_POD);
+    this.hiddenFromAProvenPod = Set.copyOf(all);
+    this.gate = gate.getIfAvailable();
   }
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain chain)
       throws ServletException, IOException {
+    // The gate keeps its answer on the request, so the lending port's filter judges this reading
+    Set<String> hiding =
+        gate != null && gate.proven(request).isPresent() ? hiddenFromAProvenPod : hidden;
     chain.doFilter(
         new HttpServletRequestWrapper(request) {
           @Override
           public String getHeader(String name) {
-            return hidden(name) ? null : super.getHeader(name);
+            return hides(hiding, name) ? null : super.getHeader(name);
           }
 
           @Override
           public Enumeration<String> getHeaders(String name) {
-            return hidden(name) ? Collections.emptyEnumeration() : super.getHeaders(name);
+            return hides(hiding, name) ? Collections.emptyEnumeration() : super.getHeaders(name);
           }
 
           @Override
           public Enumeration<String> getHeaderNames() {
             return Collections.enumeration(
                 Collections.list(super.getHeaderNames()).stream()
-                    .filter(name -> !hidden(name))
+                    .filter(name -> !hides(hiding, name))
                     .toList());
           }
         },
         response);
   }
 
-  private boolean hidden(String header) {
-    return hidden.contains(header.toLowerCase(Locale.ROOT));
+  private static boolean hides(Set<String> hiding, String header) {
+    return hiding.contains(header.toLowerCase(Locale.ROOT));
   }
 }

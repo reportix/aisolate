@@ -106,6 +106,7 @@ class McpSyncToolClientTest {
                         null,
                         null,
                         null,
+                        null,
                         null),
                     JSON);
   }

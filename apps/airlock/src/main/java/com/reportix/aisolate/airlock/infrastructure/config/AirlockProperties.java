@@ -25,6 +25,7 @@ import org.springframework.util.unit.DataSize;
  * @param conversations where an airlock that keeps conversations keeps them
  * @param gateway what a gateway's pod is held to; a chat version's pod reads none of it
  * @param tools the door to the version's tools: how many calls a person may make through it
+ * @param lending what the version lends to other airlocks, and the port it serves them on
  */
 @ConfigurationProperties("aisolate")
 public record AirlockProperties(
@@ -37,7 +38,15 @@ public record AirlockProperties(
     @DefaultValue Audit audit,
     @DefaultValue Conversations conversations,
     @DefaultValue Gateway gateway,
-    @DefaultValue Tools tools) {
+    @DefaultValue Tools tools,
+    @DefaultValue Lending lending) {
+
+  /**
+   * @param dir where the controller mounts the version's lent.json, read at each request; blank (a
+   *     gateway's pod, which the controller gives none): the pod opens no lending port
+   * @param port the lending port, which a borrowing airlock's pod reaches and no Ingress does
+   */
+  public record Lending(String dir, @DefaultValue("8082") int port) {}
 
   /**
    * The controller renders both as plain numbers of bytes, from the chart's {@code
