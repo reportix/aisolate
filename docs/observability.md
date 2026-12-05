@@ -81,6 +81,18 @@ the conversation itself, under no span of its own.
   its trace there, so a caller can neither choose the `trace_id` the audit line and the answer carry nor sample
   an exchange out of the trace store.
 
+### What a request in OpenAI's format shows
+
+A chat version also answers OpenAI's chat completions API ([Call an airlock from your workflow](integrate.md#openais-format)),
+and such a request is an exchange: the same trace as above, rooted in `exchange <space>/<airlock>` with its `admission`,
+its model calls, tools and verifiers, the same metrics (`aisolate_exchanges_total`, `aisolate_refusals_total` with the
+reasons `role`, `client` and `tester`, the token usage) and the same log lines. Only its route is named: the HTTP span is
+`http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/chat/completions`, and the model list's
+`http get …/openai/v1/models`, which is no exchange and has no `exchange` span below it. The body's own faults (400) and a model that is not the airlock's id (404) write no audit
+line, so no exchange or refusal counts; the pod logs `openai request refused: <code> (<status>)`, the code and the
+status alone, never the key or the value the caller sent. A caller that leaves mid-stream does not stop the exchange.
+Nothing a caller sent is in a span, a metric or a log line.
+
 ### What a gateway's request shows
 
 A request to a gateway ([Concepts](concepts.md#gateways)) is a trace of its own, rooted in the observation

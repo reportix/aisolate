@@ -527,6 +527,40 @@ own token it is 400 (`on_behalf_of_person`); a listed client without the header 
 
 The gateway's residual risks are in [Residual risks](#residual-risks).
 
+## OpenAI's format
+
+A chat version answers OpenAI's chat completions API as well as its chat endpoint ([Call an airlock from your
+workflow](integrate.md#openais-format)). This is no gateway: nothing is relayed to a model on the caller's terms. The
+request is turned into one question, and the exchange runs as a question from the chat endpoint runs.
+
+**What stays the same.**
+
+- **Rows stay inside.** The answer in this format holds the answer's text, its usage and the chat endpoint's JSON answer
+  document: figures with their sources, quotes, provenance and the evidence's names, never the rows. The model sees the
+  rows and the caller does not, as at the chat endpoint.
+- **The answer is grounded.** Every gate runs: the token, the audit buffer and the person's key (fail closed), admission,
+  the tools' rules, the grounding and the verifiers. The text a caller reads as the answer is the text those gates
+  let through, and the same document says how each figure is sourced. A stream's one content chunk is sent once the
+  exchange has handed the answer over, not as the model writes it.
+- **Everything is on the trail.** An exchange leaves its usual line and a refusal its usual refusal line, sealed as
+  usual, with `format` `openai` ([Audit](audit.md#a-request-in-openais-format)). A request refused for its body (400) or
+  its model (404) leaves no line, as at the chat endpoint, and the audit buffer or the person's key that fails is 503
+  `audit unavailable` before anything runs.
+- **The airlock's tools only.** `tools` and `tool_choice` are 400: the caller's own tools are never offered to the model,
+  and the model never calls a tool the airlock does not list.
+- **Nothing is stored.** The pod opens no conversation at the backend and appends nothing, even when the airlock keeps
+  conversations. No log line, span or metric carries a question, an answer, an earlier question, a system message or a
+  key the caller chose.
+
+**What a caller sends, and what the airlock does with it.** The question and the earlier user messages are held to the
+chat endpoint's rule (not blank, at most 4,000 characters); the last 20 earlier questions reach the model as context,
+as stored questions do. `system` and `developer` messages, earlier `assistant` and `tool` messages and the sampling
+settings are never read. A field the airlock does not take is 400, never dropped.
+
+**What it does not promise.** The earlier questions are the caller's word (see [Residual risks](#residual-risks)), and
+the system text the caller sends does not count. An answer built outside AIsolate from this one is the outside system's
+own: AIsolate grounds the answer it gave.
+
 ## Pod isolation
 
 AIsolate's guarantees are application code, and they hold while the code behaves. The pod pair is the layer
@@ -655,6 +689,8 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `user` | The token's `email`, else its `sub` (a machine client's token has no e-mail); never null |
 | `client` | The token's `azp`, the OAuth client that asked; for a machine client, who asked. The PDF export and the XBRL `User` fact show it where `user` is `null` |
 | `conversation` | The id of the conversation the chat request named ([API](api.md#the-chat-endpoint)), `null` when it named none; the client's own id, up to 64 letters, digits, `-` and `_`, which may spell words: readable on a sealed line as on a clear one, and no part of the seal; no span, series or log line carries it. Always present, on a refusal's line too, and whatever the airlock's `spec.conversations` says: the line records what was asked, not what is kept |
+| `format` | `openai` on every line of a request in OpenAI's format to a chat version, its exchange's and its refusal's ([OpenAI's format](#openais-format)); absent, not `null`, on every other line. Readable on a sealed line, and no part of the seal |
+| `caller_system_text` | `ignored` when such a request held a `system` or `developer` message, which the exchange never reads; absent otherwise. Readable on a sealed line, and no part of the seal |
 | `text` | `sealed` on a line a pod with the backend wrote; `clear` on one a headless pod or a development install's pod wrote, whose text is in place. A line stored before sealing existed has no `text`, and the backend reports it as `clear` |
 | `question` | Clear lines only: the message as it was sent. On a sealed line it is not there: it is in `sealed.parts` |
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
@@ -839,6 +875,16 @@ line already names the version that answered, and a draft's refusal is one more 
 - **A gateway's pod sees every request and answer in clear** while one passes, as an airlock pod does. The sealed part
   protects the line the pod writes, not the exchange. No developer's code runs in a gateway pod, so only AIsolate's own
   code sees it.
+- **An invented conversation.** In OpenAI's format the earlier user messages come from the caller, who can write what
+  it likes there: at the chat endpoint the airlock itself stores them, here the caller's say-so is all there is. They
+  reach the model as context, as stored questions do, and nothing records them as the person's conversation. The tools,
+  the rules, the grounding and the verifiers hold regardless, so what an invented question can change is the model's
+  framing of the question, never which rows its person may read.
+- **Ignored system text can surprise.** An agent framework's author may expect their `system` or `developer` message
+  to count. It does not: the airlock's own prompt is the only system text the model sees. The documentation says so, and
+  the audit line records `caller_system_text` `ignored` when a request held one, so a surprise can be traced.
+- **What an outside system says is its own.** AIsolate grounds the answer it gave, in the `aisolate` member of the
+  answer. A system that rewrites or summarises it outside AIsolate gives an answer AIsolate did not ground.
 - **A stolen token** lets its holder ask a gateway's models as that person until it expires, as it lets them ask an
   airlock, and a listed client's stolen secret, or a token it got with it, lets its holder ask as any person, with
   `asserted_by` naming the client.
