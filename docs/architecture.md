@@ -53,7 +53,8 @@ start for a gateway.
 
 - **The controller** is one Deployment per install. It watches the four kinds with the Java Operator SDK, one
   reconciler each. For a valid `AirlockVersion` it renders the airlock pod and, when the version has code and lists a
-  tool, its MCP server; the documents' ConfigMap; the code token Secret and the audit token Secret; the Services,
+  tool of its own, its MCP server; the documents' ConfigMap; the code token Secret, the audit token Secret and the
+  lending Secret; the Services,
   the Ingress rule for the version's path and one NetworkPolicy per pod.
 - **A gateway's pod** is the one pod of a version with a `gateway` block, on the Java airlock's image: no MCP server, no
   code, no data source and no conversation. The controller gives it the catalogue entries its block names and no other

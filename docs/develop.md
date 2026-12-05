@@ -4,8 +4,9 @@ A project is one version of an airlock: its code (tools, handlers and rule sets)
 `AirlockVersion` and, the templates' way, its `Airlock`. The space exists first, created in the AIsolate UI: it
 lists the roles that may ask every airlock of it, and the LLM and the data sources its airlocks share are set
 there too. Every deploy creates the airlock from the file's `Airlock`, or updates each field the document
-writes, and creates the version it names, `v1` in the templates, or updates it in place; a project that names
-another version runs beside the first. The `aisolate` CLI creates the project from a
+writes (all but `lending`, which a deploy refuses:
+[Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
+in place; a project that names another version runs beside the first. The `aisolate` CLI creates the project from a
 template and deploys it into that airlock, in a cluster installed with the AIsolate UI (`headless=false`).
 A version runs only as a pod: the deploy becomes a pod pair there, and a chat such as
 the sample in `apps/chat` asks it.

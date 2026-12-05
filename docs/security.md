@@ -591,6 +591,7 @@ except through the ingress.
 | ingress controller | airlock pod `:8080` | the airlock's chat path |
 | ingress controller | discovery pod `:8080` | discovery, `/.well-known/` and any chat path no airlock's rule matches (404), through the release Service |
 | gateway pod | the admin's peer for the host of each LLM URL of the models its `gateway.models` names, and no other model's host | the model API; a gateway has no MCP server and no data source, and its other rules (the identity provider, kube-dns, the trace collector, the backend's ingest port) are an airlock pod's |
+| airlock pods of a borrowing airlock, every chat version of it | the airlock pod of the lending version, `:8082` alone, one rule per lending ([Lending between airlocks](#lending-between-airlocks)) | the lending port, on no Ingress, on which nothing listens yet; not the lending airlock's MCP server, not another of its versions |
 | airlock pod | its own MCP server `:8081` | `POST /mcp` with the token, the only ingress the MCP server's policy admits |
 | airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog, a Bedrock model's endpoint included | the model API; a Bedrock request is signed and passes through the egress proxy unchanged when its host is proxied ([Amazon Bedrock](bedrock.md#the-egress)) |
 | airlock pod, MCP server | the admin's peer for the host of every data source the airlock resolves | the data sources' roles |
@@ -614,6 +615,14 @@ With the AIsolate UI installed, its pods share the namespace with their own poli
 A host on `platform.egress.proxy.domains` gets no direct rule: the pods reach it through the egress proxy
 (CONNECT only, port 443, exact names, every connection logged). An airlock whose resolved URLs name a host
 neither mapped nor proxied is Invalid and runs nothing.
+
+### Lending between airlocks
+
+The airlock pod's policy gains one rule per lending, between two airlock pods and on 8082 alone: an ingress rule in
+the lending version's policy, an egress rule in the policy of each chat version of the borrowing airlock. A gateway of
+the borrowing airlock gets none. The MCP server's policy is unchanged: its own airlock pod alone. The lending's secret
+is a Secret of the namespace, `lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending
+secrets. The controller prepares a lending; nothing answers on 8082 yet, so no lent tool can be called.
 
 ## Where an airlock's code comes from
 

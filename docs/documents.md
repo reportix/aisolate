@@ -175,7 +175,7 @@ spec:
 | In the project file | Rule |
 |---|---|
 | One `AirlockVersion`, at most one `Airlock` | A project is one `AirlockVersion` and at most its `Airlock`. A `Space` in the file is refused (the space is `AISOLATE_SPACE`'s, defined in the AIsolate UI), and so are a second `Airlock` and one whose `metadata.name` is not the version's `spec.airlock`. |
-| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `access.toolCallers`, `conversations`, `llms`, `dataSources`; a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, machine clients one without `access.clients`, and tool callers one without `access.toolCallers` (an empty list written closes the door). Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
+| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `access.toolCallers`, `conversations`, `llms`, `dataSources`; `lending` is the one field a deploy does not write: it is refused ([An airlock's lending](#an-airlocks-lending)); a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, machine clients one without `access.clients`, and tool callers one without `access.toolCallers` (an empty list written closes the door). Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
 | `spec.airlock` | Required: an airlock of the space `AISOLATE_SPACE` names, or the file's `Airlock`. Without that document, an airlock the space does not have is refused (404): add its `Airlock` to the file, or create it in the AIsolate UI. An airlock id another space holds is refused (409). |
 | `spec.version`, `metadata.name` | The version's name ([Version name](#names-ids-and-revision)) and `<airlock>-<version>`. A name the airlock has no version of creates one; an existing name updates that version in place. The templates write `v1`; a project that names another version runs beside it. |
 | `spec.description` | Optional; shown with the version in the AIsolate UI and in discovery. |
@@ -188,7 +188,7 @@ spec:
 | Credentials | Each data source of the file's `Airlock` gives `username` and `password`, usually as variables, where the stored document has `secretRef`. The backend turns them into a Secret and sets its name. A `secretRef` in a project file is refused. |
 | `spec.jar` | Set by the deploy from the built project; one in a project file is refused. `spec.jar.language` is `python` for a Python project's zip, which runs on the Python airlock and tool server images; absent (or `java`) for a jar. |
 | Variables | `${NAME}`, or `${NAME:-fallback}` when NAME may stay unset, anywhere in the file. The CLI resolves them from the shell, then from `.env`, and refuses an unset one by name. There is no escape: a prompt cannot hold a literal `${amount}`, which reads as the variable `amount`. |
-| Code and file | Every tool in `tools` is published by the code, and every handler the file lists is a handler of the code for that stage. A tool of the code the file does not list, and a handler listed nowhere, are warnings in the deploy result. |
+| Code and file | Every tool in `tools` that has no `/` is published by the code (one with a `/` is another airlock's, [A borrowed tool](#a-borrowed-tool)), and every handler the file lists is a handler of the code for that stage. A tool of the code the file does not list, and a handler listed nowhere, are warnings in the deploy result. |
 | Data sources | Every data source a tool plugin names in `dataSource()` is defined on the airlock, its space or globally. |
 
 ## A draft's testers
@@ -269,6 +269,127 @@ The controller renders a gateway's pod with the catalogue entries `gateway.model
 credentials, and its NetworkPolicy reaches those models' hosts alone ([Configuration](configuration.md#a-gateway-pod),
 [Security, Gateways](security.md#gateways)).
 
+## An airlock's lending
+
+An airlock lends tools of one of its versions to other airlocks with a `lending` block on its `Airlock`. The airlock
+that lends names each airlock that may borrow, and which tools; a borrowing airlock declares nothing on its own
+`Airlock`. The controller prepares a lending, and no pod serves or calls a lent tool yet.
+
+```yaml
+apiVersion: aisolate.dev/v1
+kind: Airlock
+metadata:
+  name: hr-contracts
+spec:
+  lending:
+    version: v2                      # the version whose tools are lent
+    to:
+      - space: planning              # the borrowing airlock, with its space
+        airlock: workforce-cost
+        tools: [read_headcount]
+```
+
+| Field | Meaning |
+|---|---|
+| `spec.lending.version` | The label of the version whose tools are lent, as `spec.version` of the version writes it. Required once `to` has an entry. It must be a chat version of this airlock that is no draft: a gateway runs no tool and cannot lend |
+| `spec.lending.to[].space` | The borrowing airlock's space. An airlock id can be freed and taken by another team, so the space ties the lending to the team it was meant for. An entry whose airlock is not in that space lends to nobody |
+| `spec.lending.to[].airlock` | The borrowing airlock's id. Never this airlock's own, and never in two entries, whatever their spaces |
+| `spec.lending.to[].tools` | The tools lent to that airlock, by the names the lending version lists, at least one. There is no wildcard, and no name with a `/`: a tool an airlock borrowed is not lent onward |
+
+An airlock with no `lending` block, or with a block whose `to` is empty or absent, lends nothing, and nothing of lending
+exists for it. The loader checks the block alone, as written; what it names that does not hold now (a version that
+cannot lend, a tool that version lacks, a borrowing airlock that is not in the named space) lends nothing or less,
+which the controller tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` block does not change
+a version's [revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it, so making,
+changing or withdrawing a lending restarts no pod.
+
+Nothing is lent by default, and the lending team trusts the borrowing team with what it lends: the rows of a lent
+tool reach the borrowing airlock's pod, its handlers and its model.
+
+**Where the block is written.** A deploy refuses a `lending` block in a project's `aisolate.yaml`, since it would read
+and drop it, and a developer would believe a lending made or withdrawn:
+`aisolate.yaml: Airlock <id>: spec.lending: a deploy does not write an airlock's lending`. On an install without a
+backend the block is applied on the `Airlock` resource.
+
+The loader's sentences for the block, each after `Airlock <id>:`, in both runtimes (the cases are
+`conformance/cases/documents/lending.json`):
+
+| Sentence | When |
+|---|---|
+| `spec.lending.version is required` | `to` has an entry and no version |
+| `spec.lending.version V2: 1 to 31 lowercase letters, digits or dashes, not starting or ending with a dash` | a version that is no version label |
+| `spec.lending.to[0].space is required`, `spec.lending.to[0].airlock is required` | an entry without its space or its airlock |
+| `spec.lending.to[0].space Planning: use 2 to 41 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen`, and the same for `.airlock` | an id that is no slug |
+| `spec.lending.to[0].airlock hr-contracts is this airlock: an airlock cannot lend to itself` | an entry for the lending airlock |
+| `spec.lending.to lists workforce-cost twice` | an airlock in two entries |
+| `spec.lending.to[0].tools needs at least one tool` | an entry without tools |
+| `spec.lending.to[0].tools budget/read_budget is a borrowed tool: no tool is lent onward` | a tool with a `/` |
+| `spec.lending.to[0].tools * is no wildcard: list each tool` | a `*` among the tools |
+
+A tool name that is blank, has a space or is listed twice is refused as it is in any list of tools
+(`spec.lending.to[0].tools must not contain a blank name`, `spec.lending.to[0].tools "read headcount" has a space in
+it`, `spec.lending.to[0].tools lists read_headcount twice`). A block, an entry or a list of another shape, an unknown
+key in either, and a block misspelt or outside the spec are refused in each parser's own words. The resource
+definition refuses one thing itself, `spec.lending.version is required` when `to` has an entry and no version; the
+loader checks the rest.
+
+### What a lending leaves out
+
+What the block names and does not hold now is told in the lending Airlock's `status.problems`, which stays `Ready`,
+with three notes (after the lines of its versions that are held back):
+
+| Note | When |
+|---|---|
+| `Airlock hr-contracts: spec.lending.version v2 is no chat version of it that is served and no draft: it lends nothing` | the version is not served, is a gateway, is a draft or does not exist: nothing is lent |
+| `Airlock hr-contracts: spec.lending.to[0]: no airlock workforce-cost in space planning: it lends to nobody` | no airlock of that id is in that space: that entry lends to nobody |
+| `Airlock hr-contracts: spec.lending.to[0].tools read_payroll is not a tool of version v2` | the version lists no such tool of its own: the tool is left out of the entry |
+
+A block the loader refuses is another matter: the Airlock is held back with its versions, as for any field.
+
+## A borrowed tool
+
+A version of another airlock lists a tool it borrows in its `spec.tools`, beside its own, as `<airlock>/<tool>`:
+
+```yaml
+apiVersion: aisolate.dev/v1
+kind: AirlockVersion
+spec:
+  airlock: workforce-cost
+  version: v1
+  tools: [estimate_cost, hr-contracts/read_headcount, budget/read_budget]
+```
+
+- A tool's own name has no `/`, so the form is unambiguous. The lending airlock's version is never named: the
+  lending airlock's `lending.version` says which version's tool it is.
+- A borrowed name is never a tool of the version's own code: it is not checked against `jar.tools`, and no pod takes
+  it for a tool of its own. A version without code may list borrowed tools, and runs no MCP server for them: a
+  version has an MCP server when it has code and lists a tool of its own.
+- A gateway borrows nothing: it lists no tool.
+- A version borrows from at most `platform.lending.maxAirlocks` airlocks ([Configuration](configuration.md#controller)).
+- A borrowed tool is not lent onward: no `lending` block may name one.
+
+The loader checks the shape of the name alone. A name with a `/` that is not one `/` between an airlock id and a tool
+is refused: `AirlockVersion <name>: spec.tools hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`
+(the cases are `conformance/cases/documents/borrowed-tools.json`). The form of a version in the AIsolate UI checks
+the shape the same way and keeps the name as written. Whether the other airlock exists, lends that tool and lends it
+to this airlock is not the loader's.
+
+### What a version may not borrow
+
+The controller tells each borrowed tool it leaves out in the version's `status.problems`, as
+`AirlockVersion workforce-cost-v1: ` and one of five sentences, the first that the tool breaks. The version stays as it
+is, `Ready` or `Pending`: one team's decision never stops another team's version.
+
+| Sentence | When |
+|---|---|
+| `spec.tools hr-contracts/read_headcount: this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)` | the tool's airlock is past the limit, counting airlocks in the order `spec.tools` first names them, lent or not |
+| `spec.tools hr-contracts/read_headcount is not lent to this airlock` | the same sentence whether the other airlock does not exist, has no such tool or lends it to someone else, so it tells a developer nothing about another team's airlock |
+| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, longer than 64 characters` | the model's name for it, `<airlock>__<tool>`, is too long |
+| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, which holds a character outside A-Z a-z 0-9 _ -` | the model's name holds a character the models do not take |
+| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, the name of another tool of this version` | the model's name is another tool's of the version |
+
+The tool is left out and the others stay.
+
 ## .env
 
 `.env` at the project root holds what the CLI and `aisolate.yaml` read. A variable set in the shell wins.
@@ -328,13 +449,13 @@ compiled: [Rules become SQL](security.md#rules-become-sql).
 | Data source id, LLM id | `^[a-z0-9][a-z0-9_-]{0,40}$`, once per list. The same id globally, on the space, the airlock and the version is one LLM (one data source, which stops at the airlock), the nearest definition winning. |
 | Pods | `<space>-<airlock>-<version>-airlock` and `<space>-<airlock>-<version>-mcp-server`. The longer one is at most 63 characters, Kubernetes' limit: a version or an airlock that leaves no room is refused when created (400), naming the length. |
 | ConfigMaps | `<space>-<airlock>-<version>-config` (the documents the version serves), `aisolate-discovery` (`<space>.json` per valid space: what discovery lists, no document). |
-| Secrets | One per data source, keys `username` and `password`, named after the document that defines it: `aisolate-ds-<id>-<6 chars>` (global), `<space>-ds-<id>-<6 chars>`, `<space>-<airlock>-ds-<id>-<6 chars>`, an `_` of the id written `-`; a version defines none. The controller's per version: `<space>-<airlock>-<version>-audit` (the airlock pod's ingest token) and `<space>-<airlock>-<version>-code` (both pods' code token). |
+| Secrets | One per data source, keys `username` and `password`, named after the document that defines it: `aisolate-ds-<id>-<6 chars>` (global), `<space>-ds-<id>-<6 chars>`, `<space>-<airlock>-ds-<id>-<6 chars>`, an `_` of the id written `-`; a version defines none. The controller's per version: `<space>-<airlock>-<version>-audit` (the airlock pod's ingest token), `<space>-<airlock>-<version>-code` (both pods' code token) and `<space>-<airlock>-<version>-lending` (what the pods read of lending); and, one per lending and owned by the lending airlock, `lending.<lender>.<borrower>` ([Configuration, Lending](configuration.md#lending)). |
 
 A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`,
-its `Airlock` and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every response carries
+its `Airlock` without its `lending` block, and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every response carries
 `x-aisolate-revision`, every MCP call carries `_meta.revision`, and every evidence's `rule_version` starts
 with it. A change to a version restarts only that version's pods; a change to an airlock restarts the pods of
-its versions, a change to a space those of every version in it, a change to a global LLM or data source every
+its versions (a change to its `lending` block restarts none), a change to a space those of every version in it, a change to a global LLM or data source every
 version's. The MCP server answers only for the revision it loaded, so an exchange that spans a rollout may end
 in "I don't know".
 
@@ -355,6 +476,10 @@ The loader refuses a set of documents and names the file, the document and the f
 - an `AirlockVersion` with a `spec.gateway` that lists no model, lists one twice or one no level of its catalogue
   defines, that lists a blank, spaced, repeated or `*` client in `onBehalfOf`, or that sits beside `llm`, `prompt`,
   `tools`, handlers, `jar` or `draft` ([A gateway's document](#a-gateways-document));
+- an `Airlock` whose `spec.lending` breaks one of the rules of [An airlock's lending](#an-airlocks-lending), in the
+  sentences it lists there;
+- an `AirlockVersion` with a name in `spec.tools` that holds a `/` and is not `<airlock>/<tool>`
+  ([A borrowed tool](#a-borrowed-tool));
 - an `AirlockVersion` whose `spec.draft` has no `testers`, or whose testers hold a blank e-mail, one with a space or no
   `@`, or one twice;
 - a second `Global`, or one not named `aisolate`;
@@ -365,7 +490,7 @@ The loader refuses a set of documents and names the file, the document and the f
   Region;
 - a data source without an id, with an id other than lowercase letters, digits, `_` or `-`, or with an id its
   document lists twice;
-- a version that lists tools or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool in
+- a version that lists tools of its own (names without a `/`) or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool of its own in
   `tools` that is not one of `jar.tools`;
 - a blank or repeated name in a list of roles, callers, machine clients, tool callers, tools or handlers;
 - a URL that carries a credential (a user or password in `user[:password]@`, or a `user`, `username`,

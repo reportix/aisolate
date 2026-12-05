@@ -65,7 +65,8 @@ lists:
 
 - A version with code fetches it from the backend by `jar.digest` and refuses to start on any other bytes or a
   failed fetch; without a backend (headless) it does not start. A version without code fetches nothing.
-- A version gets an MCP server only when it has code and lists a tool in `tools`.
+- A version gets an MCP server only when it has code and lists a tool of its own in `tools`; a borrowed tool
+  (`<airlock>/<tool>`) is not its own.
 - Once per namespace, owned by every `Space` so they go with the last one: discovery, `aisolate-discovery`.
 - With `platform.observability.otlpEndpoint` set, both pods get it as `MANAGEMENT_OTLP_TRACING_ENDPOINT` and
   send their traces there ([Observability](observability.md#traces)).
