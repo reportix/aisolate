@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.domain.openai.AirlockCompletions;
 import com.reportix.aisolate.airlock.domain.openai.CompletionRefusal;
 import com.reportix.aisolate.airlock.domain.openai.CompletionRequest;
 import com.reportix.aisolate.airlock.domain.openai.Completions;
+import com.reportix.aisolate.airlock.infrastructure.handler.GlobalExceptionHandler;
 import com.reportix.aisolate.airlock.infrastructure.plugins.ExchangeManagerFactory;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -56,7 +57,12 @@ public class AirlockOpenAi {
    * the airlock does not admit is 403 all the same.
    */
   public void models(
-      String space, String airlock, String version, Jwt jwt, HttpServletResponse response)
+      String space,
+      String airlock,
+      String version,
+      Jwt jwt,
+      HttpServletRequest request,
+      HttpServletResponse response)
       throws IOException {
     tracing.exchange(
         space,
@@ -64,6 +70,7 @@ public class AirlockOpenAi {
         version,
         () -> {
           respond(
+              request,
               response,
               caller -> {
                 AirlockDefinition admitted = admission.admitToHistory(space, airlock, version, jwt);
@@ -99,6 +106,7 @@ public class AirlockOpenAi {
           Instant created = Instant.now();
           String traceId = tracing.traceId();
           respond(
+              request,
               response,
               caller -> {
                 CompletionRequest parsed =
@@ -124,7 +132,9 @@ public class AirlockOpenAi {
    * Runs {@code answering}, or answers its refusal with OpenAI's error object. Every refusal comes
    * before anything is written, so each is a real status.
    */
-  private void respond(HttpServletResponse response, Answering answering) throws IOException {
+  private void respond(
+      HttpServletRequest request, HttpServletResponse response, Answering answering)
+      throws IOException {
     CallerChannel caller = new ServletCallerChannel(response);
     CompletionRefusal refusal;
     try {
@@ -138,9 +148,14 @@ public class AirlockOpenAi {
     } catch (AuditUnavailableException unavailable) {
       refusal = CompletionRefusal.auditUnavailable();
     } catch (ForbiddenException denied) {
-      // Why, for the operator, as the chat endpoint logs it: the roles and the client, never the
+      // Why, for the operator, in the line every 403 of the pod but a gateway's is logged with, so
+      // one alert covers them all: the route, the roles and the client, never the path or the
       // question
-      log.warn("403 on an OpenAI path: {}", denied.getMessage());
+      log.warn(
+          "403 {} {}: {}",
+          request.getMethod(),
+          GlobalExceptionHandler.route(request),
+          denied.getMessage());
       refusal = CompletionRefusal.forbidden();
     } catch (AirlockNotFoundException unknown) {
       refusal = CompletionRefusal.notFound();

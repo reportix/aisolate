@@ -73,6 +73,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.openai.setup.OpenAiSetup;
@@ -123,6 +124,12 @@ class OpenAiChatIntegrationTest {
   private static final String QUESTION = "How is the notice given?";
 
   private static final String ANSWER = "In writing, three months ahead.";
+
+  /**
+   * A version's OpenAI base as the pod routes it, which its 403 line names in place of the path.
+   */
+  private static final String ROUTE =
+      "/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1";
 
   /** The pod's 401 challenge, the same on every path. */
   private static final String CHALLENGE =
@@ -644,6 +651,45 @@ class OpenAiChatIntegrationTest {
     assertThat(audit.lines()).isEmpty();
     assertThat(BACKEND.requests()).isEmpty();
     assertThat(model.prompts()).isEmpty();
+  }
+
+  @ParameterizedTest(name = "{0} {1}")
+  @CsvSource({"POST, /chat/completions", "GET, /models"})
+  void givenAPersonTheAirlockDoesNotAdmit_whenAskedOnEitherPath_thenThe403LineOfEveryOtherEndpoint(
+      String method, String path, CapturedOutput output) {
+    // Arrange: ivy is an intern, whom neither the space nor the airlock lists
+    String ivy = Tokens.forUser("ivy", "password");
+    HttpRequest.Builder request =
+        Http.bearer(HttpRequest.newBuilder(URI.create(baseUrl() + path)), ivy)
+            .header("Content-Type", "application/json")
+            .method(
+                method,
+                method.equals("POST")
+                    ? HttpRequest.BodyPublishers.ofString(body(QUESTION, false))
+                    : HttpRequest.BodyPublishers.noBody());
+
+    // Act
+    HttpResponse<String> refused = Http.send(request.build());
+
+    // Assert: the line operators alert on, as the chat endpoint, the door and a person's history
+    // write it: the method, the route the request matched and never its path, then why
+    assertThat(refused.statusCode()).isEqualTo(403);
+    assertThat(output.getAll().lines().filter(line -> line.contains(": 403 ")))
+        .singleElement()
+        .satisfies(line ->
+            assertThat(line)
+                .contains(
+                    ": 403 "
+                        + method
+                        + " "
+                        + ROUTE
+                        + path
+                        + ": "
+                        + SPACE
+                        + "/"
+                        + KEEPER
+                        + " does not admit roles [")
+                .doesNotContain("/v1/spaces/" + SPACE, ivy));
   }
 
   @Test

@@ -83,7 +83,7 @@ public class GatewayController {
       HttpServletResponse response)
       throws IOException {
     if (chatVersion(space, airlock, version)) {
-      airlockOpenAi.models(space, airlock, version, jwt, response);
+      airlockOpenAi.models(space, airlock, version, jwt, request, response);
       return;
     }
     tracing.gateway(

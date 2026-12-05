@@ -36,8 +36,11 @@ public class GlobalExceptionHandler {
     return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "forbidden");
   }
 
-  /** The pattern the request matched; a fixed word where none did. */
-  private static String route(HttpServletRequest request) {
+  /**
+   * The pattern the request matched; a fixed word where none did. {@code AirlockOpenAi} names it in
+   * its own 403 line, which answers in OpenAI's format and never reaches this handler.
+   */
+  public static String route(HttpServletRequest request) {
     Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
     return pattern == null ? "(no route)" : pattern.toString();
   }
