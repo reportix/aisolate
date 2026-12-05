@@ -85,8 +85,9 @@ public record Principal(
 
   /**
    * What admission found wrong, for the audit trail; the client is told only "forbidden". {@code
-   * ROLE} and {@code CLIENT} are gate 2's or the door's, the airlock's own; {@code TESTER} is a
-   * draft's: its airlock admits the token, its testers do not list it.
+   * ROLE} and {@code CLIENT} are gate 2's or the door's, the airlock's own, and the lending form's
+   * {@code ROLE} alone; {@code TESTER} is a draft's: its airlock admits the token, its testers do
+   * not list it.
    */
   public enum AdmissionFailure {
     ROLE,
@@ -157,6 +158,35 @@ public record Principal(
     } else {
       refused = personAdmissionFailure(allowedRoles, toolCallerListed);
     }
+    return refused.or(() -> draftAdmissionFailure(testers));
+  }
+
+  /**
+   * Admission at the lending entry and of a marked call: gate 2 with the lending in the place of
+   * every caller list.
+   *
+   * <p>The lending is proved before this is asked: by its secret at the entry, by the mark the
+   * lending version's airlock pod puts on a call it relays from there. That proof is all a caller
+   * list would say of the client a token came through, so the lending airlock's callers and tool
+   * callers are not read, and no client is refused. A token without an e-mail whose calling client
+   * is one of the lending airlock's own machine clients is admitted (exact, {@code *} is no
+   * wildcard; roles not consulted). Any other token is admitted when one of its roles is one of
+   * that airlock's space's roles or its own (exact, {@code *} is no wildcard), else {@code ROLE};
+   * its calling client is not looked at, and a token without one is judged alike. Then a draft's
+   * testers, as {@link #admissionFailure}: {@code TESTER}. It never answers {@code CLIENT}.
+   *
+   * @param testers a draft's testers by e-mail; null for a version that is no draft, which is why
+   *     no overload leaves it out: a caller that forgot the list would open every draft
+   */
+  public Optional<AdmissionFailure> lendingAdmissionFailure(
+      Collection<String> allowedRoles,
+      Collection<String> allowedClients,
+      Collection<String> testers) {
+    // The lending stands where the caller list would: whatever client the token names is listed.
+    Optional<AdmissionFailure> refused =
+        isMachineClientOf(allowedClients)
+            ? Optional.empty()
+            : personAdmissionFailure(allowedRoles, true);
     return refused.or(() -> draftAdmissionFailure(testers));
   }
 

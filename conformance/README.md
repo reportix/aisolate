@@ -12,7 +12,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
-| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
+| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers; the lending entry's, with the lending in the place of every caller list | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure`, `Principal.lendingAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`, `Principal.lending_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission (the door's for a call marked as relayed from it), the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `ObligationsHash`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
@@ -44,6 +44,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/lending.json` | Which airlocks an airlock lends tools to, and which (`spec.lending`), as the loader reads the block, and the loader's refusals of a block it cannot take | `ConfigurationLoader`, `AirlockDocument.Lending`, `Names.SLUG_RULE`, `Names.VERSION_RULE`, `Names.problems` | `libs/config` `LendingConformanceTest` | `libs/runtime-python/tests/conformance/test_lending.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
+| `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -81,8 +82,9 @@ kept true.
 
 Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients, toolCallers}` (`clients` and `toolCallers`
 absent: none). A case: `airlock`, `claims` (the validated token's claims), optionally `testers` (the version asked is
-a draft and these are its testers; absent: it is no draft), optionally `door` (`true`: judged by the door's admission;
-absent: by the chat's), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
+a draft and these are its testers; absent: it is no draft), optionally `door` or `lending` (`true`: judged by the
+door's admission or by the lending form; neither: by the chat's; never both), `expect.admitted`, and when refused
+`expect.reason` (`role` | `client` | `tester`).
 
 The runner computes the allowed roles as the space's roles followed by the airlock's own, without duplicates
 (`Configuration.accessOf`), the callers and clients as the airlock's, the testers as the case's (absent: `null` /
@@ -120,9 +122,22 @@ The Python tool server's runner judges every case through its own `GovernedQueri
 for the version, a `door` case with `"door": true` beside the pin in `_meta`, the mark its airlock pod adds to a call
 it relays from the door; how the tool server reads that mark is `admission/tool-server.json`'s.
 
-The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
+A case marked `"lending": true` is judged by the lending form instead (`Principal.lendingAdmissionFailure`, Python
+`Principal.lending_admission_failure`): the admission at the lending entry of the version an airlock lends from, and
+the tool server's of a call that version's airlock pod relays from there, marked as lent. The runner passes the roles
+and the clients as above and the case's testers, and neither the airlock's `callers` nor its `toolCallers`: the
+lending, proved by its secret, stands in the place of every caller list. A token without a string `email` whose `azp`
+is one of the clients is admitted, roles not consulted (`lending-machine-client-listed`); a tool caller is no machine
+client, and nor is a client the airlock does not list (`lending-tool-caller-is-no-machine-client`,
+`lending-machine-client-not-listed`), `*` among the clients no wildcard. Any other token needs one of its roles listed,
+else `role`; its `azp` is not looked at, so a client on no list, a caller, a tool caller and a token without one are
+judged alike, and the refusal is never `client`: `libs/identity` `PrincipalTest` runs every case of the file through
+the lending form to hold that. A draft's testers are then checked as at the chat.
+
+The airlock's chat and door answer a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
-`admission/tool-server.json`.
+`admission/tool-server.json`; the lending entry answers a list it refuses with no tool, and a call it refuses with an
+empty result after one `refusal` audit event.
 
 ## admission/token.json
 
@@ -1286,6 +1301,43 @@ What is pinned:
   write it (`rules/obligations-hash.json`); the call's text reaches the caller with it, byte for byte.
 - **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
   call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
+
+## lending/lent-file.json
+
+Shared inputs: `secrets`, the two lendings' secrets by borrowing airlock (`workforce-cost`, `budget-view`); `file`,
+the text the controller writes for those two lendings (`Renderer`, from `LendingView.Lent`): compact, sorted by
+airlock, each `secretSha256` its secret's hash. The secrets are no credentials: each is the base64url, without
+padding, of a plain English sentence (`lending conformance secret no. 1`, `… no. 2`), 43 characters as a secret the
+controller makes is. A case: `secret`, the text a request sends (`null`: none); optionally `file`, the text in the
+file's place (`null`: no file; absent: the shared `file`); and `expect.holder`, the `{space, airlock, tools}` of the
+entry that holds the secret's hash, its tools in the file's order, or `null` for none. The runner writes the text as
+`lent.json` into an empty directory, or nothing for `null`, reads the directory (Java `Lent.read`, Python `lent.read`)
+and asks it for the secret's holder (`holderOf`, `holder_of`).
+
+Pinned: the file is the controller's or it lends nothing. It is read only when it is one JSON object whose `to` is an
+array of objects, each with `space` and `airlock` strings that are not empty (the empty string exactly, never blank),
+`tools` an array of strings (`[]` lends no tool: `tools-empty`) and `secretSha256` 64 characters of `0-9a-f`, with no
+airlock in two entries and no hash in two entries. A member the reader does not know is ignored, in an entry or beside
+`to` (`an-unknown-member`), so a newer controller's file still reads. Any other text lends nothing whole, and so does a
+missing file: the empty text, a text cut short, YAML, the array alone, `to` an object or absent, an entry without a
+hash, with one in capitals or of 63 characters, without tools, with `tools` a string or a tool that is a number, an
+empty airlock, an absent space, a member written twice. No entry of a file that is not the controller's is believed,
+an intact one included. So a case that breaks an entry breaks the last one and sends the secret of the first, which it
+leaves intact: a reader that kept the entries before a broken one, or skipped the broken one, would answer it. The
+cases of one airlock or one hash in two entries add a third entry for the same reason.
+
+A secret is 43 characters of `A-Z a-z 0-9 - _` and nothing else, checked before anything is hashed: nothing is
+trimmed (`a-leading-space`, `a-trailing-space`, `a-trailing-line-break`), no padding is taken, a `+` of the standard
+alphabet is no character of it, nor is a letter beyond ASCII (written `é` in the file), and 42 or 44 characters,
+the empty text, none, or an entry's hash sent as the secret are no secret. Its hash is the SHA-256 of its 43 ASCII
+bytes, never of the bytes they decode to, compared with every entry's hash in constant time (Java
+`MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether or not one matched; the one entry
+that holds it is the answer. Neither reader logs the text nor raises, and each reads the file at each request, with no
+cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`, `test_lent.py`).
+
+`LendingSecrets.isSecret` and `sha256Hex`, with which the controller tells a secret and hashes it, are `Lent`'s, and the
+controller's `RendererTest` reads the file it renders for a lending with `Lent.parse`: the record the controller
+writes from (`LendingView.Lent`) and the one the pods read (`Lent`) stay in step.
 
 ## openai/request.json
 

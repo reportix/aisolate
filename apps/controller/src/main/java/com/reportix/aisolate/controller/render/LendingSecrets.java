@@ -1,19 +1,16 @@
 package com.reportix.aisolate.controller.render;
 
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.controller.release.Lendings;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -41,34 +38,32 @@ public final class LendingSecrets {
 
   private static final int RANDOM_BYTES = 32;
 
-  /** 32 bytes as base64url without padding: a header carries the text as it is. */
-  private static final Pattern SHAPE = Pattern.compile("[A-Za-z0-9_-]{43}");
-
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
-  /** 43 characters: base64url without padding of 32 bytes of the given randomness. */
+  /**
+   * 43 characters: base64url without padding of 32 bytes of the given randomness, which a header
+   * carries as it is.
+   */
   public static String newSecret(SecureRandom random) {
     byte[] bytes = new byte[RANDOM_BYTES];
     random.nextBytes(bytes);
     return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
   }
 
-  /** Whether the text is 43 characters of the base64url alphabet. */
+  /**
+   * Whether the text is 43 characters of the base64url alphabet: {@link Lent#isSecret}, the one the
+   * lending pods ask before they hash a header.
+   */
   public static boolean isSecret(String text) {
-    return text != null && SHAPE.matcher(text).matches();
+    return Lent.isSecret(text);
   }
 
-  /** Lowercase hex SHA-256 of the text's ASCII bytes. */
+  /**
+   * Lowercase hex SHA-256 of the text's ASCII bytes: {@link Lent#sha256Hex}, so the hash written
+   * into a version's lent file is the one its pods compute.
+   */
   public static String sha256Hex(String secret) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(secret.getBytes(StandardCharsets.US_ASCII)));
-    } catch (NoSuchAlgorithmException e) {
-      // Every Java platform has SHA-256: this names the algorithm, never the text
-      throw new IllegalStateException(e);
-    }
+    return Lent.sha256Hex(secret);
   }
 
   /** The Secret of one lending: Opaque, in the namespace, owned by the lending Airlock. */

@@ -13,6 +13,7 @@ import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.config.Names;
@@ -1361,6 +1362,26 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json")).isEqualTo("{\"from\":[]}");
     assertThat(lending.getData().keySet())
         .allSatisfy(file -> assertThat(readFile(lending, file)).doesNotContain(SECRET));
+  }
+
+  @Test
+  void givenALending_whenItsLentFileIsRendered_thenTheReaderHoldsTheSameEntries() {
+    // Arrange: hr-contracts' v2 lends workforce-cost two tools in an order that is not their names'
+    LendingView view = lends("read_vacancies", "read_headcount");
+
+    // Act: the file under the name the lending version's pods read it by, read as they read it
+    Secret lending =
+        findSecret(
+            renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view), "hr-hr-contracts-v2-lending");
+    Lent lent = Lent.parse(readFile(lending, Lent.FILE));
+
+    // Assert: the controller writes from LendingView.Lent and the pods read Lent; this is what
+    // keeps the two in step
+    Lent.Entry borrower =
+        new Lent.Entry(
+            PLANNING, BORROWER, List.of("read_vacancies", "read_headcount"), SECRET_SHA256);
+    assertThat(lent.to()).containsExactly(borrower);
+    assertThat(lent.holderOf(SECRET)).contains(borrower);
   }
 
   @Test
