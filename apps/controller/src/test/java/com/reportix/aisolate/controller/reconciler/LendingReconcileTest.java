@@ -5,9 +5,11 @@ import static com.reportix.aisolate.controller.support.TestResources.airlockIn;
 import static com.reportix.aisolate.controller.support.TestResources.chatVersion;
 import static com.reportix.aisolate.controller.support.TestResources.withLending;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
 
 import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.SpaceDocument;
 import com.reportix.aisolate.controller.api.v1.Airlock;
 import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.ResourceStatus;
@@ -117,6 +119,9 @@ class LendingReconcileTest {
                 + "\"}]}");
     assertThat(file(BORROWER_FILES, Renderer.BORROWED_FILE))
         .isEqualTo(borrowedFrom("v2", secret, "read_headcount"));
+    // Written out, not built by the naming helper: a change of that helper moves the address
+    assertThat(file(BORROWER_FILES, Renderer.BORROWED_FILE))
+        .contains("\"url\":\"http://hr-hr-contracts-v2-airlock:8082/lending/mcp\"");
     assertThat(lendingRules(LENDER_V2_POD)).containsExactly(FROM_BORROWER);
     assertThat(lendingRules(BORROWER_POD)).containsExactly(toLender("v2"));
     assertThat(file(LENDER_V1_FILES, Renderer.LENT_FILE)).isEqualTo(NOTHING_LENT);
@@ -364,6 +369,122 @@ class LendingReconcileTest {
     assertThat(lendingRules(LENDER_V2_POD)).isEmpty();
     assertThat(lendingRules(BORROWER_POD)).isEmpty();
     assertThat(statuses.get(BORROWER_V1).problems()).isEmpty();
+  }
+
+  @Test
+  void
+      givenAForgedSecretNamingTheBorrower_whenReconciled_thenOnlyTheLendingTheResourcesNameReachesItsPods() {
+    // Arrange: hr-contracts lends to workforce-cost; budget of finance names nobody, yet a Secret
+    // with the lending labels, a value of the right shape and budget as its owner by uid names
+    // workforce-cost as its borrower
+    applyFixtures(lendsTo("planning", "v2"));
+    client.resource(TestResources.space("finance")).create();
+    client.resource(TestResources.airlock("budget", airlockIn("finance"))).create();
+    reconcile(LENDER);
+    String secret = valueOf(LENDING);
+    client
+        .resource(
+            LendingSecrets.build(
+                new Lendings.Live(
+                    "finance", "budget", "v1", "planning", BORROWER, List.of("read_headcount")),
+                FORGED,
+                ownedBy("budget", airlock("budget").getMetadata().getUid()),
+                NS))
+        .create();
+
+    // Act: the versions' passes before budget's own pass removes it
+    Map<String, ResourceStatus> statuses = reconcileVersions();
+
+    // Assert: who lends to an airlock comes from the blocks, never from a Secret's labels, even
+    // under a real Airlock's ownership
+    assertThat(lendingSecretNames()).contains("lending.budget.workforce-cost");
+    assertThat(file(BORROWER_FILES, Renderer.BORROWED_FILE))
+        .isEqualTo(borrowedFrom("v2", secret, "read_headcount"));
+    assertThat(lendingRules(BORROWER_POD)).containsExactly(toLender("v2"));
+    assertThat(versionFiles()).noneMatch(text -> text.contains(FORGED));
+    assertThat(statuses.get(BORROWER_V1).problems()).isEmpty();
+  }
+
+  @Test
+  void
+      givenALenderWhoseSpaceIsInvalid_whenTheBorrowersVersionIsReconciled_thenThePassCompletesAndItIsToldNotLent() {
+    // Arrange: budget of finance lends its v1's read_headcount to workforce-cost as well, which
+    // lists it, but finance lists a blank role, so its release loads nothing
+    applyFixtures(lendsTo("planning", "v2"));
+    client
+        .resource(
+            TestResources.space(
+                "finance",
+                new SpaceDocument.Spec(
+                    null, null, new SpaceDocument.Access(List.of(" ")), null, null)))
+        .create();
+    client
+        .resource(
+            TestResources.version(
+                "budget-v1", chatVersion("budget", "v1", List.of("read_headcount"))))
+        .create();
+    client
+        .resource(
+            TestResources.airlock(
+                "budget",
+                withLending(
+                    airlockIn("finance"),
+                    new AirlockDocument.Lending(
+                        "v1",
+                        List.of(
+                            new AirlockDocument.Borrower(
+                                "planning", BORROWER, List.of("read_headcount")))))))
+        .create();
+    TestResources.updateVersion(
+        client,
+        BORROWER_V1,
+        s ->
+            TestResources.withTools(
+                s,
+                List.of("estimate_cost", "hr-contracts/read_headcount", "budget/read_headcount")));
+    airlocks.reconcile(airlock(LENDER), context());
+    ResourceStatus[] status = new ResourceStatus[1];
+
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            status[0] =
+                versions
+                    .reconcile(version(BORROWER_V1), context())
+                    .getResource()
+                    .orElseThrow()
+                    .getStatus());
+
+    // Assert: another team's broken space costs this version that lender's tools alone
+    assertThat(thrown).isNull();
+    assertThat(file(BORROWER_FILES, Renderer.BORROWED_FILE))
+        .isEqualTo(borrowedFrom("v2", valueOf(LENDING), "read_headcount"));
+    assertThat(lendingRules(BORROWER_POD)).containsExactly(toLender("v2"));
+    assertThat(status[0].problems())
+        .containsExactly(
+            "AirlockVersion workforce-cost-v1: spec.tools budget/read_headcount is not lent to"
+                + " this airlock");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"its Secret collected", "its Secret not collected yet"})
+  void givenTheLendingAirlockDeleted_whenReconciled_thenTheBorrowerReadsNothingAndIsTold(
+      String collected) {
+    // Arrange: the lending holds
+    applyFixtures(lendsTo("planning", "v2"));
+    reconcile(LENDER);
+
+    // Act: the API server's garbage collection deletes the Secret it owned, in its own time
+    client.resources(Airlock.class).inNamespace(NS).withName(LENDER).delete();
+    if (collected.equals("its Secret collected")) {
+      client.secrets().inNamespace(NS).withName(LENDING).delete();
+    }
+    Map<String, ResourceStatus> statuses = reconcileVersions();
+
+    // Assert
+    assertThat(file(BORROWER_FILES, Renderer.BORROWED_FILE)).isEqualTo(NOTHING_BORROWED);
+    assertThat(lendingRules(BORROWER_POD)).isEmpty();
+    assertThat(statuses.get(BORROWER_V1).problems()).containsExactly(NOT_LENT);
   }
 
   @Test
@@ -642,6 +763,10 @@ class LendingReconcileTest {
 
   private Airlock airlock(String name) {
     return client.resources(Airlock.class).inNamespace(NS).withName(name).get();
+  }
+
+  private AirlockVersion version(String name) {
+    return client.resources(AirlockVersion.class).inNamespace(NS).withName(name).get();
   }
 
   @SuppressWarnings("unchecked")

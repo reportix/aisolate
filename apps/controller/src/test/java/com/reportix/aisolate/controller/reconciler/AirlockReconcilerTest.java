@@ -230,7 +230,7 @@ class AirlockReconcilerTest {
     // it: the mock API server, as the API server, keeps the resourceVersion of a write that
     // changes nothing
     assertThat(received())
-        .contains("GET /api/v1/namespaces/aisolate/secrets/" + TO_BORROWER)
+        .contains("GET /api/v1/namespaces/" + NS + "/secrets/" + TO_BORROWER)
         .allMatch(request -> request.startsWith("GET "));
     Secret second = secret(TO_BORROWER);
     assertThat(second.getMetadata().getUid()).isEqualTo(first.getMetadata().getUid());

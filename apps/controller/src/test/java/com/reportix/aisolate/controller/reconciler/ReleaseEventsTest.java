@@ -6,23 +6,33 @@ import static com.reportix.aisolate.controller.support.TestResources.withLending
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.SpaceDocument;
 import com.reportix.aisolate.controller.api.v1.Airlock;
 import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.Space;
+import com.reportix.aisolate.controller.reconciler.airlock.AirlockReconciler;
+import com.reportix.aisolate.controller.reconciler.airlockversion.AirlockVersionReconciler;
+import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.javaoperatorsdk.operator.api.config.informer.InformerEventSourceConfiguration;
+import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
 import io.javaoperatorsdk.operator.processing.event.ResourceID;
+import io.javaoperatorsdk.operator.processing.event.source.EventSource;
+import io.javaoperatorsdk.operator.processing.event.source.IndexerResourceCache;
+import io.javaoperatorsdk.operator.processing.event.source.informer.InformerEventSource;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,7 +44,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * A status patch bumps no generation; a Deployment's status must still reach its airlock. A
  * document change reaches the airlocks of its own space, not every airlock. A lending reaches both
  * of its airlocks: a borrower's change its lenders, a lender's change its borrowers' versions, and
- * a lending Secret's change its owner and the versions of both.
+ * a lending Secret's change its owner and the versions of both; and both reconcilers register the
+ * sources that carry those changes.
  */
 class ReleaseEventsTest {
 
@@ -67,13 +78,13 @@ class ReleaseEventsTest {
 
   private static final List<AirlockVersion> VERSIONS =
       List.of(
-          versionOf("hr-contracts-v1", "hr-contracts"),
-          versionOf("hr-contracts-v2", "hr-contracts"),
-          versionOf("hr-assistant-v1", "hr-assistant"),
-          versionOf("workforce-cost-v1", "workforce-cost"),
-          versionOf("budget-v1", "budget"),
-          versionOf("cost-budget-v1", "cost-budget"),
-          versionOf("draft-v1", "draft"),
+          versionOf("hr-contracts", "v1"),
+          versionOf("hr-contracts", "v2"),
+          versionOf("hr-assistant", "v1"),
+          versionOf("workforce-cost", "v1"),
+          versionOf("budget", "v1"),
+          versionOf("cost-budget", "v1"),
+          versionOf("draft", "v1"),
           versionWithoutSpec("unnamed-v1"));
 
   @ParameterizedTest
@@ -357,6 +368,77 @@ class ReleaseEventsTest {
     }
   }
 
+  @Test
+  void
+      givenTheAirlockReconciler_whenItsEventSourcesArePrepared_thenTheLendingSourcesAreAmongThem() {
+    // Arrange: workforce-cost borrows from hr-contracts, which owns that lending's Secret
+    EventSourceContext<Airlock> context = contextOf(Airlock.class, LENDING_AIRLOCKS);
+    Airlock borrower = airlockIn("workforce-cost", "planning");
+    Secret secret =
+        ownedBy("Airlock", "hr-contracts", lendingSecret("hr-contracts", "workforce-cost"));
+
+    // Act
+    List<EventSource<?, Airlock>> sources =
+        new AirlockReconciler(null).prepareEventSources(context);
+
+    // Assert: beside the source keyed by space, one wakes a borrower's lenders, whatever space
+    // they are in; a lending Secret wakes its owner, its one writer
+    assertThat(mapped(sources, Airlock.class, borrower))
+        .containsExactlyInAnyOrder(idSet("workforce-cost"), idSet("hr-contracts"));
+    assertThat(mapped(sources, Secret.class, secret)).containsExactly(idSet("hr-contracts"));
+  }
+
+  @Test
+  void
+      givenTheAirlockVersionReconciler_whenItsEventSourcesArePrepared_thenTheLendingSourcesAreAmongThem() {
+    // Arrange: hr-contracts lends to workforce-cost and to budget
+    EventSourceContext<AirlockVersion> context = contextOf(AirlockVersion.class, VERSIONS);
+    Airlock lender = LENDING_AIRLOCKS.getFirst();
+    Secret secret = lendingSecret("hr-contracts", "workforce-cost");
+
+    // Act
+    List<EventSource<?, AirlockVersion>> sources =
+        new AirlockVersionReconciler(null).prepareEventSources(context);
+
+    // Assert: a lender's change wakes its borrowers' versions beside its own; a lending Secret's
+    // change, the versions of both its airlocks
+    assertThat(mapped(sources, Airlock.class, lender))
+        .containsExactly(idSet("hr-contracts-v1 hr-contracts-v2 workforce-cost-v1 budget-v1"));
+    assertThat(mapped(sources, Secret.class, secret))
+        .containsExactly(idSet("hr-contracts-v1 hr-contracts-v2 workforce-cost-v1"));
+  }
+
+  /**
+   * The SDK's own context over a primary cache that holds {@code primaries}: what a reconciler's
+   * sources are built from, with no operator started.
+   */
+  @SuppressWarnings("unchecked")
+  private static <P extends HasMetadata> EventSourceContext<P> contextOf(
+      Class<P> primary, List<P> primaries) {
+    IndexerResourceCache<P> cache = mock(IndexerResourceCache.class);
+    when(cache.list()).thenAnswer(invocation -> primaries.stream());
+    return new EventSourceContext<>(cache, null, null, primary);
+  }
+
+  /** What each of the sources over {@code kind} maps {@code changed} to, one set per source. */
+  @SuppressWarnings("unchecked")
+  private static <R extends HasMetadata> List<Set<ResourceID>> mapped(
+      List<? extends EventSource<?, ?>> sources, Class<R> kind, R changed) {
+    return sources.stream()
+        .filter(source -> source.resourceType().equals(kind))
+        .map(source ->
+            ((InformerEventSource<R, ?>) source)
+                .configuration()
+                .getSecondaryToPrimaryMapper()
+                .toPrimaryResourceIDs(changed))
+        .toList();
+  }
+
+  /** {@link #ids} as a source maps them: a set, in no order. */
+  private static Set<ResourceID> idSet(String names) {
+    return Set.copyOf(ids(names));
+  }
+
   /** The ids of the space-separated names, in the test's namespace; none for an empty text. */
   private static List<ResourceID> ids(String names) {
     return Arrays.stream(names.split(" "))
@@ -375,8 +457,9 @@ class ReleaseEventsTest {
     return airlock;
   }
 
-  private static AirlockVersion versionOf(String name, String airlock) {
-    return version(name, chatVersion(airlock, "v1", List.of()));
+  /** The version {@code <airlock>-<label>}, its spec naming the same airlock and label. */
+  private static AirlockVersion versionOf(String airlock, String label) {
+    return version(airlock + "-" + label, chatVersion(airlock, label, List.of()));
   }
 
   private static AirlockVersion versionWithoutSpec(String name) {

@@ -90,6 +90,18 @@ class LendingSecretsTest {
     assertThat(hash).isEqualTo(expected).matches("[0-9a-f]{64}");
   }
 
+  @Test
+  void givenTheTextAbc_whenHashed_thenTheSha256KnownAnswer() {
+    // Arrange: FIPS 180-2's own example, so the expectation owes nothing to the code's expression
+    String text = "abc";
+
+    // Act
+    String hash = LendingSecrets.sha256Hex(text);
+
+    // Assert
+    assertThat(hash).isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  }
+
   @ParameterizedTest(name = "{0}")
   @CsvSource({
     "43 characters of the alphabet, Zm9vYmFyYmF6cXV4_-0123456789abcdefghijklmno, true",
@@ -101,7 +113,7 @@ class LendingSecretsTest {
   })
   void givenAText_whenCheckedAsASecret_thenOnlyFortyThreeBase64UrlCharactersPass(
       String shape, String text, boolean secret) {
-    // Act
+    // Arrange / Act
     boolean isSecret = LendingSecrets.isSecret(text);
 
     // Assert
@@ -110,7 +122,7 @@ class LendingSecretsTest {
 
   @Test
   void givenALending_whenItsSecretIsBuilt_thenOpaqueLabelledOwnedByTheLenderWithTheValueAndJson() {
-    // Act
+    // Arrange / Act
     Secret secret = LendingSecrets.build(LENDING, VALUE, LENDER, NS);
 
     // Assert: the labels both reconcilers list it by; the JSON in the order an operator reads it
@@ -164,7 +176,7 @@ class LendingSecretsTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("secretsNotToTrust")
   void givenASecretTheLenderDoesNotOwnOrOfTheWrongShape_whenRead_thenNull(Secret secret) {
-    // Act
+    // Arrange / Act
     String value = LendingSecrets.read(secret, LENDING, LENDER_UID);
 
     // Assert: the caller draws a new value

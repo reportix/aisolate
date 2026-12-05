@@ -1593,6 +1593,35 @@ class RendererTest {
             "aisolate.dev/airlock=payroll,aisolate.dev/role=airlock,aisolate.dev/version=v3:8082");
   }
 
+  @Test
+  void
+      givenALendingWhoseEntryHasNoTools_whenRendered_thenBothFilesHoldAnEmptyToolsListInItsPlace() {
+    // Arrange: an entry of each file with no tool, as a version that lists none of the tools its
+    // airlock is lent still holds that lending's secret
+    LendingView view =
+        new LendingView(
+            List.of(new LendingView.Lent(PLANNING, BORROWER, List.of(), SECRET_SHA256)),
+            List.of(new LendingView.Borrowed("finance", "budget", "v1", SECRET, List.of())));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
+
+    // Assert: the key is there with an empty list, where a pod reads it, never left out
+    Secret lending = findSecret(objects, "hr-hr-contracts-v2-lending");
+    assertThat(readFile(lending, "lent.json"))
+        .isEqualTo(
+            "{\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"tools\":[],"
+                + "\"secretSha256\":\""
+                + SECRET_SHA256
+                + "\"}]}");
+    assertThat(readFile(lending, "borrowed.json"))
+        .isEqualTo(
+            "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v1\","
+                + "\"url\":\"http://finance-budget-v1-airlock:8082/lending/mcp\",\"secret\":\""
+                + SECRET
+                + "\",\"tools\":[]}]}");
+  }
+
   /** hr-contracts' v2 lends {@code tools} to workforce-cost. */
   private static LendingView lends(String... tools) {
     return new LendingView(

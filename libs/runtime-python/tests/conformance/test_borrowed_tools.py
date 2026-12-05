@@ -32,7 +32,8 @@ def test_given_a_versions_tools_when_loaded_then_its_own_and_its_borrowed_ones_o
         assert list(version.own_tools) == expect["own"]
         assert [[b.airlock, b.tool] for b in version.borrowed_tools] == expect["borrowed"]
     elif "problems" in expect:
-        assert set(problems or ()) == set(expect["problems"])
+        # Sorted, not a set: a line told twice must show, as Java's runner counts it
+        assert sorted(problems or ()) == sorted(expect["problems"])
     else:
         assert expect == {"refused": True}
         assert problems

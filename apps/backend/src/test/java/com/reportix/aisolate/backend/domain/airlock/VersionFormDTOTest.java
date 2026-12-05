@@ -666,6 +666,11 @@ class VersionFormDTOTest {
             named("a tool its code lacks and a borrowed one", code),
             List.of("read_all", "hr-contracts/read_headcount"),
             List.of("tools: read_all is not a tool of this version's code")),
+        // The form's line alone: a name with a slash is no tool of the code, malformed or not
+        arguments(
+            named("its code's tool and a malformed borrowed name", code),
+            List.of("estimate_cost", "a/b/c"),
+            List.of("tools: a/b/c is no borrowed tool: write it as <airlock>/<tool>")),
         // The borrowed tool is the lending airlock's, so a version without code may list it
         arguments(
             named("a borrowed tool without code", null),

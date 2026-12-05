@@ -1027,9 +1027,9 @@ appended to the version's, its indentation included (its `tools`, and its `jar` 
 runner appends the block, writes every file and loads the directory. `expect` is one of three: `own` and `borrowed`,
 what the loader reads for `AirlockVersion hr-v1` (Java `ownTools()` and `borrowedTools()`, Python `own_tools` and
 `borrowed_tools`), its own tools as written and its borrowed ones as `[airlock, tool]` pairs, each in its order;
-`problems`, the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses the document and
-each language says so in its own words (`own-tool-the-code-lacks`: Java `spec.tools read_all is not a tool of this
-version's code`, Python `spec.tools read_all not in the code`).
+`problems`, the loader's exact lines in any order, each as many times as it is told; or `refused: true`, where the
+loader refuses the document and each language says so in its own words (`own-tool-the-code-lacks`: Java `spec.tools
+read_all is not a tool of this version's code`, Python `spec.tools read_all not in the code`).
 
 Pinned: a name in `spec.tools` that holds a `/` is a borrowed tool, `<airlock>/<tool>`, never a tool of the version's
 own code. The code's rules read the own tools alone: `lists tools or handlers but has no jar` is told for a version
@@ -1041,10 +1041,11 @@ version's names get (blank, with a space, twice: `lists hr-contracts/read_headco
 under the slug rule before it, the whole id, and a tool after it that is not blank (Java's `String.isBlank`), is told
 once as `spec.tools <name> is no borrowed tool: write it as <airlock>/<tool>`: nothing before the slash, nothing after
 it, two slashes, an airlock id in another case, a slash alone. A name the space check tells is still a borrowed tool
-when it parses, so it gets that one line. Every line starts `<file>: AirlockVersion <name>: `. Whether the lending
-airlock exists, lends that tool and lends it to this airlock is the controller's to tell: the loader never refuses a
-borrowed tool for it. A gateway that lists a borrowed tool is refused as one that lists any tool (gateway.json,
-`beside-a-borrowed-tool`).
+when it parses, so it gets that one line; a name listed twice gets `lists <name> twice` and that one line, never one
+per time it is listed (`malformed-name-twice`). Every line starts `<file>: AirlockVersion <name>: `. Whether the
+lending airlock exists, lends that tool and lends it to this airlock is the controller's to tell: the loader never
+refuses a borrowed tool for it. A gateway that lists a borrowed tool is refused as one that lists any tool
+(gateway.json, `beside-a-borrowed-tool`).
 
 What reads which list: the pods' tools are the own ones alone (`AirlockDefinition.from`, both `PolicySource`s, the
 Python airlock's `version_of`), so no pod takes a borrowed name for a tool of its own, at its door or at its MCP
@@ -1091,17 +1092,17 @@ or `refused: true`, where the loader refuses the document and each language says
 `gateway`, a `models` or an `onBehalfOf` of another shape, a null entry, an unknown or repeated key).
 
 Pinned: a version is a chat version or a gateway. Beside a `gateway` block, `llm`, `prompt` (present, even blank),
-`tools` (a borrowed one, `<airlock>/<tool>`, among them), a handler list under `preLLM` or `postLLM`, and `jar` are each told as `spec.gateway with spec.<field>: a
-version is a chat version or a gateway`; an empty list is no field, since the backend writes `tools: []` and empty
-handler lists on every version. A gateway is never a draft, and a draft beside one still gets the draft's own lines
-(`draft: {}` also gives `spec.draft.testers is required`); so do the names every version's tools and handlers are
-held to (`spec.tools "read records" has a space in it`). Its `models` are at least one, ids under the rule of model
-ids, the whole id (one ending in a line break is against it), from the catalogue its airlock sees (the global
-models, its space's, its airlock's and its own, as `llm/catalog.json` merges them), each told once when listed
-twice, and kept as written, in their order. `onBehalfOf` is an airlock's machine clients' rule: exact client ids, so
-`*` is refused, never read as any client; absent or with nothing under it, it is the empty list. The key makes the
-gateway, as it makes a draft: `gateway` with nothing under it, `{}`, or `models` with nothing under it is a gateway
-without its models, never a chat version.
+`tools` (a borrowed one, `<airlock>/<tool>`, among them), a handler list under `preLLM` or `postLLM`, and `jar` are
+each told as `spec.gateway with spec.<field>: a version is a chat version or a gateway`; an empty list is no field,
+since the backend writes `tools: []` and empty handler lists on every version. A gateway is never a draft, and a draft
+beside one still gets the draft's own lines (`draft: {}` also gives `spec.draft.testers is required`); so do the names
+every version's tools and handlers are held to (`spec.tools "read records" has a space in it`). Its `models` are at
+least one, ids under the rule of model ids, the whole id (one ending in a line break is against it), from the
+catalogue its airlock sees (the global models, its space's, its airlock's and its own, as `llm/catalog.json` merges
+them), each told once when listed twice, and kept as written, in their order. `onBehalfOf` is an airlock's machine
+clients' rule: exact client ids, so `*` is refused, never read as any client; absent or with nothing under it, it is
+the empty list. The key makes the gateway, as it makes a draft: `gateway` with nothing under it, `{}`, or `models`
+with nothing under it is a gateway without its models, never a chat version.
 
 A number among the `models` or the `onBehalfOf` clients is read as written, as Java's reader reads any scalar where a
 string stands: `onBehalfOf: [7]` is the client `7` (`on-behalf-of-a-number`), `models: [7]` the id `7`, looked up
@@ -1121,24 +1122,28 @@ appends the block to the airlock's text, writes every file and loads the directo
 the entries the loader reads for `Airlock hr` (Java the `lending()` of its spec, Python the `lending` of version
 `hr/v1`), each `{space, airlock, tools}`, `[]` when it lends nothing, with `version` beside it when the case pins the
 block's version; `problems`, the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses
-the document and each language says so in its own parser's words (a block, a `to`, an entry or a `tools` of another
-shape, a null tool, an unknown or repeated key, the block misspelt or outside the `spec`).
+the document and each language says so in its own words (a block, a `to`, an entry or a `tools` of another shape, a
+null tool, an unknown or repeated key, the block misspelt or outside the `spec`).
 
 Pinned: absent, with nothing under it, `{}`, a `version` alone or an empty `to`, the airlock lends nothing and nothing
 is refused, so every Airlock written before the block reads as one that lends nothing. Entries and their tools are kept
 as written and in their order, never sorted. Once `to` has an entry, `version` is required (`spec.lending.version is
-required`), and a `version` is always a version label (`spec.lending.version <v>: <the label rule>`). An entry's `space`
-and `airlock` are required and are slugs, the whole id (`spec.lending.to[<i>].space <s>: <the slug rule>`, the same for
-`airlock`); an airlock cannot lend to itself (`spec.lending.to[<i>].airlock <a> is this airlock: an airlock cannot lend
-to itself`), nor stand in two entries, whatever their spaces (`spec.lending.to lists <a> twice`, once per airlock, in
-list order), so what it is lent never depends on which entry is read. Its `tools` are at least one (`needs at least one
-tool`), held to the names every version's tools are held to (`Names.problems`, Python `_name_problems`: blank, with a
-space, listed twice), none with a `/` anywhere (`<t> is a borrowed tool: no tool is lent onward`: a borrowed tool is
-never lent again) and no `*` (`* is no wildcard: list each tool`), which would lend tools nobody named. Every line
-starts `<file>: Airlock <name>: `, and every problem of the block is told. Blank is Java's `String.isBlank` and a
-pattern takes the whole value, so an airlock id of a no-break space is refused by the slug sentence in both languages,
-never as missing. The loader checks the block alone: a version that cannot lend, a tool it lacks or a borrowing
-airlock not in the named space is the controller's to tell, and lends nothing or less.
+required`), and a `version` is always a version label (`spec.lending.version <v>: <the label rule>`), with no entry
+too, where it is the block's one line (`malformed-version-and-no-entry`). An entry's `space` and `airlock` are
+required and are slugs, the whole id (`spec.lending.to[<i>].space <s>: <the slug rule>`, the same for `airlock`); an
+airlock cannot lend to itself (`spec.lending.to[<i>].airlock <a> is this airlock: an airlock cannot lend to itself`),
+nor stand in two entries, whatever their spaces (`spec.lending.to lists <a> twice`, once per airlock, in list order),
+so what it is lent never depends on which entry is read. Its `tools` are at least one (`needs at least one tool`),
+held to the names every version's tools are held to (`Names.problems`, Python `_name_problems`: blank, with a space,
+listed twice), none with a `/` anywhere (`<t> is a borrowed tool: no tool is lent onward`: a borrowed tool is never
+lent again) and no `*` (`* is no wildcard: list each tool`), which would lend tools nobody named. Every line starts
+`<file>: Airlock <name>: `, and every problem of the block is told. A pattern takes the whole value, as Java's
+`matches()` and Python's `fullmatch` take it, so a version or a space with an underscore after it is refused
+(`version-with-a-trailing-underscore`, `space-with-a-trailing-underscore`); blank is Java's `String.isBlank`, so a
+space or an airlock id of a no-break space is refused by the slug sentence in both languages, never as missing
+(`space-a-no-break-space`, `airlock-with-a-no-break-space`). The loader checks the block alone: a version that cannot
+lend, a tool it lacks or a borrowing airlock not in the named space is the controller's to tell, and lends nothing or
+less.
 
 Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
 text; the Python loader refuses it.

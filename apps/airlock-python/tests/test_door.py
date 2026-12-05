@@ -611,7 +611,7 @@ async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each
     assert not [line for line in caplog.text.splitlines() if line.startswith('{"event"')]
 
 
-async def test_given_a_version_that_borrows_when_its_door_lists_then_the_borrowed_tool_is_absent_and_a_call_naming_it_is_refused_as_unlisted(
+async def test_given_a_version_that_borrows_when_its_door_is_called_then_the_borrowed_tool_is_absent_and_no_call_naming_it_is_served(
         borrowing, caplog):
     # Arrange: the airlock version_of maps from the documents (conftest). Its MCP server lists the borrowed tool too,
     # as written and under the name a model is offered it, as code that published both would, so the version's own

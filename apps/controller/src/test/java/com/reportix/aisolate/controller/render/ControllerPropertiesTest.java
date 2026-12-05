@@ -434,24 +434,25 @@ class ControllerPropertiesTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"3, 3", "1, 1", ", 8"})
+  @CsvSource(
+      value = {
+        "'lending: {maxAirlocks: 3}', 3",
+        "'lending: {maxAirlocks: 1}', 1",
+        "'lending: {}', 8",
+        "null, 8"
+      },
+      nullValues = "null")
   void givenSettingsYaml_whenBound_thenTheLendingLimitBindsAndDefaultsToEight(
-      Integer written, int bound) throws IOException {
-    // Arrange: the chart's platform.lending.maxAirlocks, or a settings.yaml from a chart that
-    // predates it
+      String lending, int bound) throws IOException {
+    // Arrange: the chart's platform.lending.maxAirlocks, a block without it, or a settings.yaml
+    // from a chart that predates it
     String yaml =
-        written == null
-            ? """
-            aisolate:
-              controller:
-                namespace: aisolate
-            """
-            : """
-            aisolate:
-              controller:
-                lending: {maxAirlocks: %d}
-            """
-                .formatted(written);
+        """
+        aisolate:
+          controller:
+            %s
+        """
+            .formatted(lending == null ? "namespace: aisolate" : lending);
 
     // Act
     ControllerProperties settings = bind(yaml);

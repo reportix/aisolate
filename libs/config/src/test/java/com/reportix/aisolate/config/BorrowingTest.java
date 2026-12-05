@@ -29,6 +29,13 @@ class BorrowingTest {
 
   private static final String TOOL_65 = TOOL_64 + "x";
 
+  /**
+   * As long as {@link #TOOL_64} in characters, one UTF-16 unit longer: its last character is
+   * outside the Basic Multilingual Plane, a surrogate pair to {@code String.length()}.
+   */
+  private static final String TOOL_64_SUPPLEMENTARY =
+      "read_" + "x".repeat(44) + Character.toString(0x1F4C8);
+
   static Stream<Arguments> versions() {
     return Stream.of(
         arguments(
@@ -88,6 +95,21 @@ class BorrowingTest {
                     + ": the model would see it as hr-contracts__"
                     + TOOL_65
                     + ", longer than 64 characters")),
+        // 64 characters and 65 UTF-16 units: the length counts characters, so the name is told
+        // for the character the models refuse, never as too long
+        arguments(
+            named(
+                "a model's name of 64 characters, one outside the Basic Multilingual Plane",
+                List.of("hr-contracts/" + TOOL_64_SUPPLEMENTARY)),
+            Map.of("hr-contracts", List.of(TOOL_64_SUPPLEMENTARY)),
+            8,
+            inOrder(),
+            List.of(
+                "spec.tools hr-contracts/"
+                    + TOOL_64_SUPPLEMENTARY
+                    + ": the model would see it as hr-contracts__"
+                    + TOOL_64_SUPPLEMENTARY
+                    + ", which holds a character outside A-Z a-z 0-9 _ -")),
         // a dot is in MCP's grammar of a tool's name and outside the models'
         arguments(
             named("a dot in the tool's name", List.of("hr-contracts/read.headcount")),
@@ -161,6 +183,12 @@ class BorrowingTest {
                     + " (platform.lending.maxAirlocks)")),
         arguments(
             named("no borrowed tool", List.of("estimate_cost")),
+            Map.of("hr-contracts", List.of("read_headcount")),
+            8,
+            inOrder(),
+            List.of()),
+        arguments(
+            named("no tool at all", List.of()),
             Map.of("hr-contracts", List.of("read_headcount")),
             8,
             inOrder(),
