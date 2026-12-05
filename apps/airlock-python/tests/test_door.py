@@ -18,6 +18,7 @@ from support import (AIRLOCK, DOOR_AIRLOCK, DOOR_PATH, SALARY, SCHEMA, AuditBack
                      door_app, door_pod, lines, person)
 
 from aisolate_airlock import audit, door, jsonw
+from aisolate_airlock.__main__ import version_of
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.mcp_client import ToolCallFailedException, ToolServer, ToolSpec
 from conftest import SPANS
@@ -608,6 +609,44 @@ async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each
     assert ('acme/hr/v1: tool "read records\\n{\\"event\\":\\"refusal\\"}" is no MCP tool name, so its door '
             "leaves it out") in caplog.text
     assert not [line for line in caplog.text.splitlines() if line.startswith('{"event"')]
+
+
+async def test_given_a_version_that_borrows_when_its_door_is_called_then_the_borrowed_tool_is_absent_and_no_call_naming_it_is_served(
+        borrowing, caplog):
+    # Arrange: the airlock version_of maps from the documents (conftest). Its MCP server lists the borrowed tool too,
+    # as written and under the name a model is offered it, as code that published both would, so the version's own
+    # tools alone decide what the door serves. A call names it as written, outside MCP's grammar, and as a model is
+    # offered it, within it
+    airlock = version_of(borrowing, "hr", "v1")
+    [borrowed] = borrowing.version("hr", "v1").borrowed_tools
+    listed = (ToolSpec("read_records", "Read records", READ_SCHEMA), ToolSpec(borrowed.name, "Headcount", "{}"),
+              ToolSpec(borrowed.model_name, "Headcount", "{}"))
+    tools = Tools(EVIDENCE, listed=listed)
+    async with door_pod(tools, verifier=People(), airlock=airlock) as (client, out):
+
+        # Act
+        with caplog.at_level(logging.WARNING):
+            listing = await _post(client, LIST)
+            written = await _post(client, _call(borrowed.name))
+            written_lines = lines(out)
+            called = await _post(client, _call(borrowed.model_name))
+
+    # Assert: no lending onward. The version's own tool alone. The call naming it as written is refused before
+    # admission as any name outside the grammar (door.json's invalid-params): 400, nothing relayed, no line. The call
+    # naming it as a model is offered it is turned away as any tool the version does not list (door.json's
+    # unlisted-tool): -32602, nothing relayed, one refusal line, reason tool. The borrowed name was never taken for one
+    # of the version's tools, so the door has nothing to leave out of its listing, and says nothing of it
+    assert [t["name"] for t in listing.json()["result"]["tools"]] == ["read_records"]
+    assert (written.status_code, written.text) == (400, INVALID_PARAMS)
+    assert written_lines == []
+    assert called.status_code == 200
+    assert called.json() == {"jsonrpc": "2.0", "id": 3,
+                             "error": {"code": -32602, "message": f"Unknown tool: {borrowed.model_name}"}}
+    assert tools.relays == []
+    [line] = lines(out)
+    assert (line["event"], line["outcome"], line["reason"], [t["name"] for t in line["tools"]]) == (
+        "refusal", "refused", "tool", [borrowed.model_name])
+    assert borrowed.name not in caplog.text
 
 
 async def test_given_the_door_breaks_unexpectedly_when_a_tool_caller_calls_then_500_and_the_failure_s_type_alone(

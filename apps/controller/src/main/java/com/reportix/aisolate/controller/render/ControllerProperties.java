@@ -35,6 +35,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *     the defaults
  * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
  *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
+ * @param lending the chart's {@code platform.lending}: from how many airlocks a version may borrow
+ *     tools; the default when absent
  */
 @ConfigurationProperties("aisolate.controller")
 public record ControllerProperties(
@@ -53,7 +55,8 @@ public record ControllerProperties(
     Scheduling scheduling,
     Llms llms,
     Gateway gateway,
-    @DefaultValue Tools tools) {
+    @DefaultValue Tools tools,
+    @DefaultValue Lending lending) {
 
   public ControllerProperties {
     scheduling = scheduling == null ? new Scheduling(null, null) : scheduling;
@@ -358,6 +361,22 @@ public record ControllerProperties(
       if (callsPerMinute < 1) {
         throw new IllegalArgumentException(
             "platform.tools.callsPerMinute is at least 1, not " + callsPerMinute);
+      }
+    }
+  }
+
+  /**
+   * @param maxAirlocks the chart's {@code platform.lending.maxAirlocks}: how many airlocks one
+   *     version may borrow tools from; the tools of the airlocks past it are left out of the
+   *     version
+   */
+  public record Lending(@DefaultValue("8") int maxAirlocks) {
+    public Lending {
+      // Below one every borrowed tool of every version would be left out: the controller refuses
+      // the setting at start rather than run an install that lends nothing
+      if (maxAirlocks < 1) {
+        throw new IllegalArgumentException(
+            "platform.lending.maxAirlocks is at least 1, not " + maxAirlocks);
       }
     }
   }

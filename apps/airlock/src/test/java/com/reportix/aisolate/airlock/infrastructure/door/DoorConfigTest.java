@@ -11,6 +11,8 @@ import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
+import com.reportix.aisolate.config.Configuration;
+import com.reportix.aisolate.config.ConfigurationLoader;
 import io.modelcontextprotocol.spec.McpSchema;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +73,63 @@ class DoorConfigTest {
             "hr-acme/acme-hr/v1: tool \"read records\\n{\\\"event\\\":\\\"refusal\\\"}\" is no MCP"
                 + " tool name, so its door leaves it out");
     assertThat(log.getAll().lines()).noneMatch(line -> line.startsWith("{\"event\""));
+  }
+
+  @Test
+  void givenAVersionThatBorrows_whenItsDoorListsItsTools_thenTheBorrowedOneIsAbsentAndNotServed(
+      CapturedOutput log) {
+    // Arrange: a tool of its own code, and one hr-contracts lends it; its MCP server lists the
+    // borrowed one too, as written and under the name a model is offered it, as code that
+    // published both would, so the version's own tools alone decide what the door serves
+    Configuration configuration =
+        ConfigurationLoader.parse(
+            Map.of(
+                "documents.yaml",
+                """
+                apiVersion: aisolate.dev/v1
+                kind: Space
+                metadata: {name: planning}
+                spec:
+                  access: {roles: [employee]}
+                  llms: [{id: granite, provider: ollama, url: http://localhost:11434, model: m}]
+                ---
+                apiVersion: aisolate.dev/v1
+                kind: Airlock
+                metadata: {name: workforce-cost}
+                spec:
+                  space: planning
+                  access: {callers: ["*"], toolCallers: [agents]}
+                ---
+                apiVersion: aisolate.dev/v1
+                kind: AirlockVersion
+                metadata: {name: workforce-cost-v1}
+                spec:
+                  airlock: workforce-cost
+                  version: v1
+                  llm: granite
+                  prompt: p
+                  tools: [read_records, hr-contracts/read_headcount]
+                  jar: {digest: "sha256:9f2c", tools: [read_records]}
+                """));
+    AirlockDefinition airlock =
+        AirlockDefinition.from(
+            configuration, configuration.airlockVersions().get("workforce-cost-v1"));
+    FakeToolClient toolServer =
+        new FakeToolClient()
+            .tool("read_records", args -> FakeToolClient.evidence(1, "own-record"))
+            .tool("hr-contracts/read_headcount", args -> FakeToolClient.evidence(1))
+            .tool("hr-contracts__read_headcount", args -> FakeToolClient.evidence(1));
+    DoorConfig.Door door = new DoorConfig.Door(airlock, toolServer, null);
+
+    // Act
+    door.addTools();
+
+    // Assert: no lending onward; the door never took the borrowed name for one of its version's
+    // tools, so it has nothing to leave out of its listing, and says nothing of it
+    assertThat(door.serves("read_records")).isTrue();
+    assertThat(door.serves("hr-contracts/read_headcount")).isFalse();
+    assertThat(door.serves("hr-contracts__read_headcount")).isFalse();
+    assertThat(log.getAll()).doesNotContain("read_headcount");
   }
 
   @ParameterizedTest(name = "{0}")

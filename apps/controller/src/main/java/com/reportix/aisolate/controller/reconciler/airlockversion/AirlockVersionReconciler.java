@@ -1,7 +1,6 @@
 package com.reportix.aisolate.controller.reconciler.airlockversion;
 
 import com.reportix.aisolate.config.Names;
-import com.reportix.aisolate.controller.api.v1.Airlock;
 import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.Global;
 import com.reportix.aisolate.controller.api.v1.ResourceStatus;
@@ -32,6 +31,11 @@ import lombok.RequiredArgsConstructor;
  * Airlock or Space) fails closed: everything it owns goes and it says why. Its pods would otherwise
  * keep the last good Space and Airlock, so a role removed since would still be admitted. A
  * sibling's problem never holds it back.
+ *
+ * <p>A chat version's lending Secret holds what it lends and what its airlock is lent, resolved
+ * again from the resources each pass ({@link Releases#lendingOf}); a lending Secret gives it a
+ * value and nothing else, and this pass never writes one. A borrowed tool it lists and is not given
+ * is left out and told in its status, and the version keeps running.
  */
 @RequiredArgsConstructor
 public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
@@ -71,7 +75,9 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
       problems.add(Releases.HELD_BACK);
       return ResourceStatus.invalid(generation, problems);
     }
-    List<HasMetadata> objects = releases.render(release, name, Owners.of(List.of(version)));
+    Releases.VersionLending lending = releases.lendingOf(snapshot, release, name);
+    List<HasMetadata> objects =
+        releases.render(release, name, Owners.of(List.of(version)), lending.view());
     releases.apply(objects);
     releases.deleteOwnedExcept(KIND, name, airlock.get(), objects);
     String revision = Renderer.selectServedDocuments(release.configuration(), name).revision();
@@ -87,9 +93,10 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
         ready += rollout.readyReplicas();
       }
     }
+    // A borrowed tool it is not given is left out and told: it never holds the version back
     return complete
-        ? ResourceStatus.ready(revision, generation, ready)
-        : ResourceStatus.pending(revision, generation, ready);
+        ? ResourceStatus.ready(revision, generation, ready, lending.problems())
+        : ResourceStatus.pending(revision, generation, ready, lending.problems());
   }
 
   @Override
@@ -100,8 +107,10 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
 
   /**
    * The Global changes every release; a Space changes its own release, and the versions hold no map
-   * of airlocks to spaces, so every version hears of it; an Airlock reaches its versions; a
-   * Deployment's status changes its owner's readiness.
+   * of airlocks to spaces, so every version hears of it; an Airlock reaches its versions and the
+   * versions of the airlocks it lends to; a lending Secret, which the lender's pass writes when a
+   * lending is made or changes and deletes when it is withdrawn, reaches the versions of both its
+   * airlocks; a Deployment's status changes its owner's readiness.
    */
   @Override
   public List<EventSource<?, AirlockVersion>> prepareEventSources(
@@ -109,8 +118,8 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
     return List.of(
         ReleaseEvents.all(Global.class, context),
         ReleaseEvents.all(Space.class, context),
-        ReleaseEvents.keyed(
-            Airlock.class, a -> a.getMetadata().getName(), ReleaseEvents::airlockNamedBy, context),
+        ReleaseEvents.airlockAndItsBorrowers(context),
+        ReleaseEvents.lendingSecretsOfVersions(context),
         ReleaseEvents.owned(Deployment.class, context));
   }
 }

@@ -58,9 +58,10 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
         # The gateway's endpoint is built once, in the Java airlock; mapped here it would be a chat version without a
         # model, and the start would fail without saying why
         raise ValueError("AISOLATE_VERSION names a gateway, which runs on the Java airlock's image")
+    # Its own tools alone: a borrowed name is the lending airlock's tool, never one this pod serves
     return Airlock(space=v.space, id=v.airlock, version=v.label, revision=configuration.revision,
                    model=v.main_llm.provider, roles=tuple(v.access.roles), callers=tuple(v.access.callers),
-                   tools=tuple(v.tools), data_sources=tuple(d.id for d in v.data_sources), system_prompt=v.prompt,
+                   tools=v.own_tools, data_sources=tuple(d.id for d in v.data_sources), system_prompt=v.prompt,
                    context_preparators=tuple(v.handlers[Stage.CONTEXT_PREPARATOR]),
                    memories=tuple(v.handlers[Stage.CONVERSATION_MEMORY]),
                    verifiers=tuple(v.handlers[Stage.ANSWER_VERIFIER]), description=v.description or "",

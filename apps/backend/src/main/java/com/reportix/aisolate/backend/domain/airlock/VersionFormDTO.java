@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.Names;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,8 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
  * and its own LLMs, keyless, so no Bedrock model among them. Who may ask, and the data sources, are
  * its airlock's. A new version needs its name and its LLM. Tools and handlers are its code's,
  * listed by tool name and class simple name, and checked against the code by {@link
- * AirlockService}. Stored flat as the version's definition JSON, the name and description in their
- * own columns.
+ * AirlockService}; a tool written {@code <airlock>/<tool>} is another airlock's, borrowed, kept as
+ * written and never looked up in the code. Stored flat as the version's definition JSON, the name
+ * and description in their own columns.
  *
  * <p>A version with a {@link Gateway} block is a gateway instead: callers send it their own
  * messages for the models it offers, so it names no model that answers, tells the model nothing and
@@ -147,6 +149,8 @@ public record VersionFormDTO(
         errors.add("llm: name the model that answers, for example granite");
       }
       checkNames("tools", tools, errors);
+      // A name with a slash is never the code's, so one that names no airlock's tool names nothing.
+      BorrowedTool.problems(tools).forEach(problem -> errors.add("tools: " + problem));
       checkNames("verifiers", verifiers, errors);
     }
     errors.addAll(LlmFormDTO.validateKeyless(llms));

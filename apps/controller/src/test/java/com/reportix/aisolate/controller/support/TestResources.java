@@ -2,6 +2,7 @@ package com.reportix.aisolate.controller.support;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DataSource;
@@ -26,6 +27,10 @@ public final class TestResources {
 
   public static final Configuration FIXTURES =
       ConfigurationLoader.load(Path.of("src/test/resources/documents"));
+
+  /** The jar of every {@link #chatVersion}: the release serves a {@code sha256:<hex>} alone. */
+  private static final String DIGEST =
+      "sha256:3f1c9a4e7b2d8065c1e4a9f3b7d2e8c6a5f0b9d4e3c2a1f8b7e6d5c4a3b2f1e0";
 
   public static Global global() {
     return global(FIXTURES.global().spec());
@@ -166,6 +171,35 @@ public final class TestResources {
         new AirlockVersionDocument.Gateway(models, List.of()));
   }
 
+  /**
+   * A chat version of {@code airlock} labelled {@code version}, answering with the global granite
+   * and listing {@code tools}: its jar holds its own, never a borrowed {@code <airlock>/<tool>},
+   * which is the lending airlock's.
+   */
+  public static AirlockVersionDocument.Spec chatVersion(
+      String airlock, String version, List<String> tools) {
+    return new AirlockVersionDocument.Spec(
+        airlock,
+        version,
+        null,
+        null,
+        "granite",
+        "You answer from the tools alone.",
+        tools,
+        null,
+        List.of(),
+        new AirlockVersionDocument.Jar(
+            DIGEST, tools.stream().filter(tool -> !BorrowedTool.isBorrowed(tool)).toList(), null),
+        null,
+        null);
+  }
+
+  /** An airlock of {@code space} that any calling client may ask, with nothing of its own. */
+  public static AirlockDocument.Spec airlockIn(String space) {
+    return new AirlockDocument.Spec(
+        space, null, null, new AirlockDocument.Access(List.of(), List.of("*")), null, null);
+  }
+
   public static AirlockDocument.Spec withLlms(AirlockDocument.Spec s, List<Llm> llms) {
     return new AirlockDocument.Spec(
         s.space(),
@@ -174,7 +208,8 @@ public final class TestResources {
         s.access(),
         llms,
         s.dataSources(),
-        s.conversations());
+        s.conversations(),
+        s.lending());
   }
 
   public static AirlockDocument.Spec withDataSources(
@@ -186,7 +221,8 @@ public final class TestResources {
         s.access(),
         s.llms(),
         dataSources,
-        s.conversations());
+        s.conversations(),
+        s.lending());
   }
 
   public static AirlockDocument.Spec withConversations(
@@ -198,7 +234,21 @@ public final class TestResources {
         s.access(),
         s.llms(),
         s.dataSources(),
-        conversations);
+        conversations,
+        s.lending());
+  }
+
+  public static AirlockDocument.Spec withLending(
+      AirlockDocument.Spec s, AirlockDocument.Lending lending) {
+    return new AirlockDocument.Spec(
+        s.space(),
+        s.displayName(),
+        s.description(),
+        s.access(),
+        s.llms(),
+        s.dataSources(),
+        s.conversations(),
+        lending);
   }
 
   public static Global global(GlobalDocument.Spec spec) {
@@ -206,6 +256,16 @@ public final class TestResources {
     g.setMetadata(meta(GlobalDocument.NAME));
     g.setSpec(spec);
     return g;
+  }
+
+  /**
+   * A second team's Space beside the fixture's: the role of its own name, and the global LLMs and
+   * data sources alone.
+   */
+  public static Space space(String name) {
+    return space(
+        name,
+        new SpaceDocument.Spec(null, null, new SpaceDocument.Access(List.of(name)), null, null));
   }
 
   public static Space space(String name, SpaceDocument.Spec spec) {

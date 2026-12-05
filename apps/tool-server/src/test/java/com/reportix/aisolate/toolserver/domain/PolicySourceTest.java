@@ -49,6 +49,27 @@ class PolicySourceTest {
     assertThat(policy.testers()).isNull();
   }
 
+  @Test
+  void givenAVersionThatBorrows_whenItsPolicyIsRead_thenABorrowedNameIsNoToolOfIt()
+      throws IOException {
+    // Arrange: hr-assistant's v1 lists a tool of its own code and one hr-contracts lends it
+    Configuration borrowing =
+        ConfigurationLoader.parse(
+            edited(
+                "tools: [read_records, aggregate_records]",
+                "tools: [read_records, hr-contracts/read_headcount]"));
+
+    // Act
+    Policy policy =
+        new PolicySource(borrowing)
+            .findPolicy("hr-assistant", "v1", borrowing.revision())
+            .orElseThrow();
+
+    // Assert: gate 3 at the data boundary reads these alone, so a call naming the borrowed tool is
+    // turned away as any tool the version does not list
+    assertThat(policy.tools()).containsExactly("read_records");
+  }
+
   static Stream<List<String>> testerLists() {
     // The second is a draft nobody can ask: still a draft, so an empty list, never null
     return Stream.of(List.of("eric@example.com", "nora@example.com"), List.of());

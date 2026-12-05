@@ -238,10 +238,11 @@ public final class DocumentForms {
    * model keeps the Secret the stored airlock's model of its id names, as the save keeps any
    * model's ({@link DataSourceSecrets#keepRefs}), which then asks for the keys again when its
    * provider or its URL changed; without one the loader refuses it, as the keys are typed in the
-   * AIsolate UI alone.
+   * AIsolate UI alone. A {@code spec.lending} block the loader takes is refused: the form stores no
+   * lending.
    *
    * @param stored the airlock in the space; null when the deploy creates it
-   * @throws InvalidFormException every loader problem, verbatim
+   * @throws InvalidFormException every loader problem, verbatim; else a {@code spec.lending} key
    */
   public static AirlockFormDTO toAirlockForm(Project project, Space space, Airlock stored) {
     JsonNode written = project.airlockDocument().path("spec");
@@ -264,6 +265,16 @@ public final class DocumentForms {
       parsed = ConfigurationLoader.parse(files).airlocks().get(project.airlock());
     } catch (ConfigurationException invalid) {
       throw new InvalidFormException(invalid.problems());
+    }
+    // The form has no lending, so the block would be read and dropped, and its developer believe a
+    // lending made or withdrawn. The key alone, as for a gateway: an empty block would withdraw.
+    if (written.has("lending")) {
+      throw new InvalidFormException(
+          List.of(
+              FILE
+                  + ": Airlock "
+                  + project.airlock()
+                  + ": spec.lending: a deploy does not write an airlock's lending"));
     }
     AirlockFormDTO base =
         stored == null

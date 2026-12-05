@@ -303,6 +303,20 @@ class VersionFormDTOTest {
     assertThat(errors).containsExactly(expected);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"hr-contracts/", "/read", "a/b/c"})
+  void givenAMalformedBorrowedName_whenValidated_thenToldInTheLoadersWords(String name) {
+    // Arrange
+    VersionFormDTO form = with("tools", "[\"read_records\",\"" + name + "\"]");
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert
+    assertThat(errors)
+        .containsExactly("tools: " + name + " is no borrowed tool: write it as <airlock>/<tool>");
+  }
+
   private static final Llm GRANITE = new Llm("granite", "ollama", "http://ollama:11434", "g");
   private static final LlmFormDTO GRANITE_ROW = LlmFormDTO.of(GRANITE);
 
@@ -631,6 +645,54 @@ class VersionFormDTOTest {
   /** A version of that name answering with granite, as the AIsolate UI's create page sends it. */
   private static VersionFormDTO versionNamed(String version) {
     return form("{\"version\":\"" + version + "\",\"llm\":\"granite\",\"prompt\":\"p\"}");
+  }
+
+  static Stream<Arguments>
+      givenToolsWithABorrowedName_whenAVersionIsValidated_thenOnlyItsOwnToolsAreCheckedAgainstTheCode() {
+    JarInspector.Contents code =
+        new JarInspector.Contents(
+            "sha256:ab",
+            10,
+            List.of(new JarInspector.Tool("estimate_cost", "", "hr-tools", null)),
+            List.of(),
+            List.of(),
+            "java");
+    return Stream.of(
+        arguments(
+            named("its code's tool and a borrowed one", code),
+            List.of("estimate_cost", "hr-contracts/read_headcount"),
+            List.of()),
+        arguments(
+            named("a tool its code lacks and a borrowed one", code),
+            List.of("read_all", "hr-contracts/read_headcount"),
+            List.of("tools: read_all is not a tool of this version's code")),
+        // The form's line alone: a name with a slash is no tool of the code, malformed or not
+        arguments(
+            named("its code's tool and a malformed borrowed name", code),
+            List.of("estimate_cost", "a/b/c"),
+            List.of("tools: a/b/c is no borrowed tool: write it as <airlock>/<tool>")),
+        // The borrowed tool is the lending airlock's, so a version without code may list it
+        arguments(
+            named("a borrowed tool without code", null),
+            List.of("hr-contracts/read_headcount"),
+            List.of()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void
+      givenToolsWithABorrowedName_whenAVersionIsValidated_thenOnlyItsOwnToolsAreCheckedAgainstTheCode(
+          JarInspector.Contents code, List<String> tools, List<String> expected) {
+    // Arrange
+    VersionFormDTO form = versionNamed("v1").withTools(tools);
+
+    // Act
+    List<String> errors =
+        AirlockService.validateVersion(
+            global(List.of(GRANITE)), space(List.of()), airlock(List.of()), form, code);
+
+    // Assert
+    assertThat(errors).isEqualTo(expected);
   }
 
   @Test

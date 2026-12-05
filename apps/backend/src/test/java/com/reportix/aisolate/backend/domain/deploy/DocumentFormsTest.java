@@ -8,11 +8,14 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
+import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.GlobalDocument;
@@ -26,8 +29,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.json.JsonMapper;
 
 class DocumentFormsTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   /** The install defines granite; the space and the airlock no model of their own. */
   private static final GlobalDocument GLOBAL =
@@ -407,6 +413,87 @@ class DocumentFormsTest {
         .containsExactly(
             "aisolate.yaml: Airlock hr-assistant: spec.access.toolCallers * is no wildcard: list"
                 + " each client id");
+  }
+
+  static Stream<Arguments>
+      givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenRefusedAndNothingDropped() {
+    String notWritten =
+        "aisolate.yaml: Airlock hr-assistant: spec.lending: a deploy does not write an airlock's"
+            + " lending";
+    return Stream.of(
+        arguments(
+            named(
+                "a lending",
+                "{version: v1, to: [{space: hr-acme, airlock: hr-contracts, tools:"
+                    + " [read_records]}]}"),
+            notWritten),
+        // Read, each would withdraw every lending the airlock makes: the key alone is refused
+        arguments(named("no borrowing airlock", "{version: v1, to: []}"), notWritten),
+        arguments(named("an empty block", "{}"), notWritten),
+        arguments(named("the key alone", ""), notWritten),
+        // The loader's refusal comes first, in its words, as for a wildcard tool caller
+        arguments(
+            named(
+                "a wildcard tool",
+                "{version: v1, to: [{space: hr-acme, airlock: hr-contracts, tools: ['*']}]}"),
+            "aisolate.yaml: Airlock hr-assistant: spec.lending.to[0].tools * is no wildcard: list"
+                + " each tool"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenRefusedAndNothingDropped(
+      String block, String expected) {
+    // Arrange
+    String yaml =
+        PROJECT.replace("spec:\n  dataSources:", "spec:\n  lending: " + block + "\n  dataSources:");
+    DocumentForms.Project project = DocumentForms.scan(yaml, VARIABLES);
+
+    // Act
+    InvalidFormException thrown =
+        catchThrowableOfType(
+            InvalidFormException.class, () -> DocumentForms.toAirlockForm(project, SPACE, AIRLOCK));
+
+    // Assert: refused, so no form leaves the block behind
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getErrors()).containsExactly(expected);
+  }
+
+  @Test
+  void givenAProjectVersionThatBorrows_whenToForm_thenItsToolsAreKeptAsWritten() {
+    // Arrange: read_records is the code's, hr-contracts/read_headcount another airlock's
+    String yaml =
+        PROJECT.replace(
+            "  tools: [read_records]\n", "  tools: [read_records, hr-contracts/read_headcount]\n");
+    DocumentForms.Project project = DocumentForms.scan(yaml, VARIABLES);
+
+    // Act: the form, the definition stored from it, and the document the cluster is given
+    VersionFormDTO form =
+        DocumentForms.toForm(DocumentForms.parse(project, CODE, GLOBAL, SPACE, AIRLOCK));
+    AirlockVersionRepository.Row stored =
+        new AirlockVersionRepository.Row(
+            "hr-assistant",
+            "hr-acme",
+            "v1",
+            "First version.",
+            1,
+            "jasmine",
+            null,
+            null,
+            null,
+            JSON.readTree(form.toDefinitionJson(JSON)),
+            CODE,
+            false,
+            null);
+    AirlockVersionDocument rendered =
+        Documents.toAirlockVersion(Effective.of(stored, other -> null).orElseThrow(), stored);
+
+    // Assert
+    assertThat(form.tools()).containsExactly("read_records", "hr-contracts/read_headcount");
+    assertThat(VersionFormDTO.from(stored, JSON).tools())
+        .containsExactly("read_records", "hr-contracts/read_headcount");
+    assertThat(rendered.spec().tools())
+        .containsExactly("read_records", "hr-contracts/read_headcount");
   }
 
   @Test

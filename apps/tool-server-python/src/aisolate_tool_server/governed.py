@@ -59,9 +59,11 @@ class PolicySource:
 
     @classmethod
     def of(cls, configuration: Configuration) -> PolicySource:
+        # Each version's own tools alone: a borrowed name is the lending airlock's tool, so gate 3 turns a call naming
+        # it away, whatever tool of that name the version's code publishes
         return cls(
             configuration.revision,
-            [Policy(v.airlock, v.label, configuration.revision, v.access, v.tools, v.testers)
+            [Policy(v.airlock, v.label, configuration.revision, v.access, v.own_tools, v.testers)
              for v in configuration.versions.values()],
         )
 

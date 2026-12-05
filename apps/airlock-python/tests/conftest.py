@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+from aisolate_runtime import config
 
 
 def conformance_dir() -> Path:
@@ -15,6 +16,22 @@ def conformance_dir() -> Path:
 def read_case(*parts: str):
     text = conformance_dir().joinpath(*parts).read_text(encoding="utf-8")
     return json.loads(text, parse_float=decimal.Decimal)
+
+
+@pytest.fixture
+def borrowing(tmp_path):
+    """The documents of ``documents/borrowed-tools.json``, loaded, where ``hr``'s ``v1`` lists a tool of its own code
+    and one hr-contracts lends it, ``tools: [read_records, hr-contracts/read_headcount]``, and ``hr`` names
+    ``agents`` among its tool callers."""
+    cases = read_case("documents", "borrowed-tools.json")
+    for name, text in cases["base"].items():
+        if name == cases["version"]:
+            text += ("  tools: [read_records, hr-contracts/read_headcount]\n"
+                     "  jar:\n    digest: sha256:9f2c\n    tools: [read_records]\n")
+        elif name == "Airlock-hr.yaml":
+            text += "    toolCallers:\n    - agents\n"
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    return config.load(tmp_path, None)
 
 
 from opentelemetry import trace  # noqa: E402

@@ -9,13 +9,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * One airlock version as the runtime needs it: who may use it, its model and prompt, the tools its
- * model may call, the data sources its code reads and the handlers it lists. {@code revision} names
- * the release it came from. Built by {@link #from}, whichever catalog serves it. Rules are not part
- * of it: they ship in the version's jar and only the tool server applies them. A draft also carries
- * its testers, who alone, of those its airlock admits, may ask it. A gateway carries its models
- * instead, and runs no model, prompt, tool, handler, data source or conversation of its own: who
- * may call it is its airlock's, as for any version.
+ * One airlock version as the runtime needs it: who may use it, its model and prompt, the tools of
+ * its own code its model may call, the data sources its code reads and the handlers it lists. A
+ * tool another airlock lends it is not among them. {@code revision} names the release it came from.
+ * Built by {@link #from}, whichever catalog serves it. Rules are not part of it: they ship in the
+ * version's jar and only the tool server applies them. A draft also carries its testers, who alone,
+ * of those its airlock admits, may ask it. A gateway carries its models instead, and runs no model,
+ * prompt, tool, handler, data source or conversation of its own: who may call it is its airlock's,
+ * as for any version.
  *
  * @param version the version's label within its airlock, for example {@code v1}
  * @param description empty when the version has none
@@ -82,7 +83,8 @@ public record AirlockDefinition(
         airlock.displayName(),
         configuration.accessOf(airlock.name()),
         gateway ? null : configuration.mainLlmOf(version.name()).provider(),
-        version.tools(),
+        // Its own alone: a borrowed name is the lending airlock's tool, never one this pod serves
+        version.ownTools(),
         gateway
             ? List.of()
             : configuration.dataSourcesOf(version.name()).stream().map(DataSource::id).toList(),

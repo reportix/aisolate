@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.math.BigInteger;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * One version of an airlock, what runs, in the order an exchange runs: what runs before the model,
@@ -184,9 +185,26 @@ public record AirlockVersionDocument(Metadata metadata, Spec spec) {
     return metadata.name();
   }
 
-  /** The tools the model may call. */
+  /** The tools the model may call, as {@code spec.tools} writes them: its own and borrowed ones. */
   public List<String> tools() {
     return spec.tools();
+  }
+
+  /**
+   * The tools of its own code: {@code spec.tools} without the names that hold a {@code /}, in
+   * order. What a pod serves as its version's tools reads these alone, so a borrowed name never
+   * becomes a tool of the pod that lists it.
+   */
+  public List<String> ownTools() {
+    return spec.tools().stream().filter(name -> !BorrowedTool.isBorrowed(name)).toList();
+  }
+
+  /**
+   * The tools other airlocks lend it, in order: the names of {@code spec.tools} that {@link
+   * BorrowedTool#parse} takes.
+   */
+  public List<BorrowedTool> borrowedTools() {
+    return spec.tools().stream().map(BorrowedTool::parse).filter(Objects::nonNull).toList();
   }
 
   public boolean hasCode() {

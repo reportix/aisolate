@@ -575,14 +575,15 @@ a Python airlock's code never runs there.
 | Application | what may be said: rows, passages, tools, the text that leaves | token validated twice, admission, rules into SQL, silent deny, evidence |
 | Network | what each pod reaches | the namespace's default-deny and one policy per pod, below |
 | Code | what runs | images pinned by digest, the chart and the controller both refusing a reference without one; the Java images are distroless (a JRE and its libraries, no shell, no package manager), the Python ones the same with the interpreter; each airlock's code fetched from the backend at start and its sha256 checked against the digest its `Airlock` names, a mismatch or a failed fetch failing the start ([Where an airlock's code comes from](#where-an-airlocks-code-comes-from)); read-only root filesystem, the fetched code only in the pod's `/tmp` |
-| Credentials | what each pod holds | both pods of an airlock hold the roles of the data sources the airlock resolves, and nothing of any other airlock; neither holds a ServiceAccount token |
+| Credentials | what each pod holds | both pods of an airlock hold the roles of the data sources the airlock resolves, and nothing of any other airlock but, in a borrowing airlock's pod, the secret of each lending to it; neither holds a ServiceAccount token |
 | Discovery | which pod a user's token reaches outside its airlock's path | the release's `aisolate` Service selects only the discovery pods: the airlock image with the `aisolate-discovery` list alone, no documents, no code, no data source, no model, so discovery and a stray chat path (404) carry no token to an airlock's code. |
 | Process | memory, CPU, rollout | its own pod with limits, under the restricted Pod Security Standard (non-root, no capabilities) |
 | Kernel | what a kernel exploit reaches | `platform.airlock.runtimeClassName` (gVisor, Kata) on every pod the controller renders: airlock, MCP server and discovery |
 
-The isolation is only as real as the cluster's CNI: a CNI without NetworkPolicy support enforces nothing and
-says nothing. `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable
-except through the ingress.
+The isolation is only as real as the cluster's CNI: a CNI without NetworkPolicy support enforces nothing and says
+nothing. `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except
+through the ingress (a lending version's airlock pod is also reachable from its borrowers' airlock pods on 8082, which
+the test does not probe).
 
 ## Network policies
 
@@ -591,6 +592,7 @@ except through the ingress.
 | ingress controller | airlock pod `:8080` | the airlock's chat path |
 | ingress controller | discovery pod `:8080` | discovery, `/.well-known/` and any chat path no airlock's rule matches (404), through the release Service |
 | gateway pod | the admin's peer for the host of each LLM URL of the models its `gateway.models` names, and no other model's host | the model API; a gateway has no MCP server and no data source, and its other rules (the identity provider, kube-dns, the trace collector, the backend's ingest port) are an airlock pod's |
+| airlock pods of a borrowing airlock, every chat version of it | the airlock pod of the lending version, `:8082` alone, one rule per lending ([Lending between airlocks](#lending-between-airlocks)) | the lending port, on no Ingress; not the lending airlock's MCP server, not another of its versions |
 | airlock pod | its own MCP server `:8081` | `POST /mcp` with the token, the only ingress the MCP server's policy admits |
 | airlock pod | the admin's peer for the host of every LLM URL of the airlock's catalog, a Bedrock model's endpoint included | the model API; a Bedrock request is signed and passes through the egress proxy unchanged when its host is proxied ([Amazon Bedrock](bedrock.md#the-egress)) |
 | airlock pod, MCP server | the admin's peer for the host of every data source the airlock resolves | the data sources' roles |
@@ -614,6 +616,14 @@ With the AIsolate UI installed, its pods share the namespace with their own poli
 A host on `platform.egress.proxy.domains` gets no direct rule: the pods reach it through the egress proxy
 (CONNECT only, port 443, exact names, every connection logged). An airlock whose resolved URLs name a host
 neither mapped nor proxied is Invalid and runs nothing.
+
+### Lending between airlocks
+
+A lending adds an ingress rule to the policy of the lending version's airlock pod and an egress rule to that of each
+chat version of the borrowing airlock, on 8082 alone. A gateway of the borrowing airlock gets none. The MCP server's
+policy is unchanged: its own airlock pod alone. The lending's secret is a Secret of the namespace,
+`lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending secrets. The controller
+prepares a lending; nothing answers on 8082 yet, so no lent tool can be called.
 
 ## Where an airlock's code comes from
 

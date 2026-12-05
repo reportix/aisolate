@@ -433,6 +433,57 @@ class ControllerPropertiesTest {
         .hasMessage("platform.tools.callsPerMinute is at least 1, not " + written);
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      value = {
+        "'lending: {maxAirlocks: 3}', 3",
+        "'lending: {maxAirlocks: 1}', 1",
+        "'lending: {}', 8",
+        "null, 8"
+      },
+      nullValues = "null")
+  void givenSettingsYaml_whenBound_thenTheLendingLimitBindsAndDefaultsToEight(
+      String lending, int bound) throws IOException {
+    // Arrange: the chart's platform.lending.maxAirlocks, a block without it, or a settings.yaml
+    // from a chart that predates it
+    String yaml =
+        """
+        aisolate:
+          controller:
+            %s
+        """
+            .formatted(lending == null ? "namespace: aisolate" : lending);
+
+    // Act
+    ControllerProperties settings = bind(yaml);
+
+    // Assert
+    assertThat(settings.lending().maxAirlocks()).isEqualTo(bound);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void givenALendingLimitBelowOne_whenBound_thenTheBindingFails(int written) {
+    // Arrange
+    String yaml =
+        """
+        aisolate:
+          controller:
+            lending: {maxAirlocks: %d}
+        """
+            .formatted(written);
+
+    // Act
+    Throwable thrown = catchThrowable(() -> bind(yaml));
+
+    // Assert: the controller does not start rather than leave out every borrowed tool of every
+    // version
+    assertThat(thrown)
+        .isInstanceOf(BindException.class)
+        .rootCause()
+        .hasMessage("platform.lending.maxAirlocks is at least 1, not " + written);
+  }
+
   @Test
   void givenAToolCallLimitBelowTheReplicas_whenBound_thenTheBindingFailsNamingBoth() {
     // Arrange: 3 pods would each admit one call, 3 a minute together where the install says 2

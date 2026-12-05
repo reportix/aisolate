@@ -10,7 +10,8 @@ import java.util.Objects;
  * What the controller reports after a pass: {@code Pending} until the pods are up or while the
  * resource it names does not exist, {@code Ready} (a Space or Airlock naming any version of it that
  * is held back), or {@code Invalid} with the release's problems that concern this resource; the
- * same as one Kubernetes {@code Ready} condition, for tools that read conditions.
+ * same as one Kubernetes {@code Ready} condition, for tools that read conditions. A version that
+ * runs, {@code Pending} or {@code Ready}, names the borrowed tools it lists and is not given.
  */
 public record ResourceStatus(
     String phase,
@@ -34,25 +35,36 @@ public record ResourceStatus(
   }
 
   /**
-   * @param heldBack what it serves but one of its versions does not: that version serves no one
+   * @param problems what it serves without, a sentence each: a version of it held back, which
+   *     serves no one, or, for a version, a borrowed tool it is not given
    */
   public static ResourceStatus ready(
-      String revision, Long generation, Integer readyReplicas, List<String> heldBack) {
+      String revision, Long generation, Integer readyReplicas, List<String> problems) {
     return new ResourceStatus(
         READY,
         revision,
         generation,
-        heldBack,
+        problems,
         readyReplicas,
-        List.of(condition("True", READY, heldBack.isEmpty() ? "" : heldBack.getFirst())));
+        List.of(condition("True", READY, problems.isEmpty() ? "" : problems.getFirst())));
   }
 
   public static ResourceStatus pending(String revision, Long generation, Integer readyReplicas) {
+    return pending(revision, generation, readyReplicas, List.of());
+  }
+
+  /**
+   * The condition says why it is not ready yet, the pods; a problem here holds back nothing.
+   *
+   * @param problems what it serves without, a sentence each: a borrowed tool it is not given
+   */
+  public static ResourceStatus pending(
+      String revision, Long generation, Integer readyReplicas, List<String> problems) {
     return new ResourceStatus(
         PENDING,
         revision,
         generation,
-        List.of(),
+        problems,
         readyReplicas,
         List.of(condition("False", PENDING, "waiting for the pods")));
   }

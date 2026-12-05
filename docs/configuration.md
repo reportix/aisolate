@@ -65,7 +65,7 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AISOLATE_CONFIG_DIR`, `AISOLATE_CONFIG_REVISION` | empty | The directory of the version's documents (the mount of its `<space>-<airlock>-<version>-config` ConfigMap: the `Global`, its `Space`, its `Airlock` and itself) and the revision the controller computed for them; an empty revision is the hash of the files as read |
+| `AISOLATE_CONFIG_DIR`, `AISOLATE_CONFIG_REVISION` | empty | The directory of the version's documents (the mount of its `<space>-<airlock>-<version>-config` ConfigMap: the `Global`, its `Space`, its `Airlock` without its `lending` block, and itself) and the revision the controller computed for them; an empty revision is the hash of the files as read |
 | `AISOLATE_CONFIG_DISCOVERY_DIR` | empty | The `aisolate-discovery` mount, what discovery lists of every valid space, re-read when the kubelet swaps the files; set without `AISOLATE_CONFIG_DIR`, the pod is a discovery pod, which serves no airlock and answers every chat path 404; empty: discovery lists the pod's own documents |
 | `AISOLATE_AIRLOCK` | empty | The one airlock this pod serves; every other id is 404 at the chat endpoint; a name the documents do not define refuses the start; empty serves every airlock (tests only) |
 | `AISOLATE_VERSION` | empty | The one version of that airlock this pod serves, its name (`v1`); any other version is 404 at the chat endpoint; a version the documents do not define refuses the start; empty serves every version (tests only) |
@@ -119,13 +119,14 @@ same code before it reached a pod:
 What the controller renders for version `v` of airlock `a` of space `s`, the same shape for both languages: only the images differ
 (`aisolate/airlock` and `aisolate/tool-server`, or `aisolate/airlock-python` and `aisolate/tool-server-python` for a
 Python project's `jar.language`), and the egress proxy's variables. An airlock without a version gets no pod;
-the MCP server exists only when the version has code and lists a tool in `tools`. What both runtimes do with these
+the MCP server exists only when the version has code and lists a tool of its own in `tools` (a borrowed tool,
+`<airlock>/<tool>`, is not its own). What both runtimes do with these
 inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.md).
 
 | | Airlock pod | MCP server |
 |---|---|---|
 | Container | `airlock` | `tools` |
-| Ports | `http` 8080 (Service 8080), `management` 9464 | `http` 8081 (Service 8081), `management` 9464 |
+| Ports | `http` 8080 (Service 8080), `lending` 8082 (a chat version's: Service 8082, on no Ingress, [Lending](#lending)), `management` 9464 | `http` 8081 (Service 8081), `management` 9464 |
 | Replicas, strategy | `platform.airlock.replicas`, `Recreate` | 1, `Recreate` |
 | Resources | `platform.airlock.resources` | `platform.toolServer.resources` |
 
@@ -151,6 +152,7 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 | `tmp`, emptyDir | `/tmp` | both |
 | `audit-token`, the Secret `s-a-v-audit`, read-only | `/var/run/aisolate/audit/token`, `AISOLATE_AUDIT_TOKEN_FILE` | the airlock pod, with the audit ingest |
 | `audit-buffer`, emptyDir of 96 MiB | `/var/lib/aisolate/audit`, `AISOLATE_AUDIT_BUFFER_DIR` | the airlock pod, with the audit ingest |
+| `lending`, the Secret `s-a-v-lending`, read-only | `/var/run/aisolate/lending`, `AISOLATE_LENDING_DIR` | both pods of a chat version, the MCP server with `lent.json` alone; a gateway's pod none ([Lending](#lending)) |
 
 The controller derives both tokens from the install's ingest key (`AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, the chart's
 Secret `audit-ingest`),
@@ -202,6 +204,40 @@ resource_metadata="<AISOLATE_PUBLIC_URL>/.well-known/oauth-protected-resource"`;
 `Content-Disposition` exposed, no credentials, max-age 3600; a preflight needs no token. The MCP server answers `POST /mcp` on 8081 (MCP streamable
 HTTP, stateless, JSON responses) to its own airlock pod alone; a request without a valid token is 401 with no body.
 
+### Lending
+
+Every chat version has one Secret, `s-a-v-lending`, owned by the version, which both of its pods mount at
+`/var/run/aisolate/lending` (`AISOLATE_LENDING_DIR`) as a volume, never with `subPath`, which the kubelet does not
+refresh. The Secret, the volume, the variable and the airlock pod's port `lending` are in the pod template from the
+version's first render, lending or not, so a lending changes the Secret's contents and nothing of the template. The
+Secret holds two files, always both:
+
+| File | Read by | Holds |
+|---|---|---|
+| `lent.json` | both pods | What this version lends: `{"to": [{"space", "airlock", "tools", "secretSha256"}]}`, one entry per borrowing airlock, by airlock id: its space, its id, the tools lent to it and the lowercase hex SHA-256 of the lending's secret. Empty unless the version is its airlock's lending version |
+| `borrowed.json` | the airlock pod alone | What this version's airlock borrows: `{"from": [{"space", "airlock", "version", "url", "secret", "tools"}]}`, one entry per lending to the airlock, by lending airlock id: the lending airlock's space and id, the label of its lending version, `url` (`http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`, the lending version's airlock pod), the secret and `tools`, those this version lists and may borrow |
+
+The MCP server mounts `lent.json` alone, so it holds hashes and no secret. Every chat version of a borrowing airlock
+holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
+
+Each lending has a Secret of its own, `lending.<lender>.<borrower>` (airlock ids hold no dot, so the name reads one
+way): Opaque, with the keys `secret`, 43 characters, the base64url form without padding of 32 random bytes, and
+`lending`, the lending as JSON, which no reconciler reads back. Its labels are `aisolate.dev/managed-by: controller`,
+`aisolate.dev/role: lending`, `aisolate.dev/airlock: <lender>` and `aisolate.dev/borrower: <borrower>`, and the
+lending Airlock owns it, so the cluster deletes it with the Airlock. The lending Airlock's reconciler alone writes
+and removes it: each pass removes the Secrets of lendings that no longer hold first, then writes the ones that
+stand. A Secret is kept while its lending holds, and made anew when the lending is made anew (removed and added
+again, its lending version stopped and started, the Secret deleted). A reconciler takes a Secret's value only from one
+the lending Airlock owns: a Secret written by hand lends nothing. Who lends what to whom, from which version
+and at which address comes from the Airlocks and versions; a lending Secret gives its `secret` alone, and the hash in
+`lent.json` is that value's.
+
+Making, changing or withdrawing a lending restarts no pod of either airlock and changes no Deployment, no ConfigMap and
+no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
+change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
+What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
+([Documents](documents.md#what-a-lending-leaves-out)). The controller prepares a lending; nothing answers on 8082 yet.
+
 ### A gateway pod
 
 A version with a `gateway` block ([Documents](documents.md#a-gateways-document)) runs on the Java airlock's image
@@ -213,6 +249,7 @@ differences. A Python pod refuses to start for a gateway: the endpoint is built 
   credentials. There is no `AISOLATE_LLM`: a request names its model. The pod refuses to start when a model its block
   names is missing from its catalogue. Its NetworkPolicy reaches those models' hosts alone, and the release checks those
   models' hosts alone.
+- **No lending.** A gateway pod has no lending port, Secret, mount or variable, and its NetworkPolicy no lending rule.
 - **No data source, no conversation.** The pod gets no `AISOLATE_DATASOURCE_<i>_*` and no `AISOLATE_CONVERSATIONS_URL`:
   a gateway keeps no conversations, its callers send their whole history each time.
 - **The settings** are the three values of the chart's `platform.gateway`, which the controller reads as
@@ -235,16 +272,21 @@ takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEW
 
 ### Network and egress
 
-- **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are
-  rendered on the airlock pods of a version whose airlock names `toolCallers`, and on no other. Those pods (`Recreate`)
-  restart when the limit or the replicas change; the pods of a version without a door are untouched, and serve no door
-  (404). The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP
-  server's NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
+- **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are rendered
+  on the airlock pods of a version whose airlock names `toolCallers`, and on no other. Those pods (`Recreate`) restart
+  when the limit or the replicas change; the pods of a version without a door are untouched, and serve no door (404).
+  The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP server's
+  NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
   NetworkPolicy.
-- With the proxy, the Java pods get `JDK_JAVA_OPTIONS` (`-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128
-  -Dhttp.nonProxyHosts=…`); the Python pods get `HTTPS_PROXY=http://egress:3128` and the same exceptions as
-  `NO_PROXY`. The exceptions are the admin's mapped hosts, the identity provider's issuer and JWKS hosts (unless
-  proxied), `localhost`, `*.svc` and `*.cluster.local`.
+- **Lending.** A lending adds an ingress rule to the NetworkPolicy of the lending version's airlock
+  pod, from the airlock pods of the borrowing airlock (every version of it, selected by its airlock's id), and an
+  egress rule to that of each chat version of the borrowing airlock, to the lending version's airlock pod alone, not
+  its MCP server and not another version, both on 8082 alone. A gateway of the borrowing airlock gets no egress rule.
+  The MCP server's NetworkPolicy does not change, and no Ingress routes to 8082.
+- With the proxy, the Java pods get
+  `JDK_JAVA_OPTIONS` (`-Dhttps.proxyHost=egress -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=…`); the Python pods get
+  `HTTPS_PROXY=http://egress:3128` and the same exceptions as `NO_PROXY`. The exceptions are the admin's mapped hosts,
+  the identity provider's issuer and JWKS hosts (unless proxied), `localhost`, `*.svc` and `*.cluster.local`.
 
 ## Controller
 
@@ -281,6 +323,10 @@ minute through one version's door to its tools. The airlock pods of a version sh
 version's pods together would pass the figure otherwise. The refusal is install-wide, not per airlock: with the
 default of 30, more than 30 airlock replicas stops the controller whether or not any airlock opens a door, and an
 install that needs more replicas raises the limit. The chart refuses it at render too.
+`lending.maxAirlocks`, the chart's `platform.lending.maxAirlocks` (default 8, at least 1): the most airlocks one
+version borrows tools from. The tools of the airlocks past it, counted in the order the version's `spec.tools` first
+names them, are left out and told in the version's `status.problems`, and the others stay; a value below 1 refuses to
+bind and the controller does not start (`platform.lending.maxAirlocks is at least 1, not 0`); [Lending](#lending).
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest
 token Secret and code token Secret are derived from. Label keys and hosts with dots are written
 bracketed (`"[kubernetes.io/metadata.name]"`, `"[acme-db.aisolate.svc]"`), or the map binding splits

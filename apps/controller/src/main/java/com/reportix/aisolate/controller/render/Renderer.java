@@ -14,6 +14,8 @@ import com.reportix.aisolate.config.Urls;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
+import io.fabric8.kubernetes.api.model.ContainerPort;
+import io.fabric8.kubernetes.api.model.ContainerPortBuilder;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.HasMetadata;
@@ -26,7 +28,10 @@ import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodSpecBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
+import io.fabric8.kubernetes.api.model.SecretVolumeSourceBuilder;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
+import io.fabric8.kubernetes.api.model.ServicePort;
+import io.fabric8.kubernetes.api.model.ServicePortBuilder;
 import io.fabric8.kubernetes.api.model.Toleration;
 import io.fabric8.kubernetes.api.model.TolerationBuilder;
 import io.fabric8.kubernetes.api.model.Volume;
@@ -40,11 +45,13 @@ import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyEgressRule;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyEgressRuleBuilder;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyIngressRule;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyIngressRuleBuilder;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPeer;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPeerBuilder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +62,9 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The objects of one airlock version, every one owned by its AirlockVersion: a ConfigMap with only
@@ -62,9 +72,12 @@ import lombok.RequiredArgsConstructor;
  * NetworkPolicy: the airlock pod (and its Ingress rule) and the MCP server only that pod reaches,
  * all named {@code <space>-<airlock>-<version>-...}. A version's revision covers the Global, its
  * Space, its Airlock and itself, so a sibling's change restarts none of its pods, a change to its
- * space restarts every version of the space and a change to the Global every version. A gateway is
- * its airlock pod alone, given the models it serves and no other model or data source. Pure:
- * documents and settings in, objects out; the golden test pins the output.
+ * space restarts every version of the space and a change to the Global every version. A chat
+ * version also has its lending Secret, which both pods mount, and its airlock pod a lending port:
+ * what a lending changes is that Secret and the airlock pod's NetworkPolicy alone, so it restarts
+ * no pod. A gateway is its airlock pod alone, given the models it serves and no other model or data
+ * source, and nothing of lending. Pure: documents and settings in, objects out; the golden test
+ * pins the output.
  */
 @RequiredArgsConstructor
 public final class Renderer {
@@ -98,6 +111,21 @@ public final class Renderer {
   static final String AUDIT_BUFFER_SIZE_LIMIT = "96Mi";
 
   /**
+   * The lending port of every chat version's airlock pod, on its Service and never on the Ingress:
+   * the pods of the airlocks it lends to call it there, at {@code /lending/mcp}.
+   */
+  public static final int LENDING_PORT = 8082;
+
+  /** Where a chat version's pods read its lending Secret, told in {@code AISOLATE_LENDING_DIR}. */
+  public static final String LENDING_DIR = "/var/run/aisolate/lending";
+
+  /** What the version lends, with the hash of each lending's secret; both pods read it. */
+  public static final String LENT_FILE = "lent.json";
+
+  /** What its airlock borrows, with each lending's secret: the airlock pod alone reads it. */
+  public static final String BORROWED_FILE = "borrowed.json";
+
+  /**
    * Every valid space's airlocks as discovery lists them: the ConfigMap, and the Deployment and
    * NetworkPolicy of the pods that serve it.
    */
@@ -115,6 +143,9 @@ public final class Renderer {
 
   /** At most 63 characters: a Service name is one DNS label. */
   public static final int MAX_NAME = Names.MAX_NAME;
+
+  /** Compact, every string escaped by the mapper, keys in the order they are put. */
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final ControllerProperties settings;
 
@@ -143,8 +174,26 @@ public final class Renderer {
     return space + "-" + airlock + "-" + version + "-config";
   }
 
-  /** The objects of {@code version}, the name of one of the release's AirlockVersions. */
+  /**
+   * The Secret of what one chat version's pods read of lending, {@link #LENT_FILE} and {@link
+   * #BORROWED_FILE}, there whether it lends and borrows or not.
+   */
+  public static String lendingSecretName(String space, String airlock, String version) {
+    return space + "-" + airlock + "-" + version + "-lending";
+  }
+
+  /** The objects of {@code version} with nothing lent to its airlock or by it. */
   public List<HasMetadata> render(Configuration release, String version, Owners owners) {
+    return render(release, version, owners, LendingView.NONE);
+  }
+
+  /**
+   * The objects of {@code version}, the name of one of the release's AirlockVersions; {@code
+   * lending} is what its pods read of lending, which only its lending Secret and its airlock pod's
+   * NetworkPolicy depend on.
+   */
+  public List<HasMetadata> render(
+      Configuration release, String version, Owners owners, LendingView lending) {
     Configuration served = selectServedDocuments(release, version);
     AirlockDocument airlock = served.airlockOf(version);
     Target t =
@@ -165,23 +214,34 @@ public final class Renderer {
     if (delivers(t)) {
       objects.add(buildCodeSecret(t));
     }
-    objects.add(buildAirlockPolicy(t));
+    if (!t.gateway()) {
+      objects.add(buildLendingSecret(t, lending));
+    }
+    objects.add(buildAirlockPolicy(t, lending));
     if (t.runsMcpServer()) {
       objects.add(buildMcpServerPolicy(t));
     }
     objects.add(buildAirlockDeployment(t));
-    objects.add(buildService(t.airlockPod(), 8080, buildAirlockSelector(t), t));
+    objects.add(
+        buildService(t.airlockPod(), buildAirlockServicePorts(t), buildAirlockSelector(t), t));
     objects.add(buildIngress(t));
     if (t.runsMcpServer()) {
       objects.add(buildMcpServerDeployment(t));
-      objects.add(buildService(t.mcpServer(), 8081, buildMcpServerSelector(t), t));
+      objects.add(
+          buildService(
+              t.mcpServer(),
+              List.of(buildServicePort("http", 8081)),
+              buildMcpServerSelector(t),
+              t));
     }
     return objects;
   }
 
   /**
-   * The documents one version's pods serve, alone: the Global, its Space, its Airlock and itself,
-   * whole. The pods check their files against this revision.
+   * The documents one version's pods serve, alone: the Global, its Space, its Airlock without its
+   * lending block, and itself, whole. The pods check their files against this revision, so a
+   * lending made, changed or withdrawn moves none and restarts no pod; the controller reads the
+   * block from the resource.
    */
   public static Configuration selectServedDocuments(Configuration release, String version) {
     AirlockDocument airlock = release.airlockOf(version);
@@ -190,7 +250,7 @@ public final class Renderer {
             Stream.of(
                 release.global(),
                 release.spaceOf(airlock.name()),
-                airlock,
+                airlock.withoutLending(),
                 release.airlockVersions().get(version))));
   }
 
@@ -262,6 +322,7 @@ public final class Renderer {
             "discovery",
             settings.images().airlock(),
             8080,
+            List.of(),
             settings.resources() == null ? null : settings.resources().airlock(),
             env,
             List.of(
@@ -359,11 +420,13 @@ public final class Renderer {
     }
 
     /**
-     * An MCP server only for code with a tool the model may call; the airlock pod loads the jar
-     * either way, for its handlers.
+     * An MCP server only for code with a tool of its own the model may call; the airlock pod loads
+     * the jar either way, for its handlers. A borrowed tool is the lending airlock's, which its
+     * airlock pod calls itself: a version that only borrows would run an MCP server serving
+     * nothing.
      */
     boolean runsMcpServer() {
-      return version.hasCode() && !version.tools().isEmpty();
+      return version.hasCode() && !version.ownTools().isEmpty();
     }
 
     /**
@@ -437,6 +500,7 @@ public final class Renderer {
     env.add(buildEnv("AISOLATE_CONFIG_DIR", CONFIG_DIR));
     env.add(buildEnv("AISOLATE_CONFIG_REVISION", t.revision()));
     env.addAll(code.env());
+    env.add(buildEnv("AISOLATE_LENDING_DIR", LENDING_DIR));
     env.addAll(buildDataSourceEnv(t));
     env.addAll(buildIdentityEnv());
     env.addAll(buildProxyEnv(t.python()));
@@ -446,17 +510,23 @@ public final class Renderer {
             "tools",
             settings.images().toolServer(t.python()),
             8081,
+            List.of(),
             settings.resources() == null ? null : settings.resources().toolServer(),
             env,
             surround(
                 buildMount("config", CONFIG_DIR, true),
                 code.mounts(),
-                buildMount("tmp", "/tmp", false)));
+                buildMount("tmp", "/tmp", false),
+                buildMount("lending", LENDING_DIR, true)));
+    // What the version lends alone: the secrets its airlock borrows stay in its airlock pod
     PodSpec pod =
         buildPod(
             List.of(tools),
             surround(
-                buildConfigVolume(t), code.volumes(), buildEmptyDir("tmp", CODE_TMP_SIZE_LIMIT)),
+                buildConfigVolume(t),
+                code.volumes(),
+                buildEmptyDir("tmp", CODE_TMP_SIZE_LIMIT),
+                buildLendingVolume(t, LENT_FILE)),
             settings.airlockPods().runtimeClassName());
     return buildDeployment(
         t.mcpServer(), labels, buildMcpServerSelector(t), 1, pod, t.revision(), t.owner());
@@ -480,6 +550,9 @@ public final class Renderer {
     env.add(buildEnv("AISOLATE_CONFIG_DIR", CONFIG_DIR));
     env.add(buildEnv("AISOLATE_CONFIG_REVISION", t.revision()));
     env.addAll(code.env());
+    if (!t.gateway()) {
+      env.add(buildEnv("AISOLATE_LENDING_DIR", LENDING_DIR));
+    }
     if (t.runsMcpServer()) {
       env.add(buildEnv("AISOLATE_TOOL_SERVER_URL", "http://" + t.mcpServer() + ":8081/mcp"));
     }
@@ -520,11 +593,21 @@ public final class Renderer {
                   ? String.valueOf(settings.gateway().auditBufferSizeLimit())
                   : AUDIT_BUFFER_SIZE_LIMIT));
     }
+    List<ContainerPort> lendingPort = new ArrayList<>();
+    if (!t.gateway()) {
+      // In the template from the first render, lending or not: a lending then changes the
+      // Secret's files, which the kubelet refreshes in place, and nothing here
+      mounts.add(buildMount("lending", LENDING_DIR, true));
+      volumes.add(buildLendingVolume(t));
+      lendingPort.add(
+          new ContainerPortBuilder().withContainerPort(LENDING_PORT).withName("lending").build());
+    }
     Container container =
         buildContainer(
             "airlock",
             settings.images().airlock(t.python()),
             8080,
+            lendingPort,
             settings.resources() == null ? null : settings.resources().airlock(),
             env,
             mounts);
@@ -589,7 +672,13 @@ public final class Renderer {
         .build();
   }
 
-  private HasMetadata buildAirlockPolicy(Target t) {
+  /**
+   * What the airlock pod reaches and what reaches it: the ingress controller on 8080 and a scraper,
+   * then the pods of each airlock this version lends to; DNS, its models' and data sources' hosts,
+   * its MCP server, then each lending version's airlock pod its airlock borrows from, the backend's
+   * ingest and the common peers. The lending rules are a gateway's never: it runs no tool.
+   */
+  private HasMetadata buildAirlockPolicy(Target t, LendingView lending) {
     List<NetworkPolicyEgressRule> egress = new ArrayList<>();
     egress.add(Peers.egress(settings.egress().dns(), "UDP", "TCP"));
     egress.addAll(
@@ -612,6 +701,11 @@ public final class Renderer {
               .withPorts(Peers.port(8081, "TCP"))
               .build());
     }
+    List<NetworkPolicyIngressRule> ingress = new ArrayList<>(buildPublicIngress());
+    if (!t.gateway()) {
+      sortLent(lending).forEach(lent -> ingress.add(buildLendingIngress(lent)));
+      sortBorrowed(lending).forEach(borrowed -> egress.add(buildLendingEgress(borrowed)));
+    }
     if (settings.auditEnabled() || delivers(t)) {
       // The backend's ingest port alone: its API stays out of reach of a pod holding user tokens.
       egress.add(buildBackendIngestEgress());
@@ -623,9 +717,49 @@ public final class Renderer {
         .withPodSelector(
             new LabelSelectorBuilder().withMatchLabels(buildAirlockSelector(t)).build())
         .withPolicyTypes("Ingress", "Egress")
-        .withIngress(buildPublicIngress())
+        .withIngress(ingress)
         .withEgress(egress)
         .endSpec()
+        .build();
+  }
+
+  /**
+   * The airlock pods of a borrowing airlock, of every one of its versions, on the lending port
+   * alone. A pod selector alone as the peer: it reaches no other namespace, and selects by the
+   * borrowing airlock's id, unique in this one. Its gateway's pods match too, but have no egress
+   * rule to here.
+   */
+  private static NetworkPolicyIngressRule buildLendingIngress(LendingView.Lent lent) {
+    return new NetworkPolicyIngressRuleBuilder()
+        .withFrom(
+            buildPodPeer(new TreeMap<>(Map.of(AIRLOCK, lent.airlock(), ROLE, Names.AIRLOCK_ROLE))))
+        .withPorts(Peers.port(LENDING_PORT, "TCP"))
+        .build();
+  }
+
+  /**
+   * The lending version's airlock pod alone, on the lending port alone: not its MCP server, not
+   * another version of its airlock. A pod selector alone as the peer: no other namespace.
+   */
+  private static NetworkPolicyEgressRule buildLendingEgress(LendingView.Borrowed borrowed) {
+    return new NetworkPolicyEgressRuleBuilder()
+        .withTo(
+            buildPodPeer(
+                new TreeMap<>(
+                    Map.of(
+                        AIRLOCK,
+                        borrowed.airlock(),
+                        ROLE,
+                        Names.AIRLOCK_ROLE,
+                        VERSION,
+                        borrowed.version()))))
+        .withPorts(Peers.port(LENDING_PORT, "TCP"))
+        .build();
+  }
+
+  private static NetworkPolicyPeer buildPodPeer(Map<String, String> labels) {
+    return new NetworkPolicyPeerBuilder()
+        .withPodSelector(new LabelSelectorBuilder().withMatchLabels(labels).build())
         .build();
   }
 
@@ -905,11 +1039,95 @@ public final class Renderer {
     return new SecretBuilder()
         .withMetadata(buildMeta(name, buildAirlockSelector(t), null, t.owner()))
         .withType("Opaque")
-        .withData(
-            Map.of(
-                AuditIngestToken.KEY,
-                Base64.getEncoder().encodeToString(token.getBytes(StandardCharsets.UTF_8))))
+        .withData(Map.of(AuditIngestToken.KEY, encode(token)))
         .build();
+  }
+
+  /**
+   * What the version's pods read of lending, both files always there: {@link #LENT_FILE}, the
+   * airlocks it lends to with the hash of each lending's secret, and {@link #BORROWED_FILE}, the
+   * lendings to its airlock with each one's address and secret. No revision label: a lending
+   * rewrites the files, and nothing else of the version changes with it.
+   */
+  private HasMetadata buildLendingSecret(Target t, LendingView lending) {
+    ObjectNode lent = JSON.createObjectNode();
+    ArrayNode to = lent.putArray("to");
+    sortLent(lending)
+        .forEach(entry -> {
+          ObjectNode json =
+              to.addObject().put("space", entry.space()).put("airlock", entry.airlock());
+          ArrayNode tools = json.putArray("tools");
+          entry.tools().forEach(tools::add);
+          json.put("secretSha256", entry.secretSha256());
+        });
+    ObjectNode borrowed = JSON.createObjectNode();
+    ArrayNode from = borrowed.putArray("from");
+    sortBorrowed(lending)
+        .forEach(entry -> {
+          ObjectNode json =
+              from.addObject()
+                  .put("space", entry.space())
+                  .put("airlock", entry.airlock())
+                  .put("version", entry.version())
+                  .put(
+                      "url",
+                      "http://"
+                          + airlockPodName(entry.space(), entry.airlock(), entry.version())
+                          + ":"
+                          + LENDING_PORT
+                          + "/lending/mcp")
+                  .put("secret", entry.secret());
+          ArrayNode tools = json.putArray("tools");
+          entry.tools().forEach(tools::add);
+        });
+    return new SecretBuilder()
+        .withMetadata(
+            buildMeta(
+                lendingSecretName(t.space().name(), t.airlock().name(), t.label()),
+                buildAirlockSelector(t),
+                null,
+                t.owner()))
+        .withType("Opaque")
+        .withData(
+            new TreeMap<>(
+                Map.of(
+                    LENT_FILE,
+                    encode(JSON.writeValueAsString(lent)),
+                    BORROWED_FILE,
+                    encode(JSON.writeValueAsString(borrowed)))))
+        .build();
+  }
+
+  /**
+   * The version's lending Secret, mounted as a volume and never with {@code subPath}, which the
+   * kubelet does not refresh. No {@code files}: every file; else those alone, which the kubelet
+   * refreshes as well. Not optional: the render writes the Secret before the Deployments.
+   */
+  private static Volume buildLendingVolume(Target t, String... files) {
+    SecretVolumeSourceBuilder secret =
+        new SecretVolumeSourceBuilder()
+            .withSecretName(lendingSecretName(t.space().name(), t.airlock().name(), t.label()));
+    for (String file : files) {
+      secret.addNewItem().withKey(file).withPath(file).endItem();
+    }
+    return new VolumeBuilder().withName("lending").withSecret(secret.build()).build();
+  }
+
+  /** By the borrowing airlock, whatever order the view came in: the file and rules stay put. */
+  private static List<LendingView.Lent> sortLent(LendingView lending) {
+    return lending.lent().stream().sorted(Comparator.comparing(LendingView.Lent::airlock)).toList();
+  }
+
+  /** By the lending airlock, whatever order the view came in: the file and rules stay put. */
+  private static List<LendingView.Borrowed> sortBorrowed(LendingView lending) {
+    return lending.borrowed().stream()
+        .sorted(Comparator.comparing(LendingView.Borrowed::airlock))
+        .toList();
+  }
+
+  /** As Kubernetes holds a Secret's data. */
+  private static String encode(String text) {
+    return Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
   }
 
   /**
@@ -1016,18 +1234,33 @@ public final class Renderer {
         .build();
   }
 
-  private HasMetadata buildService(String name, int port, Map<String, String> selector, Target t) {
+  private HasMetadata buildService(
+      String name, List<ServicePort> ports, Map<String, String> selector, Target t) {
     return new ServiceBuilder()
         .withMetadata(buildMeta(name, selector, t.revision(), t.owner()))
         .withNewSpec()
         .withSelector(new TreeMap<>(selector))
-        .addNewPort()
-        .withName("http")
+        .withPorts(ports)
+        .endSpec()
+        .build();
+  }
+
+  /**
+   * 8080, and for a chat version the lending port, where the pods of the airlocks it lends to call
+   * it by this Service's name; the Ingress routes to 8080 alone.
+   */
+  private static List<ServicePort> buildAirlockServicePorts(Target t) {
+    return t.gateway()
+        ? List.of(buildServicePort("http", 8080))
+        : List.of(buildServicePort("http", 8080), buildServicePort("lending", LENDING_PORT));
+  }
+
+  private static ServicePort buildServicePort(String name, int port) {
+    return new ServicePortBuilder()
+        .withName(name)
         .withPort(port)
         .withTargetPort(new IntOrString(port))
         .withProtocol("TCP")
-        .endPort()
-        .endSpec()
         .build();
   }
 
@@ -1064,11 +1297,15 @@ public final class Renderer {
         .build();
   }
 
-  /** {@code resources} null: none rendered. */
+  /**
+   * {@code more}: ports between {@code http} and {@code management}. {@code resources} null: none
+   * rendered.
+   */
   private Container buildContainer(
       String name,
       String image,
       int port,
+      List<ContainerPort> more,
       ControllerProperties.Resources resources,
       List<EnvVar> env,
       List<VolumeMount> mounts) {
@@ -1090,6 +1327,7 @@ public final class Renderer {
         .withContainerPort(port)
         .withName("http")
         .endPort()
+        .addAllToPorts(more)
         .addNewPort()
         .withContainerPort(MANAGEMENT_PORT)
         .withName("management")

@@ -38,8 +38,10 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/conversations/request.json` | The chat request's `conversation`: the ids taken, the values refused before admission (400, no audit line, no model call) and the field the refusal names, and the audit line's `conversation`, `null` when none was named | `ChatController.ChatRequest`, `GlobalExceptionHandler`, `AirlockAdmissionService`, `ExchangeAudit` | `apps/airlock` `ConversationRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/pod.json` | Where a pod keeps a person's conversation (C6): none, its own memory, or the backend; the open and the append it sends the backend (C2, C4), what it reads of the open's answer and the answer document it sends within the open's limit (H2, H3), when it tries again, the conversation a handler is handed, the counters and the log lines (C7) | `ConversationsFactory`, `BackendConversations`, `InProcessConversations` | `apps/airlock` `ConversationsPodConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
 | `cases/conversations/history.json` | A person's history on the version's pod (H4): its checks in their order and the status of each, the history request it sends the backend (H5), what it relays of the answer (H6), `no-store` on every answer, the log line of a 503; no handler, no audit line, no model | `ConversationHistoryController`, `AirlockAdmissionService.admitToHistory`, `BackendConversations.history`, `GlobalExceptionHandler` | `apps/airlock` `ConversationHistoryConformanceTest` | `apps/airlock-python/tests/conformance/test_conversations.py` |
+| `cases/documents/borrowed-tools.json` | A version's tools of its own code and those other airlocks lend it (`<airlock>/<tool>` in `spec.tools`), as the loader reads them, and the loader's refusals of a name it cannot take | `ConfigurationLoader`, `BorrowedTool`, `AirlockVersionDocument.ownTools`, `AirlockVersionDocument.borrowedTools`, `Names.SLUG` | `libs/config` `BorrowedToolsConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_tools.py` |
 | `cases/documents/draft.json` | Whether an `AirlockVersion` is a draft and who its testers are, and the loader's refusals of a draft it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Spec.draftTesters`, `Names.emailProblems` | `libs/config` `DraftConformanceTest` | `libs/runtime-python/tests/conformance/test_draft.py` |
 | `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` |
+| `cases/documents/lending.json` | Which airlocks an airlock lends tools to, and which (`spec.lending`), as the loader reads the block, and the loader's refusals of a block it cannot take | `ConfigurationLoader`, `AirlockDocument.Lending`, `Names.SLUG_RULE`, `Names.VERSION_RULE`, `Names.problems` | `libs/config` `LendingConformanceTest` | `libs/runtime-python/tests/conformance/test_lending.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
@@ -1017,6 +1019,39 @@ No body of the backend's but a 200's reaches the person or a log line: the pod's
 its own, whose `detail` no case pins. A history request writes no audit line and asks for no audit key (decision 2),
 and its 403 is logged by the route it matched, never the path, which holds the id.
 
+## documents/borrowed-tools.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
+`AirlockVersion`'s file, whose text ends inside its `spec`, with no `tools` and no `jar`. A case: `block`, the text
+appended to the version's, its indentation included (its `tools`, and its `jar` when it has code), and `expect`. The
+runner appends the block, writes every file and loads the directory. `expect` is one of three: `own` and `borrowed`,
+what the loader reads for `AirlockVersion hr-v1` (Java `ownTools()` and `borrowedTools()`, Python `own_tools` and
+`borrowed_tools`), its own tools as written and its borrowed ones as `[airlock, tool]` pairs, each in its order;
+`problems`, the loader's exact lines in any order, each as many times as it is told; or `refused: true`, where the
+loader refuses the document and each language says so in its own words (`own-tool-the-code-lacks`: Java `spec.tools
+read_all is not a tool of this version's code`, Python `spec.tools read_all not in the code`).
+
+Pinned: a name in `spec.tools` that holds a `/` is a borrowed tool, `<airlock>/<tool>`, never a tool of the version's
+own code. The code's rules read the own tools alone: `lists tools or handlers but has no jar` is told for a version
+without code that lists an own tool or a handler, so a version without code may list borrowed tools, and a borrowed
+tool the jar lacks is no problem. Both lists keep the order of `spec.tools`; a tool of one name from two airlocks is
+two borrowed tools, and an own tool and a borrowed one of one name are two tools. `spec.tools` keeps the checks every
+version's names get (blank, with a space, twice: `lists hr-contracts/read_headcount twice`,
+`"hr-contracts/read headcount" has a space in it`); then a name that holds `/` and is not one `/` with an airlock id
+under the slug rule before it, the whole id, and a tool after it that is not blank (Java's `String.isBlank`), is told
+once as `spec.tools <name> is no borrowed tool: write it as <airlock>/<tool>`: nothing before the slash, nothing after
+it, two slashes, an airlock id in another case, a slash alone. A name the space check tells is still a borrowed tool
+when it parses, so it gets that one line; a name listed twice gets `lists <name> twice` and that one line, never one
+per time it is listed (`malformed-name-twice`). Every line starts `<file>: AirlockVersion <name>: `. Whether the
+lending airlock exists, lends that tool and lends it to this airlock is the controller's to tell: the loader never
+refuses a borrowed tool for it. A gateway that lists a borrowed tool is refused as one that lists any tool
+(gateway.json, `beside-a-borrowed-tool`).
+
+What reads which list: the pods' tools are the own ones alone (`AirlockDefinition.from`, both `PolicySource`s, the
+Python airlock's `version_of`), so no pod takes a borrowed name for a tool of its own, at its door or at its MCP
+server; discovery (`DiscoveredAirlock`) lists `spec.tools` as written, a borrowed tool in its documents' form. Those
+are pinned by each runtime's own tests, not by this file.
+
 ## documents/draft.json
 
 Shared inputs: `base`, the documents by file name, each as its YAML text; `version`, the name of the
@@ -1057,17 +1092,17 @@ or `refused: true`, where the loader refuses the document and each language says
 `gateway`, a `models` or an `onBehalfOf` of another shape, a null entry, an unknown or repeated key).
 
 Pinned: a version is a chat version or a gateway. Beside a `gateway` block, `llm`, `prompt` (present, even blank),
-`tools`, a handler list under `preLLM` or `postLLM`, and `jar` are each told as `spec.gateway with spec.<field>: a
-version is a chat version or a gateway`; an empty list is no field, since the backend writes `tools: []` and empty
-handler lists on every version. A gateway is never a draft, and a draft beside one still gets the draft's own lines
-(`draft: {}` also gives `spec.draft.testers is required`); so do the names every version's tools and handlers are
-held to (`spec.tools "read records" has a space in it`). Its `models` are at least one, ids under the rule of model
-ids, the whole id (one ending in a line break is against it), from the catalogue its airlock sees (the global
-models, its space's, its airlock's and its own, as `llm/catalog.json` merges them), each told once when listed
-twice, and kept as written, in their order. `onBehalfOf` is an airlock's machine clients' rule: exact client ids, so
-`*` is refused, never read as any client; absent or with nothing under it, it is the empty list. The key makes the
-gateway, as it makes a draft: `gateway` with nothing under it, `{}`, or `models` with nothing under it is a gateway
-without its models, never a chat version.
+`tools` (a borrowed one, `<airlock>/<tool>`, among them), a handler list under `preLLM` or `postLLM`, and `jar` are
+each told as `spec.gateway with spec.<field>: a version is a chat version or a gateway`; an empty list is no field,
+since the backend writes `tools: []` and empty handler lists on every version. A gateway is never a draft, and a draft
+beside one still gets the draft's own lines (`draft: {}` also gives `spec.draft.testers is required`); so do the names
+every version's tools and handlers are held to (`spec.tools "read records" has a space in it`). Its `models` are at
+least one, ids under the rule of model ids, the whole id (one ending in a line break is against it), from the
+catalogue its airlock sees (the global models, its space's, its airlock's and its own, as `llm/catalog.json` merges
+them), each told once when listed twice, and kept as written, in their order. `onBehalfOf` is an airlock's machine
+clients' rule: exact client ids, so `*` is refused, never read as any client; absent or with nothing under it, it is
+the empty list. The key makes the gateway, as it makes a draft: `gateway` with nothing under it, `{}`, or `models`
+with nothing under it is a gateway without its models, never a chat version.
 
 A number among the `models` or the `onBehalfOf` clients is read as written, as Java's reader reads any scalar where a
 string stands: `onBehalfOf: [7]` is the client `7` (`on-behalf-of-a-number`), `models: [7]` the id `7`, looked up
@@ -1077,6 +1112,41 @@ reader's YAML 1.1 reads as a boolean, a decimal or null, the Python loader refus
 differently would let a client name the person in one runtime only. Not every such scalar is refused: `1e3` is text
 to the Python loader and `1000.0` to Java's, and `-0` keeps its text in Python while Java reads `0`, so those two
 still read differently. A Python pod refuses a gateway, so no admission reads these lists. No case pins those.
+
+## documents/lending.json
+
+Shared inputs: `base`, the documents by file name, each as its YAML text; `airlock`, the name of the `Airlock`'s
+file, whose text ends after its `access` block, inside its `spec`. A case: `lending`, the text of the airlock's lending
+block as it stands in that document, its indentation included (empty: the airlock has none), and `expect`. The runner
+appends the block to the airlock's text, writes every file and loads the directory. `expect` is one of three: `to`,
+the entries the loader reads for `Airlock hr` (Java the `lending()` of its spec, Python the `lending` of version
+`hr/v1`), each `{space, airlock, tools}`, `[]` when it lends nothing, with `version` beside it when the case pins the
+block's version; `problems`, the loader's exact lines, compared as a set; or `refused: true`, where the loader refuses
+the document and each language says so in its own words (a block, a `to`, an entry or a `tools` of another shape, a
+null tool, an unknown or repeated key, the block misspelt or outside the `spec`).
+
+Pinned: absent, with nothing under it, `{}`, a `version` alone or an empty `to`, the airlock lends nothing and nothing
+is refused, so every Airlock written before the block reads as one that lends nothing. Entries and their tools are kept
+as written and in their order, never sorted. Once `to` has an entry, `version` is required (`spec.lending.version is
+required`), and a `version` is always a version label (`spec.lending.version <v>: <the label rule>`), with no entry
+too, where it is the block's one line (`malformed-version-and-no-entry`). An entry's `space` and `airlock` are
+required and are slugs, the whole id (`spec.lending.to[<i>].space <s>: <the slug rule>`, the same for `airlock`); an
+airlock cannot lend to itself (`spec.lending.to[<i>].airlock <a> is this airlock: an airlock cannot lend to itself`),
+nor stand in two entries, whatever their spaces (`spec.lending.to lists <a> twice`, once per airlock, in list order),
+so what it is lent never depends on which entry is read. Its `tools` are at least one (`needs at least one tool`),
+held to the names every version's tools are held to (`Names.problems`, Python `_name_problems`: blank, with a space,
+listed twice), none with a `/` anywhere (`<t> is a borrowed tool: no tool is lent onward`: a borrowed tool is never
+lent again) and no `*` (`* is no wildcard: list each tool`), which would lend tools nobody named. Every line starts
+`<file>: Airlock <name>: `, and every problem of the block is told. A pattern takes the whole value, as Java's
+`matches()` and Python's `fullmatch` take it, so a version or a space with an underscore after it is refused
+(`version-with-a-trailing-underscore`, `space-with-a-trailing-underscore`); blank is Java's `String.isBlank`, so a
+space or an airlock id of a no-break space is refused by the slug sentence in both languages, never as missing
+(`space-a-no-break-space`, `airlock-with-a-no-break-space`). The loader checks the block alone: a version that cannot
+lend, a tool it lacks or a borrowing airlock not in the named space is the controller's to tell, and lends nothing or
+less.
+
+Not a case here: a scalar that is no string (a number, a boolean) where a string stands. Java's reader reads it as its
+text; the Python loader refuses it.
 
 ## documents/tool-callers.json
 

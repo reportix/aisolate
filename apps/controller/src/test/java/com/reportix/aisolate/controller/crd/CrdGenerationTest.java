@@ -51,6 +51,10 @@ class CrdGenerationTest {
                 "has(self.spec.access) && size(self.spec.access.callers) > 0",
                 "self.spec.conversations.retentionDays >= 1",
                 "message: \"spec.conversations.retentionDays must be at least 1\"",
+                "!has(self.spec.lending) || !has(self.spec.lending.to) ||"
+                    + " size(self.spec.lending.to) == 0 || (has(self.spec.lending.version) &&"
+                    + " size(self.spec.lending.version) > 0)",
+                "message: \"spec.lending.version is required\"",
                 "jsonPath: \".spec.space\""),
             // its roles may be none: the space's roles may ask it; what runs is its versions'; a
             // credential never sits in a resource
@@ -72,7 +76,13 @@ class CrdGenerationTest {
                     "access.toolCallers",
                     "conversations",
                     "conversations.keep",
-                    "conversations.retentionDays"),
+                    "conversations.retentionDays",
+                    "lending",
+                    "lending.version",
+                    "lending.to",
+                    "lending.to.space",
+                    "lending.to.airlock",
+                    "lending.to.tools"),
                 llms,
                 dataSources)),
         Arguments.of(

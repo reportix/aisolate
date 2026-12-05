@@ -16,8 +16,8 @@ import io.fabric8.kubernetes.model.annotation.Version;
  *
  * <p>The {@code Airlock} document as a custom resource: the Space it belongs to, who may ask it
  * besides holders of the space's roles (none of its own is fine; a calling client is required), the
- * LLMs and data sources its versions see beside the space's, and whether it keeps conversations;
- * its versions name it and run.
+ * LLMs and data sources its versions see beside the space's, whether it keeps conversations, and
+ * the tools of one of its versions it lends to other airlocks; its versions name it and run.
  */
 @ValidationRule(
     value = "self.metadata.name.matches('^[a-z][a-z0-9-]{1,40}$')",
@@ -33,6 +33,13 @@ import io.fabric8.kubernetes.model.annotation.Version;
         "!has(self.spec.conversations) || !has(self.spec.conversations.retentionDays)"
             + " || self.spec.conversations.retentionDays >= 1",
     message = "spec.conversations.retentionDays must be at least 1")
+// has() and size() alone, never a walk: a rule walking the entries and their tools may cost more
+// than the API server admits in a definition, so those checks stay the loader's
+@ValidationRule(
+    value =
+        "!has(self.spec.lending) || !has(self.spec.lending.to) || size(self.spec.lending.to) == 0"
+            + " || (has(self.spec.lending.version) && size(self.spec.lending.version) > 0)",
+    message = "spec.lending.version is required")
 @Group("aisolate.dev")
 @Version("v1")
 @Kind("Airlock")
