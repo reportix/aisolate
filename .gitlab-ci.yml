@@ -92,7 +92,7 @@ python-test:
   script: ./gradlew pythonTest --console=plain
 
 # The Windows CLI's installer, built from source on the Windows runner: a native image is built on the system it
-# runs on, so aisolate.exe needs a Windows machine, and the image ships what the build needs (Liberica NIK 25 as
+# runs on, so aisolate.exe needs a Windows machine, and the image ships what the build needs (GraalVM Community 25 as
 # JAVA_HOME, which the GraalVM plugin picks up; the Visual Studio Build Tools; NSIS). The MSVC environment is
 # loaded by hand, as skye's core-platform does: native-image does not set it up itself.
 .cli-windows-installer:
@@ -134,8 +134,10 @@ python-test:
       - apps/cli/build/aisolate-cli-installer.exe
       - apps/cli/build/SHA256SUMS
 
-# The Linux CLI's archive, built from source on the Linux runners: the java image ships Liberica NIK 25, whose
-# native-image the job selects as xbrl-server2's native jobs do. One archive, the binary and the licence.
+# The Linux CLI's archive, built from source on the Linux runners: the java image ships GraalVM Community 25 beside
+# its default JDK, and the job selects it for native-image as xbrl-server2's native jobs do. The image only activates
+# what it ships (MISE_OFFLINE), so the name must be one it ships: it dropped Liberica NIK in ci-images 7.39. One
+# archive, the binary and the licence.
 .cli-linux-archive:
   stage: package
   needs: []
@@ -145,7 +147,7 @@ python-test:
     max: 2
     when: [runner_system_failure]
   before_script:
-    - mise use -g java@liberica-nik-openjdk25
+    - mise use -g java@graalvm-community-25
     - native-image --version
   script:
     # The same gate as the release component's verify-release: a tag is the version it builds.
