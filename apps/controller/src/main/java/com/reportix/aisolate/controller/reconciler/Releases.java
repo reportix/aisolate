@@ -1,5 +1,8 @@
 package com.reportix.aisolate.controller.reconciler;
 
+import com.reportix.aisolate.config.AirlockDocument;
+import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.Borrowing;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Metadata;
@@ -12,6 +15,7 @@ import com.reportix.aisolate.controller.release.Lendings;
 import com.reportix.aisolate.controller.release.Release;
 import com.reportix.aisolate.controller.render.ControllerProperties;
 import com.reportix.aisolate.controller.render.LendingSecrets;
+import com.reportix.aisolate.controller.render.LendingView;
 import com.reportix.aisolate.controller.render.Owners;
 import com.reportix.aisolate.controller.render.Renderer;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -35,7 +39,10 @@ import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -188,8 +195,169 @@ public class Releases {
    */
   public static final String HELD_BACK = "it serves no one until it is valid again";
 
-  public List<HasMetadata> render(Release release, String version, Owners owners) {
-    return renderer.render(release.configuration(), version, owners);
+  /** {@code lending}: what its pods read of lending, from {@link #lendingOf}. */
+  public List<HasMetadata> render(
+      Release release, String version, Owners owners, LendingView lending) {
+    return renderer.render(release.configuration(), version, owners, lending);
+  }
+
+  /**
+   * What one version's pods read of lending, and what it lists and may not borrow.
+   *
+   * @param problems one sentence per borrowed tool it lists and is not given, for its status
+   */
+  public record VersionLending(LendingView view, List<String> problems) {
+    public VersionLending {
+      problems = List.copyOf(problems);
+    }
+  }
+
+  /**
+   * What {@code version} lends and what its airlock is lent, resolved from this snapshot's Airlocks
+   * and releases alone, and the borrowed tools it lists that it is not given. Who lends what to
+   * whom, from which version and at which address never comes from a lending Secret: a Secret gives
+   * the value alone, matched to a lending by name, and only when the lending Airlock of the
+   * snapshot's uid owns it. So a Secret no block names, or one another Airlock owns, reaches no pod
+   * and opens no path.
+   *
+   * <p>A lending whose Secret gives no value yet is still lent: the borrower is not told otherwise
+   * while the lender's pass has yet to write it, and no pod holds anything of it until then.
+   *
+   * @param release the release of the version's space, loaded from {@code snapshot}, which serves
+   *     it
+   */
+  public VersionLending lendingOf(Snapshot snapshot, Release release, String version) {
+    AirlockVersionDocument served = release.configuration().airlockVersions().get(version);
+    // A gateway runs no tool: it lends nothing and borrows nothing
+    if (served.isGateway()) {
+      return new VersionLending(LendingView.NONE, List.of());
+    }
+    String airlock = served.spec().airlock();
+    String label = served.spec().version();
+    // Only the lending version's pod answers a lending: the airlock's other versions, a draft
+    // among them, lend nothing
+    List<Lendings.Live> lends =
+        Lendings.resolve(airlock, snapshot.airlocks(), release).live().stream()
+            .filter(lending -> lending.version().equals(label))
+            .toList();
+    List<Lendings.Live> lentToIt = lendingsTo(snapshot, release, airlock);
+
+    List<LendingView.Lent> lent = new ArrayList<>();
+    Map<String, Secret> ownSecrets = listLendingSecrets(Renderer.AIRLOCK, airlock, lends);
+    for (Lendings.Live lending : lends) {
+      String secret = readLendingSecret(snapshot, ownSecrets, lending);
+      // Until the lender's pass writes it; that write's event brings this pass back
+      if (secret != null) {
+        lent.add(
+            new LendingView.Lent(
+                lending.borrowerSpace(),
+                lending.borrower(),
+                lending.tools(),
+                LendingSecrets.sha256Hex(secret)));
+      }
+    }
+
+    Map<String, List<String>> lentTools = new LinkedHashMap<>();
+    lentToIt.forEach(lending -> lentTools.put(lending.lender(), lending.tools()));
+    Borrowing.Checked checked =
+        Borrowing.check(served.tools(), lentTools, settings.lending().maxAirlocks());
+    List<LendingView.Borrowed> borrowed = new ArrayList<>();
+    Map<String, Secret> lentSecrets =
+        listLendingSecrets(LendingSecrets.BORROWER, airlock, lentToIt);
+    for (Lendings.Live lending : lentToIt) {
+      String secret = readLendingSecret(snapshot, lentSecrets, lending);
+      // Every chat version of the airlock holds every lending's secret, also one that lists
+      // none of its tools: its tools are what this version lists and is given
+      if (secret != null) {
+        borrowed.add(
+            new LendingView.Borrowed(
+                lending.lenderSpace(),
+                lending.lender(),
+                lending.version(),
+                secret,
+                checked.admitted().getOrDefault(lending.lender(), List.of())));
+      }
+    }
+    return new VersionLending(
+        new LendingView(lent, borrowed),
+        checked.problems().stream()
+            .map(problem -> "AirlockVersion " + version + ": " + problem)
+            .toList());
+  }
+
+  /**
+   * The lendings to {@code airlock} that hold now: those of every other Airlock whose block names
+   * it, each resolved as that Airlock's own pass resolves it, from its own space's release. Only
+   * lendings whose borrower is {@code airlock} are kept, so what is not lent to it reads the same
+   * whether the lending airlock does not exist, lacks the tool or lends it to another.
+   *
+   * @param own the release of {@code airlock}'s space, from the same snapshot
+   */
+  private List<Lendings.Live> lendingsTo(Snapshot snapshot, Release own, String airlock) {
+    // Each space's release once per pass, the version's own already loaded
+    Map<String, Release> releases = new HashMap<>();
+    releases.put(own.configuration().airlocks().get(airlock).spec().space(), own);
+    List<Lendings.Live> lendings = new ArrayList<>();
+    for (Airlock lender : snapshot.airlocks()) {
+      String name = name(lender);
+      if (name.equals(airlock) || !namesInItsBlock(lender, airlock)) {
+        continue;
+      }
+      snapshot
+          .findSpaceOf(name)
+          .map(space -> releases.computeIfAbsent(space, s -> load(snapshot, s)))
+          .ifPresent(release ->
+              Lendings.resolve(name, snapshot.airlocks(), release).live().stream()
+                  .filter(lending -> lending.borrower().equals(airlock))
+                  .forEach(lendings::add));
+    }
+    return lendings;
+  }
+
+  /** Whether {@code lender}'s block names {@code airlock}, whatever space it names. */
+  private static boolean namesInItsBlock(Airlock lender, String airlock) {
+    AirlockDocument.Spec spec = lender.getSpec();
+    return spec != null
+        && spec.lending() != null
+        && spec.lending().to().stream().anyMatch(entry -> airlock.equals(entry.airlock()));
+  }
+
+  /**
+   * The lending Secrets labelled {@code label=airlock} by name, listed only when {@code lendings}
+   * needs one. The labels narrow the list and decide nothing: a Secret found is matched to a
+   * lending by its name and read by its owner.
+   */
+  private Map<String, Secret> listLendingSecrets(
+      String label, String airlock, List<Lendings.Live> lendings) {
+    if (lendings.isEmpty()) {
+      return Map.of();
+    }
+    return client
+        .secrets()
+        .inNamespace(namespace)
+        .withLabel(Renderer.MANAGED_BY, "controller")
+        .withLabel(Renderer.ROLE, LendingSecrets.ROLE_LENDING)
+        .withLabel(label, airlock)
+        .list()
+        .getItems()
+        .stream()
+        .collect(Collectors.toMap(Releases::name, secret -> secret));
+  }
+
+  /**
+   * The lending's secret, or null unless its Secret is owned by the lending Airlock whose uid the
+   * snapshot holds: never a uid the Secret itself names.
+   */
+  private static String readLendingSecret(
+      Snapshot snapshot, Map<String, Secret> secrets, Lendings.Live lending) {
+    Secret found = secrets.get(lending.secretName());
+    String uid =
+        snapshot.airlocks().stream()
+            .filter(a -> name(a).equals(lending.lender()))
+            .map(a -> a.getMetadata().getUid())
+            .findFirst()
+            .orElse(null);
+    return found == null ? null : LendingSecrets.read(found, lending, uid);
   }
 
   public void apply(List<HasMetadata> objects) {

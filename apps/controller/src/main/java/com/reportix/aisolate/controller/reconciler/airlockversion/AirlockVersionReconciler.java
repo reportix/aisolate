@@ -32,6 +32,11 @@ import lombok.RequiredArgsConstructor;
  * Airlock or Space) fails closed: everything it owns goes and it says why. Its pods would otherwise
  * keep the last good Space and Airlock, so a role removed since would still be admitted. A
  * sibling's problem never holds it back.
+ *
+ * <p>A chat version's lending Secret holds what it lends and what its airlock is lent, resolved
+ * again from the resources each pass ({@link Releases#lendingOf}); a lending Secret gives it a
+ * value and nothing else, and this pass never writes one. A borrowed tool it lists and is not given
+ * is left out and told in its status, and the version keeps running.
  */
 @RequiredArgsConstructor
 public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
@@ -71,7 +76,9 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
       problems.add(Releases.HELD_BACK);
       return ResourceStatus.invalid(generation, problems);
     }
-    List<HasMetadata> objects = releases.render(release, name, Owners.of(List.of(version)));
+    Releases.VersionLending lending = releases.lendingOf(snapshot, release, name);
+    List<HasMetadata> objects =
+        releases.render(release, name, Owners.of(List.of(version)), lending.view());
     releases.apply(objects);
     releases.deleteOwnedExcept(KIND, name, airlock.get(), objects);
     String revision = Renderer.selectServedDocuments(release.configuration(), name).revision();
@@ -87,9 +94,10 @@ public class AirlockVersionReconciler implements Reconciler<AirlockVersion> {
         ready += rollout.readyReplicas();
       }
     }
+    // A borrowed tool it is not given is left out and told: it never holds the version back
     return complete
-        ? ResourceStatus.ready(revision, generation, ready)
-        : ResourceStatus.pending(revision, generation, ready);
+        ? ResourceStatus.ready(revision, generation, ready, lending.problems())
+        : ResourceStatus.pending(revision, generation, ready, lending.problems());
   }
 
   @Override

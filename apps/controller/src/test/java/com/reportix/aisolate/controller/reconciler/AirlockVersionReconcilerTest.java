@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The version reconciler against a CRUD-mode mock API server: what one pass applies, what it
@@ -381,6 +382,36 @@ class AirlockVersionReconcilerTest {
         .satisfies(p -> assertThat(p).contains("apply failed").contains("field is immutable"));
   }
 
+  @ParameterizedTest(name = "its pods rolled out: {0}")
+  @ValueSource(booleans = {false, true})
+  void givenABorrowedToolNobodyLends_whenReconciled_thenItIsInTheStatusPendingOrReady(
+      boolean rolledOut) {
+    // Arrange: hr-assistant-v1 also lists a tool of founders-finance, which lends nothing
+    TestResources.applyFixtures(client);
+    TestResources.updateVersion(
+        client,
+        HR_V1,
+        s ->
+            TestResources.withTools(
+                s,
+                Stream.concat(s.tools().stream(), Stream.of("founders-finance/read_budget"))
+                    .toList()));
+    AirlockVersionReconciler versions =
+        rolledOut ? new AirlockVersionReconciler(rolledOutReleases()) : reconciler;
+
+    // Act
+    ResourceStatus status =
+        versions.reconcile(get(HR_V1), context()).getResource().orElseThrow().getStatus();
+
+    // Assert: told in either phase, and never held back for it
+    assertThat(status.phase()).isEqualTo(rolledOut ? ResourceStatus.READY : ResourceStatus.PENDING);
+    assertThat(status.problems())
+        .containsExactly(
+            "AirlockVersion hr-assistant-v1: spec.tools founders-finance/read_budget is not lent"
+                + " to this airlock");
+    assertThat(deployment(HR_POD)).isNotNull();
+  }
+
   @Test
   void givenGlobalLlmChanged_whenReconciled_thenTheVersionsRevisionAndCatalogFollow() {
     // Arrange: hr-assistant-v1 runs the global granite; the admin moves it to another model
@@ -460,6 +491,25 @@ class AirlockVersionReconcilerTest {
 
   private Deployment deployment(String name) {
     return client.apps().deployments().inNamespace(NS).withName(name).get();
+  }
+
+  /**
+   * The cluster as {@link #reconciler} reaches it, every Deployment read as rolled out with its one
+   * pod ready: the mock API server runs no Deployment controller to report it, and its update drops
+   * a status written by hand.
+   */
+  private Releases rolledOutReleases() {
+    return new Releases(
+        client,
+        new Renderer(TestSettings.SETTINGS),
+        NS,
+        Releases.BY_UPDATE,
+        TestSettings.SETTINGS) {
+      @Override
+      public Rollout readRollout(String deployment) {
+        return new Rollout(1, true);
+      }
+    };
   }
 
   /** The documents of a version's ConfigMap, by file name. */
