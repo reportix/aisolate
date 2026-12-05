@@ -240,6 +240,7 @@ from openai import OpenAI
 client = OpenAI(
     base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/hr/versions/v1/openai/v1",
     api_key=token,            # the person's access token from the identity provider
+    max_retries=0,            # a retried 502 would be an exchange of its own (the errors, below)
 )
 
 answer = client.chat.completions.create(
@@ -252,11 +253,13 @@ print(answer.model_extra["aisolate"]["provenance"])   # the airlock's own answer
 
 **What is read.** The last message must be a `user` message with text content: it is the question, held to the chat
 endpoint's rule (not blank, at most 4,000 characters, counted in UTF-16 units). The `user` messages before it are the
-conversation's earlier questions, the last 20, oldest first; each is held to the same rule. They are the conversation
-the caller carries: its id reads `default`, as for a chat request that names none, and each earlier question has no
-time. Earlier `assistant` and `tool` messages are not used: the airlock answers from its own tools and its own
-earlier questions, not from an answer another system wrote. The text parts of a message, when `content` is an array of
-`{"type": "text", "text": …}`, are joined with a line break.
+conversation's earlier questions, the last 20, oldest first; every one of them is held to the same rule, those before
+the last 20 too. They are the conversation the caller carries: its id reads `default`, as for a chat request that names
+none, and each earlier question has no time. They reach the airlock's conversation memory handlers
+([Conversations](develop.md#conversations)), which decide what the model is told of them; an airlock with none answers
+each question on its own. Earlier `assistant` and `tool` messages are not used: the airlock answers from its own tools
+and its own earlier questions, not from an answer another system wrote. The text parts of a message, when `content` is
+an array of `{"type": "text", "text": …}`, are joined with a line break.
 
 **What is ignored.** `system` and `developer` messages are not read, whatever they say: the airlock's own prompt is
 the only system text the model sees. The audit line records that the caller sent some
@@ -299,6 +302,15 @@ error instead of returning an empty answer.
 | 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model that is not the airlock's id; a path that names no version of the pod |
 | 502 | `server_error` / `exchange_failed` | The exchange could not complete: the message is the sentence the chat endpoint tells |
 | 503 | `server_error` / `audit_unavailable` | The audit trail could not take the exchange's line: nothing ran, so asking again is safe |
+
+OpenAI's clients retry a 5xx by themselves, twice by default (`max_retries` in Python, `maxRetries` in Node and Java).
+A 503 retried is harmless, since nothing ran; a 502 retried is an exchange of its own, its tools run again and its own
+audit line written. Set the client's retries to 0 (`OpenAI(max_retries=0, …)`), or accept that each retry is an
+exchange. A stream that fails once open is not retried: its status was 200.
+
+A body past the ingress controller's limit, 1 MiB by default, never reaches the airlock: the ingress answers 413 with
+a page of its own, not OpenAI's error object, and no line is written. A long conversation carried in `messages` is the
+likely way to reach it ([API](api.md#an-airlock-in-openais-format)).
 
 **Nothing is stored.** The airlock opens no conversation and appends nothing, even when it keeps conversations: the
 caller carries its own, and the person's history does not show these exchanges: neither the airlock's history

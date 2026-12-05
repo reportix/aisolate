@@ -14,9 +14,10 @@ raises: tools (400), another model (404), the outsider, a user the airlock does 
 (401). The asker's conversations in the airlock, read at the version's history endpoint before the first question and
 after the refusals, are the same: nothing was stored. Last, as the auditor: the lines of the questions carry format
 openai, the plain question's caller_system_text ignored and the others' none; the outsider's refusal line carries
-format openai; the 400, the 404 and the 401 left no line; each of the run's lines is sealed, and no line's readable
-part holds the run's marker text, which every question carries. One PASS or FAIL line a step; the first FAIL prints
-the step's output and exits 1.
+format openai; the asker's lines are the run's exchanges alone, so the 400 and the 404, asked as the asker, left no
+line (the forged token's 401 is not checked so: a line for it would name no one); each of the run's lines is sealed,
+and no line's readable part holds the run's marker text, which every question carries. One PASS or FAIL line a step;
+the first FAIL prints the step's output and exits 1.
 
 The run creates nothing: no space, airlock or version. It leaves behind the audit lines of its exchanges (three to
 five: the plain question's attempts, the stream and the conversation) and of the outsider's refusal, and each person's

@@ -575,13 +575,11 @@ a chat version's `endpoint` is still its chat path, and its OpenAI base is that 
 A gateway relays to a provider's model ([The gateway endpoints](#the-gateway-endpoints)); a chat version runs the
 exchange of a question to the chat endpoint, through every gate, and answers in OpenAI's format
 ([Integrate](integrate.md#openais-format)). The bearer is the person's token, admitted as for the chat path: roles,
-callers,
-clients, a draft's testers. `AIsolate-On-Behalf-Of` is not read on these paths: a listed machine client that sends it is
-answered as itself.
+callers, clients, a draft's testers. `AIsolate-On-Behalf-Of` is not read on these paths: a listed machine client that
+sends it is answered as itself.
 
 **The order of the checks**, each ending the request where it fails: the token (401); a path that names no version of
-the
-pod (404 `not_found`); the body, its top-level keys in the body's order first, then its values (400); `model` (404
+the pod (404 `not_found`); the body, its top-level keys in the body's order first, then its values (400); `model` (404
 `model_not_found`); then admission as for a question: the audit buffer (503), the person's audit key (503), then roles,
 callers, clients and a draft's testers (403, one `refusal` line). A 400 or a 404 writes no line.
 
@@ -598,11 +596,10 @@ lone surrogate. A field set to `null` counts as absent.
 | `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty` | Ignored, whatever their value: the airlock decides its model's settings |
 
 The question and every earlier `user` message are held to the chat endpoint's rule: not blank (as `@NotBlank` judges),
-at
-most 4,000 UTF-16 units. The earlier `user` messages are the conversation's earlier questions, the last 20, oldest
+at most 4,000 UTF-16 units. The earlier `user` messages are the conversation's earlier questions, the last 20, oldest
 first, carried in the request: the conversation's id reads `default` and no earlier question has a time. `assistant`
-and `tool` messages are not used, and `system` and `developer` messages are ignored. Nothing is stored: the pod opens no
-conversation at the backend and appends nothing.
+and `tool` messages are not used, and `system` and `developer` messages are ignored. Nothing is stored: the pod opens
+no conversation at the backend and appends nothing.
 
 **What is refused**, as 400, with `param` the path of the value (`messages[2].content[0].type`):
 
@@ -630,8 +627,7 @@ is 0, and `usage` is `null` when it reported neither. `aisolate` is the chat end
 every refusal above is a real status. Each event is `data: <JSON>` and a blank line: one chunk
 (`object` `chat.completion.chunk`) whose `choices[0].delta` is `{"role": "assistant", "content": <the answer>}` with
 `finish_reason` `stop`; a last chunk with `"choices": []`, `usage` and `aisolate`, the shape of OpenAI's own usage
-chunk;
-then `data: [DONE]`. An exchange that fails ends the stream with OpenAI's error object as its last event and no
+chunk; then `data: [DONE]`. An exchange that fails ends the stream with OpenAI's error object as its last event and no
 `[DONE]`. A caller that leaves stops the writing, not the exchange, which runs to its audit line.
 
 **The model list.** `GET …/models` answers `{"object": "list", "data": [{"id": "<the airlock's id>", "object": "model",
@@ -648,6 +644,11 @@ no audit key and does not wait on the audit buffer; a person the airlock does no
 | 404 | `invalid_request_error` / `model_not_found` (`param` `model`), or `not_found` | A model that is not the airlock's id; a path that names no version of this pod |
 | 502 | `server_error` / `exchange_failed` | The exchange could not complete; the message is the airlock's own sentence, the one the chat endpoint tells |
 | 503 | `server_error` / `audit_unavailable`, message `audit unavailable` | The audit buffer is full or the person's key cannot be had: the exchange did not run |
+
+A body past the ingress controller's own limit (ingress-nginx's `proxy-body-size`, 1 MiB by default) is refused by
+the ingress with its own 413 page, not OpenAI's error object, and reaches no pod, so it writes no line. A chat
+version's Ingress keeps that default, as its chat endpoint's does: only a gateway's raises it
+([The gateway endpoints](#the-gateway-endpoints)). A long carried conversation is the likely way to reach it.
 
 **The line.** The exchange's usual line, or its usual `refusal` line, with `format` `openai` and, when the body held a
 `system` or `developer` message, `caller_system_text` `ignored` ([Audit](audit.md#a-request-in-openais-format)).
