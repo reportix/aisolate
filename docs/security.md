@@ -580,9 +580,9 @@ a Python airlock's code never runs there.
 | Process | memory, CPU, rollout | its own pod with limits, under the restricted Pod Security Standard (non-root, no capabilities) |
 | Kernel | what a kernel exploit reaches | `platform.airlock.runtimeClassName` (gVisor, Kata) on every pod the controller renders: airlock, MCP server and discovery |
 
-The isolation is only as real as the cluster's CNI: a CNI without NetworkPolicy support enforces nothing and
-says nothing. `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable
-except through the ingress (a lending version's airlock pod is also reachable from its borrowers' airlock pods on 8082, which
+The isolation is only as real as the cluster's CNI: a CNI without NetworkPolicy support enforces nothing and says
+nothing. `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except
+through the ingress (a lending version's airlock pod is also reachable from its borrowers' airlock pods on 8082, which
 the test does not probe).
 
 ## Network policies
