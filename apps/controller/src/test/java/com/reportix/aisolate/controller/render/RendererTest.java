@@ -2,6 +2,7 @@ package com.reportix.aisolate.controller.render;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -19,23 +20,39 @@ import com.reportix.aisolate.config.SpaceDocument;
 import com.reportix.aisolate.controller.support.TestResources;
 import com.reportix.aisolate.controller.support.TestSettings;
 import io.fabric8.kubernetes.api.model.ConfigMap;
+import io.fabric8.kubernetes.api.model.Container;
+import io.fabric8.kubernetes.api.model.ContainerPort;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.api.model.IntOrString;
+import io.fabric8.kubernetes.api.model.KeyToPathBuilder;
 import io.fabric8.kubernetes.api.model.LabelSelector;
+import io.fabric8.kubernetes.api.model.LabelSelectorBuilder;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.SecretVolumeSourceBuilder;
+import io.fabric8.kubernetes.api.model.Service;
+import io.fabric8.kubernetes.api.model.ServicePort;
 import io.fabric8.kubernetes.api.model.TolerationBuilder;
 import io.fabric8.kubernetes.api.model.Volume;
+import io.fabric8.kubernetes.api.model.VolumeMount;
+import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicy;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyEgressRule;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyEgressRuleBuilder;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyIngressRule;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyIngressRuleBuilder;
 import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPeer;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPeerBuilder;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPort;
+import io.fabric8.kubernetes.api.model.networking.v1.NetworkPolicyPortBuilder;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -46,6 +63,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -76,13 +94,47 @@ class RendererTest {
   private static final String GW_POD = "hr-acme-hr-assistant-gw-airlock";
   private static final String NOVA_SECRET = "hr-acme-hr-assistant-llm-nova-d4e5f6";
   private static final String GPT_SECRET = "hr-acme-hr-assistant-llm-gpt-s1t2u3";
+  private static final String HR_LENDING = "hr-acme-hr-assistant-v1-lending";
+
+  // A lending between two teams' spaces: hr-contracts, in hr, lends to workforce-cost, in planning
+  private static final String HR = "hr";
+  private static final String PLANNING = "planning";
+  private static final String LENDER = "hr-contracts";
+  private static final String BORROWER = "workforce-cost";
+  private static final String LENDER_V1 = "hr-contracts-v1";
+  private static final String LENDER_V2 = "hr-contracts-v2";
+  private static final String BORROWER_V1 = "workforce-cost-v1";
+  private static final String LENDER_POD = "hr-hr-contracts-v2-airlock";
+  private static final String BORROWER_POD = "planning-workforce-cost-v1-airlock";
+  private static final String BORROWER_MCP = "planning-workforce-cost-v1-mcp-server";
+  private static final List<String> LENDER_TOOLS = List.of("read_headcount", "read_vacancies");
+
+  /** A lending's secret as the lending Airlock's reconciler makes one: 43 characters. */
+  private static final String SECRET = "q3Rk8Zt0vWm2Lx9Ny4Pb7Hc1Js6Fg5Ud-Ae_Oi3Kw8T";
+
+  private static final String SECRET_SHA256 = LendingSecrets.sha256Hex(SECRET);
 
   static final Owners OWNERS =
       new Owners(
           Map.of(
               "AirlockVersion/" + HR_V1, owner(HR_V1, "uid-v1"),
               "AirlockVersion/" + FF_V1, owner(FF_V1, "uid-v2"),
-              "AirlockVersion/" + GW, owner(GW, "uid-gw")));
+              "AirlockVersion/" + GW, owner(GW, "uid-gw"),
+              "AirlockVersion/" + LENDER_V1, owner(LENDER_V1, "uid-lender-v1"),
+              "AirlockVersion/" + LENDER_V2, owner(LENDER_V2, "uid-lender-v2"),
+              "AirlockVersion/" + BORROWER_V1, owner(BORROWER_V1, "uid-borrower-v1")));
+
+  /** hr's release, hr-contracts lending read_headcount from its v2 to workforce-cost. */
+  private static final Configuration LENDER_RELEASE =
+      lenderRelease(
+          new AirlockDocument.Lending(
+              "v2",
+              List.of(
+                  new AirlockDocument.Borrower(PLANNING, BORROWER, List.of("read_headcount")))));
+
+  /** planning's release, workforce-cost's v1 with a tool of its own beside a borrowed one. */
+  private static final Configuration BORROWER_RELEASE =
+      borrowerRelease(List.of("estimate_cost", "hr-contracts/read_headcount"));
 
   private final Renderer renderer = new Renderer(TestSettings.SETTINGS);
 
@@ -148,7 +200,8 @@ class RendererTest {
                 .containsEntry(Renderer.VERSION, "v1"));
     assertThat(names(objects, "Deployment")).containsExactly(HR_POD, HR_MCP);
     assertThat(names(objects, "Secret"))
-        .containsExactly("hr-acme-hr-assistant-v1-audit", "hr-acme-hr-assistant-v1-code");
+        .containsExactly(
+            "hr-acme-hr-assistant-v1-audit", "hr-acme-hr-assistant-v1-code", HR_LENDING);
     Deployment airlock = findDeployment(objects, HR_POD);
     assertThat(findEnv(airlock, "AISOLATE_AIRLOCK")).isEqualTo("hr-assistant");
     assertThat(findEnv(airlock, "AISOLATE_VERSION")).isEqualTo("v1");
@@ -328,14 +381,15 @@ class RendererTest {
     // Act
     List<HasMetadata> objects = headless.render(RELEASE, HR_V1, OWNERS);
 
-    // Assert: the pod refuses to start, naming the missing backend
-    assertThat(of(objects, Secret.class)).isEmpty();
+    // Assert: the pod refuses to start, naming the missing backend; no token, the lending Secret
+    // alone
+    assertThat(names(objects, "Secret")).containsExactly(HR_LENDING);
     assertThat(of(objects, Deployment.class))
         .allSatisfy(d -> {
           assertThat(findEnv(d, "AISOLATE_CODE_DIGEST")).startsWith("sha256:");
           assertThat(listEnvNames(d))
               .doesNotContain("AISOLATE_CODE_URL", "AISOLATE_CODE_TOKEN_FILE");
-          assertThat(secretVolumes(d)).isEmpty();
+          assertThat(secretVolumes(d)).containsExactly(HR_LENDING);
         });
     assertThat(
             egressPeers(findPolicy(objects, HR_MCP))
@@ -399,7 +453,7 @@ class RendererTest {
     // Assert
     assertThat(airlock.getSpec().getTemplate().getSpec().getVolumes())
         .extracting(Volume::getName)
-        .containsExactly("config", "tmp", "audit-token", "audit-buffer");
+        .containsExactly("config", "tmp", "audit-token", "audit-buffer", "lending");
     assertThat(listEnvNames(airlock))
         .doesNotContain("AISOLATE_CODE_URL", "AISOLATE_CODE_DIGEST", "AISOLATE_TOOL_SERVER_URL");
     assertThat(names(objects, "Deployment")).containsExactly(FF_POD);
@@ -571,8 +625,8 @@ class RendererTest {
         .isEqualTo(ingest);
     assertThat(secretVolumes(mcpServer)).doesNotContain("hr-acme-hr-assistant-v1-audit");
     if (!ingest) {
-      assertThat(secrets).isEmpty();
-      assertThat(secretVolumes(airlockPod)).isEmpty();
+      assertThat(names(objects, "Secret")).containsExactly(HR_LENDING);
+      assertThat(secretVolumes(airlockPod)).containsExactly(HR_LENDING);
       assertThat(findEnv(airlockPod, "AISOLATE_AUDIT_URL")).isNull();
       return;
     }
@@ -1136,6 +1190,463 @@ class RendererTest {
         });
   }
 
+  @Test
+  void
+      givenAChatVersion_whenRendered_thenBothPodsMountItsLendingSecretAndItsAirlockPodNamesThePort() {
+    // Arrange / Act: nothing lent, so the template is what every lending will leave it
+    List<HasMetadata> objects = renderer.render(RELEASE, HR_V1, OWNERS);
+
+    // Assert: the Secret whole, read-only and with no subPath, which the kubelet never refreshes;
+    // the MCP server given what the version lends alone, never a secret its airlock borrows
+    Deployment airlock = findDeployment(objects, HR_POD);
+    Deployment tools = findDeployment(objects, HR_MCP);
+    assertThat(findVolume(airlock, "lending").getSecret())
+        .isEqualTo(new SecretVolumeSourceBuilder().withSecretName(HR_LENDING).build());
+    assertThat(findVolume(tools, "lending").getSecret())
+        .isEqualTo(
+            new SecretVolumeSourceBuilder()
+                .withSecretName(HR_LENDING)
+                .withItems(
+                    new KeyToPathBuilder().withKey("lent.json").withPath("lent.json").build())
+                .build());
+    assertThat(List.of(airlock, tools))
+        .allSatisfy(d -> {
+          assertThat(findMount(d, "lending"))
+              .isEqualTo(
+                  new VolumeMountBuilder()
+                      .withName("lending")
+                      .withMountPath("/var/run/aisolate/lending")
+                      .withReadOnly(true)
+                      .build());
+          assertThat(findMount(d, "lending").getSubPath()).isNull();
+          assertThat(findEnv(d, "AISOLATE_LENDING_DIR")).isEqualTo("/var/run/aisolate/lending");
+        });
+    assertThat(container(airlock).getPorts())
+        .extracting(ContainerPort::getName, ContainerPort::getContainerPort)
+        .containsExactly(tuple("http", 8080), tuple("lending", 8082), tuple("management", 9464));
+    assertThat(container(tools).getPorts())
+        .extracting(ContainerPort::getName)
+        .containsExactly("http", "management");
+    assertThat(findService(objects, HR_POD).getSpec().getPorts())
+        .extracting(ServicePort::getName, ServicePort::getPort, p -> p.getTargetPort().getIntVal())
+        .containsExactly(tuple("http", 8080, 8080), tuple("lending", 8082, 8082));
+    assertThat(findService(objects, HR_MCP).getSpec().getPorts())
+        .extracting(ServicePort::getPort)
+        .containsExactly(8081);
+    // Nothing outside the cluster reaches the lending port
+    assertThat(of(objects, Ingress.class))
+        .singleElement()
+        .satisfies(ingress ->
+            assertThat(ingress.getSpec().getRules())
+                .flatExtracting(rule -> rule.getHttp().getPaths())
+                .extracting(path -> path.getBackend().getService().getPort().getNumber())
+                .containsExactly(8080));
+  }
+
+  @Test
+  void givenNoLending_whenRendered_thenTheSecretHoldsTwoEmptyListsAndNoPolicyNames8082() {
+    // Arrange / Act
+    List<HasMetadata> objects = renderer.render(RELEASE, HR_V1, OWNERS);
+
+    // Assert: both files there before any lending, so a lending only rewrites them; labelled as the
+    // audit Secret, with no revision and not the role a lending's own Secret carries; written
+    // before the policies, as the pods mounting it need it to start
+    Secret lending = findSecret(objects, HR_LENDING);
+    assertThat(lending.getType()).isEqualTo("Opaque");
+    assertThat(lending.getMetadata().getLabels())
+        .isEqualTo(findSecret(objects, "hr-acme-hr-assistant-v1-audit").getMetadata().getLabels())
+        .doesNotContainKey(Renderer.REVISION)
+        .doesNotContainEntry(Renderer.ROLE, LendingSecrets.ROLE_LENDING);
+    assertThat(lending.getMetadata().getOwnerReferences())
+        .containsExactly(OWNERS.of("AirlockVersion", HR_V1).orElseThrow());
+    assertThat(lending.getData()).containsOnlyKeys("lent.json", "borrowed.json");
+    assertThat(readFile(lending, "lent.json")).isEqualTo("{\"to\":[]}");
+    assertThat(readFile(lending, "borrowed.json")).isEqualTo("{\"from\":[]}");
+    assertThat(objects.indexOf(lending))
+        .isLessThan(objects.indexOf(of(objects, NetworkPolicy.class).getFirst()));
+    assertThat(of(objects, NetworkPolicy.class))
+        .hasSize(2)
+        .allSatisfy(policy -> assertThat(listPolicyPorts(policy)).doesNotContain(8082));
+  }
+
+  static Stream<Arguments> viewsOfAGateway() {
+    return Stream.of(
+        arguments(named("nothing lent", LendingView.NONE)),
+        arguments(
+            named(
+                "a lending to its airlock, and one by it",
+                new LendingView(
+                    List.of(
+                        new LendingView.Lent(
+                            PLANNING, BORROWER, List.of("read_records"), SECRET_SHA256)),
+                    List.of(
+                        new LendingView.Borrowed(
+                            HR, LENDER, "v2", SECRET, List.of("read_headcount")))))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("viewsOfAGateway")
+  void givenAGateway_whenRendered_thenNoLendingSecretVolumeVariablePortOrRule(LendingView view) {
+    // Arrange: a gateway runs no tool, so it neither lends one nor calls a borrowed one
+    Configuration release = withGateway(RELEASE, List.of("qwen"));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(release, GW, OWNERS, view);
+
+    // Assert: the path stays closed to it, though a lending's ingress rule names its airlock
+    assertThat(objects).isEqualTo(renderer.render(release, GW, OWNERS));
+    assertThat(names(objects, "Secret")).containsExactly("hr-acme-hr-assistant-gw-audit");
+    Deployment gateway = findDeployment(objects, GW_POD);
+    assertThat(gateway.getSpec().getTemplate().getSpec().getVolumes())
+        .extracting(Volume::getName)
+        .doesNotContain("lending");
+    assertThat(container(gateway).getVolumeMounts())
+        .extracting(VolumeMount::getName)
+        .doesNotContain("lending");
+    assertThat(listEnvNames(gateway)).doesNotContain("AISOLATE_LENDING_DIR");
+    assertThat(container(gateway).getPorts())
+        .extracting(ContainerPort::getName)
+        .containsExactly("http", "management");
+    assertThat(findService(objects, GW_POD).getSpec().getPorts())
+        .extracting(ServicePort::getPort)
+        .containsExactly(8080);
+    assertThat(listPolicyPorts(findPolicy(objects, GW_POD))).doesNotContain(8082);
+  }
+
+  @Test
+  void
+      givenAVersionThatLends_whenRendered_thenItsFileHoldsTheHashAndItsPolicyAdmitsTheBorrowersAirlockPodsOn8082Alone() {
+    // Arrange: hr-contracts' v2 lends read_headcount to workforce-cost
+    LendingView view = lends("read_headcount");
+
+    // Act
+    List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
+    List<HasMetadata> none = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS);
+
+    // Assert: workforce-cost's airlock pods, of any of its versions, on the lending port alone; a
+    // pod selector alone as the peer, which reaches no other namespace
+    NetworkPolicy policy = findPolicy(objects, LENDER_POD);
+    NetworkPolicy before = findPolicy(none, LENDER_POD);
+    assertThat(ingressPeers(before)).hasSize(2);
+    assertThat(ingressPeers(policy))
+        .containsExactlyElementsOf(
+            Stream.concat(
+                    ingressPeers(before).stream(),
+                    Stream.of(
+                        "{aisolate.dev/airlock=workforce-cost,aisolate.dev/role=airlock}:8082"))
+                .toList());
+    assertThat(policy.getSpec().getIngress().getLast())
+        .isEqualTo(
+            new NetworkPolicyIngressRuleBuilder()
+                .withFrom(
+                    new NetworkPolicyPeerBuilder()
+                        .withPodSelector(
+                            new LabelSelectorBuilder()
+                                .withMatchLabels(
+                                    Map.of(Renderer.AIRLOCK, BORROWER, Renderer.ROLE, "airlock"))
+                                .build())
+                        .build())
+                .withPorts(lendingPort())
+                .build());
+    assertThat(policy.getSpec().getEgress()).isEqualTo(before.getSpec().getEgress());
+    // The lending pod compares a header's hash, so it never holds the secret itself
+    Secret lending = findSecret(objects, "hr-hr-contracts-v2-lending");
+    assertThat(SECRET_SHA256).matches("[0-9a-f]{64}");
+    assertThat(readFile(lending, "lent.json"))
+        .isEqualTo(
+            "{\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                + "\"tools\":[\"read_headcount\"],\"secretSha256\":\""
+                + SECRET_SHA256
+                + "\"}]}");
+    assertThat(readFile(lending, "borrowed.json")).isEqualTo("{\"from\":[]}");
+    assertThat(lending.getData().keySet())
+        .allSatisfy(file -> assertThat(readFile(lending, file)).doesNotContain(SECRET));
+  }
+
+  @Test
+  void
+      givenAVersionWhoseAirlockBorrows_whenRendered_thenItsFileHoldsTheSecretAndTheAddressAndItsPolicyReachesThatVersionsAirlockPodOn8082Alone() {
+    // Arrange: workforce-cost borrows read_headcount, which hr-contracts' v2 lends
+    LendingView view = borrows("v2", "read_headcount");
+
+    // Act
+    List<HasMetadata> objects = renderer.render(BORROWER_RELEASE, BORROWER_V1, OWNERS, view);
+    List<HasMetadata> none = renderer.render(BORROWER_RELEASE, BORROWER_V1, OWNERS);
+
+    // Assert: the lending version's airlock pod alone, on the lending port alone, right after the
+    // rule to its own MCP server; a pod selector alone, which reaches no other namespace
+    NetworkPolicy policy = findPolicy(objects, BORROWER_POD);
+    NetworkPolicy before = findPolicy(none, BORROWER_POD);
+    String mcpServer =
+        "aisolate.dev/airlock=workforce-cost,aisolate.dev/role=tool-server,"
+            + "aisolate.dev/version=v1:8081";
+    List<String> expected = new ArrayList<>(egressPeers(before));
+    assertThat(expected).contains(mcpServer);
+    expected.add(
+        expected.indexOf(mcpServer) + 1,
+        "aisolate.dev/airlock=hr-contracts,aisolate.dev/role=airlock,aisolate.dev/version=v2:8082");
+    assertThat(egressPeers(policy)).containsExactlyElementsOf(expected);
+    assertThat(policy.getSpec().getEgress())
+        .contains(
+            new NetworkPolicyEgressRuleBuilder()
+                .withTo(
+                    new NetworkPolicyPeerBuilder()
+                        .withPodSelector(
+                            new LabelSelectorBuilder()
+                                .withMatchLabels(
+                                    Map.of(
+                                        Renderer.AIRLOCK,
+                                        LENDER,
+                                        Renderer.ROLE,
+                                        "airlock",
+                                        Renderer.VERSION,
+                                        "v2"))
+                                .build())
+                        .build())
+                .withPorts(lendingPort())
+                .build());
+    assertThat(policy.getSpec().getIngress()).isEqualTo(before.getSpec().getIngress());
+    Secret lending = findSecret(objects, "planning-workforce-cost-v1-lending");
+    assertThat(readFile(lending, "borrowed.json"))
+        .isEqualTo(
+            "{\"from\":[{\"space\":\"hr\",\"airlock\":\"hr-contracts\",\"version\":\"v2\","
+                + "\"url\":\"http://hr-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\""
+                + SECRET
+                + "\",\"tools\":[\"read_headcount\"]}]}");
+    assertThat(readFile(lending, "lent.json")).isEqualTo("{\"to\":[]}");
+    // The MCP server neither holds what is borrowed nor reaches the lending pod
+    assertThat(findDeployment(objects, BORROWER_MCP)).isEqualTo(findDeployment(none, BORROWER_MCP));
+    assertThat(findPolicy(objects, BORROWER_MCP)).isEqualTo(findPolicy(none, BORROWER_MCP));
+    assertThat(findService(objects, BORROWER_MCP)).isEqualTo(findService(none, BORROWER_MCP));
+  }
+
+  static Stream<Arguments> lendingsMadeChangedAndWithdrawn() {
+    LendingView nothing = new LendingView(List.of(), List.of());
+    return Stream.of(
+        arguments(
+            named("the lending version", LENDER_V2),
+            LENDER_RELEASE,
+            "hr-hr-contracts-v2",
+            List.of(
+                LendingView.NONE,
+                lends("read_headcount"),
+                lends("read_headcount", "read_vacancies"),
+                // lending.version moved to v1: v2 lends nothing
+                nothing,
+                LendingView.NONE)),
+        arguments(
+            named("the version the lending moves to", LENDER_V1),
+            LENDER_RELEASE,
+            "hr-hr-contracts-v1",
+            List.of(
+                LendingView.NONE,
+                nothing,
+                nothing,
+                lends("read_headcount", "read_vacancies"),
+                LendingView.NONE)),
+        arguments(
+            named("a version of the borrowing airlock", BORROWER_V1),
+            BORROWER_RELEASE,
+            "planning-workforce-cost-v1",
+            List.of(
+                LendingView.NONE,
+                borrows("v2", "read_headcount"),
+                borrows("v2", "read_headcount", "read_vacancies"),
+                borrows("v1", "read_headcount", "read_vacancies"),
+                LendingView.NONE)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lendingsMadeChangedAndWithdrawn")
+  void
+      givenALendingMadeChangedOrWithdrawn_whenRendered_thenNoDeploymentConfigMapOrRevisionOfEitherAirlockChanges(
+          String version, Configuration release, String prefix, List<LendingView> views) {
+    // Arrange: the Deployments are Recreate, so a template that changed would stop every pod of
+    // the version before its replacements start: one team's decision would interrupt another's
+
+    // Act
+    List<List<HasMetadata>> renders =
+        views.stream().map(view -> renderer.render(release, version, OWNERS, view)).toList();
+
+    // Assert: whole objects, so a checksum of the Secret or a revision anywhere would show
+    List<HasMetadata> first = renders.getFirst();
+    TreeSet<String> changed = new TreeSet<>();
+    for (List<HasMetadata> render : renders) {
+      assertThat(render).extracting(RendererTest::kindName).isEqualTo(listKindNames(first));
+      assertThat(of(render, Deployment.class)).isEqualTo(of(first, Deployment.class));
+      assertThat(of(render, ConfigMap.class)).isEqualTo(of(first, ConfigMap.class));
+      for (int i = 0; i < first.size(); i++) {
+        if (!render.get(i).equals(first.get(i))) {
+          changed.add(kindName(first.get(i)));
+        }
+      }
+    }
+    assertThat(changed)
+        .containsExactly("NetworkPolicy/" + prefix + "-airlock", "Secret/" + prefix + "-lending");
+    assertThat(renders.getLast()).isEqualTo(first);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {LENDER_V1, LENDER_V2})
+  void
+      givenAnAirlockWithALendingBlock_whenItsVersionsAreRendered_thenTheirAirlockDocumentAndRevisionAreThoseWithoutIt(
+          String version) {
+    // Arrange: the same hr-contracts without its block; the release itself is another
+    Configuration without = lenderRelease(null);
+    assertThat(LENDER_RELEASE.airlocks().get(LENDER).spec().lending()).isNotNull();
+    assertThat(LENDER_RELEASE.revision()).isNotEqualTo(without.revision());
+
+    // Act
+    List<HasMetadata> objects = renderer.render(LENDER_RELEASE, version, OWNERS);
+    List<HasMetadata> before = renderer.render(without, version, OWNERS);
+
+    // Assert: a version's revision hashes its Airlock's document, so a block served would restart
+    // its pods; the controller reads the block from the resource, never from the pods' files
+    assertThat(of(objects, ConfigMap.class).getFirst().getData().get("Airlock-hr-contracts.yaml"))
+        .doesNotContain("lending");
+    assertThat(Renderer.selectServedDocuments(LENDER_RELEASE, version).revision())
+        .isEqualTo(Renderer.selectServedDocuments(without, version).revision());
+    assertThat(objects).isEqualTo(before);
+  }
+
+  @Test
+  void givenAVersionThatOnlyBorrows_whenRendered_thenNoMcpServerAndNoToolServerUrl() {
+    // Arrange: workforce-cost's v1 has code and lists hr-contracts' read_headcount alone
+    Configuration release = borrowerRelease(List.of("hr-contracts/read_headcount"));
+
+    // Act
+    List<HasMetadata> objects =
+        renderer.render(release, BORROWER_V1, OWNERS, borrows("v2", "read_headcount"));
+
+    // Assert: a borrowed name is no tool of the pod that lists it, so an MCP server would serve
+    // nothing; the airlock pod calls the lending pod itself
+    assertThat(names(objects, "Deployment")).containsExactly(BORROWER_POD);
+    assertThat(names(objects, "NetworkPolicy")).containsExactly(BORROWER_POD);
+    assertThat(names(objects, "Service")).containsExactly(BORROWER_POD);
+    Deployment airlock = findDeployment(objects, BORROWER_POD);
+    assertThat(listEnvNames(airlock))
+        .contains("AISOLATE_CODE_DIGEST", "AISOLATE_LENDING_DIR")
+        .doesNotContain("AISOLATE_TOOL_SERVER_URL");
+    assertThat(egressPeers(findPolicy(objects, BORROWER_POD)))
+        .noneMatch(peer -> peer.endsWith(":8081"))
+        .contains(
+            "aisolate.dev/airlock=hr-contracts,aisolate.dev/role=airlock,"
+                + "aisolate.dev/version=v2:8082");
+  }
+
+  @Test
+  void givenTwoLendings_whenRendered_thenTheFilesAndTheRulesAreSortedByAirlock() {
+    // Arrange: hr-contracts' v2 lends to two airlocks and its airlock borrows from two, each pair
+    // given out of order; tools in an order of their own
+    String otherSecret = "Zx8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7Ba6_-Yx";
+    String otherSha256 = LendingSecrets.sha256Hex(otherSecret);
+    LendingView view =
+        new LendingView(
+            List.of(
+                new LendingView.Lent(PLANNING, BORROWER, List.of("read_headcount"), SECRET_SHA256),
+                new LendingView.Lent(
+                    "finance", "budget", List.of("read_vacancies", "read_headcount"), otherSha256)),
+            List.of(
+                new LendingView.Borrowed(
+                    "finance", "payroll", "v3", SECRET, List.of("read_payroll")),
+                new LendingView.Borrowed(
+                    HR, "hr-contracts-eu", "v1", otherSecret, List.of("read_contracts"))));
+
+    // Act
+    List<HasMetadata> objects = renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view);
+
+    // Assert: the same files and rules whatever order the view came in
+    Secret lending = findSecret(objects, "hr-hr-contracts-v2-lending");
+    assertThat(readFile(lending, "lent.json"))
+        .isEqualTo(
+            "{\"to\":["
+                + "{\"space\":\"finance\",\"airlock\":\"budget\","
+                + "\"tools\":[\"read_vacancies\",\"read_headcount\"],\"secretSha256\":\""
+                + otherSha256
+                + "\"},"
+                + "{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                + "\"tools\":[\"read_headcount\"],\"secretSha256\":\""
+                + SECRET_SHA256
+                + "\"}]}");
+    assertThat(readFile(lending, "borrowed.json"))
+        .isEqualTo(
+            "{\"from\":["
+                + "{\"space\":\"hr\",\"airlock\":\"hr-contracts-eu\",\"version\":\"v1\","
+                + "\"url\":\"http://hr-hr-contracts-eu-v1-airlock:8082/lending/mcp\",\"secret\":\""
+                + otherSecret
+                + "\",\"tools\":[\"read_contracts\"]},"
+                + "{\"space\":\"finance\",\"airlock\":\"payroll\",\"version\":\"v3\","
+                + "\"url\":\"http://finance-payroll-v3-airlock:8082/lending/mcp\",\"secret\":\""
+                + SECRET
+                + "\",\"tools\":[\"read_payroll\"]}]}");
+    NetworkPolicy policy = findPolicy(objects, LENDER_POD);
+    assertThat(ingressPeers(policy))
+        .filteredOn(peer -> peer.endsWith(":8082"))
+        .containsExactly(
+            "{aisolate.dev/airlock=budget,aisolate.dev/role=airlock}:8082",
+            "{aisolate.dev/airlock=workforce-cost,aisolate.dev/role=airlock}:8082");
+    assertThat(egressPeers(policy))
+        .filteredOn(peer -> peer.endsWith(":8082"))
+        .containsExactly(
+            "aisolate.dev/airlock=hr-contracts-eu,aisolate.dev/role=airlock,"
+                + "aisolate.dev/version=v1:8082",
+            "aisolate.dev/airlock=payroll,aisolate.dev/role=airlock,aisolate.dev/version=v3:8082");
+  }
+
+  /** hr-contracts' v2 lends {@code tools} to workforce-cost. */
+  private static LendingView lends(String... tools) {
+    return new LendingView(
+        List.of(new LendingView.Lent(PLANNING, BORROWER, List.of(tools), SECRET_SHA256)),
+        List.of());
+  }
+
+  /** workforce-cost borrows {@code tools} of hr-contracts, lent by its version {@code version}. */
+  private static LendingView borrows(String version, String... tools) {
+    return new LendingView(
+        List.of(), List.of(new LendingView.Borrowed(HR, LENDER, version, SECRET, List.of(tools))));
+  }
+
+  /** hr's release: hr-contracts with {@code lending}, or none, and its v1 and v2. */
+  private static Configuration lenderRelease(AirlockDocument.Lending lending) {
+    return release(
+        HR,
+        new AirlockDocument(
+            new Metadata(LENDER), TestResources.withLending(TestResources.airlockIn(HR), lending)),
+        new AirlockVersionDocument(
+            new Metadata(LENDER_V1), TestResources.chatVersion(LENDER, "v1", LENDER_TOOLS)),
+        new AirlockVersionDocument(
+            new Metadata(LENDER_V2), TestResources.chatVersion(LENDER, "v2", LENDER_TOOLS)));
+  }
+
+  /** planning's release: workforce-cost and its v1, with code, listing {@code tools}. */
+  private static Configuration borrowerRelease(List<String> tools) {
+    return release(
+        PLANNING,
+        new AirlockDocument(new Metadata(BORROWER), TestResources.airlockIn(PLANNING)),
+        new AirlockVersionDocument(
+            new Metadata(BORROWER_V1), TestResources.chatVersion(BORROWER, "v1", tools)));
+  }
+
+  /** The release of {@code space}, a second team's beside the fixture's, as the loader reads it. */
+  private static Configuration release(
+      String space, AirlockDocument airlock, AirlockVersionDocument... versions) {
+    return ConfigurationLoader.parse(
+        Renderer.buildFiles(
+            Stream.concat(
+                Stream.of(
+                    RELEASE.global(),
+                    new SpaceDocument(new Metadata(space), TestResources.space(space).getSpec()),
+                    airlock),
+                Stream.of(versions))));
+  }
+
+  private static NetworkPolicyPort lendingPort() {
+    return new NetworkPolicyPortBuilder()
+        .withProtocol("TCP")
+        .withPort(new IntOrString(Renderer.LENDING_PORT))
+        .build();
+  }
+
   /**
    * {@code <deployment>/<container>} of every container of every Deployment, init containers too,
    * to its {@code AISOLATE_TOOLS_*} variables as {@code name=value}, in their order.
@@ -1226,7 +1737,19 @@ class RendererTest {
             "the version's testers",
             "airlock-versions.yaml",
             (UnaryOperator<String>) y -> addDraft(y, "[eric@example.com]"),
-            true));
+            true),
+        // One team's lending never restarts its own pods: they are served the Airlock without it
+        Arguments.of(
+            "its Airlock gains a lending",
+            "airlocks.yaml",
+            (UnaryOperator<String>)
+                y ->
+                    y.replace(
+                        "callers: [\"*\"]\n  llms:",
+                        "callers: [\"*\"]\n  lending:\n    version: v1\n    to:\n"
+                            + "      - {space: planning, airlock: workforce-cost,"
+                            + " tools: [read_records]}\n  llms:"),
+            false));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -1573,5 +2096,53 @@ class RendererTest {
         .filter(v -> v.getName().equals(name))
         .findFirst()
         .orElseThrow();
+  }
+
+  private static Container container(Deployment deployment) {
+    return deployment.getSpec().getTemplate().getSpec().getContainers().getFirst();
+  }
+
+  private static VolumeMount findMount(Deployment deployment, String name) {
+    return container(deployment).getVolumeMounts().stream()
+        .filter(m -> m.getName().equals(name))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static Secret findSecret(List<HasMetadata> objects, String name) {
+    return of(objects, Secret.class).stream()
+        .filter(s -> s.getMetadata().getName().equals(name))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static Service findService(List<HasMetadata> objects, String name) {
+    return of(objects, Service.class).stream()
+        .filter(s -> s.getMetadata().getName().equals(name))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** One file of a Secret, as the pod mounting it reads it. */
+  private static String readFile(Secret secret, String file) {
+    return new String(
+        Base64.getDecoder().decode(secret.getData().get(file)), StandardCharsets.UTF_8);
+  }
+
+  /** Every port a policy's rules name, ingress and egress. */
+  private static List<Integer> listPolicyPorts(NetworkPolicy policy) {
+    return Stream.concat(
+            policy.getSpec().getIngress().stream().flatMap(rule -> rule.getPorts().stream()),
+            policy.getSpec().getEgress().stream().flatMap(rule -> rule.getPorts().stream()))
+        .map(port -> port.getPort().getIntVal())
+        .toList();
+  }
+
+  private static String kindName(HasMetadata object) {
+    return object.getKind() + "/" + object.getMetadata().getName();
+  }
+
+  private static List<String> listKindNames(List<HasMetadata> objects) {
+    return objects.stream().map(RendererTest::kindName).toList();
   }
 }

@@ -157,6 +157,27 @@ data:
   token: "SWxnSklONzdXUXdzX2NxRlJzb3hEam1QbDJudkthcDV6ZE1CRlE4dThzaw=="
 type: "Opaque"
 ---
+apiVersion: "v1"
+kind: "Secret"
+metadata:
+  labels:
+    aisolate.dev/airlock: "hr-assistant"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "v1"
+  name: "hr-acme-hr-assistant-v1-lending"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "hr-assistant-v1"
+    uid: "uid-v1"
+data:
+  borrowed.json: "eyJmcm9tIjpbXX0="
+  lent.json: "eyJ0byI6W119"
+type: "Opaque"
+---
 apiVersion: "networking.k8s.io/v1"
 kind: "NetworkPolicy"
 metadata:
@@ -423,6 +444,8 @@ spec:
           value: "sha256:784c6018d0c0bb8d5ca5bf7e112fddd4a7f6df85f8517b1669c75e7b159aa24f"
         - name: "AISOLATE_CODE_TOKEN_FILE"
           value: "/var/run/aisolate/code/token"
+        - name: "AISOLATE_LENDING_DIR"
+          value: "/var/run/aisolate/lending"
         - name: "AISOLATE_TOOL_SERVER_URL"
           value: "http://hr-acme-hr-assistant-v1-mcp-server:8081/mcp"
         - name: "AISOLATE_PUBLIC_URL"
@@ -539,6 +562,8 @@ spec:
         ports:
         - containerPort: 8080
           name: "http"
+        - containerPort: 8082
+          name: "lending"
         - containerPort: 9464
           name: "management"
         readinessProbe:
@@ -579,6 +604,9 @@ spec:
         - mountPath: "/var/lib/aisolate/audit"
           name: "audit-buffer"
           readOnly: false
+        - mountPath: "/var/run/aisolate/lending"
+          name: "lending"
+          readOnly: true
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -599,6 +627,9 @@ spec:
       - emptyDir:
           sizeLimit: "96Mi"
         name: "audit-buffer"
+      - name: "lending"
+        secret:
+          secretName: "hr-acme-hr-assistant-v1-lending"
 ---
 apiVersion: "v1"
 kind: "Service"
@@ -623,6 +654,10 @@ spec:
     port: 8080
     protocol: "TCP"
     targetPort: 8080
+  - name: "lending"
+    port: 8082
+    protocol: "TCP"
+    targetPort: 8082
   selector:
     aisolate.dev/airlock: "hr-assistant"
     aisolate.dev/role: "airlock"
@@ -713,6 +748,8 @@ spec:
           value: "sha256:784c6018d0c0bb8d5ca5bf7e112fddd4a7f6df85f8517b1669c75e7b159aa24f"
         - name: "AISOLATE_CODE_TOKEN_FILE"
           value: "/var/run/aisolate/code/token"
+        - name: "AISOLATE_LENDING_DIR"
+          value: "/var/run/aisolate/lending"
         - name: "AISOLATE_DATASOURCE_0_ID"
           value: "acme_hr"
         - name: "AISOLATE_DATASOURCE_0_URL"
@@ -817,6 +854,9 @@ spec:
         - mountPath: "/tmp"
           name: "tmp"
           readOnly: false
+        - mountPath: "/var/run/aisolate/lending"
+          name: "lending"
+          readOnly: true
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -831,6 +871,12 @@ spec:
       - emptyDir:
           sizeLimit: "2Gi"
         name: "tmp"
+      - name: "lending"
+        secret:
+          items:
+          - key: "lent.json"
+            path: "lent.json"
+          secretName: "hr-acme-hr-assistant-v1-lending"
 ---
 apiVersion: "v1"
 kind: "Service"
@@ -997,6 +1043,27 @@ data:
   token: "bklLbFNZaDJRY3lYU3A3dWp1VW9JdEk0STNuQ0IyYjFlcjctdVNkcVdQSQ=="
 type: "Opaque"
 ---
+apiVersion: "v1"
+kind: "Secret"
+metadata:
+  labels:
+    aisolate.dev/airlock: "founders-finance"
+    aisolate.dev/managed-by: "controller"
+    aisolate.dev/role: "airlock"
+    aisolate.dev/version: "v1"
+  name: "hr-acme-founders-finance-v1-lending"
+  namespace: "aisolate"
+  ownerReferences:
+  - apiVersion: "aisolate.dev/v1"
+    kind: "AirlockVersion"
+    controller: true
+    name: "founders-finance-v1"
+    uid: "uid-v2"
+data:
+  borrowed.json: "eyJmcm9tIjpbXX0="
+  lent.json: "eyJ0byI6W119"
+type: "Opaque"
+---
 apiVersion: "networking.k8s.io/v1"
 kind: "NetworkPolicy"
 metadata:
@@ -1155,6 +1222,8 @@ spec:
           value: "sha256:72b809e39ab62fe6d73761c68268c80699a7b45bac07f07be1ea02646e09e412"
         - name: "AISOLATE_CODE_TOKEN_FILE"
           value: "/var/run/aisolate/code/token"
+        - name: "AISOLATE_LENDING_DIR"
+          value: "/var/run/aisolate/lending"
         - name: "AISOLATE_PUBLIC_URL"
           value: "http://aisolate.localtest.me"
         - name: "AISOLATE_CORS_ALLOWED_ORIGINS"
@@ -1253,6 +1322,8 @@ spec:
         ports:
         - containerPort: 8080
           name: "http"
+        - containerPort: 8082
+          name: "lending"
         - containerPort: 9464
           name: "management"
         readinessProbe:
@@ -1293,6 +1364,9 @@ spec:
         - mountPath: "/var/lib/aisolate/audit"
           name: "audit-buffer"
           readOnly: false
+        - mountPath: "/var/run/aisolate/lending"
+          name: "lending"
+          readOnly: true
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -1313,6 +1387,9 @@ spec:
       - emptyDir:
           sizeLimit: "96Mi"
         name: "audit-buffer"
+      - name: "lending"
+        secret:
+          secretName: "hr-acme-founders-finance-v1-lending"
 ---
 apiVersion: "v1"
 kind: "Service"
@@ -1337,6 +1414,10 @@ spec:
     port: 8080
     protocol: "TCP"
     targetPort: 8080
+  - name: "lending"
+    port: 8082
+    protocol: "TCP"
+    targetPort: 8082
   selector:
     aisolate.dev/airlock: "founders-finance"
     aisolate.dev/role: "airlock"
