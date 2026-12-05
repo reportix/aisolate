@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
 
@@ -268,13 +269,17 @@ public record AuditEvent(
 
   /**
    * A call the lending entry turned away: a {@link #doorRefusal} that names the airlock it came
-   * from, always with its one tool entry, since the entry writes a line for a call alone. {@code
-   * reason} is {@code role}, {@code tester}, {@code tool} or {@code limit}, never {@code client}.
+   * from, always with its one tool entry, since the entry writes a line for a call alone.
    *
    * @param borrower the airlock the call came from, readable on the line
    * @param tool the tool the refused call named
    * @param args the arguments the refused call sent; null when it sent none
+   * @param reason {@code role}, {@code tester}, {@code tool} or {@code limit}: the entry admits no
+   *     client, so never {@code client}
    * @throws NullPointerException without a borrower or a tool: the schema has no such line
+   * @throws IllegalArgumentException a reason of no other set, null included: the schema has no
+   *     such line, and the reason labels {@value AuditLog#LENDING_REFUSALS}, whose labels are of a
+   *     closed set
    */
   public static AuditEvent lendingRefusal(
       Instant ts,
@@ -290,6 +295,12 @@ public record AuditEvent(
       Map<String, Object> args,
       String reason,
       long durationMs) {
+    Objects.requireNonNull(borrower, "borrower");
+    Objects.requireNonNull(tool, "tool");
+    if (reason == null || !LENDING_REASONS.contains(reason)) {
+      throw new IllegalArgumentException(
+          "a lent call is refused for role, tester, tool or limit, not " + reason);
+    }
     return refusedCall(
         ts,
         traceId,
@@ -299,11 +310,14 @@ public record AuditEvent(
         revision,
         user,
         client,
-        Objects.requireNonNull(borrower, "borrower"),
-        List.of(attempted(Objects.requireNonNull(tool, "tool"), args)),
+        borrower,
+        List.of(attempted(tool, args)),
         reason,
         durationMs);
   }
+
+  /** Why the lending entry refuses a call: the person, a draft's testers, the tool, the limit. */
+  private static final Set<String> LENDING_REASONS = Set.of("role", "tester", "tool", "limit");
 
   /** A refused call's entry: its name and the arguments sent, sealed as a question is. */
   private static Tool attempted(String tool, Map<String, Object> args) {

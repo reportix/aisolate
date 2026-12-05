@@ -423,29 +423,86 @@ class AuditLogTest {
     assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"borrower", "tool"})
-  void givenALentCallsRefusalWithoutItsBorrowerOrTool_whenBuilt_thenRefusedNamingWhich(
-      String missing) {
-    // Act
-    Throwable thrown =
-        catchThrowable(() ->
-            AuditEvent.lendingRefusal(
-                Instant.parse("2026-12-05T09:24:51.118Z"),
-                "7893fc148c67a1c51ee4abc71fbafe56",
-                "acme",
-                "hr-contracts",
-                "v2",
-                "25d47e24e424",
-                "jasmine@example.com",
-                "workforce-chat",
-                missing.equals("borrower") ? null : BORROWER,
-                missing.equals("tool") ? null : "read_headcount",
-                Map.of("entity", ARGUMENT),
-                "role",
-                3));
+  static Stream<Arguments> lentRefusalsTheSchemaHasNoLineFor() {
+    return Stream.of(
+        // It would pass for the door's refusal
+        arguments(
+            named("no borrower", null),
+            "read_headcount",
+            "role",
+            NullPointerException.class,
+            "borrower"),
+        arguments(named("no tool", BORROWER), null, "role", NullPointerException.class, "tool"),
+        // The entry admits no clients: the reason is the person's, the tool's or the limit's
+        arguments(
+            named("the reason client", BORROWER),
+            "read_headcount",
+            "client",
+            IllegalArgumentException.class,
+            "client"),
+        arguments(
+            named("no reason", BORROWER),
+            "read_headcount",
+            null,
+            IllegalArgumentException.class,
+            "null"),
+        // An exchange's failure, and a reason of no set at all: neither may become a label
+        arguments(
+            named("an exchange's reason", BORROWER),
+            "read_headcount",
+            "internal",
+            IllegalArgumentException.class,
+            "internal"),
+        arguments(
+            named("a reason in another case", BORROWER),
+            "read_headcount",
+            "Role",
+            IllegalArgumentException.class,
+            "Role"));
+  }
 
-    // Assert: never a line that passes for the door's refusal, nor one that names no tool
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lentRefusalsTheSchemaHasNoLineFor")
+  void givenALentCallsRefusalTheSchemaHasNoLineFor_whenBuilt_thenRefusedNamingWhy(
+      Borrower borrower,
+      String tool,
+      String reason,
+      Class<? extends RuntimeException> refusal,
+      String named) {
+    // Act
+    Throwable thrown = catchThrowable(() -> lendingRefusal(borrower, tool, reason));
+
+    // Assert: nothing to write, so no line the schema refuses and no label of an open set
+    assertThat(thrown).isInstanceOf(refusal).hasMessageEndingWith(named);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"role", "tester", "tool", "limit"})
+  void givenAReasonALentCallIsRefusedFor_whenBuilt_thenTheRefusalHasIt(String reason) {
+    // Act
+    AuditEvent refusal = lendingRefusal(BORROWER, "read_headcount", reason);
+
+    // Assert
+    assertThat(refusal.reason()).isEqualTo(reason);
+    assertThat(refusal.borrower()).isEqualTo(BORROWER);
+    assertThat(refusal.tools()).extracting(AuditEvent.Tool::name).containsExactly("read_headcount");
+  }
+
+  static Stream<Arguments> borrowersWithoutAName() {
+    return Stream.of(
+        arguments(named("no space", null), "workforce-cost", "v1", "space"),
+        arguments(named("no airlock", "planning"), null, "v1", "airlock"),
+        arguments(named("no version", "planning"), "workforce-cost", null, "version"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowersWithoutAName")
+  void givenABorrowerWithoutOneOfItsNames_whenMade_thenRefusedNamingWhich(
+      String space, String airlock, String version, String missing) {
+    // Act
+    Throwable thrown = catchThrowable(() -> new Borrower(space, airlock, version));
+
+    // Assert: never a null on a stored line, nor a null tag value of the lending counters
     assertThat(thrown).isInstanceOf(NullPointerException.class).hasMessage(missing);
   }
 
@@ -1266,6 +1323,11 @@ class AuditLogTest {
 
   /** The same lent call by a person the lending airlock does not admit, its arguments sent. */
   private static AuditEvent lendingRefusal() {
+    return lendingRefusal(BORROWER, "read_headcount", "role");
+  }
+
+  /** The same lent call's refusal, from that borrower, of that tool, for that reason. */
+  private static AuditEvent lendingRefusal(Borrower borrower, String tool, String reason) {
     return AuditEvent.lendingRefusal(
         Instant.parse("2026-12-05T09:24:51.118Z"),
         "7893fc148c67a1c51ee4abc71fbafe56",
@@ -1275,10 +1337,10 @@ class AuditLogTest {
         "25d47e24e424",
         "jasmine@example.com",
         "workforce-chat",
-        BORROWER,
-        "read_headcount",
+        borrower,
+        tool,
         Map.of("entity", ARGUMENT),
-        "role",
+        reason,
         3);
   }
 
