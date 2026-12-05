@@ -91,29 +91,27 @@ class LendingsTest {
     assertThat(resolved.notes()).isUnmodifiable();
   }
 
-  @Test
-  void givenTheBorrowingAirlockInAnotherSpaceThanTheOneNamed_whenResolved_thenNothingAndTheNote() {
-    // Arrange: workforce-cost exists, in finance: an id freed and taken by another team is not the
-    // airlock the block was written for
-    List<Airlock> airlocks =
-        List.of(
-            lender(lending("v2", entry(PLANNING, BORROWER, "read_headcount"))),
-            airlock(BORROWER, airlockIn(FINANCE)));
-    Release release = release(airlocks, versions());
-
-    // Act
-    Resolved resolved = Lendings.resolve(LENDER, airlocks, release);
-
-    // Assert
-    assertThat(resolved.live()).isEmpty();
-    assertThat(resolved.notes()).containsExactly(NOT_IN_PLANNING);
+  static Stream<Arguments> borrowersNotInTheSpaceNamed() {
+    return Stream.of(
+        // The design's case: workforce-cost exists, in finance: an id freed and taken by another
+        // team is not the airlock the block was written for
+        arguments(
+            named(
+                "the airlock exists in another space",
+                List.of(airlock(BORROWER, airlockIn(FINANCE))))),
+        arguments(named("no such airlock", List.of())));
   }
 
-  @Test
-  void givenNoSuchBorrowingAirlock_whenResolved_thenTheSameNote() {
-    // Arrange
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowersNotInTheSpaceNamed")
+  void givenTheBorrowingAirlockNotInTheSpaceNamed_whenResolved_thenNothingAndTheNote(
+      List<Airlock> borrowers) {
+    // Arrange: the entry names workforce-cost in planning
     List<Airlock> airlocks =
-        List.of(lender(lending("v2", entry(PLANNING, BORROWER, "read_headcount"))));
+        Stream.concat(
+                Stream.of(lender(lending("v2", entry(PLANNING, BORROWER, "read_headcount")))),
+                borrowers.stream())
+            .toList();
     Release release = release(airlocks, versions());
 
     // Act
