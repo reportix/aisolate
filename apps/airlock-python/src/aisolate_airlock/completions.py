@@ -8,13 +8,20 @@ object, no string holding a lone surrogate. Its top-level keys in the body's ord
 after the other, ``stream``, ``stream_options``, ``n``, ``response_format``. Every one of these is a 400. Then
 ``model``, which must be the airlock's id (404). A key whose value is null counts as absent, everywhere.
 conformance/README.md spells out each check and its message; conformance/cases/openai/request.json pins them for both
-runtimes, the Java airlock's the reference."""
+runtimes, the Java airlock's the reference.
+
+What an airlock writes in that format (``Completions``): a completion, a stream's chunks, the error object of a
+refusal and the model list, each in the bytes the Java airlock writes (conformance/cases/openai/answer.json). A
+completion and a stream's last chunk carry the chat endpoint's JSON answer as ``aisolate``, in the bytes that endpoint
+writes: never read, so nothing in it is lost or rewritten on the way, and a caller can compare the two."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+import uuid
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from aisolate import Conversation
 
@@ -347,3 +354,96 @@ class _At:
 
     def must_be(self, shape: str) -> CompletionRefused:
         return CompletionRefused.invalid(self.path, f"{self.path} must be {shape}")
+
+
+# ── what an airlock writes in OpenAI's format ──
+#
+# Every body as Jackson's UTF-8 generator writes it (jsonw.dumps_utf8): compact, a character beyond ASCII as itself, one
+# outside the Basic Multilingual Plane too, a control character as an upper-case escape, and a lone surrogate, which no
+# UTF-8 encodes, as its escape (\uD83D); so a chunk's text encodes to UTF-8 as a completion's bytes do.
+
+DONE = "[DONE]"
+"""The payload of a stream's last event, once the exchange ended whole."""
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_SECOND = timedelta(seconds=1)
+
+
+@dataclass(frozen=True, slots=True)
+class Header:
+    """What a completion and each of its chunks begin with: ``id``, ``chatcmpl-`` and the exchange's trace id;
+    ``created``, the second the request arrived; ``model``, the airlock's id, the one model it answers as."""
+
+    id: str
+    created: int
+    model: str
+
+
+def header(trace_id: str | None, arrived: datetime, model: str) -> Header:
+    """``trace_id`` the exchange's, None when nothing traces it: the id is then 32 random hex digits, as a gateway
+    makes its own. ``arrived`` when the request arrived, timezone-aware: the second it arrived in, never the next."""
+    trace = trace_id if trace_id is not None else uuid.uuid4().hex
+    return Header("chatcmpl-" + trace, (arrived - _EPOCH) // _SECOND, model)
+
+
+def completion(header: Header, content: str, prompt_tokens: int | None, completion_tokens: int | None,
+               document: bytes) -> bytes:
+    """A ``chat.completion``: the answer, the usage and the answer document. ``prompt_tokens`` the input tokens summed
+    over the exchange's model calls, None when the provider reported none; ``completion_tokens`` the output tokens,
+    likewise; ``document`` the chat endpoint's JSON answer, as it writes it."""
+    return _with_document({**_head(header, "chat.completion"), "choices": _choices("message", content),
+                           "usage": _usage(prompt_tokens, completion_tokens)}, document)
+
+
+def content_chunk(header: Header, content: str) -> str:
+    """A stream's one content chunk: the role and the whole answer, and ``stop``, since the answer is whole; no
+    ``usage``, which the last chunk carries."""
+    return jsonw.dumps_utf8({**_head(header, "chat.completion.chunk"), "choices": _choices("delta", content)})
+
+
+def last_chunk(header: Header, prompt_tokens: int | None, completion_tokens: int | None, document: bytes) -> str:
+    """A stream's last chunk: no choice (``"choices": []``), the usage and the answer document, the shape of OpenAI's
+    own usage chunk, which OpenAI's Java client reads as the stream's usage; the usage is always there, whatever
+    ``stream_options`` asked. See :func:`completion`."""
+    return _with_document({**_head(header, "chat.completion.chunk"), "choices": [],
+                           "usage": _usage(prompt_tokens, completion_tokens)}, document).decode("utf-8")
+
+
+def error_body(refused: CompletionRefused) -> bytes:
+    """OpenAI's error object for a refusal, whose status the caller is answered with. Its message is the caller's
+    sentence, never the exception's own."""
+    return jsonw.dumps_utf8({"error": {"message": refused.caller_message, "type": refused.type,
+                                       "param": refused.param, "code": refused.code}}).encode("utf-8")
+
+
+def model_list(ids: Iterable[str]) -> bytes:
+    """OpenAI's model list: each model by its id, owned by AIsolate, created at 0."""
+    return jsonw.dumps_utf8({"object": "list", "data": [
+        {"id": model_id, "object": "model", "created": 0, "owned_by": "aisolate"} for model_id in ids]}).encode("utf-8")
+
+
+def _head(header: Header, kind: str) -> dict:
+    """The fields a completion and each chunk begin with, in OpenAI's order; ``kind`` their ``object``."""
+    return {"id": header.id, "object": kind, "created": header.created, "model": header.model}
+
+
+def _choices(member: str, content: str) -> list[dict]:
+    """The one choice: the whole answer, the assistant's, and ``stop``. ``member`` is ``message`` in a completion,
+    ``delta`` in a chunk."""
+    if content is None:
+        # A message without its answer would tell the caller nothing
+        raise TypeError("content")
+    return [{"index": 0, member: {"role": "assistant", "content": content}, "finish_reason": "stop"}]
+
+
+def _usage(prompt_tokens: int | None, completion_tokens: int | None) -> dict | None:
+    """None when the provider reported neither count; a count it did not report is 0."""
+    if prompt_tokens is None and completion_tokens is None:
+        return None
+    prompt, answer = prompt_tokens or 0, completion_tokens or 0
+    return {"prompt_tokens": prompt, "completion_tokens": answer, "total_tokens": prompt + answer}
+
+
+def _with_document(fields: dict, document: bytes) -> bytes:
+    """``fields`` written, then ``aisolate``: the document's bytes as they came, never read and written again."""
+    return jsonw.dumps_utf8(fields)[:-1].encode("utf-8") + b',"aisolate":' + document + b"}"

@@ -1,9 +1,11 @@
 """The airlock's API on 8080 (``ChatController``, ``DoorController``, ``ConversationHistoryController``,
-``AirlockAdmissionService``, ``GlobalExceptionHandler``, ``SecurityConfig``): the chat endpoint as SSE or one JSON
-document, the errors in Java's order: token 401, body 400, buffer 503, airlock 404, key 503, admission 403; the door to
-the version's tools (``door.py``), in the same order; a person's own conversations beside it (H4), in its order: token
-401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's answer as H6 relays it; the
-RFC 9728 document."""
+``AirlockOpenAi``, ``AirlockAdmissionService``, ``GlobalExceptionHandler``, ``SecurityConfig``): the chat endpoint as
+SSE or one JSON document, the errors in Java's order: token 401, body 400, buffer 503, airlock 404, key 503, admission
+403; the door to the version's tools (``door.py``), in the same order; a person's own conversations beside it (H4), in
+its order: token 401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's answer as
+H6 relays it; the version's two OpenAI paths, a question in OpenAI's chat completion format and the model list, every
+answer in that format, in their order: token 401, version 404, body 400, model 404, then a question's admission (503,
+403); the RFC 9728 document."""
 
 from __future__ import annotations
 
@@ -27,10 +29,12 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
-from aisolate_airlock import audit, door, jsonw, prompts, question_rule, tracing
+from aisolate_airlock import audit, completions, door, jsonw, prompts, question_rule, tracing
 from aisolate_airlock.audit_keys import AuditKeyUnavailable
+from aisolate_airlock.completions import CompletionRefused
 from aisolate_airlock.conversations import DEFAULT_ID, ID, Conversations
-from aisolate_airlock.exchange import MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed, Manager
+from aisolate_airlock.exchange import (MODEL_UNAVAILABLE, NO_MODEL_ENDPOINT, AgentLoop, Airlock, ExchangeFailed,
+                                       Manager, chat_answer)
 from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.app")
@@ -42,6 +46,15 @@ HISTORY_ROUTE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/co
 """The person's conversations in an airlock version (H4)."""
 CONVERSATION_ROUTE = HISTORY_ROUTE + "/{id}"
 """One of them."""
+_OPENAI_BASE = "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1"
+OPENAI_COMPLETIONS_ROUTE = _OPENAI_BASE + "/chat/completions"
+"""A question in OpenAI's chat completion format, answered in that format."""
+OPENAI_MODELS_ROUTE = _OPENAI_BASE + "/models"
+"""OpenAI's model list: the airlock's id alone."""
+# Every path under a version's OpenAI base, the base included, each segment of the version's path whole, as
+# SecurityConfig matches them: another path that merely holds /openai/v1 is none of them.
+_OPENAI_PATHS = re.compile(r"/v1/spaces/[^/]+/airlocks/[^/]+/versions/[^/]+/openai/v1(?:/.*)?", re.DOTALL)
+_OPENAI_SERVER_SPAN = "http post " + OPENAI_COMPLETIONS_ROUTE
 MESSAGE_INVALID = "message is blank or too long"
 CONVERSATION_INVALID = "conversation is not 8 to 64 letters, digits, - or _"
 
@@ -72,11 +85,34 @@ def problem(status: int, detail: str | None, instance: str) -> Response:
     return Response(jsonw.dumps(body), status, media_type="application/problem+json")
 
 
-def unauthorized(public_url: str) -> Response:
-    return Response('{"status":401,"title":"Unauthorized"}', 401, media_type="application/problem+json",
+_OPENAI_UNAUTHORIZED = ('{"error":{"message":"unauthorized","type":"invalid_request_error","param":null,'
+                        '"code":"invalid_api_key"}}')
+
+
+def unauthorized(public_url: str, path: str) -> Response:
+    """The 401 of a request without a usable token (``SecurityConfig.unauthorized``): the challenge on every path, and
+    the body in the format its caller reads, OpenAI's error object under a version's OpenAI base, where OpenAI's client
+    reads its error from, the problem document everywhere else. The path alone picks the body; neither says why the
+    token was refused."""
+    if _OPENAI_PATHS.fullmatch(path):
+        body, media_type = _OPENAI_UNAUTHORIZED, "application/json"
+    else:
+        body, media_type = '{"status":401,"title":"Unauthorized"}', "application/problem+json"
+    return Response(body, 401, media_type=media_type,
                     headers={"WWW-Authenticate": f'Bearer resource_metadata="{public_url}'
                                                  '/.well-known/oauth-protected-resource"',
                              "Cache-Control": _NO_CACHE})
+
+
+def _openai_error(refused: CompletionRefused) -> Response:
+    """OpenAI's error object, with the refusal's status."""
+    return Response(completions.error_body(refused), refused.status, media_type="application/json")
+
+
+def _exchange_broke(airlock: Airlock, broken: BaseException) -> None:
+    """Only an exchange that broke its contract raises out of the agent loop: a bug, logged by its class alone, since
+    its message could quote the question or what the conversation held."""
+    log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, type(broken).__name__)
 
 
 def _java(value) -> str:
@@ -153,12 +189,12 @@ class _Entrance:
     refusal: Callable
 
 
-def _spans(route: str, server_name: str, name: str, p: dict):
+def _spans(route: str, server_name: str, name: str, p: dict, method: str = "POST"):
     """A request's spans: a trace of its own, as a caller's traceparent is never read, its root the server's and, under
     it, the exchange's (``aisolate.trace.exchange``), named for the chat or the door. Answers that span and the end of
     both, which a status of 500 or more marks failed."""
     server_span = tracing.tracer.start_span(server_name, context=context.Context(),
-                                            attributes={"http.route": route, "http.request.method": "POST"})
+                                            attributes={"http.route": route, "http.request.method": method})
     exchange_span = tracing.tracer.start_span(
         f"{name} {p['spaceId']}/{p['airlockId']}", context=trace.set_span_in_context(server_span),
         attributes={tracing.SPACE: p["spaceId"], tracing.AIRLOCK: p["airlockId"], tracing.VERSION: p["version"]})
@@ -298,7 +334,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         path = request.url.path
         user = await principal_of(request)
         if user is None:
-            return unauthorized(settings.public_url)
+            return unauthorized(settings.public_url, path)
         try:
             message, requested = _chat_request(await request.body())
         except _BadRequest as invalid:
@@ -327,9 +363,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                     end(503 if unavailable else 500, failed)
                     return problem(503 if unavailable else 500, str(failed), path)
                 except Exception as broken:  # noqa: BLE001 - a conversation that broke its contract: a bug
-                    # Its line is written; the bug shows here, by its class alone, since its message could quote what
-                    # the conversation held, and the person is told what any failure tells.
-                    log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, type(broken).__name__)
+                    # Its line is written; the bug shows here, and the person is told what any failure tells.
+                    _exchange_broke(airlock, broken)
                     end(500, broken)
                     return problem(500, prompts.ERROR_COULD_NOT_COMPLETE, path)
                 end(200)
@@ -348,7 +383,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         path = request.url.path
         user = await principal_of(request)
         if user is None:
-            return unauthorized(settings.public_url)
+            return unauthorized(settings.public_url, path)
         if request.method != "POST":
             return door.method_not_allowed()
         if not door.takes(request.headers.get("content-type")):
@@ -404,7 +439,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         ``no-store``."""
         user = await principal_of(request)
         if user is None:
-            return unauthorized(settings.public_url)
+            return unauthorized(settings.public_url, request.url.path)
         conversation_id = request.path_params.get("id")
         route = HISTORY_ROUTE if conversation_id is None else CONVERSATION_ROUTE
         # Every request starts a trace of its own: a caller's traceparent is never read. Named by the route, never
@@ -458,6 +493,80 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
             status, "conversation history unavailable")
         return problem(status, detail, path)
 
+    async def openai_completions(request: Request) -> Response:
+        """A question in OpenAI's chat completion format (``AirlockOpenAi.completions``), in this order, the first that
+        fails answering in OpenAI's format: the token (401); the path, which must name this pod's version (404), before
+        the body is read; the body, its keys then its values (400), and the model (404), which write no line; then
+        admission as for a question, the buffer and the person's audit key (503), roles, callers, clients and a
+        draft's testers (403, its refusal line naming the format). The body is read whole, as the chat endpoint reads
+        its own: the release's Ingress bounds it. Then the exchange, with the conversation the caller carries: none is
+        opened at the backend, and nothing recorded."""
+        path = request.url.path
+        user = await principal_of(request)
+        if user is None:
+            return unauthorized(settings.public_url, path)
+        p = request.path_params
+        try:
+            served(p["spaceId"], p["airlockId"], p["version"], path)
+        except AirlockNotFoundException:
+            return _openai_error(CompletionRefused.not_found())
+        exchange_span, end = _spans(OPENAI_COMPLETIONS_ROUTE, _OPENAI_SERVER_SPAN, "exchange", p)
+        attached = context.attach(trace.set_span_in_context(exchange_span))
+        try:
+            # When it arrived and the trace it runs in: the completion's created and its id
+            header = completions.header(tracing.trace_id(exchange_span), datetime.now(UTC), airlock.id)
+            try:
+                asked = completions.parse_request(await request.body(), airlock.id)
+                # The request names no conversation: the one it carries has no id
+                sealing_key = await admit_question(p["spaceId"], p["airlockId"], p["version"], user, asked.question,
+                                                   None, path, exchange_span, route=OPENAI_COMPLETIONS_ROUTE,
+                                                   request_format=asked.request_format())
+            except CompletionRefused as refused:
+                # Its code and status alone: its caller's sentence and its param may name a key the caller chose
+                log.warning("openai request refused: %s", refused)
+                end(refused.status, refused)
+                return _openai_error(refused)
+            except _Refused as refused:
+                # Admission logged a 403's reason, naming the route
+                openai_refusal = _as_openai(refused)
+                end(openai_refusal.status, refused)
+                return _openai_error(openai_refusal)
+            token = bearer(request.headers.get("authorization"))
+            if asked.stream:
+                return _openai_stream(agent, airlock, asked, manager_for(user), user.azp, token, header,
+                                      exchange_span, end, sealing_key)
+            return await _openai_plain(agent, airlock, asked, manager_for(user), user.azp, token, header,
+                                       exchange_span, end, sealing_key)
+        finally:
+            context.detach(attached)
+
+    async def openai_models(request: Request) -> Response:
+        """OpenAI's model list (``AirlockOpenAi.models``): the version's one model, the airlock's id. After the token
+        (401) and the path (404), admitted as a request of the person's history is: no line, no audit key and no look
+        at the buffer, since listing a model is no exchange; a person the airlock does not admit is 403 all the
+        same."""
+        path = request.url.path
+        user = await principal_of(request)
+        if user is None:
+            return unauthorized(settings.public_url, path)
+        p = request.path_params
+        try:
+            served(p["spaceId"], p["airlockId"], p["version"], path)
+        except AirlockNotFoundException:
+            return _openai_error(CompletionRefused.not_found())
+        # GET, or HEAD, which Starlette serves here too: named as the request came, as a history request is
+        exchange_span, end = _spans(OPENAI_MODELS_ROUTE, f"http {request.method.lower()} {OPENAI_MODELS_ROUTE}",
+                                    "exchange", p, request.method)
+        try:
+            admit_to_history(p["spaceId"], p["airlockId"], p["version"], user, request.method, OPENAI_MODELS_ROUTE,
+                             path)
+        except _Refused as refused:
+            openai_refusal = _as_openai(refused)
+            end(openai_refusal.status, refused)
+            return _openai_error(openai_refusal)
+        end(200)
+        return Response(completions.model_list([airlock.id]), media_type="application/json")
+
     async def protected_resource(request: Request) -> Response:
         return Response(jsonw.dumps({"resource": settings.public_url, "authorization_servers": [settings.issuer],
                                      "scopes_supported": ["aisolate"], "resource_name": "AIsolate",
@@ -466,7 +575,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
 
     async def anything_else(request: Request) -> Response:
         if await principal_of(request) is None:
-            return unauthorized(settings.public_url)
+            return unauthorized(settings.public_url, request.url.path)
         return problem(404, None, request.url.path)
 
     methods = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
@@ -478,6 +587,10 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 Route(HISTORY_ROUTE, history, methods=["GET", "DELETE"]),
                 Route(CONVERSATION_ROUTE, history, methods=["GET", "DELETE"]),
                 Route("/.well-known/oauth-protected-resource", protected_resource, methods=["GET"]),
+                # Before the catch-all, which answers every other path under the OpenAI base, a method these do not
+                # take among them
+                Route(OPENAI_COMPLETIONS_ROUTE, openai_completions, methods=["POST"]),
+                Route(OPENAI_MODELS_ROUTE, openai_models, methods=["GET"]),
                 Route("/{path:path}", anything_else, methods=methods)],
         lifespan=lambda app: tools_door.run(),
         middleware=[Middleware(_RevisionHeader, revision=airlock.revision),
@@ -486,10 +599,106 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                                allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
                                allow_headers=["Authorization", "Content-Type", "Accept", "If-Match"],
                                expose_headers=["AIsolate-Cluster"], max_age=3600)])
-    # The one admission every question goes through, whatever its route and format, as AirlockAdmissionService is
-    # Java's; reachable here as that bean is, so a test admits a request of any format without a route for it
-    app.state.admit = admit_question
     return app
+
+
+def _as_openai(refused: _Refused) -> CompletionRefused:
+    """Admission's refusal, in OpenAI's format: the buffer or the person's key (503), the version (404), or the person
+    (403)."""
+    if isinstance(refused, AuditUnavailableException):
+        return CompletionRefused.audit_unavailable()
+    if isinstance(refused, AirlockNotFoundException):
+        return CompletionRefused.not_found()
+    return CompletionRefused.forbidden()
+
+
+async def _openai_plain(agent, airlock, asked, manager, client, token, header, exchange_span, end,
+                        sealing_key) -> Response:
+    """One ``chat.completion``, once the exchange has run to its line; or 502 ``exchange_failed`` with the airlock's
+    own sentence."""
+    events: list[dict] = []
+    try:
+        model = await agent.answer_user_message(airlock, asked.question, manager, client, events.append, token,
+                                                exchange_span, sealing_key, conversation=asked.conversation(),
+                                                request_format=asked.request_format())
+        answer = chat_answer(events, airlock.revision, tracing.trace_id(exchange_span))
+    except ExchangeFailed as failed:
+        end(502, failed)
+        return _openai_error(CompletionRefused.exchange_failed(failed.error["message"]))
+    except Exception as broken:  # noqa: BLE001 - an exchange that broke its contract: a bug
+        _exchange_broke(airlock, broken)
+        end(502, broken)
+        return _openai_error(CompletionRefused.exchange_failed(prompts.ERROR_COULD_NOT_COMPLETE))
+    end(200)
+    # The chat endpoint's JSON answer in the very bytes that endpoint writes
+    return Response(completions.completion(header, answer["answer"], model["input_tokens"], model["output_tokens"],
+                                           jsonw.dumps_utf8(answer).encode("utf-8")),
+                    media_type="application/json")
+
+
+def _openai_stream(agent, airlock, asked, manager, client, token, header, exchange_span, end,
+                   sealing_key) -> StreamingResponse:
+    """OpenAI's stream (``AirlockCompletions``), opened before the model is asked, as the chat endpoint's: the answer
+    as one content chunk when the exchange hands it over; once the exchange has ended, its line written, the last
+    chunk with the usage and the answer document, then ``[DONE]``. An exchange that fails ends the stream with OpenAI's
+    error object instead, its first failure alone, and no ``[DONE]``, so OpenAI's client raises an error rather than
+    return an empty answer. A caller who leaves stops the writes, never the exchange, which runs on to its line, as
+    :func:`_stream` runs it."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    finished = object()
+    events: list[dict] = []
+    failed = False
+
+    def send(data: str) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, data)
+
+    def fail(sentence: str) -> None:
+        """The error object as the stream's last event; nothing is sent after it."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            send(completions.error_body(CompletionRefused.exchange_failed(sentence)).decode("utf-8"))
+
+    def emit(event: dict) -> None:
+        # On the event loop, or on the thread of a handler that adds evidence: kept at once, so the document made after
+        # the exchange holds every event, and sent in the order emitted
+        events.append(event)
+        if event["type"] == "answer_chunk" and not failed:
+            send(completions.content_chunk(header, event["content"]))
+        elif event["type"] == "error":
+            fail(event["message"])
+
+    async def run() -> None:
+        broken = None
+        try:
+            model = await agent.answer_user_message(airlock, asked.question, manager, client, emit, token,
+                                                    exchange_span, sealing_key, conversation=asked.conversation(),
+                                                    request_format=asked.request_format())
+            if not failed:
+                document = jsonw.dumps_utf8(chat_answer(events, airlock.revision, tracing.trace_id(exchange_span)))
+                send(completions.last_chunk(header, model["input_tokens"], model["output_tokens"],
+                                            document.encode("utf-8")))
+                send(completions.DONE)
+        except Exception as bug:  # noqa: BLE001 - an exchange that broke its contract: a bug
+            _exchange_broke(airlock, bug)
+            broken = bug
+            # The stream's last event, unless the exchange already ended it with its own
+            fail(prompts.ERROR_COULD_NOT_COMPLETE)
+        finally:
+            end(200, broken)
+            loop.call_soon_threadsafe(queue.put_nowait, finished)
+
+    task = asyncio.ensure_future(run())
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+
+    async def frames():
+        while (data := await queue.get()) is not finished:
+            yield f"data: {data}\n\n".encode("utf-8")
+
+    return StreamingResponse(frames(), media_type="text/event-stream;charset=UTF-8",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 def _stream(agent, airlock, message, manager, client, token, conversation, exchange_span, end,
@@ -511,8 +720,8 @@ def _stream(agent, airlock, message, manager, client, token, conversation, excha
                                             conversation=conversation)
         except Exception as bug:  # noqa: BLE001 - a conversation that broke its contract
             # The stream has its error frame and the audit trail its line, where the exchange had begun; the bug shows
-            # here, by its class alone, since its message could quote what the conversation held.
-            log.error("exchange failed for %s/%s: %s", airlock.space, airlock.id, type(bug).__name__)
+            # here.
+            _exchange_broke(airlock, bug)
             broken = bug
         finally:
             end(200, broken)

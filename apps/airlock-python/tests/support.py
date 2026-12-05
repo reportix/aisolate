@@ -1,6 +1,7 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
 the egress proxy, the backend's ingest port, its conversation calls and a person's history; the pod with its door open;
-and the opener of a sealed audit line, with the changes after which a line must not open."""
+the memory lab, whose airlock keeps conversations; and the opener of a sealed audit line, with the changes after which a
+line must not open."""
 
 import base64
 import contextlib
@@ -19,6 +20,8 @@ from typing import NamedTuple
 from urllib.parse import parse_qsl
 
 import httpx2
+from aisolate import Stage
+from aisolate.build import Handler
 from aisolate_runtime.identity import Principal, Unauthorized
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
@@ -27,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.app import Settings, create_app
+from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.exchange import AgentLoop, Airlock
 from aisolate_airlock.llm import ModelUnavailable, Reply
 from aisolate_airlock.door import DoorLimit
@@ -404,6 +408,42 @@ async def door_pod(tools, **pod):
     async with app.router.lifespan_context(app), httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://airlock") as client:
         yield client, out
+
+
+# The memory lab, whose airlock keeps a person's conversations at the backend (ConversationChatIntegrationTest's)
+
+INGEST_TOKEN = "ingest-token-of-memory-lab"
+KEEPER = dataclasses.replace(AIRLOCK, space="memory-lab", id="keeper", tools=(), data_sources=(),
+                             system_prompt="You are the memory lab's assistant.", memories=("ConversationRecall",),
+                             keeps_conversations=True)
+ERIC = person("u-eric", "eric@acme.example", ["employee"])
+LEO = person("u-leo", "leo@acme.example", ["employee"])
+IVY = person("u-ivy", "ivy@acme.example", ["intern"])
+OPENED = "/v1/conversations/open"
+APPENDED = "/v1/conversations/exchanges"
+
+
+class ConversationRecall:
+    """Tells the model the conversation's id and every earlier question, as a context message."""
+
+    def recall(self, exchange, aisolate):
+        conversation = exchange.conversation
+        exchange.add_context(f"Conversation {conversation.id}, asked before:"
+                             + "".join(f" [{q.text}]" for q in conversation.questions))
+
+
+RECALL = Handler("ConversationRecall", Stage.CONVERSATION_MEMORY, 0, None, ConversationRecall())
+
+
+def lab(model, conversation_backend, ingest_token_file, airlock=KEEPER, recall=RECALL):
+    """A pod of the memory lab's v1, which recalls the conversation before the model, on ``conversation_backend``."""
+    return harness(model, airlock=airlock, verifier=People(), handlers=[recall],
+                   conversations=Conversations(conversation_backend.url, ingest_token_file))
+
+
+def prompt(model, n: int) -> str:
+    """Everything the model was sent on its nth call."""
+    return "\n".join(m["content"] for m in model.calls[n]["messages"])
 
 
 def lines(out) -> list[dict]:
