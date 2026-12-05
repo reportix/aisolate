@@ -6,7 +6,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Objects;
 import org.apache.catalina.connector.Connector;
 import org.apache.tomcat.util.threads.VirtualThreadExecutor;
 import org.springframework.boot.thread.Threading;
@@ -27,9 +26,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * The lending port: a connector of its own, on which a borrowing airlock's pod asks for the tools
  * this version lends it, at {@link LendingGate#PATH} with a lending's secret. Everything else on
  * that port is the 404 of {@link LendingGate#notFound}, and so is the lending path on every other
- * port: a lending's secret opens nothing on the port the Ingress reaches. All of it exists when the
- * controller names a lending directory, which it does for every chat version and for no gateway;
- * without one the pod opens no such port.
+ * port: a lending's secret opens nothing on the port the Ingress reaches. So is what the connector
+ * refuses itself on that port, by its error page. All of it exists when the controller names a
+ * lending directory, which it does for every chat version and for no gateway; without one the pod
+ * opens no such port.
  */
 @Configuration
 @Conditional(LendingPort.DirectorySet.class)
@@ -71,19 +71,25 @@ public class LendingPort {
     FilterRegistrationBean<OncePerRequestFilter> registration =
         new FilterRegistrationBean<>(
             new OncePerRequestFilter() {
+              /**
+               * What the connector refuses itself, before any filter runs (a TRACE, a path under
+               * WEB-INF or META-INF), it sends to the error page, where Spring Security would
+               * answer its 401 and its challenge: that dispatch is judged too, by the request as it
+               * arrived.
+               */
+              @Override
+              protected boolean shouldNotFilterErrorDispatch() {
+                return false;
+              }
+
               @Override
               protected void doFilterInternal(
                   HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                   throws ServletException, IOException {
-                // The path as the container decoded it, which is what the handlers' mapping
-                // matches: judged by the raw URI, /lending/%6Dcp would pass on the pod's own port.
-                boolean entry =
-                    LendingGate.PATH.equals(
-                        request.getServletPath() + Objects.toString(request.getPathInfo(), ""));
                 boolean notFound =
                     lendingGate.onPort(request)
-                        ? lendingGate.proven(request).isEmpty() || !entry
-                        : entry;
+                        ? !lendingGate.provenAtTheEntry(request)
+                        : LendingGate.atTheEntry(request);
                 if (notFound) {
                   LendingGate.notFound(response);
                   return;

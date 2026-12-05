@@ -1,12 +1,15 @@
 package com.reportix.aisolate.airlock.infrastructure.lending;
 
 import com.reportix.aisolate.config.Lent;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntSupplier;
 
@@ -18,7 +21,8 @@ import java.util.function.IntSupplier;
  * once, and the version's lent.json, read for that request, holds the hash of its value in exactly
  * one entry. What the request keeps is that entry, or the fact that there is none, never the value:
  * the trace filter and the port's filter judge one reading of the file, and the secret reaches no
- * attribute, log line, span or exception.
+ * attribute, log line, span or exception. A lending's request is a proven one that asks the entry,
+ * {@link #PATH}: the secret proves who asks, the path is part of what is lent.
  */
 public final class LendingGate {
 
@@ -64,6 +68,30 @@ public final class LendingGate {
     return entry;
   }
 
+  /**
+   * Whether the request is a lending's: proven, and asking the entry. What the lending port lets
+   * through, and the one request whose trace context is taken.
+   */
+  public boolean provenAtTheEntry(HttpServletRequest request) {
+    return proven(request).isPresent() && atTheEntry(request);
+  }
+
+  /**
+   * Whether the request asks the entry, by its path as the container decoded it: judged by the raw
+   * URI, /lending/%6Dcp would not be the entry, though the handlers' mapping serves it as one. On
+   * an error dispatch the path is the error page's; the one the request arrived with is the
+   * forward's, which Tomcat keeps when it dispatches the error, and without it no path is the
+   * entry.
+   */
+  static boolean atTheEntry(HttpServletRequest request) {
+    if (request.getDispatcherType() == DispatcherType.ERROR) {
+      return PATH.equals(
+          Objects.toString(request.getAttribute(RequestDispatcher.FORWARD_SERVLET_PATH), "")
+              + Objects.toString(request.getAttribute(RequestDispatcher.FORWARD_PATH_INFO), ""));
+    }
+    return PATH.equals(request.getServletPath() + Objects.toString(request.getPathInfo(), ""));
+  }
+
   /** Whether the request came in on the lending port. */
   public boolean onPort(HttpServletRequest request) {
     return request.getLocalPort() == port.getAsInt();
@@ -71,8 +99,10 @@ public final class LendingGate {
 
   /**
    * The 404 of Decision 2, written whole: whatever the pod set on the response before is dropped,
-   * so every cause answers the same bytes, with no header of the pod's. Written as bytes, so the
-   * container adds no charset to its type.
+   * so every cause answers the same bytes. Written before Spring Security, as the lending port's
+   * filter writes it, it holds no header of the pod's; within Spring Security's chain, its header
+   * writer would add its own when the response is sent. Written as bytes, so the container adds no
+   * charset to its type.
    */
   public static void notFound(HttpServletResponse response) throws IOException {
     response.reset();

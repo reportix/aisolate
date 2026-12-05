@@ -27,9 +27,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * server still carry its context on.
  *
  * <p>One caller is trusted with its trace: a borrowing airlock's pod, once the lending port's gate
- * has proven the request, so that the lent call's spans join the borrowing exchange's trace and its
- * line carries that trace's id. Its {@code traceparent} and {@code tracestate} alone are taken; its
- * baggage and B3 headers stay hidden.
+ * has proven the request and it asks the entry, so that the lent call's spans join the borrowing
+ * exchange's trace and its line carries that trace's id. Its {@code traceparent} and {@code
+ * tracestate} alone are taken; its baggage and B3 headers stay hidden, and so does every trace
+ * header of a secret's holder asking any other path.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -78,7 +79,7 @@ public class OwnTraceFilter extends OncePerRequestFilter {
       throws ServletException, IOException {
     // The gate keeps its answer on the request, so the lending port's filter judges this reading
     Set<String> hiding =
-        gate != null && gate.proven(request).isPresent() ? hiddenFromAProvenPod : hidden;
+        gate != null && gate.provenAtTheEntry(request) ? hiddenFromAProvenPod : hidden;
     chain.doFilter(
         new HttpServletRequestWrapper(request) {
           @Override

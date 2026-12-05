@@ -1,18 +1,19 @@
 package com.reportix.aisolate.airlock.infrastructure.config;
 
+import static com.reportix.aisolate.airlock.support.LentFixture.SECRET;
+import static com.reportix.aisolate.airlock.support.LentFixture.UNKNOWN_SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.airlock.infrastructure.lending.LendingGate;
-import com.reportix.aisolate.config.Lent;
+import com.reportix.aisolate.airlock.support.LentFixture;
 import io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.propagation.TextMapPropagator;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -30,24 +31,12 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Which trace headers reach the server's observation: a proven borrowing pod's W3C context alone,
  * and nothing of any other request's.
  */
 class OwnTraceFilterTest {
-
-  private static final JsonMapper JSON = JsonMapper.builder().build();
-
-  private static final JsonNode LENT_FILE = lentFile();
-
-  /** A lending's secret the file holds the hash of: workforce-cost's. */
-  private static final String SECRET = LENT_FILE.path("secrets").path("workforce-cost").asString();
-
-  /** A secret in form that the file holds no hash of: 'lending conformance secret no. 3'. */
-  private static final String UNKNOWN_SECRET = "bGVuZGluZyBjb25mb3JtYW5jZSBzZWNyZXQgbm8uIDM";
 
   private static final int LENDING_PORT = 8082;
 
@@ -62,7 +51,7 @@ class OwnTraceFilterTest {
 
   @BeforeEach
   void aPodThatLends() throws IOException {
-    Files.writeString(lending.resolve(Lent.FILE), LENT_FILE.path("file").asString());
+    LentFixture.write(lending);
     StaticListableBeanFactory beans = new StaticListableBeanFactory();
     // The propagator as the pod has it: W3C's trace context and baggage
     beans.addBean(
@@ -108,6 +97,21 @@ class OwnTraceFilterTest {
       List<String> secrets) throws ServletException, IOException {
     // Arrange
     MockHttpServletRequest request = request(LENDING_PORT, secrets.toArray(String[]::new));
+
+    // Act
+    HttpServletRequest passedOn = filtered(request);
+
+    // Assert
+    assertEveryTraceHeaderHidden(passedOn);
+  }
+
+  @Test
+  void givenAProvenRequestToAnotherPath_whenFiltered_thenEveryTraceHeaderIsHidden()
+      throws ServletException, IOException {
+    // Arrange: the secret proves who asks, but only the entry is a lending's request
+    MockHttpServletRequest request = request(LENDING_PORT, SECRET);
+    request.setRequestURI("/lending/mcp/");
+    request.setServletPath("/lending/mcp/");
 
     // Act
     HttpServletRequest passedOn = filtered(request);
@@ -182,13 +186,5 @@ class OwnTraceFilterTest {
     headers.put("X-B3-Sampled", "1");
     headers.put("X-B3-Flags", "1");
     return headers;
-  }
-
-  private static JsonNode lentFile() {
-    String cases = System.getProperty("aisolate.conformance.dir");
-    if (cases == null) {
-      throw new IllegalStateException("the build passes aisolate.conformance.dir");
-    }
-    return JSON.readTree(Path.of(cases, "lending", "lent-file.json").toFile());
   }
 }

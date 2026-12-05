@@ -1,10 +1,15 @@
 package com.reportix.aisolate.airlock.infrastructure.lending;
 
+import static com.reportix.aisolate.airlock.support.LentFixture.SECRET;
+import static com.reportix.aisolate.airlock.support.LentFixture.UNKNOWN_SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.airlock.support.LentFixture;
 import com.reportix.aisolate.config.Lent;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,21 +28,9 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /** Check 1 of the lending entry on requests as the container hands them over. */
 class LendingGateTest {
-
-  private static final JsonMapper JSON = JsonMapper.builder().build();
-
-  private static final JsonNode LENT_FILE = lentFile();
-
-  /** A lending's secret the file holds the hash of: workforce-cost's. */
-  private static final String SECRET = LENT_FILE.path("secrets").path("workforce-cost").asString();
-
-  /** A secret in form that the file holds no hash of: 'lending conformance secret no. 3'. */
-  private static final String UNKNOWN_SECRET = "bGVuZGluZyBjb25mb3JtYW5jZSBzZWNyZXQgbm8uIDM";
 
   private static final int LENDING_PORT = 8082;
 
@@ -47,7 +40,7 @@ class LendingGateTest {
 
   @BeforeEach
   void theControllersFile() throws IOException {
-    Files.writeString(lending.resolve(Lent.FILE), LENT_FILE.path("file").asString());
+    LentFixture.write(lending);
     gate = new LendingGate(lending.toString(), () -> LENDING_PORT);
   }
 
@@ -138,7 +131,7 @@ class LendingGateTest {
     Files.delete(lending.resolve(Lent.FILE));
     MockHttpServletRequest request = onPort(LENDING_PORT, SECRET);
     Optional<Lent.Entry> first = gate.proven(request);
-    Files.writeString(lending.resolve(Lent.FILE), LENT_FILE.path("file").asString());
+    LentFixture.write(lending);
 
     // Act
     Optional<Lent.Entry> again = gate.proven(request);
@@ -165,6 +158,57 @@ class LendingGateTest {
         });
   }
 
+  static Stream<Arguments> requestsAndWhetherTheyAreProvenAtTheEntry() {
+    return Stream.of(
+        arguments(named("the secret, the entry's path", onPort(LENDING_PORT, SECRET)), true),
+        arguments(
+            named("the secret, another path", at(onPort(LENDING_PORT, SECRET), "/lending/mcp/")),
+            false),
+        arguments(named("the secret, the root", at(onPort(LENDING_PORT, SECRET), "/")), false),
+        arguments(
+            named("an unknown secret, the entry's path", onPort(LENDING_PORT, UNKNOWN_SECRET)),
+            false),
+        arguments(named("the secret on another port", onPort(8080, SECRET)), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("requestsAndWhetherTheyAreProvenAtTheEntry")
+  void givenARequest_whenAskedWhetherProvenAtTheEntry_thenTheSecretAndThePathBothCount(
+      MockHttpServletRequest request, boolean expected) {
+    // Act
+    boolean provenAtTheEntry = gate.provenAtTheEntry(request);
+
+    // Assert
+    assertThat(provenAtTheEntry).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> errorDispatches() {
+    return Stream.of(
+        arguments(named("of the entry's path", "/lending/mcp"), true),
+        arguments(named("of another path", "/WEB-INF/x"), false),
+        arguments(named("whose path the container did not keep", null), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("errorDispatches")
+  void givenAnErrorDispatch_whenAskedWhetherAtTheEntry_thenThePathTheRequestArrivedWith(
+      String arrivedWith, boolean expected) {
+    // Arrange: Tomcat forwards an error to /error and keeps the decoded path the request arrived
+    // with; its raw URI is given another text, so that which of the two is read shows
+    MockHttpServletRequest request = at(onPort(LENDING_PORT, SECRET), "/error");
+    request.setDispatcherType(DispatcherType.ERROR);
+    request.setAttribute(RequestDispatcher.FORWARD_SERVLET_PATH, arrivedWith);
+    request.setAttribute(RequestDispatcher.ERROR_REQUEST_URI, "/lending/%6Dcp");
+
+    // Act
+    boolean atTheEntry = LendingGate.atTheEntry(request);
+    boolean provenAtTheEntry = gate.provenAtTheEntry(request);
+
+    // Assert
+    assertThat(atTheEntry).isEqualTo(expected);
+    assertThat(provenAtTheEntry).isEqualTo(expected);
+  }
+
   @Test
   void givenAResponseThePodHasWrittenOn_whenNotFound_thenDecision2sDocumentAlone()
       throws IOException {
@@ -185,6 +229,13 @@ class LendingGateTest {
     assertThat(response.getContentAsString()).isEqualTo("{\"status\":404,\"title\":\"Not Found\"}");
   }
 
+  /** The request as the container decoded it to that path. */
+  private static MockHttpServletRequest at(MockHttpServletRequest request, String path) {
+    request.setRequestURI(path);
+    request.setServletPath(path);
+    return request;
+  }
+
   /** A request that came in on that port, its secret's header given once per value. */
   private static MockHttpServletRequest onPort(int port, String... secrets) {
     MockHttpServletRequest request = new MockHttpServletRequest("POST", LendingGate.PATH);
@@ -194,13 +245,5 @@ class LendingGateTest {
       request.addHeader(LendingGate.SECRET_HEADER, secret);
     }
     return request;
-  }
-
-  private static JsonNode lentFile() {
-    String cases = System.getProperty("aisolate.conformance.dir");
-    if (cases == null) {
-      throw new IllegalStateException("the build passes aisolate.conformance.dir");
-    }
-    return JSON.readTree(Path.of(cases, "lending", "lent-file.json").toFile());
   }
 }
