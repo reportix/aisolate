@@ -8,8 +8,10 @@ import com.reportix.aisolate.controller.api.v1.AirlockVersion;
 import com.reportix.aisolate.controller.api.v1.Global;
 import com.reportix.aisolate.controller.api.v1.ResourceStatus;
 import com.reportix.aisolate.controller.api.v1.Space;
+import com.reportix.aisolate.controller.release.Lendings;
 import com.reportix.aisolate.controller.release.Release;
 import com.reportix.aisolate.controller.render.ControllerProperties;
+import com.reportix.aisolate.controller.render.LendingSecrets;
 import com.reportix.aisolate.controller.render.Owners;
 import com.reportix.aisolate.controller.render.Renderer;
 import io.fabric8.kubernetes.api.model.ConfigMap;
@@ -31,6 +33,7 @@ import io.fabric8.kubernetes.client.dsl.NonDeletingOperation;
 import io.fabric8.kubernetes.client.dsl.Resource;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -81,6 +84,9 @@ public class Releases {
   private final String namespace;
   private final Applier applier;
   private final ControllerProperties settings;
+
+  /** Every lending's secret is drawn from it: the platform's source, which seeds itself. */
+  private final SecureRandom random = new SecureRandom();
 
   /**
    * The Global and every Space, Airlock and AirlockVersion of the namespace, listed in one pass; an
@@ -190,6 +196,58 @@ public class Releases {
     for (HasMetadata object : objects) {
       applier.apply(client.resource(object).inNamespace(namespace));
     }
+  }
+
+  /**
+   * The lendings of {@code lender} that hold now, from this snapshot alone: every Airlock of the
+   * namespace, and the release of the lender's own space. None while it or its space does not
+   * exist.
+   */
+  public Lendings.Resolved resolveLendings(Snapshot snapshot, String lender) {
+    return snapshot
+        .findSpaceOf(lender)
+        .map(space -> Lendings.resolve(lender, snapshot.airlocks(), load(snapshot, space)))
+        .orElseGet(() -> new Lendings.Resolved(List.of(), List.of()));
+  }
+
+  /**
+   * Writes the Secret of each lending of {@code live} that is missing or not as wanted, and returns
+   * the Secrets that stand, for the prune. A value is kept only from a Secret {@code lender} owns
+   * by uid, so whatever else bears the name gets a new one. An unchanged lending writes nothing: a
+   * write is an event for both airlocks' versions.
+   */
+  public List<HasMetadata> ensureLendingSecrets(Airlock lender, List<Lendings.Live> live) {
+    OwnerReference owner =
+        Owners.of(List.of(lender)).of(lender.getKind(), name(lender)).orElseThrow();
+    List<HasMetadata> standing = new ArrayList<>();
+    for (Lendings.Live lending : live) {
+      Secret found = client.secrets().inNamespace(namespace).withName(lending.secretName()).get();
+      String kept =
+          found == null ? null : LendingSecrets.read(found, lending, lender.getMetadata().getUid());
+      Secret wanted =
+          LendingSecrets.build(
+              lending, kept == null ? LendingSecrets.newSecret(random) : kept, owner, namespace);
+      if (kept == null || differs(found, wanted)) {
+        apply(List.of(wanted));
+        log.info(
+            "wrote Secret {}: {} lends to {}{}",
+            lending.secretName(),
+            lending.lender(),
+            lending.borrower(),
+            kept == null ? ", a new secret" : "");
+      }
+      standing.add(wanted);
+    }
+    return standing;
+  }
+
+  /** What a write would change; a kept value is the same text, so the data compares whole. */
+  private static boolean differs(Secret found, Secret wanted) {
+    return !Objects.equals(found.getMetadata().getLabels(), wanted.getMetadata().getLabels())
+        || !Objects.equals(
+            found.getMetadata().getOwnerReferences(), wanted.getMetadata().getOwnerReferences())
+        || !Objects.equals(found.getType(), wanted.getType())
+        || !Objects.equals(found.getData(), wanted.getData());
   }
 
   /**

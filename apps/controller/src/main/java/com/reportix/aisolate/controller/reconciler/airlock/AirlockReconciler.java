@@ -7,20 +7,24 @@ import com.reportix.aisolate.controller.api.v1.ResourceStatus;
 import com.reportix.aisolate.controller.api.v1.Space;
 import com.reportix.aisolate.controller.reconciler.ReleaseEvents;
 import com.reportix.aisolate.controller.reconciler.Releases;
+import com.reportix.aisolate.controller.release.Lendings;
 import com.reportix.aisolate.controller.release.Release;
+import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import io.javaoperatorsdk.operator.processing.event.source.EventSource;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 
 /**
- * One airlock: whether its space's release loads, and which of its versions it holds back. The
- * airlock owns no object; each of its versions runs its own pods.
+ * One airlock: whether its space's release loads, which of its versions it holds back, and the
+ * secret of each of its lendings that holds. Those Secrets are all the airlock owns, and this is
+ * their one writer; each of its versions runs its own pods.
  */
 @RequiredArgsConstructor
 public class AirlockReconciler implements Reconciler<Airlock> {
@@ -33,17 +37,20 @@ public class AirlockReconciler implements Reconciler<Airlock> {
   public UpdateControl<Airlock> reconcile(Airlock airlock, Context<Airlock> context) {
     String name = airlock.getMetadata().getName();
     Long generation = airlock.getMetadata().getGeneration();
-    // Before versions, the airlock ran a pod pair of its own: an install upgraded still holds it
-    // until this sweeps it, and its first version brings the new pair.
-    // ponytail: swept every pass (six narrowed lists); drop once no install predates versions
-    releases.deleteOwnedExcept(KIND, name, name, List.of());
     Releases.Snapshot snapshot = releases.read();
+    Lendings.Resolved resolved = releases.resolveLendings(snapshot, name);
+    List<HasMetadata> standing = releases.ensureLendingSecrets(airlock, resolved.live());
+    // The secret of a lending that no longer holds goes here. So does the pod pair the airlock ran
+    // of its own before versions, which an install upgraded still holds until this sweeps it.
+    // ponytail: six narrowed lists every pass; once no install predates versions, Secrets alone
+    // need listing
+    releases.deleteOwnedExcept(KIND, name, name, standing);
     String named = airlock.getSpec() == null ? null : airlock.getSpec().space();
     ResourceStatus status =
         snapshot
             .findSpaceOf(name)
             .map(space -> releases.load(snapshot, space))
-            .map(release -> statusOf(snapshot, release, name, generation))
+            .map(release -> statusOf(snapshot, release, name, generation, resolved.notes()))
             .orElseGet(() ->
                 ResourceStatus.orphaned(
                     generation,
@@ -53,15 +60,22 @@ public class AirlockReconciler implements Reconciler<Airlock> {
     return Releases.patchIfChanged(airlock, status);
   }
 
+  /**
+   * A lending that does not hold now is stale, not wrong: the airlock stays {@code Ready}, and its
+   * lending team reads why after the versions it holds back.
+   */
   private static ResourceStatus statusOf(
-      Releases.Snapshot snapshot, Release release, String name, Long generation) {
-    return release.serves(KIND, name)
-        ? ResourceStatus.ready(
-            release.configuration().revision(),
-            generation,
-            null,
-            Releases.heldBack(snapshot, release, Set.of(name)))
-        : ResourceStatus.invalid(generation, release.problemsOf(KIND, name));
+      Releases.Snapshot snapshot,
+      Release release,
+      String name,
+      Long generation,
+      List<String> lendingNotes) {
+    if (!release.serves(KIND, name)) {
+      return ResourceStatus.invalid(generation, release.problemsOf(KIND, name));
+    }
+    List<String> problems = new ArrayList<>(Releases.heldBack(snapshot, release, Set.of(name)));
+    problems.addAll(lendingNotes);
+    return ResourceStatus.ready(release.configuration().revision(), generation, null, problems);
   }
 
   @Override
