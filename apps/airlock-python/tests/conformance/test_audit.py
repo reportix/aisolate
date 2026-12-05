@@ -15,7 +15,8 @@ AUDIT = conformance_dir() / "audit"
 SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-8"))
 # One line of each kind and shape: a pod without an ingest writes them, as each shows.
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
-            "tool-error.json", "tool-call.json", "tool-call-error.json", "openai.json"]
+            "tool-error.json", "tool-call.json", "tool-call-error.json", "tool-call-lent.json", "refusal-lent.json",
+            "openai.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
@@ -27,14 +28,18 @@ TOOL = ("properties", "tools", "items")
 
 def _event(example: str) -> dict:
     """The example's line without ``text``, which AuditLog adds, built as its writer builds it: a ``tool_call`` line by
-    :func:`audit.tool_call_line`, its failed call by :func:`audit.failed_tool_entry`; a refusal without a question, the
-    door's, by :func:`audit.door_refusal`; any other of the line's fields, those of a request's format by their
-    keywords, which a line has only when they are set."""
+    :func:`audit.tool_call_line`, its failed call by :func:`audit.failed_tool_entry`, its borrower by
+    :func:`audit.borrower` when it names one; a refusal that names a borrower, the lending entry's, by
+    :func:`audit.lending_refusal`, and any other refusal without a question, the door's, by :func:`audit.door_refusal`;
+    any other of the line's fields, those of a request's format by their keywords, which a line has only when they are
+    set."""
     fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
     del fields["text"]
     ts = datetime.fromisoformat(fields.pop("ts"))
     if fields["event"] == "tool_call":
         return _tool_call(ts, fields)
+    if fields["event"] == "refusal" and "borrower" in fields:
+        return _lending_refusal(ts, fields)
     if fields["event"] == "refusal" and fields["question"] is None:
         return _door_refusal(ts, fields)
     request_format = {name: fields.pop(name) for name in ("format", "caller_system_text") if name in fields}
@@ -45,9 +50,10 @@ def _tool_call(ts: datetime, line: dict) -> dict:
     [call] = line["tools"]
     tool = (audit.tool_entry(**call) if call["error"] is None
             else audit.failed_tool_entry(call["name"], call["data_source"], call["error"]))
+    borrower = audit.borrower(**line["borrower"]) if "borrower" in line else None
     return audit.tool_call_line(ts, line["trace_id"], line["space"], line["airlock"], line["version"],
                                 line["revision"], line["user"], line["client"], line["outcome"], tool,
-                                line["duration_ms"])
+                                line["duration_ms"], borrower=borrower)
 
 
 def _door_refusal(ts: datetime, line: dict) -> dict:
@@ -56,6 +62,14 @@ def _door_refusal(ts: datetime, line: dict) -> dict:
     return audit.door_refusal(ts, line["trace_id"], line["space"], line["airlock"], line["version"],
                               line["revision"], line["user"], line["client"], name, args, line["reason"],
                               line["duration_ms"])
+
+
+def _lending_refusal(ts: datetime, line: dict) -> dict:
+    """The lent call it refused, which it always has, by its name and arguments alone."""
+    [call] = line["tools"]
+    return audit.lending_refusal(ts, line["trace_id"], line["space"], line["airlock"], line["version"],
+                                 line["revision"], line["user"], line["client"], audit.borrower(**line["borrower"]),
+                                 call["name"], call["args"], line["reason"], line["duration_ms"])
 
 
 def _headless() -> tuple[audit.AuditLog, io.StringIO]:
@@ -86,7 +100,8 @@ def _without(names, *left: str) -> list[str]:
 
 def _held(line: dict) -> set[str]:
     """The keys the line holds: those the schema requires of its kind and text, and each key no part of the schema ever
-    requires (format and caller_system_text) where the line has it, since a line has those only when they are set."""
+    requires (borrower, format and caller_system_text) where the line has it, since a line has those only when they
+    are set."""
     ever_required = set(SCHEMA["required"]).union(*(rule["then"].get("required", []) for rule in SCHEMA["allOf"]))
     return _required(line) | {name for name in SCHEMA["properties"] if name in line and name not in ever_required}
 
@@ -165,7 +180,7 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "sealed"
     assert list(line) == _in_order(SCHEMA["properties"], _held(line))
-    # and the example's readable fields as they are, no more: format and caller_system_text where it has them
+    # and the example's readable fields as they are, no more: borrower, format and caller_system_text where it has them
     clear = json.loads((AUDIT / example).read_text(encoding="utf-8"))
     assert {name: line[name] for name in _without(line, "text", "tools", "sealed")} == {
         name: clear[name] for name in _without(clear, "text", "question", "answer", "grounding", "tools")}
@@ -189,6 +204,38 @@ def test_given_the_openai_example_without_its_format_when_validated_then_its_cal
     # Assert
     assert (refused.value.validator, refused.value.validator_value) == ("dependentRequired",
                                                                          {"caller_system_text": ["format"]})
+
+
+def _lent_borrower() -> dict:
+    return json.loads((AUDIT / "tool-call-lent.json").read_text(encoding="utf-8"))["borrower"]
+
+
+# Each an example the schema takes as it is, and what changes it.
+BORROWERS_THE_SCHEMA_FORBIDS = {
+    "an exchange naming a borrower": ("exchange.json", lambda line: line.update(borrower=_lent_borrower())),
+    "a lent call refused for its client": ("refusal-lent.json", lambda line: line.update(reason="client")),
+    "a lent call's refusal without the call": ("refusal-lent.json", lambda line: line.update(tools=[])),
+    "a lent call's refusal in OpenAI's format": ("refusal-lent.json", lambda line: line.update(format="openai")),
+    "a borrower written as null": ("tool-call-lent.json", lambda line: line.update(borrower=None)),
+    "a borrower with the lending's tools": ("tool-call-lent.json",
+                                            lambda line: line["borrower"].update(tools=["read_headcount"])),
+    "a borrower without its version": ("tool-call-lent.json", lambda line: line["borrower"].pop("version")),
+    "a borrower whose version is no label": ("tool-call-lent.json",
+                                             lambda line: line["borrower"].update(version="V1")),
+}
+
+
+@pytest.mark.parametrize("case", BORROWERS_THE_SCHEMA_FORBIDS)
+def test_given_a_line_whose_borrower_the_schema_forbids_when_validated_then_refused(case):
+    # Arrange: the example is valid as it is, so only the change can be what is refused
+    example, change = BORROWERS_THE_SCHEMA_FORBIDS[case]
+    line = json.loads((AUDIT / example).read_text(encoding="utf-8"))
+    jsonschema.validate(line, SCHEMA)
+    change(line)
+
+    # Act / Assert
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(line, SCHEMA)
 
 
 def _events_of(tools: list[dict]) -> list[dict]:

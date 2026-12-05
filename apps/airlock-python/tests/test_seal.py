@@ -85,6 +85,17 @@ def _failed() -> dict:
             "rules": None, "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": "login_refused"}
 
 
+def _lent_call() -> dict:
+    """A call lent to another airlock, as the airlock builds its line before it says what its text is."""
+    tool = audit.tool_entry("read_headcount", {"entity": ARGUMENT}, "hr", 1, "v2.25d47e24e424", ["department-totals"],
+                            "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38", "410046b31209",
+                            "faa6dcfaaba5f325a7fadfefbd3f7e2b31a324080b633e14195b4b56d06a4924", None)
+    return audit.tool_call_line(datetime.fromisoformat("2026-12-05T09:21:07.642+00:00"),
+                                "7d4deef3dc15c5233aabbc34c02b1d31", "acme", "hr-contracts", "v2", "25d47e24e424",
+                                "eric@example.com", "workforce-chat", "answered", tool, 388,
+                                borrower=audit.borrower("planning", "workforce-cost", "v1"))
+
+
 def _gateway_request() -> dict:
     """A gateway's request line as the pod builds it, before it says what its text is: the readable fields in the
     order they are written, the request body as received last."""
@@ -159,6 +170,42 @@ def test_given_a_line_naming_a_conversation_when_sealed_then_the_id_stays_readab
     assert names[names.index("client"):names.index("client") + 3] == ["client", "conversation", "text"]
     assert sealed["conversation"] == CONVERSATION
     assert list(open_sealed(sealed, person.pkcs8)) == ["question", "answer", "grounding", "tools[0].args"]
+
+
+# Each way a line says what its text is, and what it then says.
+MARKINGS = {"cleared": (lambda line, key: seal.clear(line), "clear"),
+            "sealed": (lambda line, key: seal.seal(line, key), "sealed")}
+
+
+@pytest.mark.parametrize("marking", MARKINGS)
+def test_given_a_line_with_a_borrower_when_cleared_or_sealed_then_text_follows_it(marking, key):
+    # Arrange: a lent call's line, which has no conversation
+    mark, text = MARKINGS[marking]
+    line = _lent_call()
+
+    # Act
+    marked = json.loads(jsonw.dumps(mark(line, key)))
+
+    # Assert: the borrowing airlock read beside who asked through it, as it was given
+    names = list(marked)
+    assert names[names.index("user"):names.index("user") + 4] == ["user", "client", "borrower", "text"]
+    assert marked["text"] == text
+    assert list(marked["borrower"]) == ["space", "airlock", "version"]
+    assert marked["borrower"] == {"space": "planning", "airlock": "workforce-cost", "version": "v1"}
+
+
+def test_given_a_sealed_lent_call_when_its_borrower_is_changed_then_its_parts_still_open(person, key):
+    # Arrange: the borrower is readable and in no part's additional authenticated data, as the schema says, so what
+    # keeps it as written is the trail's hash chain, not the seal
+    sealed = seal.seal(_lent_call(), key)
+    sealed["borrower"] = audit.borrower("finance", "budget-view", "v3")
+
+    # Act
+    opened = open_sealed(sealed, person.pkcs8)
+
+    # Assert
+    assert list(opened) == ["tools[0].args"]
+    assert json.loads(opened["tools[0].args"]) == {"entity": ARGUMENT}
 
 
 def test_given_a_line_when_sealed_twice_then_nothing_repeats(key):
