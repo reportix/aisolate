@@ -6,6 +6,7 @@ import static com.reportix.aisolate.controller.support.TestResources.airlockIn;
 import static com.reportix.aisolate.controller.support.TestResources.chatVersion;
 import static com.reportix.aisolate.controller.support.TestResources.withLending;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.mock;
 
 import com.reportix.aisolate.config.AirlockDocument;
@@ -22,7 +23,9 @@ import com.reportix.aisolate.controller.support.TestSettings;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.StatusBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
 import io.fabric8.mockwebserver.http.RecordedRequest;
@@ -252,6 +255,48 @@ class AirlockReconcilerTest {
     reconciler.reconcile(get(LENDER), context());
 
     // Assert: the other lending untouched
+    assertThat(secretNames()).containsExactly(TO_BUDGET);
+    assertThat(secret(TO_BUDGET).getMetadata().getResourceVersion())
+        .isEqualTo(budget.getMetadata().getResourceVersion());
+    assertThat(valueOf(secret(TO_BUDGET))).isEqualTo(valueOf(budget));
+  }
+
+  @Test
+  void givenAWriteThatIsRefused_whenReconciled_thenAWithdrawnLendingsSecretIsStillGone() {
+    // Arrange: workforce-cost withdrawn and cost-budget added in one change, and the API refusing
+    // the create of cost-budget's Secret as a quota on Secrets would
+    applyLendingFixtures(
+        lending(
+            "v2",
+            entry("planning", BORROWER, "read_headcount"),
+            entry("finance", BUDGET, "read_headcount")));
+    client.resource(TestResources.airlock("cost-budget", airlockIn("finance"))).create();
+    reconciler.reconcile(get(LENDER), context());
+    Secret budget = secret(TO_BUDGET);
+    updateLending(
+        lending(
+            "v2",
+            entry("finance", BUDGET, "read_headcount"),
+            entry("finance", "cost-budget", "read_headcount")));
+    server
+        .expect()
+        .post()
+        .withPath("/api/v1/namespaces/" + NS + "/secrets")
+        .andReturn(
+            403,
+            new StatusBuilder()
+                .withCode(403)
+                .withReason("Forbidden")
+                .withMessage(
+                    "secrets \"lending.hr-contracts.cost-budget\" is forbidden: exceeded quota")
+                .build())
+        .once();
+
+    // Act
+    Throwable refused = catchThrowable(() -> reconciler.reconcile(get(LENDER), context()));
+
+    // Assert: the pass fails as any refused write does, and the withdrawal did not wait on it
+    assertThat(refused).isInstanceOf(KubernetesClientException.class);
     assertThat(secretNames()).containsExactly(TO_BUDGET);
     assertThat(secret(TO_BUDGET).getMetadata().getResourceVersion())
         .isEqualTo(budget.getMetadata().getResourceVersion());

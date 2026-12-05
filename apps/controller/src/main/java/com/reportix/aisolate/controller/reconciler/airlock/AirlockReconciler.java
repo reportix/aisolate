@@ -9,7 +9,7 @@ import com.reportix.aisolate.controller.reconciler.ReleaseEvents;
 import com.reportix.aisolate.controller.reconciler.Releases;
 import com.reportix.aisolate.controller.release.Lendings;
 import com.reportix.aisolate.controller.release.Release;
-import io.fabric8.kubernetes.api.model.HasMetadata;
+import com.reportix.aisolate.controller.render.LendingSecrets;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.EventSourceContext;
@@ -39,12 +39,14 @@ public class AirlockReconciler implements Reconciler<Airlock> {
     Long generation = airlock.getMetadata().getGeneration();
     Releases.Snapshot snapshot = releases.read();
     Lendings.Resolved resolved = releases.resolveLendings(snapshot, name);
-    List<HasMetadata> standing = releases.ensureLendingSecrets(airlock, resolved.live());
-    // The secret of a lending that no longer holds goes here. So does the pod pair the airlock ran
-    // of its own before versions, which an install upgraded still holds until this sweeps it.
+    // The secret of a lending that no longer holds goes here, before any write: a withdrawal never
+    // waits on an unrelated write the API refuses, and a quota on Secrets gets its slot back first.
+    // So does the pod pair the airlock ran of its own before versions, which an install upgraded
+    // still holds until this sweeps it.
     // ponytail: six narrowed lists every pass; once no install predates versions, Secrets alone
     // need listing
-    releases.deleteOwnedExcept(KIND, name, name, standing);
+    releases.deleteOwnedExcept(KIND, name, name, LendingSecrets.named(resolved.live()));
+    releases.ensureLendingSecrets(airlock, resolved.live());
     String named = airlock.getSpec() == null ? null : airlock.getSpec().space();
     ResourceStatus status =
         snapshot

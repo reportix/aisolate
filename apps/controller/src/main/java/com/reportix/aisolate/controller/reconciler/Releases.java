@@ -211,15 +211,15 @@ public class Releases {
   }
 
   /**
-   * Writes the Secret of each lending of {@code live} that is missing or not as wanted, and returns
-   * the Secrets that stand, for the prune. A value is kept only from a Secret {@code lender} owns
-   * by uid, so whatever else bears the name gets a new one. An unchanged lending writes nothing: a
-   * write is an event for both airlocks' versions.
+   * Writes the Secret of each lending of {@code live} that is missing or not as wanted. A value is
+   * kept only from a Secret {@code lender} owns by uid, so whatever else bears the name gets a new
+   * one. An unchanged lending writes nothing: a write is an event for both airlocks' versions. The
+   * caller prunes first, with {@link LendingSecrets#named}: a refused write here leaves no
+   * withdrawn lending's Secret behind.
    */
-  public List<HasMetadata> ensureLendingSecrets(Airlock lender, List<Lendings.Live> live) {
+  public void ensureLendingSecrets(Airlock lender, List<Lendings.Live> live) {
     OwnerReference owner =
         Owners.of(List.of(lender)).of(lender.getKind(), name(lender)).orElseThrow();
-    List<HasMetadata> standing = new ArrayList<>();
     for (Lendings.Live lending : live) {
       Secret found = client.secrets().inNamespace(namespace).withName(lending.secretName()).get();
       String kept =
@@ -236,9 +236,7 @@ public class Releases {
             lending.borrower(),
             kept == null ? ", a new secret" : "");
       }
-      standing.add(wanted);
     }
-    return standing;
   }
 
   /** What a write would change; a kept value is the same text, so the data compares whole. */

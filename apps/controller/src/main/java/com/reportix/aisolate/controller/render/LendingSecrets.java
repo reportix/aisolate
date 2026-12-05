@@ -1,6 +1,7 @@
 package com.reportix.aisolate.controller.render;
 
 import com.reportix.aisolate.controller.release.Lendings;
+import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.OwnerReference;
 import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.SecretBuilder;
@@ -10,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import tools.jackson.databind.json.JsonMapper;
@@ -91,6 +93,21 @@ public final class LendingSecrets {
         .withType("Opaque")
         .withData(Map.of(SECRET, encode(secret), LENDING, encode(toJson(lending))))
         .build();
+  }
+
+  /**
+   * The Secrets of {@code live} by name alone, holding no value: what the prune keeps, known before
+   * any of them is read or written.
+   */
+  public static List<HasMetadata> named(List<Lendings.Live> live) {
+    return live.stream()
+        .<HasMetadata>map(lending ->
+            new SecretBuilder()
+                .withNewMetadata()
+                .withName(lending.secretName())
+                .endMetadata()
+                .build())
+        .toList();
   }
 
   /**
