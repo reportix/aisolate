@@ -83,6 +83,17 @@ class Principal:
             self.email, self.azp, self.roles, allowed_roles, tool_callers, clients, testers=testers
         )
 
+    def lending_admission_failure(
+        self,
+        allowed_roles: Collection[str],
+        clients: Collection[str] = (),
+        *,
+        testers: Collection[str] | None,
+    ) -> admission.Failure | None:
+        """At the lending entry and for a call marked as lent, no caller list taken; ``testers`` never left out
+        (``admission.lending_failure``)."""
+        return admission.lending_failure(self.email, self.azp, self.roles, allowed_roles, clients, testers=testers)
+
 
 def roles(claims: Mapping[str, Any], roles_claim: str) -> list[str]:
     """The dot path through objects; a list keeps its string items, a string is one role, else none."""

@@ -9,8 +9,8 @@ from aisolate_runtime.config import Access
 from aisolate_tool_server.governed import GovernedQueries, Policy, PolicySource
 
 CASES = case_file("admission/airlock.json")
-CHAT_CASES = [c for c in CASES["cases"] if c.get("door") is not True]
-DOOR_CASES = [c for c in CASES["cases"] if c.get("door") is True]
+CHAT_CASES = [c for c in CASES["cases"] if c.get("door") is not True and c.get("lending") is not True]
+DOOR_CASES = [c for c in CASES["cases"] if c.get("door") is True and c.get("lending") is not True]
 REVISION = "0123456789ab"
 
 

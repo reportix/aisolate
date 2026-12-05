@@ -1,5 +1,5 @@
-"""Admission, the one place it is decided (Java: ``Principal.admissionFailure``, ``toolCallerAdmissionFailure``):
-gate 2 or the door's, then a draft's testers."""
+"""Admission, the one place it is decided (Java: ``Principal.admissionFailure``, ``toolCallerAdmissionFailure``,
+``lendingAdmissionFailure``): gate 2, the door's or the lending form, then a draft's testers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from typing import Literal
 
 Failure = Literal["role", "client", "tester"]
 """Why admission refused, as the audit line's ``reason`` writes it. ``role`` and ``client`` are gate 2's or
-the door's, the airlock's own; ``tester`` is a draft's: its airlock admits the token, its testers do not list it."""
+the door's, the airlock's own, and the lending form's ``role`` alone; ``tester`` is a draft's: its airlock admits the
+token, its testers do not list it."""
 
 _A_TO_Z = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -83,6 +84,33 @@ def tool_caller_failure(
         refused: Failure | None = None if tool_caller_listed else "client"
     else:
         refused = _person_failure(roles, allowed_roles, tool_caller_listed)
+    return refused if refused is not None else _draft_failure(email, testers)
+
+
+def lending_failure(
+    email: str | None,
+    azp: str | None,
+    roles: Collection[str],
+    allowed_roles: Collection[str],
+    clients: Collection[str] = (),
+    *,
+    testers: Collection[str] | None,
+) -> Failure | None:
+    """None when admitted at the lending entry and for a call marked as lent, else why not (Java:
+    ``Principal.lendingAdmissionFailure``): gate 2 with the lending in the place of every caller list, then a draft's
+    ``testers`` as at the chat (:func:`failure`).
+
+    The lending is proved before this is asked: by its secret at the entry, by the mark the lending version's airlock
+    pod puts on a call it relays from there. That proof is all a caller list would say of the client a token came
+    through, so no caller list is taken and no client is refused. A machine client, no ``email`` and ``azp`` one of
+    the lending airlock's own ``clients`` (exact; ``*`` is no wildcard), is admitted, ``roles`` not consulted. Any
+    other token is admitted when one of its ``roles`` is in ``allowed_roles`` (exact; ``*`` is no wildcard), else
+    ``role``; its ``azp`` is not looked at, and a token without one is judged alike. It never answers ``client``.
+
+    ``testers`` is None for a version that is no draft, and has no default: a caller that forgot the list would open
+    every draft."""
+    # The lending stands where the caller list would: whatever client the token names is listed.
+    refused = None if _is_machine_client(email, azp, clients) else _person_failure(roles, allowed_roles, True)
     return refused if refused is not None else _draft_failure(email, testers)
 
 

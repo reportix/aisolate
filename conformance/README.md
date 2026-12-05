@@ -118,9 +118,10 @@ before it may call. A draft's testers are then checked as at the chat, so a draf
 answers its testers alone: a machine client that is a tool caller is refused `tester`, one that is not `client`. A
 case without `door` never reads `toolCallers`: a tool caller is no caller of the chat
 (`tool-callers-open-no-chat`).
-The Python tool server's runner judges every case through its own `GovernedQueries.call` over the `Policy` it builds
-for the version, a `door` case with `"door": true` beside the pin in `_meta`, the mark its airlock pod adds to a call
-it relays from the door; how the tool server reads that mark is `admission/tool-server.json`'s.
+The Python tool server's runner judges every case of the chat and of the door through its own `GovernedQueries.call`
+over the `Policy` it builds for the version, a `door` case with `"door": true` beside the pin in `_meta`, the mark its
+airlock pod adds to a call it relays from the door; how the tool server reads that mark is
+`admission/tool-server.json`'s.
 
 A case marked `"lending": true` is judged by the lending form instead (`Principal.lendingAdmissionFailure`, Python
 `Principal.lending_admission_failure`): the admission at the lending entry of the version an airlock lends from, and
@@ -1342,10 +1343,10 @@ workforce-cost's entry and send the near form: `44-characters-whose-hash-an-entr
 `a-trailing-line-break-whose-hash-an-entry-holds`, and `a-letter-beyond-ascii-whose-ascii-bytes-an-entry-holds`,
 whose entry holds the hash of the same text with `?` in the letter's place, as an encoder that replaces what ASCII
 lacks (Java's `getBytes(US_ASCII)`) would hash it. Only a reader that checks the shape before it hashes answers them
-null. Its hash is the SHA-256 of its 43 ASCII bytes, never of the bytes they decode to, compared with every entry's
-hash in constant time (Java `MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether or not
-one matched; the one entry that holds it is the answer. Neither reader logs the text nor raises, and each reads the
-file at each request, with no cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`,
+null. A secret's hash is the SHA-256 of its 43 ASCII bytes, never of the bytes they decode to, compared with every
+entry's hash in constant time (Java `MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether
+or not one matched; the one entry that holds it is the answer. Neither reader logs the text nor raises, and each reads
+the file at each request, with no cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`,
 `test_lent.py`).
 
 `LendingSecrets.isSecret` and `sha256Hex`, with which the controller tells a secret and hashes it, are `Lent`'s, and the
