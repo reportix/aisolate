@@ -127,10 +127,13 @@ A case marked `"lending": true` is judged by the lending form instead (`Principa
 the tool server's of a call that version's airlock pod relays from there, marked as lent. The runner passes the roles
 and the clients as above and the case's testers, and neither the airlock's `callers` nor its `toolCallers`: the
 lending, proved by its secret, stands in the place of every caller list. A token without a string `email` whose `azp`
-is one of the clients is admitted, roles not consulted (`lending-machine-client-listed`); a tool caller is no machine
+is one of the clients is admitted, roles not consulted, whether or not it is a tool caller as well
+(`lending-machine-client-listed`, `lending-machine-client-that-is-no-tool-caller`); a tool caller is no machine
 client, and nor is a client the airlock does not list (`lending-tool-caller-is-no-machine-client`,
-`lending-machine-client-not-listed`), `*` among the clients no wildcard. Any other token needs one of its roles listed,
-else `role`; its `azp` is not looked at, so a client on no list, a caller, a tool caller and a token without one are
+`lending-machine-client-not-listed`), `*` among the clients no wildcard. Any other token, one without an e-mail among
+them (`lending-token-without-an-email-holding-a-role`, as `email-not-needed` in the other two forms), needs one of its
+roles listed, else `role`; its `azp` is not looked at, so a client on no list, a caller, a tool caller and a token
+without one are
 judged alike, and the refusal is never `client`: `libs/identity` `PrincipalTest` runs every case of the file through
 the lending form to hold that. A draft's testers are then checked as at the chat.
 
@@ -1319,21 +1322,31 @@ array of objects, each with `space` and `airlock` strings that are not empty (th
 `tools` an array of strings (`[]` lends no tool: `tools-empty`) and `secretSha256` 64 characters of `0-9a-f`, with no
 airlock in two entries and no hash in two entries. A member the reader does not know is ignored, in an entry or beside
 `to` (`an-unknown-member`), so a newer controller's file still reads. Any other text lends nothing whole, and so does a
-missing file: the empty text, a text cut short, YAML, the array alone, `to` an object or absent, an entry without a
-hash, with one in capitals or of 63 characters, without tools, with `tools` a string or a tool that is a number, an
-empty airlock, an absent space, a member written twice. No entry of a file that is not the controller's is believed,
-an intact one included. So a case that breaks an entry breaks the last one and sends the secret of the first, which it
-leaves intact: a reader that kept the entries before a broken one, or skipped the broken one, would answer it. The
-cases of one airlock or one hash in two entries add a third entry for the same reason.
+missing file: the empty text, a text cut short, YAML, a second value after the object, the array alone, `to` an object
+or absent, an entry without a hash, with one in capitals or of 63 characters, without tools, with `tools` a string or a
+tool that is a number, an empty airlock, an absent space, a member written twice (`secretSha256` in an entry, `to`
+with the entries first or last), and, even in a member the reader does not know, a value that is no JSON (`NaN`,
+`Infinity`) or a number of more than 1,000 digits. Python's `json.loads` reads a repeated member, `NaN`, `Infinity`
+and such a number unless told not to; the Java reader refuses each (`STRICT_DUPLICATE_DETECTION`, and Jackson's own
+grammar and 1,000-digit limit). No entry of a file that is not the controller's is believed, an intact one included.
+So a case that breaks an entry breaks the last one and sends the secret of the first, which it leaves intact: a reader
+that kept the entries before a broken one, or skipped the broken one, would answer it. The cases of one airlock or one
+hash in two entries add a third entry for the same reason.
 
 A secret is 43 characters of `A-Z a-z 0-9 - _` and nothing else, checked before anything is hashed: nothing is
-trimmed (`a-leading-space`, `a-trailing-space`, `a-trailing-line-break`), no padding is taken, a `+` of the standard
-alphabet is no character of it, nor is a letter beyond ASCII (written `é` in the file), and 42 or 44 characters,
-the empty text, none, or an entry's hash sent as the secret are no secret. Its hash is the SHA-256 of its 43 ASCII
-bytes, never of the bytes they decode to, compared with every entry's hash in constant time (Java
-`MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether or not one matched; the one entry
-that holds it is the answer. Neither reader logs the text nor raises, and each reads the file at each request, with no
-cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`, `test_lent.py`).
+trimmed (`a-leading-space`, `a-trailing-space`, `a-trailing-line-break`), no padding is taken, a `+` or a `/` of the
+standard alphabet is no character of it, nor is a letter beyond ASCII (written `\u00e9` in the file), and 42 or 44
+characters, the empty text, none, or an entry's hash sent as the secret are no secret. Against the shared file a near
+form answers null whether or not its shape is checked, since no entry holds its hash, so three cases put that hash in
+workforce-cost's entry and send the near form: `44-characters-whose-hash-an-entry-holds`,
+`a-trailing-line-break-whose-hash-an-entry-holds`, and `a-letter-beyond-ascii-whose-ascii-bytes-an-entry-holds`,
+whose entry holds the hash of the same text with `?` in the letter's place, as an encoder that replaces what ASCII
+lacks (Java's `getBytes(US_ASCII)`) would hash it. Only a reader that checks the shape before it hashes answers them
+null. Its hash is the SHA-256 of its 43 ASCII bytes, never of the bytes they decode to, compared with every entry's
+hash in constant time (Java `MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether or not
+one matched; the one entry that holds it is the answer. Neither reader logs the text nor raises, and each reads the
+file at each request, with no cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`,
+`test_lent.py`).
 
 `LendingSecrets.isSecret` and `sha256Hex`, with which the controller tells a secret and hashes it, are `Lent`'s, and the
 controller's `RendererTest` reads the file it renders for a lending with `Lent.parse`: the record the controller

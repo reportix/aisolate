@@ -6,12 +6,14 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -47,6 +49,37 @@ class LentTest {
     assertThat(lent).isEqualTo(Lent.NOTHING);
   }
 
+  static Stream<Arguments> unreadableFiles() {
+    // The controller's file but for a byte that is no UTF-8 in a member the reader does not know:
+    // a decoder that replaced it would read a file that lends
+    String text = "{\"v\":\"?\"," + lentFile("planning", "workforce-cost").substring(1);
+    byte[] notUtf8 = text.getBytes(StandardCharsets.US_ASCII);
+    notUtf8[text.indexOf('?')] = (byte) 0xFF;
+    return Stream.of(
+        arguments(
+            named(
+                "a directory in the file's place",
+                (ThrowingConsumer<Path>) Files::createDirectory)),
+        arguments(
+            named(
+                "bytes that are not UTF-8",
+                (ThrowingConsumer<Path>) file -> Files.write(file, notUtf8))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unreadableFiles")
+  void givenAFileThatCannotBeRead_whenRead_thenNothing(ThrowingConsumer<Path> placed)
+      throws Throwable {
+    // Arrange
+    placed.accept(dir.resolve(Lent.FILE));
+
+    // Act
+    Lent lent = Lent.read(dir.toString());
+
+    // Assert
+    assertThat(lent).isEqualTo(Lent.NOTHING);
+  }
+
   @Test
   void givenAFileReplaced_whenReadAgain_thenTheNewFile() throws IOException {
     // Arrange: the kubelet swaps a Secret's files under the running pods, so a lending moved to
@@ -68,6 +101,7 @@ class LentTest {
     return Stream.of(
         arguments(named("null", null)),
         arguments(named("1 MiB of {", "{".repeat(1 << 20))),
+        arguments(named("1 MiB of [, past the parser's depth limit", "[".repeat(1 << 20))),
         arguments(
             named(
                 "a lone surrogate",
@@ -89,6 +123,56 @@ class LentTest {
     // Assert
     assertThat(thrown).isNull();
     assertThat(parsed[0]).isEqualTo(Lent.NOTHING);
+  }
+
+  static Stream<Arguments> secretShapes() {
+    String base = SECRET.substring(0, 42);
+    return Stream.of(
+        arguments(named("workforce-cost's secret", SECRET), true),
+        arguments(
+            named("budget-view's secret", "bGVuZGluZyBjb25mb3JtYW5jZSBzZWNyZXQgbm8uIDI"), true),
+        arguments(named("42 characters", base), false),
+        arguments(named("44 characters", SECRET + "A"), false),
+        arguments(named("padding", SECRET + "="), false),
+        arguments(named("a + of the standard alphabet", base + "+"), false),
+        arguments(named("a / of the standard alphabet", base + "/"), false),
+        arguments(named("a space", base + " "), false),
+        arguments(named("a line break", base + "\n"), false),
+        arguments(named("a letter beyond ASCII", base + "\u00e9"), false),
+        arguments(named("empty", ""), false),
+        arguments(named("null", null), false));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("secretShapes")
+  void givenAText_whenCheckedAsASecret_thenOnlyFortyThreeBase64UrlCharactersPass(
+      String text, boolean secret) {
+    // Arrange: a +, a /, a space, a line break and a letter beyond ASCII each stand in place of the
+    // last character, so that the length alone decides none of them
+
+    // Act
+    boolean isSecret = Lent.isSecret(text);
+
+    // Assert
+    assertThat(isSecret).isEqualTo(secret);
+  }
+
+  @Test
+  void givenTwoEntriesHoldingOneHash_whenItsSecretIsAsked_thenNeither() {
+    // Arrange: parse never gives two such entries, but holderOf answers one holder or none on its
+    // own, whatever Lent it is asked of
+    Lent lent =
+        new Lent(
+            List.of(
+                new Lent.Entry(
+                    "planning", "workforce-cost", List.of("read_records"), SECRET_SHA256),
+                new Lent.Entry("finance", "budget-view", List.of("read_records"), SECRET_SHA256)));
+
+    // Act
+    Optional<Lent.Entry> holder = lent.holderOf(SECRET);
+
+    // Assert
+    assertThat(holder).isEmpty();
   }
 
   @Test
