@@ -162,10 +162,12 @@ pods' answer, which that check does not give.
 Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients,
 `tool_callers` (absent: none), tools, and `testers` when the version is a draft; two policies of one airlock are two
 versions of it and carry the same roles, callers, clients and tool callers), `published_tools` (tool → the data
-source of the plugin publishing it). A case: `claims`, `meta` (the `_meta` of the `tools/call`: the pin, and for a
-call relayed from the door its mark `door`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes
-on to the rules), or `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment
-of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
+source of the plugin publishing it), `lent` (the pod's `lent.json`, written as an object). A case: optionally `lent`,
+in the place of the shared one, `claims`, `meta` (the `_meta` of the `tools/call`: the pin, and for a call relayed
+from the door its mark `door`, for one relayed from a lending entry its mark `borrower`; `null` for none), `tool`,
+and `expect`: `admitted: true` (the call goes on to the rules), or `admitted: false` with the exact tool result JSON
+(`result`) and the labels of the one increment of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the
+policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
 (`entity` `""`, `rule_version` `""` without a policy, the served one with it, `obligations_hash` `""`), never an
 error; the metric's airlock and version are the served policy's, `none` without one, so a caller cannot invent a
@@ -179,6 +181,24 @@ machine client among the clients and not the tool callers (`door-machine-client-
 The mark is `true` alone (Java `GovernedToolsConfig.readDoor`, Python `is True`): the string `"true"`, the number `1`
 and `false` are no mark, and the call is judged as any other. The mark changes nothing else: the pin, the tool list,
 a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.
+
+`lent` is what the version this server serves lends, as the reader of `lending/lent-file.json` reads it: one file
+for every policy here, as in a cluster a pod serves one version. A case's own `lent` takes its place, and the runner
+hands the reader the object's text (Java `Lent.parse`), so a `lent` that is not the controller's lends nothing, its
+intact entry included (`lending-file-not-the-controllers` keeps workforce-cost's entry whole and first, and leaves
+the hash out of the entry after it). A call whose `meta.borrower` names the borrowing airlock, the mark the lending
+version's airlock pod adds to a call it relays from its lending entry, is admitted by the lending form
+(`Principal.lendingAdmissionFailure`, see admission/airlock.json): the policy's roles, its clients and a draft's
+testers, neither its `callers` nor its `tool_callers` read, so a person is admitted through a client on no list
+(`lending-admitted`) and refused through it without the mark (`lending-without-the-mark-is-judged-by-callers`). The
+tool must be among the policy's `tools` and among those `lent` lends the airlock the mark names, the file read at
+that call: a tool lent and not listed by the version, listed and not lent, lent to another airlock, or a mark naming
+an airlock nothing is lent to is refused, and so is any call when `lent` lends nothing. The mark is a JSON string that
+is not empty (Java `GovernedToolsConfig.readBorrower`): `true`, a number, an object, `""` and `null` are no mark, and
+the call is judged as any other, by its callers (`lending-mark-that-is-no-mark-is-a-question`). A call with both marks
+is admitted by neither form (`lending-and-door-marks-together`, through a client that is a tool caller): no airlock
+pod sends both. The lending changes nothing else either: the pin, a draft's testers, the empty result and the metric,
+whose labels name no mark, are those of any call, and an admitted lent call goes on to the rules as a question does.
 
 ## rules/compensation.json, rules/vitals.json
 

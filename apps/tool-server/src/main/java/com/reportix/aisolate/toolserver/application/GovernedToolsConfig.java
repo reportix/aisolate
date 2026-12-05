@@ -30,7 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Publishes the tools the served versions offer, one per name as the plugin publishing it describes
  * it, each behind the same gates: identity comes from the validated token on this request, never
  * from the arguments; the airlock, the version's label and the revision come from the call's {@code
- * _meta}, and so does the mark of a call relayed from the door; the handler reaches the data only
+ * _meta}, and so do the mark of a call relayed from the door and the mark of one relayed from the
+ * version's lending entry, which names the borrowing airlock; the handler reaches the data only
  * through the governed query bound to that user. AIsolate itself defines no tool.
  */
 @Configuration
@@ -85,6 +86,7 @@ public class GovernedToolsConfig {
                         readPin(request.meta(), "version"),
                         readPin(request.meta(), "revision"),
                         readDoor(request.meta()),
+                        readBorrower(request.meta()),
                         name,
                         request.arguments() == null ? Map.of() : request.arguments())));
   }
@@ -154,6 +156,21 @@ public class GovernedToolsConfig {
    */
   public static boolean readDoor(Map<?, ?> meta) {
     return meta != null && Boolean.TRUE.equals(meta.get("door"));
+  }
+
+  /**
+   * The mark the lending version's airlock pod adds to a call it relays from its lending entry:
+   * {@code borrower} holding the borrowing airlock's id, a JSON string that is not empty. {@code
+   * true}, a number, an object, {@code null} and the empty string are no mark, and the call is
+   * judged as any other. Public so the conformance runner judges the mark by this very reading.
+   *
+   * @return the borrowing airlock; null when the call carries no mark
+   */
+  public static String readBorrower(Map<?, ?> meta) {
+    // The empty string exactly, never isBlank: what white space is differs in Python
+    return meta != null && meta.get("borrower") instanceof String borrower && !borrower.isEmpty()
+        ? borrower
+        : null;
   }
 
   /** The token that authenticated this very request: its claims decide the rules. */

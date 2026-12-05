@@ -1,6 +1,8 @@
 package com.reportix.aisolate.toolserver.infrastructure.policy;
 
 import com.reportix.aisolate.config.ConfigurationLoader;
+import com.reportix.aisolate.config.Lent;
+import com.reportix.aisolate.toolserver.domain.LentSource;
 import com.reportix.aisolate.toolserver.domain.PolicySource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,11 +11,21 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * Where the policies come from: the mounted documents, the same ConfigMap as the airlock pods, and
- * only their revision answers.
+ * only their revision answers. And what the version lends: the lending directory's {@code
+ * lent.json}, the same Secret as the airlock pod's.
  */
 @Configuration
 @Slf4j
 public class PolicyConfig {
+
+  /**
+   * The file of the lending directory at each read, so that a lending the kubelet swaps in or out
+   * holds at the next marked call. No directory, as in a local run, lends nothing.
+   */
+  @Bean
+  LentSource lentSource(@Value("${aisolate.lending.dir:}") String lendingDir) {
+    return () -> Lent.read(lendingDir);
+  }
 
   @Bean
   PolicySource policySource(
