@@ -1,5 +1,5 @@
 """One tool call under the gates and the rules (Java: ``GovernedQueryService``, ``PolicySource``,
-``Policy``, ``PluginCatalog``, ``GovernedToolsConfig``)."""
+``Policy``, ``PluginCatalog``, ``GovernedToolsConfig``, ``LentSource``)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from aisolate.build import Catalog
 from aisolate_runtime.config import Access, Configuration
 from aisolate_runtime import telemetry
 from aisolate_runtime.identity import DEFAULT_ROLES_CLAIM, Principal
+from aisolate_runtime.lent import NOTHING, Lent
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Span
@@ -80,6 +81,15 @@ class PolicySource:
         value true alone, so a string, a number or false is no mark (Java: ``GovernedToolsConfig.readDoor``)."""
         return meta is not None and meta.get("door") is True
 
+    @staticmethod
+    def borrower(meta: Mapping[str, Any] | None) -> str | None:
+        """The mark the lending version's airlock pod adds to a call it relays from its lending entry: the borrowing
+        airlock's id, a JSON string that is not empty. True, a number, an object, null and the empty string are no
+        mark, and the call is judged as any other (Java: ``GovernedToolsConfig.readBorrower``)."""
+        borrower = meta.get("borrower") if meta is not None else None
+        # The empty string exactly, never strip(): what white space is differs in Java
+        return borrower if isinstance(borrower, str) and borrower != "" else None
+
 
 class Database(Protocol):
     """The data sources as the governed query uses them."""
@@ -107,7 +117,9 @@ class NotAResult(RuntimeError):
 
 
 class GovernedQueries:
-    """The tool server's domain: gates, plugin, identity join, rules, SQL."""
+    """The tool server's domain: gates, plugin, identity join, rules, SQL. ``lent``: what the version this server
+    serves lends, asked at each call marked as lent and never kept (``aisolate_runtime.lent.read`` of its lending
+    directory); by default nothing, as a server that names no lending directory."""
 
     def __init__(
         self,
@@ -116,12 +128,14 @@ class GovernedQueries:
         rule_sets: Mapping[str, RuleSet],
         database: Database,
         roles_claim: str = DEFAULT_ROLES_CLAIM,
+        lent: Callable[[], Lent] = lambda: NOTHING,
     ) -> None:
         self.policies = policies
         self.catalog = catalog
         self.rule_sets = dict(rule_sets)
         self.database = database
         self.roles_claim = roles_claim
+        self.lent = lent
         self._tools = catalog.tools()
 
     def published(self) -> list[Tool]:
@@ -145,6 +159,7 @@ class GovernedQueries:
         ``parent``: the request's trace context (the call runs on a worker thread)."""
         policy = self.policies.find(meta)
         door = PolicySource.door(meta)
+        borrower = PolicySource.borrower(meta)
         with telemetry.span(tracer, f"governed query {tool}", context=parent) as span:
             for key in ("airlock", "version", "revision"):
                 pin = meta.get(key) if meta is not None else None
@@ -152,7 +167,7 @@ class GovernedQueries:
             _tag(span, "aisolate.tool", tool)
             outcome = "error"
             try:
-                result = self._answer(claims, policy, door, tool, arguments, span)
+                result = self._answer(claims, policy, door, borrower, tool, arguments, span)
                 _tag(span, "aisolate.entity", result.entity)
                 _tag(span, "aisolate.rows", result.row_count)
                 outcome = "rows" if result.row_count > 0 else "empty" if result.rules else "denied"
@@ -166,23 +181,11 @@ class GovernedQueries:
                 QUERIES.labels(policy.airlock if policy else "none", policy.version if policy else "none",
                                tool, outcome).inc()
 
-    def _answer(self, claims: Mapping[str, Any], policy: Policy | None, door: bool, tool: str,
+    def _answer(self, claims: Mapping[str, Any], policy: Policy | None, door: bool, borrower: str | None, tool: str,
                 arguments: dict[str, Any], span: Span) -> Result:
         if policy is None:
             return Result.empty("", "")
-        caller = Principal.of(claims, self.roles_claim)
-        # Gate 2 again on this server's own reading of the token, a draft's testers with it, so that a
-        # draft's data is no more open here than its chat is at the airlock pod; then gate 3. No
-        # lookup, no query before. A call relayed from the door is admitted as the door admits it: the
-        # mark selects which list the client must be in, the tool callers or the callers, never whether
-        # a role is needed.
-        access = policy.access
-        if door:
-            refused = caller.tool_caller_admission_failure(access.roles, access.tool_callers, access.clients,
-                                                           testers=policy.testers)
-        else:
-            refused = caller.admission_failure(access.roles, access.callers, access.clients, testers=policy.testers)
-        if refused is not None or tool not in policy.tools:
+        if not self._admits(claims, policy, door, borrower, tool):
             return Result.empty("", policy.rule_version)
         plugin, published = self._tools[tool]
         _tag(span, "aisolate.data_source", plugin.data_source)
@@ -196,6 +199,30 @@ class GovernedQueries:
         if not isinstance(returned, Result):
             raise NotAResult(plugin.name, tool)
         return returned
+
+    def _admits(self, claims: Mapping[str, Any], policy: Policy, door: bool, borrower: str | None, tool: str) -> bool:
+        """Gate 2 again on this server's own reading of the token, a draft's testers with it, so that a draft's data
+        is no more open here than its chat is at the airlock pod; then gate 3. No lookup, no query before. A call
+        relayed from the door is admitted as the door admits it, the tool callers in the place of the callers. A call
+        relayed from the version's lending entry is admitted as the entry admits it, the lending in the place of every
+        caller list, and only for a tool the version's own lent file, read at this call, lends the airlock its mark
+        names: no other borrower's lending opens a tool to it. A mark selects which list the client must be in, never
+        whether a role is needed. The lent file is read for a call with the lending's mark alone."""
+        caller = Principal.of(claims, self.roles_claim)
+        access = policy.access
+        # No airlock pod sends both marks: a call that carries both is relayed by neither path
+        if borrower is not None and door:
+            return False
+        if borrower is not None:
+            return (caller.lending_admission_failure(access.roles, access.clients, testers=policy.testers) is None
+                    and tool in policy.tools
+                    and (entry := self.lent().lent_to(borrower)) is not None and tool in entry.tools)
+        if door:
+            refused = caller.tool_caller_admission_failure(access.roles, access.tool_callers, access.clients,
+                                                           testers=policy.testers)
+        else:
+            refused = caller.admission_failure(access.roles, access.callers, access.clients, testers=policy.testers)
+        return refused is None and tool in policy.tools
 
     @staticmethod
     def _statement(run: Callable[[], Any]) -> Any:

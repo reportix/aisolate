@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aisolate import build
-from aisolate_runtime import config
+from aisolate_runtime import config, lent
 from aisolate_runtime.artifact import ArtifactError
 from aisolate_tool_server.__main__ import start
 from aisolate_tool_server.governed import Policy, PolicySource
@@ -154,6 +154,44 @@ async def test_given_deployed_airlock_when_user_asks_then_own_row_from_postgres(
 
 def _revision(env: dict[str, str]) -> str:
     return config.load(env["AISOLATE_CONFIG_DIR"], None).revision
+
+
+@pytest.mark.anyio
+async def test_given_a_lending_directory_when_the_server_starts_then_it_reads_the_file_at_each_marked_call(
+        deployed: dict[str, Any], tmp_path: Path) -> None:
+    # Arrange: the directory the controller mounts the version's lent.json into, without the file at the start. The
+    # data source answers nothing, so an admitted call is one that reaches it, and a refused one the empty result.
+    lent_to_workforce_cost = json.dumps({"to": [{
+        "space": "planning", "airlock": "workforce-cost", "tools": ["read_people"],
+        "secretSha256": "da966880baf30464701ba6875687dd774c46a35183c5179db034eca508f22830"}]})
+    lent_to_budget_view = json.dumps({"to": [{
+        "space": "finance", "airlock": "budget-view", "tools": ["read_people"],
+        "secretSha256": "8c5eea4fac5973c35158bc015f536aa9fafd5fc80cba92799145b678464b73ba"}]})
+    issuer = Starlette(routes=[Route("/certs", lambda _: JSONResponse(jwks()))])
+    with Running(issuer) as idp:
+        env = deployed["env"] | {"AISOLATE_LENDING_DIR": str(tmp_path),
+                                 "SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI": f"{idp}/certs"}
+        marked = {"airlock": "a", "version": "v1", "revision": _revision(env), "borrower": "workforce-cost"}
+        with Running(_start(deployed, env, "lending")) as url:
+            async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token(CLAIMS)}"}) as http:
+                async with streamable_http_client(f"{url}/mcp", http_client=http) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+
+                        # Act: a marked call before the file, one once it lends read_people to workforce-cost, and
+                        # one once that lending is withdrawn, on the server started before all three
+                        before = await session.call_tool("read_people", {}, meta=marked)
+                        (tmp_path / lent.FILE).write_text(lent_to_workforce_cost)
+                        lent_call = await session.call_tool("read_people", {}, meta=marked)
+                        (tmp_path / lent.FILE).write_text(lent_to_budget_view)
+                        withdrawn = await session.call_tool("read_people", {}, meta=marked)
+
+    # Assert: refused, admitted, refused: the file of AISOLATE_LENDING_DIR, read at each call
+    refused = {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": marked["revision"], "rules": [],
+               "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "staff"}
+    assert not before.is_error and json.loads(before.content[0].text) == refused
+    assert lent_call.is_error and lent_call.meta == {"error": "unreachable", "data_source": "staff"}
+    assert not withdrawn.is_error and json.loads(withdrawn.content[0].text) == refused
 
 
 @pytest.mark.parametrize(

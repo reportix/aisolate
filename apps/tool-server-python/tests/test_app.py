@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -8,6 +9,7 @@ from support_server import CLAIMS, Running, token, verifier
 
 from aisolate import Column, ColumnType, Entity, ToolPlugin, arguments, tool
 from aisolate.build import Catalog
+from aisolate_runtime import lent
 from aisolate_runtime.config import Access
 from aisolate_tool_server import rules
 from aisolate_tool_server.app import create_app
@@ -20,6 +22,19 @@ from pg8000.exceptions import DatabaseError
 
 REVISION = "0123456789ab"
 META = {"airlock": "hr", "version": "v1", "revision": REVISION}
+LENT_META = META | {"borrower": "workforce-cost"}
+"""The ``_meta`` hr's airlock pod sends for a call it relays from its lending entry: the pin and the borrowing
+airlock."""
+THROUGH_PARTNER = CLAIMS | {"azp": "partner-app"}
+"""The same person through another client, one that none of the ``lending`` fixture's lists names."""
+LENT_TO_WORKFORCE_COST = json.dumps({"to": [{
+    "space": "planning", "airlock": "workforce-cost", "tools": ["read_records"],
+    "secretSha256": "da966880baf30464701ba6875687dd774c46a35183c5179db034eca508f22830"}]})
+"""hr's version lends read_records to workforce-cost."""
+LENT_TO_BUDGET_VIEW = json.dumps({"to": [{
+    "space": "finance", "airlock": "budget-view", "tools": ["read_records"],
+    "secretSha256": "8c5eea4fac5973c35158bc015f536aa9fafd5fc80cba92799145b678464b73ba"}]})
+"""The same version's file once workforce-cost's lending is withdrawn: another one is left."""
 ENTITY = Entity("hr.e", "hr.e e", "id", Column("id", "e.id", ColumnType.NUMBER), Column("name", "e.name", ColumnType.TEXT))
 RULES = RuleSet.parse(json.dumps({"entity": "hr.e", "rules": [
     {"name": "all", "principals": {"role": "staff"}, "actions": ["read"], "effect": "allow", "row_filter": "true"}]}))
@@ -50,6 +65,23 @@ def served() -> Any:
     queries = GovernedQueries(PolicySource(REVISION, [policy]), Catalog("p", (HrTools(),), ()), {"hr.e": RULES}, database)
     with Running(create_app(queries, verifier())) as url:
         yield url, database
+
+
+@pytest.fixture
+def lending(tmp_path: Path) -> Any:
+    """hr's server with the lending directory the controller mounts into a chat version's MCP server, ``chat`` its one
+    caller."""
+    database = RecordingDatabase(rows=[{"id": 1, "name": "Nora"}])
+    policy = Policy("hr", "v1", REVISION, Access(("staff",), ("chat",)), ("read_records",), None)
+    queries = GovernedQueries(PolicySource(REVISION, [policy]), Catalog("p", (HrTools(),), ()), {"hr.e": RULES},
+                              database, lent=lambda: lent.read(str(tmp_path)))
+    with Running(create_app(queries, verifier())) as url:
+        yield url, database, tmp_path
+
+
+def _lend(directory: Path, file: str) -> None:
+    """``lent.json`` as the controller writes it into the version's lending Secret."""
+    (directory / lent.FILE).write_text(file)
 
 
 async def _session_call(url: str, bearer: str, action: Any) -> Any:
@@ -188,3 +220,62 @@ async def test_given_unpublished_tool_when_called_then_json_rpc_error(served: An
 
     # Assert
     assert refused.group_contains(MCPError, match="Unknown tool: unlisted", depth=None)
+
+
+SILENT_DENY = {"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": REVISION, "rules": [],
+               "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": "hr"}
+"""hr's answer to a call its policy turns away: the empty result, never an error."""
+
+
+@pytest.mark.anyio
+async def test_given_a_lent_tool_when_a_marked_call_comes_then_the_rules_apply_as_for_a_question(lending: Any) -> None:
+    # Arrange: read_records lent to workforce-cost; the person asks hr through chat, its caller, and the same call
+    # reaches it lent, through a client on none of its lists
+    url, database, directory = lending
+    _lend(directory, LENT_TO_WORKFORCE_COST)
+    args = {"limit": 3}
+
+    # Act
+    asked = await _session_call(url, token(CLAIMS), lambda s: s.call_tool("read_records", args, meta=META))
+    lent_call = await _session_call(url, token(THROUGH_PARTNER),
+                                    lambda s: s.call_tool("read_records", args, meta=LENT_META))
+
+    # Assert: the question reads her rows under her rules, and the lent call's result is its, text for text, from
+    # the same statement
+    evidence = json.loads(asked.content[0].text)
+    assert evidence["row_count"] == 1 and evidence["rules"] == ["all"] and evidence["obligations_hash"] != ""
+    assert lent_call.model_dump() == asked.model_dump()
+    assert len(database.statements) == 2 and database.statements[0] == database.statements[1]
+
+
+@pytest.mark.anyio
+async def test_given_the_lending_withdrawn_when_the_file_is_rewritten_then_the_next_marked_call_is_denied_without_a_restart(
+        lending: Any) -> None:
+    # Arrange: read_records lent to workforce-cost, and a marked call answered under it
+    url, _, directory = lending
+    _lend(directory, LENT_TO_WORKFORCE_COST)
+    before = await _session_call(url, token(THROUGH_PARTNER),
+                                 lambda s: s.call_tool("read_records", {}, meta=LENT_META))
+
+    # Act: the controller writes the version's file again without that lending
+    _lend(directory, LENT_TO_BUDGET_VIEW)
+    after = await _session_call(url, token(THROUGH_PARTNER), lambda s: s.call_tool("read_records", {}, meta=LENT_META))
+
+    # Assert: answered while lent, and the same running server denies the next call silently
+    assert json.loads(before.content[0].text)["row_count"] == 1
+    assert not after.is_error and json.loads(after.content[0].text) == SILENT_DENY
+
+
+@pytest.mark.anyio
+async def test_given_no_lending_directory_when_a_marked_call_comes_then_denied(served: Any) -> None:
+    # Arrange: a server that names no lending directory, as a local run, and whose callers admit any client, so that
+    # only the mark can refuse her call, marked as lent to workforce-cost
+    url, database = served
+
+    # Act
+    result = await _session_call(url, token(THROUGH_PARTNER),
+                                 lambda s: s.call_tool("read_records", {}, meta=LENT_META))
+
+    # Assert: no file lends nothing, so the mark admits no one, and the callers are not asked in its place
+    assert not result.is_error and json.loads(result.content[0].text) == SILENT_DENY
+    assert database.statements == []
