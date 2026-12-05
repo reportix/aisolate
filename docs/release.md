@@ -63,6 +63,8 @@ nothing and is `Ready`.
 Per `AirlockVersion`, everything owned by it, named as [Names, ids and revision](documents.md#names-ids-and-revision)
 lists:
 
+- Per `Airlock`, one Secret `lending.<lender>.<borrower>` for each lending that holds, owned by the lending `Airlock`
+  and not by a version ([Configuration, Lending](configuration.md#lending)).
 - A version with code fetches it from the backend by `jar.digest` and refuses to start on any other bytes or a
   failed fetch; without a backend (headless) it does not start. A version without code fetches nothing.
 - A version gets an MCP server only when it has code and lists a tool of its own in `tools`; a borrowed tool

@@ -1471,7 +1471,7 @@ Then the file. It refuses (400):
   credential, and a Bedrock model needs its access keys; define it on its airlock`;
 - a variable without a value, a URL that carries a credential, an LLM provider other than `ollama`, `openai` or
   `bedrock`, a Bedrock URL whose host names no AWS Region;
-- a tool the file lists and the code lacks: `aisolate.yaml: AirlockVersion <name>: spec.tools
+- a tool of its own (no `/`) the file lists and the code lacks: `aisolate.yaml: AirlockVersion <name>: spec.tools
   export_payslips is not a tool of this version's code`;
 - a version without `spec.llm` or `spec.prompt`, in the loader's words; an `llm` that the file, the airlock, the
   space and the global LLMs do not define (`llm: no model named granite in this airlock's space or globally`);
@@ -1480,16 +1480,16 @@ Then the file. It refuses (400):
 
 An airlock the space does not have, with no `Airlock` in the file, is 404, `Airlock hr-contracts is not in space
 hr-space: add its Airlock document to aisolate.yaml, or create it in the AIsolate UI`; an airlock id another space
-holds is 409, `An airlock with the id hr-contracts already exists in space other.`; an unknown space is 404.
-Otherwise, in one transaction, the file's `Airlock` creates the airlock, or saves each field it writes over the
-stored one (all but `lending`, which it may not write; a field it leaves out keeps what the AIsolate UI set; nothing different, nothing saved; without the
-document the airlock stays as it is), and a new `spec.version` creates the version and an existing one, created in
-the AIsolate UI or by an earlier deploy, is updated in place with the new code, stages, prompt, main LLM and LLMs of
-the project and a new revision; its description becomes the project's `spec.description`, blank when the project
-has none, whatever the AIsolate UI saved; each data source's credentials become a Secret; a model the `Airlock`
-lists keeps the keys the AIsolate UI gave the airlock's model of its id while its provider and its URL stay
-(`Airlock hr-contracts: llms[0].access_key_id: required again with a new url` otherwise); the space is applied.
-Nothing is deleted: a project that names another version adds one beside the first.
+holds is 409, `An airlock with the id hr-contracts already exists in space other.`; an unknown space is 404. Otherwise,
+in one transaction, the file's `Airlock` creates the airlock, or saves each field it writes over the stored one (all
+but `lending`, which it may not write; a field it leaves out keeps what the AIsolate UI set; nothing different, nothing
+saved; without the document the airlock stays as it is), and a new `spec.version` creates the version and an existing
+one, created in the AIsolate UI or by an earlier deploy, is updated in place with the new code, stages, prompt, main
+LLM and LLMs of the project and a new revision; its description becomes the project's `spec.description`, blank when
+the project has none, whatever the AIsolate UI saved; each data source's credentials become a Secret; a model the
+`Airlock` lists keeps the keys the AIsolate UI gave the airlock's model of its id while its provider and its URL stay
+(`Airlock hr-contracts: llms[0].access_key_id: required again with a new url` otherwise); the space is applied. Nothing
+is deleted: a project that names another version adds one beside the first.
 
 The response carries `airlock: {id, name, created}`, `version: {version, created, revision, endpoint}`,
 `jar: {digest, tools, handlers}`, `warnings`, `notices` and `cluster: {applied, problem}`. A warning names what the code

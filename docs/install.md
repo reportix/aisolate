@@ -437,6 +437,11 @@ Naming the first tool callers on an airlock gives its version's airlock pods `AI
 change of the limit or of `platform.airlock.replicas`; the pods of a version whose airlock names no tool callers are
 untouched.
 
+Apply the CRDs in the same way before the upgrade that brings lending: until the `Airlock` definition lists
+`spec.lending`, the API server drops the block in silence. That upgrade also changes the pod template of every chat
+version (a port, a volume, a mount and a variable), so each chat version's pods restart once, under the same `Recreate`
+strategy ([Configuration, Lending](configuration.md#lending)).
+
 **With the chart's Keycloak and its demo cast, chart 0.2.20 adds the demo machine client `reporting`** to the users
 realm, for a gateway's on-behalf-of opt-in, its secret the key `reporting-secret` of Keycloak's Secret. The Secret
 `keycloak` the chart generates gains the key on the upgrade; an install that names `platform.keycloak.existingSecret`
@@ -495,4 +500,5 @@ helm test aisolate --namespace aisolate
 ```
 
 `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except through
-the ingress.
+the ingress. It does not probe the lending port, 8082, which a lending version's airlock pod also opens to the pods of
+its borrowers ([Security, Network policies](security.md#lending-between-airlocks)).

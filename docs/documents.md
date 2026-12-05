@@ -296,20 +296,24 @@ spec:
 | `spec.lending.to[].airlock` | The borrowing airlock's id. Never this airlock's own, and never in two entries, whatever their spaces |
 | `spec.lending.to[].tools` | The tools lent to that airlock, by the names the lending version lists, at least one. There is no wildcard, and no name with a `/`: a tool an airlock borrowed is not lent onward |
 
-An airlock with no `lending` block, or with a block whose `to` is empty or absent, lends nothing, and nothing of lending
-exists for it. The loader checks the block alone, as written; what it names that does not hold now (a version that
-cannot lend, a tool that version lacks, a borrowing airlock that is not in the named space) lends nothing or less,
-which the controller tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` block does not change
-a version's [revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it, so making,
-changing or withdrawing a lending restarts no pod.
+An airlock with no `lending` block, or with a block whose `to` is empty or absent, lends nothing: no lending Secret and
+no network rule is made for it as a lender. Its versions' pods still carry the lending files, empty, and the port, as
+every chat version's do ([Configuration, Lending](configuration.md#lending)). The loader checks the block alone, as
+written; what it names that does not hold now (a version that cannot lend, a tool that version lacks, a borrowing
+airlock that is not in the named space) lends nothing or less, which the controller tells ([What a lending leaves
+out](#what-a-lending-leaves-out)). A `lending` block does not change a version's [revision](#names-ids-and-revision):
+the version's pods are served the `Airlock` without it, so making, changing or withdrawing a lending restarts no pod.
 
-Nothing is lent by default, and the lending team trusts the borrowing team with what it lends: the rows of a lent
-tool reach the borrowing airlock's pod, its handlers and its model.
+Nothing is lent by default. A lending is the lending team's trust in the borrowing team: once a lent tool can be
+called, its rows reach the borrowing airlock's pod, its handlers and its model.
 
 **Where the block is written.** A deploy refuses a `lending` block in a project's `aisolate.yaml`, since it would read
 and drop it, and a developer would believe a lending made or withdrawn:
 `aisolate.yaml: Airlock <id>: spec.lending: a deploy does not write an airlock's lending`. On an install without a
-backend the block is applied on the `Airlock` resource.
+backend the block is applied on the `Airlock` resource. On an install with the AIsolate UI nothing writes a lending
+yet: the backend stores none and writes each `Airlock` resource whole from what it stores, after every save and every
+five minutes, so a block applied there by hand is gone at its next sync, and the controller then removes the lending's
+Secrets.
 
 The loader's sentences for the block, each after `Airlock <id>:`, in both runtimes (the cases are
 `conformance/cases/documents/lending.json`):
@@ -330,8 +334,8 @@ A tool name that is blank, has a space or is listed twice is refused as it is in
 (`spec.lending.to[0].tools must not contain a blank name`, `spec.lending.to[0].tools "read headcount" has a space in
 it`, `spec.lending.to[0].tools lists read_headcount twice`). A block, an entry or a list of another shape, an unknown
 key in either, and a block misspelt or outside the spec are refused in each parser's own words. The resource
-definition refuses one thing itself, `spec.lending.version is required` when `to` has an entry and no version; the
-loader checks the rest.
+definition has one rule of its own besides its fields' types, `spec.lending.version is required` when `to` has an
+entry and no version; the loader checks the rest.
 
 ### What a lending leaves out
 
@@ -384,9 +388,9 @@ is, `Ready` or `Pending`: one team's decision never stops another team's version
 |---|---|
 | `spec.tools hr-contracts/read_headcount: this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)` | the tool's airlock is past the limit, counting airlocks in the order `spec.tools` first names them, lent or not |
 | `spec.tools hr-contracts/read_headcount is not lent to this airlock` | the same sentence whether the other airlock does not exist, has no such tool or lends it to someone else, so it tells a developer nothing about another team's airlock |
-| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, longer than 64 characters` | the model's name for it, `<airlock>__<tool>`, is too long |
-| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, which holds a character outside A-Z a-z 0-9 _ -` | the model's name holds a character the models do not take |
-| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, the name of another tool of this version` | the model's name is another tool's of the version |
+| `spec.tools <airlock>/<tool>: the model would see it as <airlock>__<tool>, longer than 64 characters` | the model's name for it, `<airlock>__<tool>`, is longer than 64 characters: a long tool name does it |
+| `spec.tools <airlock>/<tool>: the model would see it as <airlock>__<tool>, which holds a character outside A-Z a-z 0-9 _ -` | the tool's name, which the lending code publishes, holds a character the models do not take, a dot for one |
+| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, the name of another tool of this version` | the version lists a tool of its own named `hr-contracts__read_headcount` |
 
 The tool is left out and the others stay.
 
@@ -451,13 +455,13 @@ compiled: [Rules become SQL](security.md#rules-become-sql).
 | ConfigMaps | `<space>-<airlock>-<version>-config` (the documents the version serves), `aisolate-discovery` (`<space>.json` per valid space: what discovery lists, no document). |
 | Secrets | One per data source, keys `username` and `password`, named after the document that defines it: `aisolate-ds-<id>-<6 chars>` (global), `<space>-ds-<id>-<6 chars>`, `<space>-<airlock>-ds-<id>-<6 chars>`, an `_` of the id written `-`; a version defines none. The controller's per version: `<space>-<airlock>-<version>-audit` (the airlock pod's ingest token), `<space>-<airlock>-<version>-code` (both pods' code token) and `<space>-<airlock>-<version>-lending` (what the pods read of lending); and, one per lending and owned by the lending airlock, `lending.<lender>.<borrower>` ([Configuration, Lending](configuration.md#lending)). |
 
-A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`,
-its `Airlock` without its `lending` block, and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every response carries
-`x-aisolate-revision`, every MCP call carries `_meta.revision`, and every evidence's `rule_version` starts
-with it. A change to a version restarts only that version's pods; a change to an airlock restarts the pods of
-its versions (a change to its `lending` block restarts none), a change to a space those of every version in it, a change to a global LLM or data source every
-version's. The MCP server answers only for the revision it loaded, so an exchange that spans a rollout may end
-in "I don't know".
+A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`, its
+`Airlock` without its `lending` block, and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every
+response carries `x-aisolate-revision`, every MCP call carries `_meta.revision`, and every evidence's `rule_version`
+starts with it. A change to a version restarts only that version's pods; a change to an airlock restarts the pods of
+its versions (a change to its `lending` block restarts none), a change to a space those of every version in it, a
+change to a global LLM or data source every version's. The MCP server answers only for the revision it loaded, so an
+exchange that spans a rollout may end in "I don't know".
 
 ## Validation
 
@@ -490,8 +494,8 @@ The loader refuses a set of documents and names the file, the document and the f
   Region;
 - a data source without an id, with an id other than lowercase letters, digits, `_` or `-`, or with an id its
   document lists twice;
-- a version that lists tools of its own (names without a `/`) or handlers but has no `spec.jar`; with one: no `jar.digest`, or a tool of its own in
-  `tools` that is not one of `jar.tools`;
+- a version that lists tools of its own (names without a `/`) or handlers but has no `spec.jar`; with one: no
+  `jar.digest`, or a tool of its own in `tools` that is not one of `jar.tools`;
 - a blank or repeated name in a list of roles, callers, machine clients, tool callers, tools or handlers;
 - a URL that carries a credential (a user or password in `user[:password]@`, or a `user`, `username`,
   `password`, `token`, `key` or similar parameter), or that names no host.
