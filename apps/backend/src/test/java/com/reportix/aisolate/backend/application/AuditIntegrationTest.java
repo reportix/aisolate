@@ -918,9 +918,10 @@ class AuditIntegrationTest {
   @ParameterizedTest
   @MethodSource("cases")
   void givenSealedLines_whenStored_thenTheTableHoldsNoKnownText(String caseId) throws SQLException {
-    // Arrange
+    // Arrange: the case as a line of the token's version, whichever version it names
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
-    String line = SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock));
+    String line =
+        SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock, "version", "v1"));
 
     // Act
     HttpResponse<String> response = ingest(token, line);
@@ -1050,11 +1051,12 @@ class AuditIntegrationTest {
 
   @Test
   void givenSealedLines_whenExported_thenJsonAsStoredAndNoTextInPdfOrXbrl() throws Exception {
-    // Arrange: every case of the vectors, as one airlock's lines, a gateway's two among them
+    // Arrange: every case of the vectors, as one version's lines, a gateway's two among them
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
     List<JsonNode> sent = new ArrayList<>();
     for (String caseId : SealedLines.cases()) {
-      String line = SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock));
+      String line =
+          SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock, "version", "v1"));
       assertThat(ingest(token, line).statusCode()).isEqualTo(201);
       sent.add(JSON.readTree(line));
     }

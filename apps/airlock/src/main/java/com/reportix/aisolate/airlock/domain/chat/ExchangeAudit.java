@@ -206,6 +206,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         airlock.revision(),
         user,
         client,
+        null,
         format.format(),
         format.callerSystemText(),
         conversation,

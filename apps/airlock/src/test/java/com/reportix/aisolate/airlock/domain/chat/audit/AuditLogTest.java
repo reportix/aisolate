@@ -14,6 +14,7 @@ import com.reportix.aisolate.airlock.support.SealOpener;
 import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.IOException;
 import java.net.URI;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +43,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -63,6 +66,7 @@ class AuditLogTest {
             "7b2280eab4b5",
             "eric@example.com",
             "acme-chat",
+            null,
             null,
             null,
             "9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10",
@@ -336,6 +340,147 @@ class AuditLogTest {
     assertThat(line.path("question").isNull()).isTrue();
     assertThat(line.path("conversation").isNull()).isTrue();
     assertThat(line.path("tools").get(0).path("name").asString()).isEqualTo("read_records");
+  }
+
+  @Test
+  void givenALentCall_whenRecorded_thenCountedByBorrowerAndNotAtTheDoor() {
+    // Arrange
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(lentCall(), null);
+
+    // Assert: once, by the borrowing airlock and the lent tool, each label from a closed set; no
+    // door call and no exchange of the lending airlock
+    Counter lent =
+        meters
+            .get(AuditLog.LENDING_CALLS)
+            .tags(
+                "airlock",
+                "hr-contracts",
+                "version",
+                "v2",
+                "borrower",
+                "workforce-cost",
+                "tool",
+                "read_headcount",
+                "outcome",
+                "answered")
+            .counter();
+    assertThat(lent.count()).isEqualTo(1);
+    assertThat(lent.getId().getTags())
+        .extracting(Tag::getKey)
+        .containsExactlyInAnyOrder("airlock", "version", "borrower", "tool", "outcome");
+    assertThat(meters.find(AuditLog.LENDING_CALLS).counters()).hasSize(1);
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
+    assertThat(meters.find(AuditLog.LENDING_REFUSALS).counters()).isEmpty();
+    assertThat(meters.find("aisolate.exchanges").counters()).isEmpty();
+  }
+
+  @Test
+  void givenARefusedLentCall_whenRecorded_thenCountedAsARefusalAndByBorrower() {
+    // Arrange: a person the lending airlock does not admit, through a borrowing airlock
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    log.record(lendingRefusal(), null);
+
+    // Assert: as every refusal, and once more by the borrowing airlock; the tool a refused call
+    // named is the caller's text, so it labels nothing
+    assertThat(
+            meters
+                .get("aisolate.refusals")
+                .tags("airlock", "hr-contracts", "version", "v2", "reason", "role")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(
+            meters
+                .get("aisolate.exchanges")
+                .tags("airlock", "hr-contracts", "version", "v2", "outcome", "refused")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    Counter lent =
+        meters
+            .get(AuditLog.LENDING_REFUSALS)
+            .tags(
+                "airlock",
+                "hr-contracts",
+                "version",
+                "v2",
+                "borrower",
+                "workforce-cost",
+                "reason",
+                "role")
+            .counter();
+    assertThat(lent.count()).isEqualTo(1);
+    assertThat(lent.getId().getTags())
+        .extracting(Tag::getKey)
+        .containsExactlyInAnyOrder("airlock", "version", "borrower", "reason");
+    assertThat(meters.find(AuditLog.LENDING_REFUSALS).counters()).hasSize(1);
+    assertThat(meters.find(AuditLog.LENDING_CALLS).counters()).isEmpty();
+    assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"borrower", "tool"})
+  void givenALentCallsRefusalWithoutItsBorrowerOrTool_whenBuilt_thenRefusedNamingWhich(
+      String missing) {
+    // Act
+    Throwable thrown =
+        catchThrowable(() ->
+            AuditEvent.lendingRefusal(
+                Instant.parse("2026-12-05T09:24:51.118Z"),
+                "7893fc148c67a1c51ee4abc71fbafe56",
+                "acme",
+                "hr-contracts",
+                "v2",
+                "25d47e24e424",
+                "jasmine@example.com",
+                "workforce-chat",
+                missing.equals("borrower") ? null : BORROWER,
+                missing.equals("tool") ? null : "read_headcount",
+                Map.of("entity", ARGUMENT),
+                "role",
+                3));
+
+    // Assert: never a line that passes for the door's refusal, nor one that names no tool
+    assertThat(thrown).isInstanceOf(NullPointerException.class).hasMessage(missing);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"tool-call.json", "tool-call-error.json", "refusal-door.json"})
+  void givenADoorsLineWithoutABorrower_whenWritten_thenItsBytesAreAsBeforeTheField(String example)
+      throws Exception {
+    // Arrange: the example's event as the door builds it, which names no borrower
+    String expected = Files.readString(conformance(example), StandardCharsets.UTF_8).strip();
+    Consumer<AuditLog> door = asTheDoorBuildsIt(expected);
+    AuditLog log = new AuditLog(JSON, meters);
+
+    // Act
+    door.accept(log);
+
+    // Assert: the very bytes it had before the field, not even a null in its place
+    assertThat(audit.lines()).containsExactly(expected);
+    assertThat(audit.events().getFirst().has("borrower")).isFalse();
+  }
+
+  @Test
+  void
+      givenASealingPodWithoutTheKey_whenALentCallIsRecorded_thenNothingIsWrittenAndTheDropIsCounted()
+          throws Exception {
+    // Arrange: the person's key could not be had and the pod does not fail closed
+    AuditLog log = sealing(false);
+
+    // Act
+    log.record(lentCall(), null);
+
+    // Assert: never the clear line instead, its readable borrower included; the call still counts
+    assertThat(audit.lines()).isEmpty();
+    assertThat(buffered()).isEmpty();
+    assertThat(meters.counter(AuditLog.DROPPED).count()).isEqualTo(1);
+    assertThat(meters.find(AuditLog.LENDING_CALLS).counter().count()).isEqualTo(1);
   }
 
   private static final String QUESTION = "What does the walrus clause say?";
@@ -1054,6 +1199,7 @@ class AuditLogTest {
         "7b2280eab4b5",
         "eric@example.com",
         "acme-agent",
+        null,
         AuditEvent.Outcome.ANSWERED,
         List.of(
             new ToolCallLine.Tool(
@@ -1085,6 +1231,86 @@ class AuditLogTest {
         Map.of("entity", ARGUMENT),
         "limit",
         2);
+  }
+
+  /** The airlock {@code workforce-cost} of the space {@code planning}, as its pod stated v1. */
+  private static final Borrower BORROWER = new Borrower("planning", "workforce-cost", "v1");
+
+  /** A call lent to another airlock and relayed by the lending entry, which read one row. */
+  private static ToolCallLine lentCall() {
+    return new ToolCallLine(
+        Instant.parse("2026-12-05T09:21:07.642Z"),
+        "7d4deef3dc15c5233aabbc34c02b1d31",
+        "acme",
+        "hr-contracts",
+        "v2",
+        "25d47e24e424",
+        "eric@example.com",
+        "workforce-chat",
+        BORROWER,
+        AuditEvent.Outcome.ANSWERED,
+        List.of(
+            new ToolCallLine.Tool(
+                "read_headcount",
+                Map.of("entity", ARGUMENT),
+                "hr",
+                1,
+                "v2.25d47e24e424",
+                List.of("department-totals"),
+                FINGERPRINT,
+                "410046b31209",
+                "faa6dcfaaba5f325a7fadfefbd3f7e2b31a324080b633e14195b4b56d06a4924",
+                null)),
+        388);
+  }
+
+  /** The same lent call by a person the lending airlock does not admit, its arguments sent. */
+  private static AuditEvent lendingRefusal() {
+    return AuditEvent.lendingRefusal(
+        Instant.parse("2026-12-05T09:24:51.118Z"),
+        "7893fc148c67a1c51ee4abc71fbafe56",
+        "acme",
+        "hr-contracts",
+        "v2",
+        "25d47e24e424",
+        "jasmine@example.com",
+        "workforce-chat",
+        BORROWER,
+        "read_headcount",
+        Map.of("entity", ARGUMENT),
+        "role",
+        3);
+  }
+
+  /**
+   * The example's event as the door builds it, to be recorded: its call by the door's line, its
+   * refusal by the door's refusal builder.
+   */
+  private static Consumer<AuditLog> asTheDoorBuildsIt(String example) {
+    ObjectNode line = (ObjectNode) JSON.readTree(example);
+    line.remove("text");
+    if (line.path("event").asString().equals(ToolCallLine.EVENT)) {
+      // A method of the record, not one of its fields
+      line.remove("event");
+      ToolCallLine call = JSON.treeToValue(line, ToolCallLine.class);
+      return log -> log.record(call, null);
+    }
+    JsonNode tool = line.path("tools").path(0);
+    AuditEvent refusal =
+        AuditEvent.doorRefusal(
+            Instant.parse(line.path("ts").asString()),
+            line.path("trace_id").asString(),
+            line.path("space").asString(),
+            line.path("airlock").asString(),
+            line.path("version").asString(),
+            line.path("revision").asString(),
+            line.path("user").asString(),
+            line.path("client").asString(),
+            tool.path("name").asString(),
+            JSON.treeToValue(tool.path("args"), new TypeReference<Map<String, Object>>() {}),
+            line.path("reason").asString(),
+            line.path("duration_ms").asLong());
+    return log -> log.record(refusal, null);
   }
 
   private static AuditEvent exchange(String space) {
@@ -1128,6 +1354,7 @@ class AuditLogTest {
         "7b2280eab4b5",
         "eric@example.com",
         "acme-chat",
+        null,
         format.format(),
         format.callerSystemText(),
         null,

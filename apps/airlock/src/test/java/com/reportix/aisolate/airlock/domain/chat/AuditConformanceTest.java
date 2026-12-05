@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.Borrower;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.domain.chat.audit.ToolCallLine;
@@ -31,6 +35,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,6 +77,8 @@ class AuditConformanceTest {
         "tool-error.json",
         "tool-call.json",
         "tool-call-error.json",
+        "tool-call-lent.json",
+        "refusal-lent.json",
         "openai.json");
   }
 
@@ -145,8 +152,8 @@ class AuditConformanceTest {
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(names(line))
         .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
-    // and the example's readable fields as they are, format and caller_system_text among them
-    // where it has them
+    // and the example's readable fields as they are, format, caller_system_text and borrower among
+    // them where it has them
     JsonNode readable = JSON.readTree(exampleLine);
     List<String> sealedAway = List.of("text", "question", "answer", "grounding", "tools");
     names(readable).stream()
@@ -162,6 +169,63 @@ class AuditConformanceTest {
     assertThat(names(line.path("sealed"))).isEqualTo(names(sealed.path("properties")));
     assertThat(names(sealed.path("properties").path("parts").path("properties")))
         .containsSubsequence(names(line.path("sealed").path("parts")));
+  }
+
+  /** Each from an example the schema takes as it is. */
+  static Stream<Arguments> borrowersTheSchemaForbids() {
+    return Stream.of(
+        forbidden(
+            "an exchange naming a borrower",
+            "exchange.json",
+            line ->
+                line.set(
+                    "borrower",
+                    EXACT.readTree(path("tool-call-lent.json").toFile()).get("borrower"))),
+        forbidden(
+            "a lent call refused for its client",
+            "refusal-lent.json",
+            line -> line.put("reason", "client")),
+        forbidden(
+            "a lent call's refusal without the call",
+            "refusal-lent.json",
+            line -> line.putArray("tools")),
+        forbidden(
+            "a lent call's refusal in OpenAI's format",
+            "refusal-lent.json",
+            line -> line.put("format", "openai")),
+        forbidden(
+            "a borrower written as null", "tool-call-lent.json", line -> line.putNull("borrower")),
+        forbidden(
+            "a borrower with the lending's tools",
+            "tool-call-lent.json",
+            line -> borrower(line).putArray("tools").add("read_headcount")),
+        forbidden(
+            "a borrower without its version",
+            "tool-call-lent.json",
+            line -> borrower(line).remove("version")),
+        forbidden(
+            "a borrower whose version is no label",
+            "tool-call-lent.json",
+            line -> borrower(line).put("version", "V1")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowersTheSchemaForbids")
+  void givenALineWhoseBorrowerTheSchemaForbids_whenValidated_thenRefused(
+      String example, Consumer<ObjectNode> change) throws Exception {
+    // Arrange: the example is valid as it is, so only the change can be what is refused
+    Schema schema =
+        SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+            .getSchema(EXACT.readTree(path("audit-event.schema.json").toFile()));
+    ObjectNode line = (ObjectNode) EXACT.readTree(path(example).toFile());
+    assertThat(schema.validate(line)).isEmpty();
+    change.accept(line);
+
+    // Act
+    List<?> refusals = schema.validate(line);
+
+    // Assert
+    assertThat(refusals).isNotEmpty();
   }
 
   static Stream<Arguments> outcomes() {
@@ -244,6 +308,7 @@ class AuditConformanceTest {
             null,
             null,
             null,
+            null,
             "q",
             "a",
             AuditEvent.Outcome.ANSWERED,
@@ -283,6 +348,14 @@ class AuditConformanceTest {
         null);
   }
 
+  private static Arguments forbidden(String name, String example, Consumer<ObjectNode> change) {
+    return arguments(named(name, example), change);
+  }
+
+  private static ObjectNode borrower(ObjectNode line) {
+    return (ObjectNode) line.get("borrower");
+  }
+
   private static Stream<Arguments> cases(String file) {
     List<Arguments> cases = new ArrayList<>();
     EXACT
@@ -295,8 +368,9 @@ class AuditConformanceTest {
   /**
    * Records the example's line, built as its writer builds it: the line without {@code text}, which
    * AuditLog adds; a {@code tool_call} line as a {@link ToolCallLine}, its failed call by {@link
-   * ToolCallLine.Tool#failed}; a refusal without a question, the door's, by {@link
-   * AuditEvent#doorRefusal}; any other as an {@link AuditEvent} of the line's fields.
+   * ToolCallLine.Tool#failed}, its borrower when it names one; a refusal without a question, the
+   * door's by {@link AuditEvent#doorRefusal} and the lending entry's, which names its borrower, by
+   * {@link AuditEvent#lendingRefusal}; any other as an {@link AuditEvent} of the line's fields.
    */
   private static void record(AuditLog log, String example, SealingKey key) {
     ObjectNode line = (ObjectNode) JSON.readTree(example);
@@ -304,6 +378,8 @@ class AuditConformanceTest {
     String event = line.path("event").asString();
     if (event.equals("tool_call")) {
       log.record(toolCall(line), key);
+    } else if (event.equals("refusal") && line.has("borrower")) {
+      log.record(lendingRefusal(line), key);
     } else if (event.equals("refusal") && line.path("question").isNull()) {
       log.record(doorRefusal(line), key);
     } else {
@@ -329,6 +405,7 @@ class AuditConformanceTest {
         line.path("revision").asString(),
         line.path("user").asString(),
         text(line.path("client")),
+        line.has("borrower") ? JSON.treeToValue(line.get("borrower"), Borrower.class) : null,
         JSON.treeToValue(line.path("outcome"), AuditEvent.Outcome.class),
         List.of(tool),
         line.path("duration_ms").asLong());
@@ -347,11 +424,34 @@ class AuditConformanceTest {
         line.path("user").asString(),
         text(line.path("client")),
         call.isMissingNode() ? null : call.path("name").asString(),
-        call.path("args").isObject()
-            ? JSON.treeToValue(call.path("args"), new TypeReference<Map<String, Object>>() {})
-            : null,
+        args(call),
         line.path("reason").asString(),
         line.path("duration_ms").asLong());
+  }
+
+  /** The lent call it refused, which it always has, by its name and arguments alone. */
+  private static AuditEvent lendingRefusal(JsonNode line) {
+    JsonNode call = line.path("tools").path(0);
+    return AuditEvent.lendingRefusal(
+        Instant.parse(line.path("ts").asString()),
+        text(line.path("trace_id")),
+        line.path("space").asString(),
+        line.path("airlock").asString(),
+        line.path("version").asString(),
+        line.path("revision").asString(),
+        line.path("user").asString(),
+        text(line.path("client")),
+        JSON.treeToValue(line.get("borrower"), Borrower.class),
+        call.path("name").asString(),
+        args(call),
+        line.path("reason").asString(),
+        line.path("duration_ms").asLong());
+  }
+
+  private static Map<String, Object> args(JsonNode call) {
+    return call.path("args").isObject()
+        ? JSON.treeToValue(call.path("args"), new TypeReference<Map<String, Object>>() {})
+        : null;
   }
 
   private static List<String> names(JsonNode object) {
@@ -365,8 +465,8 @@ class AuditConformanceTest {
 
   /**
    * The keys the line holds: those the schema requires of its kind and text, and each key no part
-   * of the schema ever requires (format and caller_system_text) where the line has it, since a line
-   * has those only when they are set.
+   * of the schema ever requires (format, caller_system_text and borrower) where the line has it,
+   * since a line has those only when they are set.
    */
   private static Set<String> held(JsonNode schema, JsonNode line) {
     Set<String> held = required(schema, line, "");

@@ -79,8 +79,8 @@ public final class AuditSeal {
   private AuditSeal() {}
 
   /**
-   * The line with {@code "text":"clear"} after {@code conversation} (after {@code client} on a line
-   * without one), nothing else changed.
+   * The line with {@code "text":"clear"} after {@code conversation} (on a line without one, after
+   * {@code borrower}, else after {@code client}), nothing else changed.
    *
    * @throws IllegalStateException a line without {@code client}, or one that already has {@code
    *     text}; its message names the field
@@ -269,9 +269,11 @@ public final class AuditSeal {
 
   /**
    * The field {@code text} goes after: {@code conversation}, which follows {@code client}, so the
-   * readable names of who asked stay together; {@code client} on a line without one: a line written
-   * before the field, or a gateway's, whose lines have no {@code conversation}. Without {@code
-   * client} there is no place for it, and a line that already has one was marked before.
+   * readable names of who asked stay together; on a line without one, {@code borrower}, which
+   * follows {@code client} too on a call the lending entry relayed; else {@code client}: a line
+   * written before the field, a door's call, or a gateway's, whose lines have no {@code
+   * conversation}. Without {@code client} there is no place for it, and a line that already has one
+   * was marked before.
    */
   private static String textFollows(ObjectNode line) {
     if (!line.has("client")) {
@@ -280,7 +282,8 @@ public final class AuditSeal {
     if (line.has("text")) {
       throw new IllegalStateException("the line already has a text");
     }
-    return line.has("conversation") ? "conversation" : "client";
+    if (line.has("conversation")) return "conversation";
+    return line.has("borrower") ? "borrower" : "client";
   }
 
   private static void requireName(ObjectNode line, String field) {
