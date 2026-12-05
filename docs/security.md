@@ -538,15 +538,19 @@ request is turned into one question, and the exchange runs as a question from th
 - **Rows stay inside.** The answer in this format holds the answer's text, its usage and the chat endpoint's JSON answer
   document: figures with their sources, quotes, provenance and the evidence's names, never the rows. The model sees the
   rows and the caller does not, as at the chat endpoint.
-- **The answer is grounded.** Every gate runs: the token, the audit buffer and the person's key (fail closed), admission,
-  the tools' rules, the grounding and the verifiers. The answer is grounded before it goes out, the verifiers annotate it, and the
-  same document says how each figure is sourced and what each verifier found. A stream's one content chunk is sent once the
+- **The answer is grounded.** Every gate runs: the token, the audit buffer and the person's key (fail closed),
+  admission,
+  the tools' rules, the grounding and the verifiers. The answer is grounded before it goes out, the verifiers annotate
+  it, and the
+  same document says how each figure is sourced and what each verifier found. A stream's one content chunk is sent
+  once the
   exchange has handed the answer over, not as the model writes it.
 - **Everything is on the trail.** An exchange leaves its usual line and a refusal its usual refusal line, sealed as
   usual, with `format` `openai` ([Audit](audit.md#a-request-in-openais-format)). A request refused for its body (400) or
   its model (404) leaves no line, as at the chat endpoint, and the audit buffer or the person's key that fails is 503
   `audit unavailable` before anything runs.
-- **The airlock's tools only.** `tools` and `tool_choice` are 400: the caller's own tools are never offered to the model,
+- **The airlock's tools only.** `tools` and `tool_choice` are 400: the caller's own tools are never offered to the
+  model,
   and the model never calls a tool the airlock does not list.
 - **Nothing is stored.** The pod opens no conversation at the backend and appends nothing, even when the airlock keeps
   conversations. No log line, span or metric carries a question, an answer, an earlier question, a system message or a
@@ -682,7 +686,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | Field | Holds |
 |---|---|
 | `ts` | When the exchange began, ISO-8601 in UTC to the millisecond |
-| `event` | `exchange` for a request that ran; `refusal` for one the airlock refused, with a 403 at the chat, on a chat version's OpenAI paths or at the door, or at the door a call refused for its tool or the limit (a gateway's refusals are the same event, with a 400, 403, 404 or 413: [Gateways](#gateways)); `tool_call` for a call the door relayed to the version's tools. A gateway's other two events, `gateway_request` and `gateway_answer`, have lines of their own, with the fields of [Audit, Gateway lines](audit.md#gateway-lines) |
+| `event` | `exchange` for a request that ran; `refusal` for one the airlock refused, with a 403 at the chat, on a chat version's OpenAI completions path or at the door, or at the door a call refused for its tool or the limit (a gateway's refusals are the same event, with a 400, 403, 404 or 413: [Gateways](#gateways)); `tool_call` for a call the door relayed to the version's tools. A gateway's other two events, `gateway_request` and `gateway_answer`, have lines of their own, with the fields of [Audit, Gateway lines](audit.md#gateway-lines) |
 | `trace_id` | The exchange's trace, its root span's trace id ([Observability](observability.md#traces)); `null` only where nothing traces, as in a test without a tracer |
 | `space`, `airlock`, `version` | The version the request addressed |
 | `revision` | The revision of the documents that version serves; see [Names, ids and revision](documents.md#names-ids-and-revision) |
@@ -902,15 +906,18 @@ line already names the version that answered, and a draft's refusal is one more 
 - **A version may change kind.** A version without code may become a gateway through its form, and back; the old
   endpoint's callers then get 404. Every line carries the revision, so the trail stays unambiguous. A version with
   code cannot become a gateway.
-- **An invented conversation.** On a chat version's OpenAI paths the earlier user messages come from the caller, who can write what
+- **An invented conversation.** On a chat version's OpenAI paths the earlier user messages come from the caller, who
+  can write what
   it likes there: at the chat endpoint the airlock itself stores them, here the caller's say-so is all there is. They
   reach the model as context, as stored questions do, and nothing records them as the person's conversation. The tools,
   the rules, the grounding and the verifiers hold regardless, so what an invented question can change is the model's
   framing of the question, never which rows its person may read.
-- **Ignored system text can surprise.** On a chat version's OpenAI paths an agent framework's author may expect their `system` or `developer` message
+- **Ignored system text can surprise.** On a chat version's OpenAI paths an agent framework's author may expect their
+  `system` or `developer` message
   to count. It does not: the airlock's own prompt is the only system text the model sees. The documentation says so, and
   the audit line records `caller_system_text` `ignored` when a request held one, so a surprise can be traced.
-- **What an outside system says is its own.** On a chat version's OpenAI paths, AIsolate grounds the answer it gave, in the `aisolate` member of the
+- **What an outside system says is its own.** On a chat version's OpenAI paths, AIsolate grounds the answer it gave,
+  in the `aisolate` member of the
   answer. A system that rewrites or summarises it outside AIsolate gives an answer AIsolate did not ground.
 
 - Bulk reading through the door. A person's token can take up to 100 rows per call and, by default, 30 calls a minute

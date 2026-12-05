@@ -451,7 +451,8 @@ GET  /v1/spaces/acme/airlocks/models/versions/v1/openai/v1/models
 
 The base URL is `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`: discovery gives it as the
 version's `endpoint`, and the AIsolate UI shows it with a copy button. A chat
-version answers the two paths too, as [an airlock](#an-airlock-in-openais-format), not as a gateway; the chat path on a gateway is 404, and so is a path that names no version of the pod.
+version answers the two paths too, as [an airlock](#an-airlock-in-openais-format), not as a gateway; the chat path on
+a gateway is 404, and so is a path that names no version of the pod.
 
 **Who is asking.** The bearer is the person's token from the users' identity provider, the same token and the same
 admission as the chat path: the person is the token's `sub`, the airlock's `access` decides, and the person's key
@@ -573,11 +574,13 @@ The base URL is `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/
 a chat version's `endpoint` is still its chat path, and its OpenAI base is that with `/chat` replaced by `/openai/v1`.
 A gateway relays to a provider's model ([The gateway endpoints](#the-gateway-endpoints)); a chat version runs the
 exchange of a question to the chat endpoint, through every gate, and answers in OpenAI's format
-([Integrate](integrate.md#openais-format)). The bearer is the person's token, admitted as for the chat path: roles, callers,
+([Integrate](integrate.md#openais-format)). The bearer is the person's token, admitted as for the chat path: roles,
+callers,
 clients, a draft's testers. `AIsolate-On-Behalf-Of` is not read on these paths: a listed machine client that sends it is
 answered as itself.
 
-**The order of the checks**, each ending the request where it fails: the token (401); a path that names no version of the
+**The order of the checks**, each ending the request where it fails: the token (401); a path that names no version of
+the
 pod (404 `not_found`); the body, its top-level keys in the body's order first, then its values (400); `model` (404
 `model_not_found`); then admission as for a question: the audit buffer (503), the person's audit key (503), then roles,
 callers, clients and a draft's testers (403, one `refusal` line). A 400 or a 404 writes no line.
@@ -594,7 +597,8 @@ lone surrogate. A field set to `null` counts as absent.
 | `response_format` | `{"type": "text"}` only |
 | `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty` | Ignored, whatever their value: the airlock decides its model's settings |
 
-The question and every earlier `user` message are held to the chat endpoint's rule: not blank (as `@NotBlank` judges), at
+The question and every earlier `user` message are held to the chat endpoint's rule: not blank (as `@NotBlank` judges),
+at
 most 4,000 UTF-16 units. The earlier `user` messages are the conversation's earlier questions, the last 20, oldest
 first, carried in the request: the conversation's id reads `default` and no earlier question has a time. `assistant`
 and `tool` messages are not used, and `system` and `developer` messages are ignored. Nothing is stored: the pod opens no
@@ -625,7 +629,8 @@ is 0, and `usage` is `null` when it reported neither. `aisolate` is the chat end
 **Streaming.** `stream: true` answers 200 with its headers once admission has passed, and before the exchange runs, so
 every refusal above is a real status. Each event is `data: <JSON>` and a blank line: one chunk
 (`object` `chat.completion.chunk`) whose `choices[0].delta` is `{"role": "assistant", "content": <the answer>}` with
-`finish_reason` `stop`; a last chunk with `"choices": []`, `usage` and `aisolate`, the shape of OpenAI's own usage chunk;
+`finish_reason` `stop`; a last chunk with `"choices": []`, `usage` and `aisolate`, the shape of OpenAI's own usage
+chunk;
 then `data: [DONE]`. An exchange that fails ends the stream with OpenAI's error object as its last event and no
 `[DONE]`. A caller that leaves stops the writing, not the exchange, which runs to its audit line.
 

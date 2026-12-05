@@ -132,9 +132,11 @@ for any version, and the caller's token is its API key.
 | Who holds the conversation | AIsolate, when the airlock keeps conversations | the caller, which sends its whole history each time |
 | Rules, grounding, verifiers | the rules in the MCP server, the answer format and the verifiers | none |
 | Code and MCP server | the version's, when it has code | none |
-
-A chat version answers OpenAI's format too ([Integrate](integrate.md#openais-format)): the table compares what runs behind it, which a request in that format does not change.
 | Audit | one line per exchange | two lines per request, `gateway_request` and `gateway_answer`, each with one sealed part (in clear on a development install, as every line there) |
+
+A chat version also answers in OpenAI's format ([Integrate](integrate.md#openais-format)), and then two rows differ: the
+caller sends OpenAI's `messages`, its earlier `user` messages included, and carries its own conversation, which nothing
+stores. The rest, from the model to the audit line, is the chat version's.
 
 A version is one or the other: a version with a `gateway` block and a prompt, tools, handlers or code is refused. A
 gateway needs the backend, which keeps its audit lines whole: in a headless install it is `Invalid` and runs nothing.

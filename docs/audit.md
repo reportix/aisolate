@@ -123,7 +123,8 @@ on the audit buffer, and nothing in the trail records that a person read or dele
 
 ### A request in OpenAI's format
 
-A chat version also answers OpenAI's chat completions API ([Call an airlock from your workflow](integrate.md#openais-format)).
+A chat version also answers OpenAI's chat completions API ([Call an airlock from your
+workflow](integrate.md#openais-format)).
 Such a request is an exchange like any other: it leaves the `exchange` line any question leaves, or the `refusal` line
 any refusal leaves (`reason` `role`, `client` or `tester`), sealed as they are. It differs by two readable fields,
 written right after `client` and before `conversation`, so a sealed line's `text` still follows `conversation`:

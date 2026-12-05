@@ -93,8 +93,9 @@ token usage). Only its route is named, and each runtime names it in its own temp
 `http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/chat/completions` and
 `http get /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/openai/v1/models`.
 
-The model list has an `exchange` span of its own in both runtimes, with its `admission` under it, and no model call, no
-tool and no audit line, so it counts in no exchange metric. The body's own faults (400) and a model that is not the
+The model list has an `exchange` span of its own in both runtimes, with no span under it: no admission span, no model
+call, no tool and no audit line, so it counts in no exchange metric. The body's own faults (400) and a model that is
+not the
 airlock's id (404) write no audit line, so no exchange or refusal counts either; the pod logs
 `openai request refused: <code> (<status>)`, the code and the status alone, never the key or the value the caller
 sent. A 403 on these paths is logged differently by the two runtimes: the Java pod writes
@@ -136,9 +137,10 @@ quote any of these. A request's path can hold a conversation id (a person's hist
 `…/versions/<v>/conversations/<id>`), so the airlock pod's server span never carries the path. The Java pod's carries
 the route the request matched in `http.url`, `UNKNOWN` when none did; the span's name and its other tags were the route
 already. The Python pod's carries the route in its name (`http get <route>`) and in `http.route`, and has no
-`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route too, for every request but one on a
-chat version's OpenAI paths in the Java pod (which writes `403 on an OpenAI path: …`, [above](#what-a-request-in-openais-format-shows)),
-the chat endpoint's included, and never the path.
+`http.url`. The pod's 403 line, `403 <method> <route>: …`, names that route and never the path. It covers the chat
+endpoint and the door in both pods, and in the Python pod the OpenAI paths too. The Java pod logs a 403 on a chat
+version's OpenAI paths as `403 on an OpenAI path: …` ([above](#what-a-request-in-openais-format-shows)), and a
+gateway's as `gateway request refused: <reason>`.
 The question and the answer are in the audit line
 only, and there, on a sealing install with the backend, they are sealed with the asker's key ([Security, Sealed text](security.md#sealed-text)).
 Nor does AIsolate's own code write them in the pods' log lines: an exchange that fails unexpectedly, and a tool

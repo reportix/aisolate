@@ -275,7 +275,8 @@ stream always carries the usage. A field set to `null` counts as absent.
 
 **The answer.** A `chat.completion` with one choice: the answer's text as `message.content` (`role` `assistant`,
 `finish_reason` `stop`), `usage` (the tokens the airlock's model used over the whole exchange: `prompt_tokens`,
-`completion_tokens`, `total_tokens`; a count the provider did not report is 0, and `usage` is `null` when it reported neither), and a member OpenAI's format does not
+`completion_tokens`, `total_tokens`; a count the provider did not report is 0, and `usage` is `null` when it reported
+neither), and a member OpenAI's format does not
 have, `aisolate`: the chat endpoint's JSON answer document ([The JSON answer](#the-json-answer)), whole, with its
 figures, sources, quotes and provenance. A client that reads only `choices` gets the answer's text; one that wants the
 grounding reads `aisolate`. The `id` is `chatcmpl-` and the exchange's trace id, `created` the second the request
@@ -300,7 +301,8 @@ error instead of returning an empty answer.
 | 503 | `server_error` / `audit_unavailable` | The audit trail could not take the exchange's line: nothing ran, so asking again is safe |
 
 **Nothing is stored.** The airlock opens no conversation and appends nothing, even when it keeps conversations: the
-caller carries its own, and the person's history does not show these exchanges: neither the airlock's history endpoints nor the chat that reads them. The audit trail does:
+caller carries its own, and the person's history does not show these exchanges: neither the airlock's history
+endpoints nor the chat that reads them. The audit trail does:
 an exchange in this format leaves the line any exchange leaves, and a refusal the line any refusal leaves.
 
 ## An agent's own tools
