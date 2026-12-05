@@ -6,6 +6,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["ts", "event", "trace_id", "space", "airlock", "version", "revision", "user", "client", "text", "outcome", "tools", "duration_ms"],
+  "dependentRequired": {"caller_system_text": ["format"]},
   "properties": {
     "ts": {"type": "string", "description": "When the request began (admission start), UTC, truncated to the millisecond, ISO-8601 as java.time.Instant prints it: '2026-10-16T20:15:30.123Z', '2026-10-16T20:15:30.100Z', and with no fraction when the millisecond is 0: '2026-10-16T20:15:30Z'.", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{3})?Z$"},
     "event": {"enum": ["exchange", "refusal", "tool_call"], "description": "exchange: a question, answered or not; refusal: a request turned away, at the chat or at the door; tool_call: a call relayed from the door to the version's tools."},
@@ -17,7 +18,7 @@
     "user": {"type": "string", "description": "The token's email claim as sent (case kept); its sub when the token has none (a machine client)."},
     "client": {"type": ["string", "null"], "description": "The token's azp."},
     "format": {"enum": ["openai"], "description": "openai on every line of a request in OpenAI's chat completion format to a chat version, its exchange's and its refusal's; absent on a line of the chat endpoint, of the door to the tools and of a gateway, and never on a tool_call line. Readable on a sealed line as on a clear one, right after client: it is no part of the seal, and no part's additional authenticated data names it."},
-    "caller_system_text": {"enum": ["ignored"], "description": "ignored on a line of a request in OpenAI's format whose body held a system or developer message, which the exchange never reads; absent otherwise. Readable on a sealed line as on a clear one, after format: it is no part of the seal, and no part's additional authenticated data names it."},
+    "caller_system_text": {"enum": ["ignored"], "description": "ignored on a line of a request in OpenAI's format whose body held a system or developer message, which the exchange never reads; absent otherwise, and never on a line without format. Readable on a sealed line as on a clear one, after format: it is no part of the seal, and no part's additional authenticated data names it."},
     "conversation": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{8,64}$", "description": "The conversation the chat request named, whether or not its airlock keeps conversations; null when it named none, and on a refusal at the door. The client's own id, up to 64 letters, digits, - and _, which may spell words. Readable on a sealed line as on a clear one, after client (after format and caller_system_text on a line that has them): it is no part of the seal, and no part's additional authenticated data names it. An exchange's or a refusal's alone."},
     "text": {"enum": ["clear", "sealed"], "description": "clear: question, answer, grounding and each tool call's args are on the line. sealed: they are in sealed alone, for the person the token's sub names."},
     "question": {"type": ["string", "null"], "description": "The message as sent; null on a refusal at the door alone, whose request has no message (the call it refused, if any, is in tools). A clear exchange's or refusal's alone."},

@@ -177,6 +177,20 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))
 
 
+def test_given_the_openai_example_without_its_format_when_validated_then_its_caller_system_text_is_refused():
+    # Arrange: caller_system_text says what a request in OpenAI's format held, so no line has it without the format
+    line = json.loads((AUDIT / "openai.json").read_text(encoding="utf-8"))
+    del line["format"]
+
+    # Act
+    with pytest.raises(jsonschema.ValidationError) as refused:
+        jsonschema.validate(line, SCHEMA)
+
+    # Assert
+    assert (refused.value.validator, refused.value.validator_value) == ("dependentRequired",
+                                                                         {"caller_system_text": ["format"]})
+
+
 def _events_of(tools: list[dict]) -> list[dict]:
     """The events an exchange emits for an example's calls: each call, then its evidence or, for a failed one, its
     error; what the line alone keeps of a call travels under a key the browser never gets."""
