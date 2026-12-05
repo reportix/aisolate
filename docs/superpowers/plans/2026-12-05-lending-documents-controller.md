@@ -42,8 +42,10 @@ section 5, built by `docs/superpowers/plans/2026-12-04-tool-door.md`.
   `aisolate.dev/borrower`, the role label value `lending`.
 - **No lending onward.** A lending that names a tool with `/` is refused by both loaders, and a borrowed name never
   becomes a tool of the pod that lists it: not at its door, not at its MCP server.
-- **No restart.** Making, changing or withdrawing a lending changes no Deployment, no ConfigMap and no revision of
-  either airlock. The lending volume is never mounted with `subPath`, which the kubelet does not refresh.
+- **No restart.** Making, changing or withdrawing a lending changes no Deployment, no ConfigMap and no version's
+  revision of either airlock (the `status.revision` of the lending Airlock's `Space` and of the Airlocks in it, their
+  release's, does move with the block). The lending volume is never mounted with `subPath`, which the kubelet does
+  not refresh.
 - **The MCP server stays unreachable from outside its pod pair:** its NetworkPolicy does not change, and it mounts
   `lent.json` alone.
 - **Three tool calls per exchange stay three.** Nothing here touches the bound.
@@ -360,8 +362,11 @@ A gateway that lists any tool is refused by its sentence of today.
   - `PolicySourceTest.givenAVersionThatBorrows_whenItsPolicyIsRead_thenABorrowedNameIsNoToolOfIt`: `policy.tools()`
     is `[read_records]`, so gate 3 at the data boundary turns a call that names the borrowed tool away;
   - `test_main.py`: `test_given_a_version_that_borrows_when_mapped_then_its_tools_are_its_own_alone`;
-  - `test_door.py`: `test_given_a_version_that_borrows_when_its_door_lists_then_the_borrowed_tool_is_absent_and_a_call_naming_it_is_refused_as_unlisted`
-    (the airlock built by `version_of` from the documents; the refusal is the `unlisted-tool` one of `door.json`);
+  - `test_door.py`: `test_given_a_version_that_borrows_when_its_door_is_called_then_the_borrowed_tool_is_absent_and_no_call_naming_it_is_served`
+    (the airlock built by `version_of` from the documents; a call that names the model's form,
+    `hr-contracts__read_headcount`, meets the `unlisted-tool` refusal of `door.json`, and one that names the written
+    form its `invalid-params` refusal, since a `/` is outside MCP's tool names: that case of `door.json` gains the
+    body, so both doors are pinned);
   - `test_startup.py`: `test_given_a_version_that_borrows_when_the_server_starts_then_it_publishes_its_own_tools_alone`;
   - `DoorConfigTest.givenAVersionThatBorrows_whenItsDoorListsItsTools_thenTheBorrowedOneIsAbsentAndNotServed`: the
     definition built by `AirlockDefinition.from`; the door adds `read_records` alone and `serves` the borrowed name
@@ -576,9 +581,9 @@ public final class Lendings {
 - [ ] **Step 1: Write `LendingsTest`,** building resources with `TestResources` (two spaces, `hr` with
   `hr-contracts` and its `v1` and `v2`, `planning` with `workforce-cost`) and the release with `Release.of`:
   - `givenALendingThatHolds_whenResolved_thenOneLiveWithBothSpacesTheVersionAndTheTools`;
-  - `givenTheBorrowingAirlockInAnotherSpaceThanTheOneNamed_whenResolved_thenNothingAndTheNote` (**the design's
-    case**: the Airlock exists, in `finance`);
-  - `givenNoSuchBorrowingAirlock_whenResolved_thenTheSameNote`;
+  - a parameterized `givenTheBorrowingAirlockNotInTheSpaceNamed_whenResolved_thenNothingAndTheNote`, two named
+    cases: the borrowing airlock in another space than the one named (**the design's case**: the Airlock exists, in
+    `finance`), and no such airlock at all, which gives the same note;
   - a parameterized
     `givenALendingVersionThatCannotLend_whenResolved_thenNothingAndTheNote`: no such version; a draft; a gateway; a
     version the release holds back (a jar digest that is no digest); a version of another airlock whose name reads
@@ -632,8 +637,8 @@ public final class LendingSecrets {
 }
 ```
 
-  and in `Releases`: `List<HasMetadata> ensureLendingSecrets(Airlock lender, List<Lendings.Live> live)`, which
-  writes what is missing or wrong and returns the Secrets that stand, for the prune; and
+  and in `Releases`: `void ensureLendingSecrets(Airlock lender, List<Lendings.Live> live)`, which writes what is
+  missing or wrong; `LendingSecrets.named(List<Lendings.Live>)` gives the Secrets that stand, for the prune; and
   `Lendings.Resolved resolveLendings(Snapshot snapshot, String lender)`.
 
 **The Secret, to the line.** Name `lending.<lender>.<borrower>`; type `Opaque`; labels `aisolate.dev/managed-by:
@@ -644,12 +649,13 @@ owner reference, the lending Airlock, `controller: true`; data `secret` and `len
 **The reconciler's pass, to the line** (`AirlockReconciler.reconcile`, in the place of the sweep at its top):
 
 1. Read the snapshot; `resolved = releases.resolveLendings(snapshot, name)` (nothing when the Airlock has no space).
-2. For each live lending, get the Secret of its name. Keep its value when `LendingSecrets.read` gives one: the
+2. `releases.deleteOwnedExcept("Airlock", name, name, LendingSecrets.named(resolved.live()))`, **before any
+   write**: the lending Secrets of entries that no longer hold go, and so does whatever the sweep removed before. A
+   withdrawal must not wait on a write that the API server may refuse.
+3. For each live lending, get the Secret of its name. Keep its value when `LendingSecrets.read` gives one: the
    Secret is owned by **this** Airlock by uid and its `secret` is one. Otherwise draw a new value. Write the Secret
    (through `applier`) only when it was missing, was not kept, or its labels or its `lending` JSON differ from the
    wanted ones: an unchanged lending writes nothing, so it makes no event.
-3. `releases.deleteOwnedExcept("Airlock", name, name, <the Secrets that stand>)`: the lending Secrets of entries
-   that no longer hold go, and so does whatever the sweep removed before.
 4. The status as today; a `Ready` Airlock's `problems` are the held-back lines, then `resolved.notes()`.
 
 The value is never logged, never put in a status, an event or an exception's message.
@@ -903,15 +909,17 @@ anew.
 **Implementer:** Sonnet 5.5.
 
 **Files:**
-- Modify: `docs/documents.md`, `docs/configuration.md`, `docs/security.md`; `conformance/README.md` is Tasks 1 and
-  2's
+- Modify: `docs/documents.md`, `docs/configuration.md`, `docs/security.md`, and the sentences this plan makes untrue
+  or incomplete in `docs/api.md`, `docs/develop.md`, `docs/release.md`, `docs/architecture.md` and `docs/install.md`;
+  `conformance/README.md` is Tasks 1 and 2's
 
 - [ ] **Step 1: Write.**
   - `docs/documents.md`: the `lending` block on the Airlock (the design's example, each field, absent or empty lends
     nothing, no wildcard, not to itself, one entry per airlock, no borrowed tool: no tool is lent onward) and the
     borrowed name in a version's `tools` (`<airlock>/<tool>`, the lending version never named, a version without
     code may list one, a gateway none); in "Validation", the loaders' sentences; that a deploy refuses `spec.lending`
-    in a project's file, and that on an install without a backend the block is applied on the Airlock resource; that
+    in a project's file, that on an install without a backend the block is applied on the Airlock resource, and that
+    with the AIsolate UI nothing keeps a lending yet (the backend writes each Airlock from what it stores); that
     what a version may not borrow is in its `status.problems`, with the five sentences of Task 4, and what a block
     names that does not hold in the lending Airlock's, with the three notes of Task 6. One sentence, said once: the
     controller prepares a lending, and no pod serves or calls a lent tool yet.
@@ -948,12 +956,16 @@ Never make another clone unasked. Read its `CONTRIBUTING.md` first.
 
 - [ ] **Step 1: Write the invariants,** beside those of `platform.tools.callsPerMinute`: the controller's settings
   carry `lending.maxAirlocks` at 8 by default and at 3 when set; 0, -3, 2.5, 2147483648 and `many` are refused.
-- [ ] **Step 2: Implement and regenerate;** read the diff of the expected results: one line in the settings.
+- [ ] **Step 2: Implement and regenerate;** read the diff of the expected results: one line in the settings. Where
+  the regeneration also rewrites the images' registry and tag rows of the table and the schema (the deploy flow's
+  pins on `main`, which its commits do not regenerate), keep the lending additions alone and say so in the merge
+  request: those rows are the release's to regenerate.
 - [ ] **Step 3: Run** `tests/chart/test.sh` → PASS.
 - [ ] **Step 4:** The copy of the resource definition (`chart/crds/airlocks.yaml`) is replaced from the release's tag
   by `scripts/sync-app.sh`; this merge request does not edit it and says so, and says that the Role is unchanged.
-- [ ] **Step 5: Commit** `feat: platform.lending.maxAirlocks for lending tools between airlocks`, push, open the
-  merge request; merge only when Federico Cavalieri asks.
+- [ ] **Step 5: Commit** `feat: platform.lending.maxAirlocks for lending tools between airlocks`. The planning
+  session pushes and opens the merge request after the task's review, having looked at that repository's open merge
+  requests and pipelines; merge only when Federico Cavalieri asks.
 
 ### Task 13: The version, the suites, the review of the whole branch and the merge request
 
@@ -1006,3 +1018,19 @@ Never make another clone unasked. Read its `CONTRIBUTING.md` first.
   written there.
 - **Review Focus.** 1: Tasks 2 and 8. 2: Task 9. 3: Tasks 7 and 9. 4: Tasks 6 and 7. 5: Tasks 6 and 7.
 - **Open at approval:** Decisions 7, 8, 9 and 11, the chart's clone, the execution method.
+
+## Changed while executing
+
+The plan above reads as it was carried out. Where the execution left the approved text, the executing session ruled,
+and each ruling is listed with its cost in the merge request:
+
+- Task 2: both doors refuse a borrowed name as written before admission (400, invalid params), so the door test also
+  calls the model's form, and `conformance/cases/door/door.json` pins the written form in both runtimes.
+- Task 6: the two tests on a borrowing airlock that is not in the space named are one parameterized test.
+- Task 7: the lending Airlock's pass prunes before it writes, and `ensureLendingSecrets` returns nothing.
+- Task 11: the pages also correct what this plan made untrue elsewhere, and say that an install with the AIsolate UI
+  keeps no lending yet.
+- Task 12: the chart's merge request leaves the images' rows of the parameter table and the schema to the release.
+- The Global Constraint on revisions: it is a version's revision that a lending never changes.
+- After the review of the whole branch: one wave of tests that pin guarantees (a forged Secret, an invalid lender's
+  space, a deleted lender, the reconcilers' registrations), and one definition of the airlocks a lending block names.
