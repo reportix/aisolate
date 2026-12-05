@@ -8,6 +8,7 @@ import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.DataSource;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
@@ -287,9 +288,10 @@ public class AirlockService {
   }
 
   /**
-   * The form's own checks; its pods' names fit Kubernetes; its tools and handlers are its code's;
-   * and what it resolves over its airlock, its space and the global level resolves ({@link
-   * #unresolved}).
+   * The form's own checks; its pods' names fit Kubernetes; its own tools and its handlers are its
+   * code's, a borrowed tool ({@link BorrowedTool}) none of its code's, so a version without code
+   * may list one; and what it resolves over its airlock, its space and the global level resolves
+   * ({@link #unresolved}).
    *
    * @param jar the version's code, the stored one or the one a deploy brings; null for none
    */
@@ -317,7 +319,13 @@ public class AirlockService {
                 + " version of its own");
       }
     } else {
-      checkCode("tools", "a tool", form.tools(), jar == null ? List.of() : jar.toolNames(), errors);
+      checkCode(
+          "tools",
+          "a tool",
+          // A borrowed tool is the lending airlock's; the controller tells whether it is lent.
+          form.tools().stream().filter(name -> !BorrowedTool.isBorrowed(name)).toList(),
+          jar == null ? List.of() : jar.toolNames(),
+          errors);
       checkCode(
           "context_preparators",
           "a context preparator",
