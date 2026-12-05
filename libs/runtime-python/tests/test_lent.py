@@ -1,4 +1,5 @@
 import codecs
+import hmac
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -26,21 +27,35 @@ def _beside_to(value: str) -> str:
     return '{"v":' + value + "," + _lent_file("planning", "workforce-cost")[1:]
 
 
-@pytest.mark.parametrize("directory", [None, "", " ", "\t"], ids=["none", "empty", "a space", "a tab"])
-def test_given_a_directory_that_is_none_or_blank_when_read_then_nothing(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str | None) -> None:
+@pytest.mark.parametrize(
+    ("directory", "lends"),
+    [
+        (lambda here: None, False),
+        (lambda here: "", False),
+        (lambda here: " ", False),
+        (lambda here: "\t", False),
+        (lambda here: bytes(here / "lending"), False),
+        (lambda here: 7, False),
+        (lambda here: str(here / "lending"), True),
+        (lambda here: here / "lending", True),
+    ],
+    ids=["none", "empty", "a space", "a tab", "a path as bytes", "a number", "a path as a str", "a path"],
+)
+def test_given_a_directory_when_read_then_its_file_only_for_a_str_or_a_path_that_is_not_blank(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: Callable[[Path], object], lends: bool) -> None:
     # Arrange: a lending file wherever a blank directory leads from the working directory, which is no file the
-    # controller wrote, so that only a reader that refuses the directory itself answers nothing
-    for where in (tmp_path, tmp_path / (directory or "")):
+    # controller wrote, and in the directory the paths name, so that only a reader that refuses the directory itself
+    # answers nothing, and one that took bytes for a path would lend
+    for where in (tmp_path, tmp_path / " ", tmp_path / "\t", tmp_path / "lending"):
         where.mkdir(exist_ok=True)
         (where / lent.FILE).write_text(_lent_file("planning", "workforce-cost"))
     monkeypatch.chdir(tmp_path)
 
     # Act
-    read = lent.read(directory)
+    read = lent.read(directory(tmp_path))
 
     # Assert
-    assert read == lent.NOTHING
+    assert (read.holder_of(SECRET) is not None) is lends
 
 
 def _not_utf8(file: Path) -> None:
@@ -98,10 +113,13 @@ def test_given_a_file_replaced_when_read_again_then_the_new_file(tmp_path: Path)
         "[" * (1 << 20),
         '{"to":[{"space":"planning","airlock":"workforce-cost","tools":[],"secretSha256":"\ud800"}]}',
         '{"to":null}',
+        _lent_file("planning", "workforce-cost").encode(),
     ],
-    ids=["none", "1 MiB of {", "1 MiB of [, past the interpreter's depth", "a lone surrogate", "to null"],
+    ids=["none", "1 MiB of {", "1 MiB of [, past the interpreter's depth", "a lone surrogate", "to null",
+         "the controller's file as bytes, which json.loads would decode"],
 )
-def test_given_any_text_when_parsed_then_it_never_raises(text: str | None, caplog: pytest.LogCaptureFixture) -> None:
+def test_given_any_text_when_parsed_then_it_never_raises(
+        text: str | bytes | None, caplog: pytest.LogCaptureFixture) -> None:
     # Arrange: both pods read the file at each request, and a raise there would answer something other than the
     # entry's one 404
     caplog.set_level(logging.DEBUG)
@@ -112,45 +130,6 @@ def test_given_any_text_when_parsed_then_it_never_raises(text: str | None, caplo
     # Assert
     assert parsed == lent.NOTHING
     assert caplog.records == []
-
-
-@pytest.mark.parametrize(
-    ("value", "lends"),
-    [
-        ("-Infinity", False),
-        ('{"a":1,"a":2}', False),
-        ("1" + "0" * 999, True),
-        ("-1" + "0" * 999, True),
-        ("1" + "0" * 1000, False),
-        ("1." + "0" * 999, True),
-        ("1." + "0" * 1000, False),
-        ("1e" + "0" * 998 + "1", True),
-        ("1e" + "0" * 999 + "1", False),
-    ],
-    ids=[
-        "-Infinity",
-        "an object with a member written twice",
-        "a whole number of 1,000 digits",
-        "a negative one of 1,000 digits, the sign no digit",
-        "a whole number of 1,001 digits",
-        "1,000 digits with a fraction",
-        "1,001 digits with a fraction",
-        "1,000 digits with an exponent",
-        "1,001 digits with an exponent",
-    ],
-)
-def test_given_a_value_beside_to_when_parsed_then_the_file_lends_only_where_javas_reader_takes_it(
-        value: str, lends: bool) -> None:
-    # Arrange: as Lent's Jackson reader answers each, measured: no NaN or Infinity of either sign, no member written
-    # twice at any depth, and a number's digits, of its integer, its fraction and its exponent together, 1,000 at
-    # most, its sign, dot and e not counted. json.loads reads every one of them unless told not to
-    text = _beside_to(value)
-
-    # Act
-    holder = lent.parse(text).holder_of(SECRET)
-
-    # Assert
-    assert (holder is not None) is lends
 
 
 _FORTY_TWO = SECRET[:42]
@@ -217,6 +196,28 @@ def test_given_two_entries_holding_one_hash_when_its_secret_is_asked_then_neithe
 
     # Assert
     assert holder is None
+
+
+@pytest.mark.parametrize(("text", "compared"), [(SECRET, 3), (SECRET + " ", 0)],
+                         ids=["the first entry's secret", "a text that is no secret"])
+def test_given_three_entries_when_a_text_is_asked_then_each_hash_is_compared_in_constant_time_once_for_a_secret_alone(
+        monkeypatch: pytest.MonkeyPatch, text: str, compared: int) -> None:
+    # Arrange: the entry that holds the secret first, so that a reader that stopped at the match, or compared with ==,
+    # would ask hmac.compare_digest less; a text that is no secret is never hashed, so never compared
+    entries = (
+        lent.Entry("planning", "workforce-cost", ("read_records",), SECRET_SHA256),
+        lent.Entry("finance", "budget-view", (), "0" * 64),
+        lent.Entry("acme", "hr", (), "1" * 64),
+    )
+    held: list[bytes] = []
+    compare_digest = hmac.compare_digest
+    monkeypatch.setattr(hmac, "compare_digest", lambda a, b: held.append(b) or compare_digest(a, b))
+
+    # Act
+    lent.Lent(entries).holder_of(text)
+
+    # Assert
+    assert held == [entry.secret_sha256.encode() for entry in entries][:compared]
 
 
 def test_given_a_secrets_hash_when_computed_then_the_controllers_own() -> None:

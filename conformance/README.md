@@ -1319,17 +1319,25 @@ entry that holds the secret's hash, its tools in the file's order, or `null` for
 and asks it for the secret's holder (`holderOf`, `holder_of`).
 
 Pinned: the file is the controller's or it lends nothing. It is read only when it is one JSON object whose `to` is an
-array of objects, each with `space` and `airlock` strings that are not empty (the empty string exactly, never blank),
-`tools` an array of strings (`[]` lends no tool: `tools-empty`) and `secretSha256` 64 characters of `0-9a-f`, with no
-airlock in two entries and no hash in two entries. A member the reader does not know is ignored, in an entry or beside
-`to` (`an-unknown-member`), so a newer controller's file still reads. Any other text lends nothing whole, and so does a
-missing file: the empty text, a text cut short, YAML, a second value after the object, the array alone, `to` an object
-or absent, an entry without a hash, with one in capitals or of 63 characters, without tools, with `tools` a string or a
-tool that is a number, an empty airlock, an absent space, a member written twice (`secretSha256` in an entry, `to`
-with the entries first or last), and, even in a member the reader does not know, a value that is no JSON (`NaN`,
-`Infinity`) or a number of more than 1,000 digits. Python's `json.loads` reads a repeated member, `NaN`, `Infinity`
-and such a number unless told not to; the Java reader refuses each (`STRICT_DUPLICATE_DETECTION`, and Jackson's own
-grammar and 1,000-digit limit). No entry of a file that is not the controller's is believed, an intact one included.
+array of objects, each with `space` and `airlock` strings that are not empty (the empty string exactly, never blank: one
+space is read, `airlock-blank`), `tools` an array of strings (`[]` lends no tool: `tools-empty`) and `secretSha256` 64
+characters of `0-9a-f`, with no airlock in two entries and no hash in two entries. A member the reader does not know is
+ignored, in an entry or beside `to` (`an-unknown-member`), so a newer controller's file still reads. Any other text
+lends nothing whole, and so does a missing file: the empty text, a text cut short, YAML, a second value after the
+object, the array alone, `to` an object or absent, an entry that is no object, an entry without a hash, with one in
+capitals or of 63 or 65 characters, without tools, with `tools` a string or a tool that is a number, an empty airlock,
+an absent space, a member written twice at any depth (`secretSha256` in an entry, `to` with the entries first or last, a
+member of an object in a member the reader does not know), and, even in a member the reader does not know, a value that
+is no JSON (`NaN`, `Infinity`, `-Infinity`) or a number of more than 1,000 digits, those of its integer, its fraction
+and its exponent counted together and its sign, dot and `e` not (1,000 are read, with a minus sign, a fraction or an
+exponent alike). The Java reader refuses each by Jackson's own grammar, its 1,000-digit limit and
+`STRICT_DUPLICATE_DETECTION`; Python's `json.loads` reads a repeated member, `NaN`, `Infinity` and such a number unless
+told not to, so the Python reader refuses them with hooks of its own. Both lend nothing from bytes that are not UTF-8
+(`LentTest`, `test_lent.py`). Two differences are left, and no case holds them: the Java reader refuses, and the Python
+reader reads, a text nested deeper than Jackson's 500 levels yet within the Python interpreter's own depth (past it the
+Python reader lends nothing either), and a member name of more than 50,000 UTF-16 units. Only the writer of the
+version's Secret can write such a file, and that writer can lend anything with a valid one. No entry of a file that is
+not the controller's is believed, an intact one included.
 So a case that breaks an entry breaks the last one and sends the secret of the first, which it leaves intact: a reader
 that kept the entries before a broken one, or skipped the broken one, would answer it. The cases of one airlock or one
 hash in two entries add a third entry for the same reason.

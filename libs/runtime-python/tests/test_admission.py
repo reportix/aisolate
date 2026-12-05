@@ -99,30 +99,17 @@ _EMPLOYEE = {"sub": "u-2", "email": "eric@example.com", "azp": "acme-chat", "rea
             "eric@example.com", "agents", ["employee"], ["employee"], ["agents"], (), None),
         lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"]),
         lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"], (), None),
-    ],
-    ids=["failure", "failure-positional", "admits", "principal", "principal-positional", "tool-caller-failure",
-         "tool-caller-failure-positional", "tool-caller-principal", "tool-caller-principal-positional"],
-)
-def test_given_testers_left_out_when_admission_asked_then_the_call_fails_at_once(ask: Any) -> None:
-    # Arrange: a caller that forgot the list would open every draft, so none may leave it out
-
-    # Act / Assert
-    with pytest.raises(TypeError):
-        ask()
-
-
-@pytest.mark.parametrize(
-    "ask",
-    [
         lambda: admission.lending_failure("eric@example.com", "workforce-chat", ["employee"], ["employee"]),
         lambda: admission.lending_failure("eric@example.com", "workforce-chat", ["employee"], ["employee"], (), None),
         lambda: Principal.of(_EMPLOYEE).lending_admission_failure(["employee"]),
         lambda: Principal.of(_EMPLOYEE).lending_admission_failure(["employee"], (), None),
     ],
-    ids=["lending-failure", "lending-failure-positional", "lending-principal", "lending-principal-positional"],
+    ids=["failure", "failure-positional", "admits", "principal", "principal-positional", "tool-caller-failure",
+         "tool-caller-failure-positional", "tool-caller-principal", "tool-caller-principal-positional",
+         "lending-failure", "lending-failure-positional", "lending-principal", "lending-principal-positional"],
 )
-def test_given_testers_left_out_when_lending_admission_asked_then_the_call_fails_at_once(ask: Any) -> None:
-    # Arrange: a caller that forgot the list would open every draft at the lending entry, so none may leave it out
+def test_given_testers_left_out_when_admission_asked_then_the_call_fails_at_once(ask: Any) -> None:
+    # Arrange: a caller that forgot the list would open every draft, so none may leave it out
 
     # Act / Assert
     with pytest.raises(TypeError):

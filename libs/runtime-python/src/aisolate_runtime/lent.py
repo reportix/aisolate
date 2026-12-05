@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,11 +75,14 @@ NOTHING: Final = Lent()
 """What a version lends that lends nothing, or whose file is not the controller's."""
 
 
-def read(directory: str | None) -> Lent:
-    """The file of that directory; :data:`NOTHING` for a None or blank directory and for any file :func:`parse`
-    refuses. Never raises."""
-    # A blank directory would resolve the file against the pod's working directory
-    if directory is None or not directory.strip():
+def read(directory: str | os.PathLike[str] | None) -> Lent:
+    """The file of that directory, a ``str`` or a path; :data:`NOTHING` for anything else, for a blank directory and
+    for any file :func:`parse` refuses. Never raises."""
+    if isinstance(directory, os.PathLike):
+        directory = os.fspath(directory)
+    # A blank directory would resolve the file against the pod's working directory. strip() takes a few characters for
+    # white space that Java's isBlank does not (a no-break space), so it errs toward lending nothing.
+    if not isinstance(directory, str) or not directory.strip():
         return NOTHING
     try:
         # Bytes decoded strictly, as Java's Files.readString: no newline translated, no byte replaced, and a
@@ -99,9 +103,12 @@ def parse(text: str | None) -> Lent:
     if not isinstance(text, str):
         return NOTHING
     try:
-        # What Jackson refuses and json.loads would read is refused here too, at any depth: a member written twice,
-        # NaN and Infinity, and a number of more than 1,000 digits. A second value after the object, json.loads
-        # refuses by itself.
+        # Refused as the Java reader refuses them, at any depth, though json.loads would read them: a member written
+        # twice, NaN and Infinity, and a number of more than 1,000 digits. A second value after the object json.loads
+        # refuses by itself, and read refuses text that is not UTF-8. Two of Jackson's limits are not held: nesting
+        # deeper than its 500 levels (json.loads reads to the interpreter's own depth, past which nothing is lent) and
+        # a member name of more than 50,000 UTF-16 units. Only the writer of the version's Secret can write either,
+        # and that writer can lend anything with a valid file.
         file = json.loads(text, object_pairs_hook=_once, parse_constant=_no_constant, parse_int=_int,
                           parse_float=_float)
     except (ValueError, RecursionError):
