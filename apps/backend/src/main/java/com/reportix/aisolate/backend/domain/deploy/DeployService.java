@@ -218,7 +218,8 @@ public class DeployService {
   /**
    * What the code carries and the file lists nowhere: the model cannot call that tool, that handler
    * never runs. A name the file lists and the code lacks is refused by the loader (tools) and the
-   * version's own check (handlers).
+   * version's own check (handlers), unless it is a borrowed tool ({@code <airlock>/<tool>}), which
+   * is the lending airlock's and never the code's.
    *
    * @param version the project's AirlockVersion as the scan read it
    */

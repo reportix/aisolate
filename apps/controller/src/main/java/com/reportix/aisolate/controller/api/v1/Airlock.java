@@ -33,8 +33,8 @@ import io.fabric8.kubernetes.model.annotation.Version;
         "!has(self.spec.conversations) || !has(self.spec.conversations.retentionDays)"
             + " || self.spec.conversations.retentionDays >= 1",
     message = "spec.conversations.retentionDays must be at least 1")
-// size() alone: a rule walking the entries and their tools may cost more than the API server
-// admits in a definition, so those checks stay the loader's
+// has() and size() alone, never a walk: a rule walking the entries and their tools may cost more
+// than the API server admits in a definition, so those checks stay the loader's
 @ValidationRule(
     value =
         "!has(self.spec.lending) || !has(self.spec.lending.to) || size(self.spec.lending.to) == 0"
