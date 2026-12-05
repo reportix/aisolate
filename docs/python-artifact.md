@@ -69,6 +69,9 @@ Field by field (every key is required; `null` where the schema allows it):
 | `rules[]` | the zip's rule files | `RuleSetFiles` |
 | `vendored[]` | `{name, version}` of each distribution under `vendor/` | — |
 
+A handler's conversation (`exchange.conversation`) is the one the request carries when it comes in OpenAI's format: its
+`id` is `default` and each earlier question's `at` is `None` ([Develop, Conversations](develop.md#conversations)).
+
 ## Delivery and loading (the pods)
 
 - At start, before serving (readiness stays DOWN until it succeeds; any failure exits non-zero with one log line):

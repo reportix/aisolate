@@ -1,5 +1,6 @@
 package com.reportix.aisolate.airlock.domain.chat.audit;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.reportix.aisolate.sdk.Verdict;
 import java.time.Instant;
@@ -16,6 +17,13 @@ import tools.jackson.databind.annotation.JsonNaming;
  * tools; a call the door relays has a line of its own ({@link ToolCallLine}). It holds provenance,
  * never rows. Every field is described once, in docs/security.md, Audit trail.
  *
+ * @param format {@code openai} on every line of a request in OpenAI's chat completion format to a
+ *     chat version; null, and then not written at all, on a line of the chat endpoint, of the door
+ *     to the tools or of a gateway, so its bytes stay those every reader of the trail already
+ *     takes. Readable on a sealed line as on a clear one, it is no part of the seal
+ * @param callerSystemText {@code ignored} when such a request held a system or developer message,
+ *     which the exchange never reads; null, and not written, otherwise. Readable and no part of the
+ *     seal, as {@code format}
  * @param conversation the conversation the chat request named, whether or not its airlock keeps
  *     conversations; null when it named none. The client's own id, up to 64 letters, digits, - and
  *     _, which may spell words; readable on a sealed line as on a clear one, it is no part of the
@@ -32,6 +40,8 @@ public record AuditEvent(
     String revision,
     String user,
     String client,
+    @JsonInclude(JsonInclude.Include.NON_NULL) String format,
+    @JsonInclude(JsonInclude.Include.NON_NULL) String callerSystemText,
     String conversation,
     String question,
     String answer,
@@ -124,13 +134,11 @@ public record AuditEvent(
   }
 
   /**
-   * A chat request the airlock turned away before any exchange: nothing ran, nothing was answered;
-   * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}. {@code
-   * conversation} is the one the request named, null when it named none, as on an exchange's line.
-   * A gateway's refusal names no conversation and no question, and its reason is also one of the
-   * header's ({@code on_behalf_of_unlisted}, {@code on_behalf_of_person}, {@code
-   * on_behalf_of_invalid}) or the body's ({@code size}, {@code invalid}, {@code field}, {@code
-   * unsupported}, {@code model}).
+   * A request of the chat endpoint, or of a gateway, the airlock turned away: {@link
+   * #refusal(Instant, String, String, String, String, String, String, String, String,
+   * RequestFormat, String, String, long)} with {@link RequestFormat#CHAT}, so the line names no
+   * format. A gateway's request is OpenAI's too, but {@code format} names a chat version's request
+   * in OpenAI's format alone.
    */
   public static AuditEvent refusal(
       Instant ts,
@@ -145,6 +153,45 @@ public record AuditEvent(
       String question,
       String reason,
       long durationMs) {
+    return refusal(
+        ts,
+        traceId,
+        space,
+        airlock,
+        version,
+        revision,
+        user,
+        client,
+        conversation,
+        RequestFormat.CHAT,
+        question,
+        reason,
+        durationMs);
+  }
+
+  /**
+   * A chat request the airlock turned away before any exchange: nothing ran, nothing was answered;
+   * {@code reason} is {@code role}, {@code client} or, from a draft, {@code tester}. {@code
+   * conversation} is the one the request named, null when it named none, and {@code format} how the
+   * request came, as on an exchange's line. A gateway's refusal names no conversation and no
+   * question, and its reason is also one of the header's ({@code on_behalf_of_unlisted}, {@code
+   * on_behalf_of_person}, {@code on_behalf_of_invalid}) or the body's ({@code size}, {@code
+   * invalid}, {@code field}, {@code unsupported}, {@code model}).
+   */
+  public static AuditEvent refusal(
+      Instant ts,
+      String traceId,
+      String space,
+      String airlock,
+      String version,
+      String revision,
+      String user,
+      String client,
+      String conversation,
+      RequestFormat format,
+      String question,
+      String reason,
+      long durationMs) {
     return new AuditEvent(
         ts,
         Event.REFUSAL,
@@ -155,6 +202,8 @@ public record AuditEvent(
         revision,
         user,
         client,
+        format.format(),
+        format.callerSystemText(),
         conversation,
         question,
         null,
@@ -208,6 +257,8 @@ public record AuditEvent(
         revision,
         user,
         client,
+        null,
+        null,
         null,
         null,
         null,

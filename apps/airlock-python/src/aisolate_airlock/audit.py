@@ -11,6 +11,7 @@ import re
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -54,21 +55,54 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(canonical_rows(rows).encode("utf-8")).hexdigest()
 
 
+@dataclass(frozen=True)
+class RequestFormat:
+    """How a request reached the airlock, as its audit line names it (``RequestFormat``): on the chat endpoint, or in
+    OpenAI's chat completion format. The line writes each field only when it is set, so a line of the chat endpoint
+    keeps the bytes it had before OpenAI's format.
+
+    ``format`` is ``openai`` for a request in OpenAI's format, None for the chat endpoint's; ``caller_system_text`` is
+    ``ignored`` when such a request held a system or developer message, which the exchange never reads, else None."""
+
+    format: str | None
+    caller_system_text: str | None
+
+    @staticmethod
+    def openai(sent_system_text: bool) -> RequestFormat:
+        """A request in OpenAI's format; ``sent_system_text`` whether its body held a system or developer message."""
+        return RequestFormat("openai", "ignored" if sent_system_text else None)
+
+
+CHAT = RequestFormat(None, None)
+"""The chat endpoint's: its lines carry neither field."""
+
+
 def _line(ts, event, trace_id, space, airlock, version, revision, user, client, conversation, question, answer,
-          outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms) -> dict:
-    """Every field always present, in the schema's order; ``conversation`` the id the request named, None for none."""
-    return {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
-            "version": version, "revision": revision, "user": user, "client": client, "conversation": conversation,
-            "question": question, "answer": answer, "outcome": outcome, "reason": reason, "tools": tools,
-            "evidence": evidence, "verifiers": verifiers, "figures": figures, "grounding": grounding, "model": model,
-            "duration_ms": duration_ms}
+          outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms, *, format=None,
+          caller_system_text=None) -> dict:
+    """In the schema's order, every field always present but ``format`` and ``caller_system_text``, each after
+    ``client`` only when it is set: absent, not null, on a line of the chat endpoint. The two come last, as keywords,
+    so a caller passing the other fields in their order passes them as before. ``conversation`` the id the request
+    named, None for none."""
+    line = {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
+            "version": version, "revision": revision, "user": user, "client": client}
+    if format is not None:
+        line["format"] = format
+    if caller_system_text is not None:
+        line["caller_system_text"] = caller_system_text
+    line.update({"conversation": conversation, "question": question, "answer": answer, "outcome": outcome,
+                 "reason": reason, "tools": tools, "evidence": evidence, "verifiers": verifiers, "figures": figures,
+                 "grounding": grounding, "model": model, "duration_ms": duration_ms})
+    return line
 
 
 def refusal(ts, trace_id, space, airlock, version, revision, user, client, conversation, question, reason,
-            duration_ms) -> dict:
-    """A chat request turned away before any exchange (``AuditEvent.refusal``)."""
+            duration_ms, *, request_format: RequestFormat = CHAT) -> dict:
+    """A chat request turned away before any exchange (``AuditEvent.refusal``); ``conversation`` the one it named and
+    ``request_format`` how it came, as on an exchange's line."""
     return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, conversation, question,
-                 None, "refused", reason, [], [], [], None, None, None, duration_ms)
+                 None, "refused", reason, [], [], [], None, None, None, duration_ms, format=request_format.format,
+                 caller_system_text=request_format.caller_system_text)
 
 
 def door_refusal(ts, trace_id, space, airlock, version, revision, user, client, tool, args, reason,
@@ -128,10 +162,15 @@ _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERRO
 class ExchangeAudit:
     """What one exchange's line is made of, gathered from its events and its model calls."""
 
-    def __init__(self, airlock, user: str | None, client: str | None, conversation: str | None, question: str):
+    def __init__(self, airlock, user: str | None, client: str | None, conversation: str | None, question: str, *,
+                 request_format: RequestFormat = CHAT):
         self.airlock = airlock
         self.user = user
         self.client = client
+        # Read here, before the exchange runs: a request_format of None raises now, not when the line is built after
+        # the exchange, which would lose its line
+        self.format = request_format.format
+        self.caller_system_text = request_format.caller_system_text
         self.conversation = conversation
         self.question = question
         self.tools: dict[str, dict] = {}
@@ -209,7 +248,7 @@ class ExchangeAudit:
                      None if error else self.figures, None if error else self.grounding,
                      {"provider": a.model, "name": self.model_name, "calls": self.model_calls,
                       "input_tokens": self.input_tokens, "output_tokens": self.output_tokens},
-                     duration_ms)
+                     duration_ms, format=self.format, caller_system_text=self.caller_system_text)
 
     def _cited(self, said: str | None) -> list[str]:
         named = set(_CITATION.findall(said)) if said is not None else set()

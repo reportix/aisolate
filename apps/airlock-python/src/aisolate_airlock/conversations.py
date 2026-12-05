@@ -16,6 +16,7 @@ import logging
 import re
 import threading
 from collections import deque
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -103,6 +104,27 @@ class _Forgotten:
 def none(requested: str | None) -> OpenConversation:
     """The conversation of an airlock that keeps none."""
     return _Forgotten(requested)
+
+
+class _Carried:
+    """A conversation the caller carries: what it sent, and nothing is recorded."""
+
+    __slots__ = ("requested", "view")
+
+    def __init__(self, earlier: Sequence[str]):
+        self.requested = None
+        self.view = Conversation(DEFAULT_ID, tuple(PastQuestion(text, None) for text in earlier))
+
+    async def record(self, at: datetime, trace_id: str | None, question: str, answer: str | None) -> None:
+        pass
+
+
+def carried(earlier: Sequence[str]) -> OpenConversation:
+    """The conversation a caller carries in its request, as OpenAI's chat completion format does: it names none, so
+    the view's id reads ``default``, as for a chat request that names none; ``earlier`` its earlier questions, oldest
+    first, each without a time, ``at`` None, which that format does not say. Nothing is recorded in it, whether the
+    airlock keeps conversations or not: nothing is stored for such a request."""
+    return _Carried(earlier)
 
 
 class InProcessConversations:

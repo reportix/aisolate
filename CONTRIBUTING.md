@@ -133,6 +133,23 @@ The gateway has two opt-in proofs of its own, neither run in CI:
   `E2E_DEVELOPER_*`, `E2E_AUDITOR_*`, `E2E_ASKER_*`, `E2E_REPORTING_SECRET`), and it runs with `uv run --no-project
   --with openai==3.57.0 --with httpx==0.28.1 scripts/e2e-gateway.py`.
 
+A chat version's OpenAI paths have their own opt-in proof:
+
+`scripts/e2e-openai.py` drives a chat version of an existing airlock in OpenAI's format
+([OpenAI's format](docs/integrate.md#openais-format)) with OpenAI's Python client: the OpenAI base from discovery, the
+model list, a plain question with a system message answered with evidence and usage (asked again while it holds no
+evidence, three times in all), a streamed one (a content chunk, a last chunk with the usage and `aisolate`, then
+`[DONE]`), a conversation carried in the request, the refusals (`tools` 400, another model 404, a person the airlock
+does not admit 403, a forged token 401), the person's conversations unchanged at the version's history endpoint, and,
+as the auditor, the run's lines: `format: openai` on each, `caller_system_text: ignored` on the plain question's alone,
+the outsider's refusal, no other line of the asker's (so none for the 400 and the 404, which the asker sent), each
+sealed and no marker text in a readable part. It needs an install that seals and an airlock that keeps conversations
+and whose model calls tools, so CI does not run it; run it once against a Java version and once against a Python one.
+It creates nothing and leaves behind the audit lines of its exchanges and of the outsider's refusal, which its last line
+counts; its header names the options and the people it signs in as (`E2E_ASKER_*`, `E2E_OUTSIDER_*`,
+`E2E_AUDITOR_*`), and it runs with `uv run --no-project --with openai==3.57.0 --with httpx==0.28.1
+scripts/e2e-openai.py`. Lint it with `uvx ruff@0.17.6 check scripts/e2e-openai.py`.
+
 ## Conventions
 
 - Tests are named `given<State>_when<Action>_then<Outcome>` and structured with `// Arrange`, `// Act`,

@@ -47,14 +47,18 @@ public class SecurityConfig {
    */
   public static final String RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 
-  /** What a gateway's paths end in, after its version's path: OpenAI's base path. */
+  /**
+   * What a version's OpenAI paths end in, after its version's path: OpenAI's base path. A gateway
+   * answers there, and a chat version too, beside its chat endpoint.
+   */
   public static final String OPENAI_BASE_PATH = "/openai/v1";
 
   /**
-   * A gateway's paths, its base URL and all under it, matched as Spring routes a request: on the
-   * path within the process, segment by segment, each decoded. So {@code %6Fpenai} is a gateway's
-   * path as its controller would serve it, and another path that merely holds {@code /openai/v1/},
-   * such as the backend's for an airlock named {@code openai} and its version {@code v1}, is not.
+   * A version's OpenAI paths, a gateway's or a chat version's, its base URL and all under it,
+   * matched as Spring routes a request: on the path within the process, segment by segment, each
+   * decoded. So {@code %6Fpenai} is such a path as its controller would serve it, and another path
+   * that merely holds {@code /openai/v1/}, such as the backend's for an airlock named {@code
+   * openai} and its version {@code v1}, is not. The name is older than chat versions' paths.
    */
   private static final RequestMatcher GATEWAY_PATHS =
       PathPatternRequestMatcher.pathPattern(

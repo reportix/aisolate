@@ -10,7 +10,8 @@ leaves those versions out, as the sample chat does, since a gateway has no chat 
 
 A system that speaks OpenAI's chat completions API asks a **gateway** instead, with OpenAI's own client: [Point an
 OpenAI
-client at a gateway](#point-an-openai-client-at-a-gateway).
+client at a gateway](#point-an-openai-client-at-a-gateway). It can also ask a chat version in that format, and get the
+airlock's own answer, grounded and checked: [OpenAI's format](#openais-format).
 
 ## The JSON answer
 
@@ -215,6 +216,106 @@ system that wants one pair of lines per call sets `max_retries=0` and decides it
 A request is at most `platform.gateway.maxRequestBytes` (1 MiB by default): a longer history is 413, and the
 system sends less of it. The same token and key rules apply to `GET …/models`, which a client reads to list the
 models: it writes no audit line when admitted, and a `refusal` line when refused at admission.
+
+## OpenAI's format
+
+A chat version answers OpenAI's chat completions API too, beside its chat endpoint. This is not a gateway: a gateway
+relays the request to a provider's model, while a chat version runs the exchange as a question from its chat endpoint
+runs, through admission, its tools, grounding and verifiers, and answers in OpenAI's format. A system that speaks that
+format, an agent framework or a product with a "custom model" setting, asks an airlock with OpenAI's own client and
+needs nothing installed.
+
+- **The base URL** is the version's `endpoint` in discovery (`GET /v1/airlocks`, `kind: chat`) with `/chat` replaced by
+  `/openai/v1`: `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`. Discovery lists no other
+  address for it. The client appends `/chat/completions` and `/models`. A gateway's `endpoint` is already its OpenAI
+  base, and relays to a model: leave it to the [section above](#point-an-openai-client-at-a-gateway).
+- **The API key is the person's token**, signed in as on this page's [Sign in](#sign-in): the same token and the same
+  admission as for a chat (a role the space or the airlock lists, a caller and a client the airlock admits; a draft
+  answers its testers alone).
+- **The `model` is the airlock's id**, the one entry `GET …/models` lists. Any other is 404 `model_not_found`.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://aisolate.example.com/v1/spaces/acme/airlocks/hr/versions/v1/openai/v1",
+    api_key=token,            # the person's access token from the identity provider
+    max_retries=0,            # a retried 502 would be an exchange of its own (the errors, below)
+)
+
+answer = client.chat.completions.create(
+    model="hr",               # the airlock's id
+    messages=[{"role": "user", "content": "What is my gross salary?"}],
+)
+print(answer.choices[0].message.content)
+print(answer.model_extra["aisolate"]["provenance"])   # the airlock's own answer document
+```
+
+**What is read.** The last message must be a `user` message with text content: it is the question, held to the chat
+endpoint's rule (not blank, at most 4,000 characters, counted in UTF-16 units). The `user` messages before it are the
+conversation's earlier questions, the last 20, oldest first; every one of them is held to the same rule, those before
+the last 20 too. They are the conversation the caller carries: its id reads `default`, as for a chat request that names
+none, and each earlier question has no time. They reach the airlock's conversation memory handlers
+([Conversations](develop.md#conversations)), which decide what the model is told of them; an airlock with none answers
+each question on its own. Earlier `assistant` and `tool` messages are not used: the airlock answers from its own tools
+and its own earlier questions, not from an answer another system wrote. The text parts of a message, when `content` is
+an array of `{"type": "text", "text": …}`, are joined with a line break.
+
+**What is ignored.** `system` and `developer` messages are not read, whatever they say: the airlock's own prompt is
+the only system text the model sees. The audit line records that the caller sent some
+([Audit](audit.md#a-request-in-openais-format)). Also ignored, whatever their value, are `temperature`, `top_p`,
+`max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty` and `presence_penalty`: the airlock decides
+its model's settings. `stream_options` is accepted (its only key is `include_usage`) and not read: the last chunk of a
+stream always carries the usage. A field set to `null` counts as absent.
+
+**What is refused**, as 400 and never dropped:
+
+| Code | When | `param` |
+|---|---|---|
+| `unsupported` | `tools` or `tool_choice`, whatever their value (an airlock runs its own tools); `response_format` other than `{"type": "text"}`; `n` other than 1; a content part that is not `text` (an image, audio or a file) | the field's path |
+| `field` | any other field, `user` among them: the person comes from the token | the field's path |
+| `invalid` | a body that is not one JSON object in UTF-8 with each key once, a value of the wrong shape, a last message that is not a `user` message, a question that is blank or too long | the value's path, or null for the body |
+
+**The answer.** A `chat.completion` with one choice: the answer's text as `message.content` (`role` `assistant`,
+`finish_reason` `stop`), `usage` (the tokens the airlock's model used over the whole exchange: `prompt_tokens`,
+`completion_tokens`, `total_tokens`; a count the provider did not report is 0, and `usage` is `null` when it reported
+neither), and a member OpenAI's format does not
+have, `aisolate`: the chat endpoint's JSON answer document ([The JSON answer](#the-json-answer)), whole, with its
+figures, sources, quotes and provenance. A client that reads only `choices` gets the answer's text; one that wants the
+grounding reads `aisolate`. The `id` is `chatcmpl-` and the exchange's trace id, `created` the second the request
+arrived, and `model` the airlock's id.
+
+**The stream.** `stream: true` answers 200 as soon as the request has passed admission, and then sends `data: <JSON>`
+events: one chunk whose delta is `{"role": "assistant", "content": <the answer>}` with `finish_reason` `stop`, then a
+last chunk with `"choices": []`, the `usage` and `aisolate`, then `data: [DONE]`. The answer comes whole in its one
+chunk, once the airlock has grounded it: the stream is not the model's tokens. An exchange that fails after
+the stream opened ends it with OpenAI's error object as its last event, and no `[DONE]`, so OpenAI's client raises an
+error instead of returning an empty answer.
+
+**The errors**, all in OpenAI's error format, `{"error": {"message", "type", "param", "code"}}`:
+
+| Status | `type` / `code` | When |
+|---|---|---|
+| 400 | `invalid_request_error` / `invalid`, `field`, `unsupported` | The body, as above |
+| 401 | `invalid_request_error` / `invalid_api_key` | No token, or an invalid one |
+| 403 | `permission_error` / `forbidden` | Admission refused: a role, a caller, a client or a tester |
+| 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model that is not the airlock's id; a path that names no version of the pod |
+| 502 | `server_error` / `exchange_failed` | The exchange could not complete: the message is the sentence the chat endpoint tells |
+| 503 | `server_error` / `audit_unavailable` | The audit trail could not take the exchange's line: nothing ran, so asking again is safe |
+
+OpenAI's clients retry a 5xx by themselves, twice by default (`max_retries` in Python, `maxRetries` in Node and Java).
+A 503 retried is harmless, since nothing ran; a 502 retried is an exchange of its own, its tools run again and its own
+audit line written. Set the client's retries to 0 (`OpenAI(max_retries=0, …)`), or accept that each retry is an
+exchange. A stream that fails once open is not retried: its status was 200.
+
+A body past the ingress controller's limit, 1 MiB by default, never reaches the airlock: the ingress answers 413 with
+a page of its own, not OpenAI's error object, and no line is written. A long conversation carried in `messages` is the
+likely way to reach it ([API](api.md#an-airlock-in-openais-format)).
+
+**Nothing is stored.** The airlock opens no conversation and appends nothing, even when it keeps conversations: the
+caller carries its own, and the person's history does not show these exchanges: neither the airlock's history
+endpoints nor the chat that reads them. The audit trail does:
+an exchange in this format leaves the line any exchange leaves, and a refusal the line any refusal leaves.
 
 ## An agent's own tools
 

@@ -2,6 +2,8 @@ import decimal
 import json
 from pathlib import Path
 
+import pytest
+
 
 def conformance_dir() -> Path:
     for parent in Path(__file__).resolve().parents:
@@ -24,3 +26,22 @@ SPANS = InMemorySpanExporter()
 _provider = TracerProvider()
 _provider.add_span_processor(SimpleSpanProcessor(SPANS))
 trace.set_tracer_provider(_provider)
+
+# After the tracer provider is set: support imports the pod, whose tracer is taken at import
+from support import INGEST_TOKEN, ConversationBackend  # noqa: E402
+
+
+@pytest.fixture
+def conversation_backend():
+    """The backend's conversation calls, for the memory lab's pods (support.lab)."""
+    stub = ConversationBackend(INGEST_TOKEN)
+    yield stub
+    stub.stop()
+
+
+@pytest.fixture
+def ingest_token_file(tmp_path):
+    """The memory lab's ingest token, as the pod reads it from its file."""
+    written = tmp_path / "ingest-token"
+    written.write_text(INGEST_TOKEN + "\n", encoding="utf-8")
+    return str(written)

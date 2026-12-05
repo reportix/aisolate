@@ -9,6 +9,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.domain.chat.audit.ToolCallLine;
 import com.reportix.aisolate.airlock.support.AuditCapture;
@@ -70,7 +71,8 @@ class AuditConformanceTest {
         "error.json",
         "tool-error.json",
         "tool-call.json",
-        "tool-call-error.json");
+        "tool-call-error.json",
+        "openai.json");
   }
 
   @ParameterizedTest
@@ -84,14 +86,14 @@ class AuditConformanceTest {
     // Act
     record(log, expected, null);
 
-    // Assert: a clear line's keys are those the schema requires of its kind and text, in the order
-    // of its properties, and so are a tool entry's
+    // Assert: a clear line's keys are those the schema requires of its kind and text, and those
+    // it may leave off that it has, in the order of its properties, and so are a tool entry's
     assertThat(audit.lines()).containsExactly(expected);
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("clear");
     assertThat(names(line))
-        .isEqualTo(inOrder(names(schema.path("properties")), required(schema, line, "")));
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
@@ -135,13 +137,21 @@ class AuditConformanceTest {
     // Act
     record(sealing, exampleLine, key);
 
-    // Assert: a sealed line's keys are those the schema requires of its kind and text, in the
-    // order of its properties, and so are a tool entry's, never with its args
+    // Assert: a sealed line's keys are those the schema requires of its kind and text, and those
+    // it may leave off that it has, in the order of its properties, and so are a tool entry's,
+    // never with its args
     JsonNode schema = EXACT.readTree(path("audit-event.schema.json").toFile());
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(names(line))
-        .isEqualTo(inOrder(names(schema.path("properties")), required(schema, line, "")));
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
+    // and the example's readable fields as they are, format and caller_system_text among them
+    // where it has them
+    JsonNode readable = JSON.readTree(exampleLine);
+    List<String> sealedAway = List.of("text", "question", "answer", "grounding", "tools");
+    names(readable).stream()
+        .filter(name -> !sealedAway.contains(name))
+        .forEach(name -> assertThat(line.get(name)).as(name).isEqualTo(readable.get(name)));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
@@ -164,7 +174,8 @@ class AuditConformanceTest {
       JsonNode outcome) {
     // Arrange
     ExchangeAudit exchange =
-        new ExchangeAudit(airlock(), "eric@example.com", "acme-chat", null, "q");
+        new ExchangeAudit(
+            airlock(), "eric@example.com", "acme-chat", RequestFormat.CHAT, null, "q");
     if (!outcome.path("answer").isNull()) {
       exchange.accept(new ChatEvent.AnswerChunk(outcome.path("answer").asString()));
     }
@@ -228,6 +239,8 @@ class AuditConformanceTest {
             "hr",
             "v1",
             "7b2280eab4b5",
+            null,
+            null,
             null,
             null,
             null,
@@ -348,6 +361,25 @@ class AuditConformanceTest {
   /** Those of the names in the order of the schema's. */
   private static List<String> inOrder(List<String> order, Set<String> names) {
     return order.stream().filter(names::contains).toList();
+  }
+
+  /**
+   * The keys the line holds: those the schema requires of its kind and text, and each key no part
+   * of the schema ever requires (format and caller_system_text) where the line has it, since a line
+   * has those only when they are set.
+   */
+  private static Set<String> held(JsonNode schema, JsonNode line) {
+    Set<String> held = required(schema, line, "");
+    Set<String> everRequired = new HashSet<>();
+    schema.path("required").forEach(name -> everRequired.add(name.asString()));
+    schema
+        .path("allOf")
+        .forEach(rule ->
+            rule.path("then").path("required").forEach(name -> everRequired.add(name.asString())));
+    names(schema.path("properties")).stream()
+        .filter(name -> line.has(name) && !everRequired.contains(name))
+        .forEach(held::add);
+    return held;
   }
 
   /**

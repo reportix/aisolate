@@ -61,6 +61,35 @@ class ArchitectureTest {
                   "org.springframework.security..", "com.reportix.aisolate.identity..");
 
   /**
+   * The exchange of a request in OpenAI's format keeps the chat package's rules: it runs the agent
+   * loop the chat package runs, so it stays as far from the MCP client, which reads the person's
+   * token.
+   */
+  @ArchTest
+  static final ArchRule givenCodebase_whenAnalyzed_thenOpenAiPackageDoesNotDependOnInfrastructure =
+      noClasses()
+          .that()
+          .resideInAPackage("..airlock.domain.openai..")
+          .should()
+          .dependOnClassesThat()
+          .resideInAPackage("..airlock.infrastructure..");
+
+  /**
+   * Nor does it see Spring Security's types or the identity library, the token among them: the
+   * controller hands it the asking client's id and the exchange's manager, never the token.
+   */
+  @ArchTest
+  static final ArchRule
+      givenCodebase_whenAnalyzed_thenOpenAiPackageDoesNotDependOnIdentityOrSecurity =
+          noClasses()
+              .that()
+              .resideInAPackage("..airlock.domain.openai..")
+              .should()
+              .dependOnClassesThat()
+              .resideInAnyPackage(
+                  "org.springframework.security..", "com.reportix.aisolate.identity..");
+
+  /**
    * A gateway's service and its routes to the models never see Spring Security's types, the token
    * among them, so the caller's token cannot reach a model's server: admission, which reads the
    * token, hands them who asks, never the token itself.

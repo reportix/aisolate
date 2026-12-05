@@ -187,6 +187,42 @@ class GatewayAdmissionIntegrationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"models", "chat/completions"})
+  void givenAVersionThisPodDoesNotServe_whenAsked_then404NotFoundInOpenAisFormatAndNoLine(
+      String path) {
+    // Arrange: this pod serves team-models' v1 alone; a chat version answers these paths too, so
+    // the sentence names no gateway
+    String eric = Tokens.forUser("eric", "password");
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(
+                URI.create(
+                    "http://localhost:"
+                        + port
+                        + "/v1/spaces/hr-acme/airlocks/team-models/versions/v2/openai/v1/"
+                        + path))
+            .header("Content-Type", "application/json");
+    if (path.equals("models")) {
+      request.GET();
+    } else {
+      request.POST(
+          HttpRequest.BodyPublishers.ofString(
+              "{\"model\":\"qwen\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"));
+    }
+
+    // Act
+    HttpResponse<String> response = Http.send(Http.bearer(request, eric).build());
+
+    // Assert: OpenAI's error object; nothing admitted or refused, nothing sent on
+    assertThat(response.statusCode()).isEqualTo(404);
+    assertThat(response.body())
+        .isEqualTo(
+            "{\"error\":{\"message\":\"no airlock version answers at this path\","
+                + "\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"not_found\"}}");
+    assertThat(audit.lines()).isEmpty();
+    assertThat(MODEL_CALLS).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"models", "chat/completions"})
   void givenAPersonTheAirlockDoesNotAdmit_whenAsked_then403AndALineRoleSealedForThem(String path)
       throws Exception {
     // Arrange: ivy is an intern, a role the airlock's space does not list

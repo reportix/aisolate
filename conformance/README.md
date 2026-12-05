@@ -25,6 +25,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/audit/gateway-line.schema.json` | A gateway's two lines, `gateway_request` and `gateway_answer`: their fields and key order, the stored line's sealed part and the stdout copy's digest of it | `GatewayLine`, `AuditLog`, `AuditSeal.digested` | `apps/airlock` `GatewayLineConformanceTest`, which validates the lines the airlock writes, stored and printed, sealed and a development install's in clear | `apps/airlock-python/tests/conformance/test_sealing.py`, which validates the sealed lines of `sealing.json`'s gateway cases against it; the Python airlock writes no gateway line, as its pod refuses a gateway |
 | `cases/audit/sealing.json` | An audit line's text sealed with the asker's key: the sealed line byte for byte from given randomness, each runtime's wrap of the line key, what does not open | `AuditSeal`, `SealingKey` | `apps/airlock` `SealingConformanceTest` (also checks that each case's tool entries, in `line` and in `expect.line`, hold the schema's keys in order) | `apps/airlock-python/tests/conformance/test_sealing.py` (also validates each case's sealed line, `wrapped_keys.python` put back, against its event's schema: `audit-event.schema.json` for `exchange`, `refusal` and `tool_call`, `gateway-line.schema.json` for `gateway_request` and `gateway_answer`; and checks each case's tool entries as the Java runner does) |
 | `cases/audit/keys.json` | The asker's audit key as a pod asks the backend for it: the request (method, path derived from the ingest URL, token, body), and which answers are a key and which are refused, with the refusal's message | `AuditKeys` | `apps/airlock` `AuditKeysTest` | `apps/airlock-python/tests/test_audit_keys.py` |
+| `cases/audit/openai.json` | The line of a request in OpenAI's format: `format` and `caller_system_text` readable after `client`, written only when set, so a line of the chat endpoint keeps its bytes; neither sealed nor bound to a sealed part | `AuditEvent`, `RequestFormat`, `ExchangeAudit`, `AirlockAdmissionService`, `AuditLog`, `AuditSeal` | `apps/airlock` `AuditConformanceTest` | `apps/airlock-python/tests/conformance/test_audit.py` |
 | `cases/audit/text-mode.json` | Whether a pod seals its audit lines' text, by its ingest and the install's `platform.audit.text` (`AISOLATE_AUDIT_TEXT`): the lines' `text`, whether the pod asks for the asker's key, where a known question is in clear among stdout, the buffer and the ingest; the start refused for any other value, with its sentence | `AuditText`, `AuditLog`, `ChatConfig`, `GatewayAdmission` | `apps/airlock` `AuditTextConformanceTest`; `GatewayAuditTextConformanceTest` runs every case on a gateway's pod | `apps/airlock-python/tests/conformance/test_audit_text.py`; no gateway case, as the Python pod refuses a gateway |
 | `cases/grounding/` | The golden set | see Grounding below | `apps/airlock` `GoldenSetTest` | `apps/airlock-python/tests/conformance/test_grounding.py` |
 | `cases/prompts/airlock.json` | The sentences the model and the browser read byte for byte: the platform preamble, the answer format (instruction, schema, in-format turn, retry), the nudges, `I don't know`, the three error sentences | `ChatExchange`, `AnswerFormat`, `ChatEvent.Error` | `apps/airlock` `PromptsConformanceTest` | the Python airlock reads its prompts from this file; `apps/airlock-python/tests/conformance/test_prompts.py` |
@@ -41,6 +42,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/gateway.json` | Whether an `AirlockVersion` is a gateway, the models it serves and the clients that may name the person, and the loader's refusals of a gateway it cannot take | `ConfigurationLoader`, `AirlockVersionDocument.Gateway`, `Names.LLM_ID_RULE`, `Names.clientProblems` | `libs/config` `GatewayConformanceTest` | `libs/runtime-python/tests/conformance/test_gateway.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
+| `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
+| `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
 The test names are the ones to create; the class and module names are the builders' choice as long as the table is
 kept true.
@@ -323,27 +326,33 @@ arguments' refusal: answered to the model, not logged.
   `tool_call`, one per call the door relays to the version's tools. `text` says what the line holds of its text
   (`question`, `answer`, `grounding` and each tool call's `args`): `clear`, the text in place, or `sealed`, the text
   in `sealed` alone (`sealing.json`). A pod with an ingest writes sealed lines only; a pod without one (headless) has
-  no backend to have a key from and writes clear ones. Every field of the line's kind is always present and the keys
-  go in the order of the schema's `properties`, `conversation` after `client` and `text` after `conversation`, or
-  after `client` on a line without one. An exchange's or a refusal's clear line has the properties without `sealed`,
-  its sealed line the properties without `question`, `answer` and `grounding`, with `sealed` last.
-- A `tool_call` line has no `conversation`, `question`, `answer`, `reason`, `evidence`, `verifiers`, `figures`,
-  `grounding` or `model`: clear, its keys are `ts, event, trace_id, space, airlock, version, revision, user, client,
-  text, outcome, tools, duration_ms`; sealed, the same with `sealed` last. `tools` holds its one call, an exchange's
-  entry, `rules` and `obligations_hash` included, so its arguments are sealed as `tools[0].args` and the line has no
-  part of its own. `outcome` is `answered` when the tool server returned a result, an empty one included, or `error`
-  when the call failed: the entry's `error` says how, and all but `name`, `data_source` and `error` are null, `args`
-  included, as in an exchange.
-- A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else), and
-  `tools` `[]`, or the one call it refused (`tools/call`), its `name` and `args` alone, the rest null, so the arguments
-  are sealed as a chat refusal's question is. Its `reason` is one of the chat's, or `tool` (a tool the version does not
-  serve) or `limit` (a call past the calls a person may make in a minute), which refuse a call alone.
+  no backend to have a key from and writes clear ones. Every field of the line's kind is always present, but for
+  `format` and `caller_system_text`, which no `required` names: an exchange's or a refusal's line has each only when
+  it is set (`openai.json`), and a line of the chat endpoint, of the door or of a gateway has neither. The keys go in
+  the order of the schema's `properties`, restricted to those the line has: `format` and `caller_system_text` after
+  `client`, `conversation` after them and `text` after `conversation`, or after `client` on a line without one. An
+  exchange's or a refusal's clear line has the properties without `sealed`, its sealed line the properties without
+  `question`, `answer` and `grounding`, with `sealed` last, either without `format` and `caller_system_text` where they
+  are not set.
+- A `tool_call` line has no `format`, `caller_system_text`, `conversation`, `question`, `answer`, `reason`,
+  `evidence`, `verifiers`, `figures`, `grounding` or `model`: clear, its keys are `ts, event, trace_id, space, airlock,
+  version, revision, user, client, text, outcome, tools, duration_ms`; sealed, the same with `sealed` last. `tools`
+  holds its one call, an exchange's entry, `rules` and `obligations_hash` included, so its arguments are sealed as
+  `tools[0].args` and the line has no part of its own. `outcome` is `answered` when the tool server returned a result,
+  an empty one included, or `error` when the call failed: the entry's `error` says how, and all but `name`,
+  `data_source` and `error` are null, `args` included, as in an exchange.
+- A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else), no
+  `format` or `caller_system_text`, and `tools` `[]`, or the one call it refused (`tools/call`), its `name` and `args`
+  alone, the rest null, so the arguments are sealed as a chat refusal's question is. Its `reason` is one of the
+  chat's, or `tool` (a tool the version does not serve) or `limit` (a call past the calls a person may make in a
+  minute), which refuse a call alone.
 - A tool entry's keys are its properties, without `args` on a sealed line. A runner reads the keys a line must have
   from the schema: its `required`, and the `required` of every rule of `allOf` whose `if` the line meets (each such
   `if` pins fields by `const` or `enum`, and names any it needs present in `required`); a tool entry's likewise, from
-  `properties.tools.items` and each such rule's `tools.items`. A runner checks the order of the lines its runtime
-  writes, clear and sealed, not only the schema. `ts` has no fraction when its millisecond is 0
-  (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+  `properties.tools.items` and each such rule's `tools.items`. To a line's it adds each key no `required` of the
+  schema names, `format` and `caller_system_text`, where the line has it, so their place is checked too. A runner
+  checks the order of the lines its runtime writes, clear and sealed, not only the schema. `ts` has no fraction when
+  its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
   the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
   tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
@@ -371,11 +380,11 @@ arguments' refusal: answered to the model, not logged.
   `refusal-door.json` (the door refusing a call to a tool the version does not serve: `reason` `tool`, `question`
   null, the call with its `args`), `error.json`, `tool-error.json` (a call whose data source refused the login),
   `tool-call.json` (a call the door relayed, which read one row), `tool-call-error.json` (a relayed call whose data
-  source refused the login: `outcome` `error`, `args` null): one line each, valid against the schema and in wire
-  order. They are clear lines, `"text": "clear"`, as a pod without an ingest writes them. `exchange.json`'s call and
-  `tool-call.json`'s have `rules` and the same fingerprint, the same restrictions applied whichever way the call came;
-  `tool-error.json`'s and `tool-call-error.json`'s failed calls and `refusal-door.json`'s refused one have `null` for
-  both.
+  source refused the login: `outcome` `error`, `args` null), `openai.json` (in its own section below): one line each,
+  valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest
+  writes them. `exchange.json`'s call, `openai.json`'s and `tool-call.json`'s have `rules` and the same fingerprint,
+  the same restrictions applied whichever way the call came; `tool-error.json`'s and `tool-call-error.json`'s failed
+  calls and `refusal-door.json`'s refused one have `null` for both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -389,7 +398,8 @@ The runner for the airlock builds each event through its own audit code (for the
 pod without an ingest, a `tool_call` line as the door's line of a relayed call, its failed call by the builder of a
 failed call, and a refusal whose `question` is null by the door's refusal builder; for outcomes: an exchange that
 ends with that answer or failure) and compares the line it writes. It also records each example's event on a pod
-with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above.
+with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above and its
+readable fields against the example's, which they equal.
 
 The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
 and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
@@ -526,6 +536,25 @@ line break or without its padding is outside the contract and refused, as anothe
 an unpaired surrogate, is unavailable without asking, since the JDK writes it as `?` and the subject could then name
 another person. The refusal quotes neither the answer nor the subject, and nothing is chained to it. The key cache, its
 clock and a port nothing listens on are each runtime's own tests, in the same two runners.
+
+## audit/openai.json
+
+The line of an exchange that came in OpenAI's chat completion format, its caller having sent a `system` or
+`developer` message: `exchange.json`'s, with `"format": "openai"` and `"caller_system_text": "ignored"` after `client`
+and `conversation` `null`, since such a request carries its conversation and names none.
+
+- `format` is `openai` on every line of a request in OpenAI's format to a chat version, its exchange's and its
+  refusal's (`reason` `role`, `client` or `tester`), and absent on every line of the chat endpoint, of the door to the
+  tools and of a gateway, `tool_call` lines included: not `null`, absent, so those lines, every other example and the
+  lines of `sealing.json` keep their bytes.
+- `caller_system_text` is `ignored` on such a line when the request held a `system` or `developer` message, which the
+  exchange never reads, and absent otherwise, on a line of OpenAI's format too.
+- Both are readable fields, like `client`, on a clear line and on a sealed one alike: no part holds them and no
+  part's additional authenticated data names them (`sealing.json`), so a sealed line's `text` still follows
+  `conversation`.
+
+The runner builds the line from the example's event and compares it byte for byte, as for the other examples, and
+records the same event sealed: both fields stay on it, in their place.
 
 ## audit/text-mode.json
 
@@ -1187,6 +1216,167 @@ What is pinned:
   write it (`rules/obligations-hash.json`); the call's text reaches the caller with it, byte for byte.
 - **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
   call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
+
+## openai/request.json
+
+OpenAI's chat completion request as a chat version reads it, before admission: no endpoint, no token, no line. The
+shared `airlock` is the id of the airlock whose version is asked, the one `model` a request may name. A case: `body`,
+the request body as text, sent encoded in UTF-8, or `body_base64`, its bytes (`not-utf8`); and `expect`, either what
+the request is read as, `question`, `earlier`, `caller_system_text` and `stream`, or its refusal, `status`, and the
+error object's `type`, `code`, `param` (`null` when none) and `message`. The runner reads the body with `airlock` and
+compares every field of `expect`, each of which must be there; for a request read, also the earlier questions of the
+conversation a handler is handed and the format its audit line names: `openai`, with `caller_system_text` `ignored`
+when `caller_system_text` is true and absent otherwise.
+
+The error object's `message` is the refusal's sentence for the caller (`callerMessage()` in Java, `.caller_message` in
+Python), which may name a key the caller chose: it and `param` go into the answer's body and nowhere else. The
+exception's own message, which a log line, a span or an error handler may print with it, is the code and the status
+alone, `field (400)` (`getMessage()` and so `toString()` in Java, `str(refused)` in Python), and no cause is chained.
+The runner checks both for every refusal.
+
+`earlier` is the text of each user message before the last, oldest first, the last 20 of them: every one is held to
+the question's rule all the same (`twenty-six-users`). They are a conversation whose id reads `default`, as a request
+that names none, each question's `at` null; nothing is recorded in it. `caller_system_text` is whether a `system` or a
+`developer` message was sent; neither is read. Assistant and tool messages are not read either.
+
+The first fault is refused, in this order, which both runtimes keep; a case with two faults pins each step:
+
+1. The body (400 `invalid`, `param` `null`), in this order: UTF-8, decoded strictly before it is read (`the body is not
+   UTF-8`, `not-utf8-nor-json`); one JSON value, each key once at every depth (`the body is not one JSON value with each
+   key once`), read from the decoded text, so that a byte-order mark is a character before the value (`bom`); an object
+   (`the body is not a JSON object`, `array-with-lone-surrogate`); no string value holding a lone surrogate (`the body
+   holds a string that is not Unicode`), where a key holding one is no JSON value to the reader (below), the body whole
+   before its keys (`lone-surrogate-and-bad-key`).
+2. The top-level keys, in the body's order (`first-bad-key-wins`, `first-bad-key-wins-tools`), all of them before any
+   value (`bad-key-before-bad-value`): `tools` and `tool_choice` are 400 `unsupported`, `<key>: an airlock runs its
+   own tools`, whatever their value, `[]` too; a key that is none of `model`, `messages`, `stream`, `stream_options`,
+   `n`, `response_format` and the eight sampling settings `temperature`, `top_p`, `max_tokens`,
+   `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty` is 400 `field`, `<key> is not a
+   field this airlock takes`, `user` among them.
+3. The values, in this fixed order whatever the body's (`model-before-messages`, `messages-before-stream`,
+   `stream-before-stream-options`, `stream-options-before-n`, `n-before-response-format`, `model-before-stream`), each
+   a 400 with the value's path as `param`:
+   - `model`: a string, else `invalid`, `model must be a string`.
+   - `messages`: an array of one message or more, else `invalid`, `messages must be an array of at least one message`.
+     Then each message whole, in order, before the next (`first-bad-message-wins`): an object (`messages[i] must be an
+     object`); its `role` one of `system`, `developer`, `user`, `assistant`, `tool` (`messages[i].role must be system,
+     developer, user, assistant or tool`), before its keys, which the role decides (`role-before-keys`); the last one's
+     `user` (`messages[i].role must be user: the last message is the question`), judged as that message is checked, so
+     after every earlier message (`earlier-message-before-last-not-user`) and once its role is one of the five
+     (`role-before-last-not-user`), and before its keys (`last-not-user-before-keys`); its keys, in the body's order,
+     among its role's (`role`, `content`, `name`; an assistant's also `tool_calls`, `refusal`, `audio`, `function_call`
+     and `annotations`, which OpenAI's clients send back with an answer, `[]` without citations
+     (`assistant-annotations`); a tool's `role`, `content`, `tool_call_id`), else `field` with the key's path
+     (`messages[0].audio is not a field this airlock takes`), before its content (`key-before-content`); its `content` a
+     string or an array of parts, else `messages[i].content must be a string or an array of text parts` (an assistant's
+     or a tool's may be absent, nobody else's). Each part in order: an object (`messages[i].content[j] must be an
+     object`); its `type` `text`, else `unsupported`, `messages[i].content[j].type: an airlock reads text only`, checked
+     before its keys, so an image part is refused for its type and not for its `image_url` (`image-part`); its keys
+     `type` and `text` alone (`field`), before its text (`part-key-before-text`); its `text` a string
+     (`messages[i].content[j].text must be a string`). A message's text is its string, or its parts' texts joined with
+     `\n`, `[]` the empty text. Then a user message's text, the question's and each earlier one's, is held to the chat
+     endpoint's rule: not blank, at most 4,000 characters, else `messages[i].content is blank or longer than 4000
+     characters`. Blank is Java's `String.isBlank`, which the chat endpoint's `@NotBlank` calls, that is
+     `Character.isWhitespace`, Python's `java_strip`: an em space is blank (`question-em-space`), a no-break space is
+     not (`question-no-break-space`). The length is in UTF-16 units, as `String.length()` counts, so a character outside
+     the Basic Multilingual Plane counts two (`question-4000-emoji` is taken, `question-4001-emoji` refused). Nothing
+     else a message holds is read: an assistant's `tool_calls` or `annotations`, a tool's `tool_call_id`, a `name`.
+   - `stream`: `true` or `false`, else `invalid`, `stream must be true or false`.
+   - `stream_options`: an object (`stream_options must be an object`), its keys `include_usage` alone (`field`),
+     before its value (`stream-options-key-before-value`), that one `true` or `false` (`stream_options.include_usage
+     must be true or false`). Not read: the last chunk of a stream always carries the usage. It is taken without
+     `stream` too.
+   - `n`: an integer, written without a fraction or an exponent and not a boolean (`n-true`, `n-decimal`), else
+     `invalid`, `n must be an integer`; one, else `unsupported`, `n: an airlock gives one answer` (`n-two`, `n-zero`).
+   - `response_format`: an object (`response_format must be an object`) whose `type` is `text`, else `unsupported`,
+     `response_format: an airlock answers in text`, checked before its keys, so a `json_schema` format is refused for
+     its type and not for its `json_schema` (`response-format-json-schema`); its keys `type` alone (`field`).
+   - The sampling settings are not read, whatever their value (`sampling-ignored`).
+4. `model` the airlock's id, else 404 `model_not_found`, `param` `model`, `model: not this airlock's id`, after every
+   400, a key's (`bad-field-and-other-model`) or a value's (`bad-value-and-other-model`).
+
+A key whose value is `null` is absent, everywhere and whatever the key, an unknown one too (`nulls-absent`): a
+required one set to `null` is refused as missing (`user-content-null`). Every 400 and 404 has `type`
+`invalid_request_error`. A caller's sentence names a path and never a value; the path of a `field` refusal ends in the
+key the caller sent, which is what the caller has to remove.
+
+The reader's limits are Jackson 3.3.0's defaults, which the chat endpoint's reader keeps too; past one, the body is
+not one JSON value with each key once, though the value is a sampling setting nothing reads: nesting past 500 levels,
+the body's own object counted (`nested-500` taken, `nested-501` refused); a number of more than 1,000 digits
+(`number-of-1000-digits`, `number-of-1001-digits`); a key of more than 50,000 characters (`maxNameLength`), counted in
+UTF-16 units once its escapes are decoded, since this reader reads the decoded text, where the chat endpoint's,
+reading bytes, counts UTF-8 bytes: 50,000 e-acute, 100,000 bytes, are taken (`a-name-of-50000-characters`), 50,001
+letters are not (`a-name-of-50001-characters`); a key within the limit that the airlock does not take is `field`, its
+whole path the `param`. Jackson also refuses `NaN` (`nan`), finds no value in an empty body (`empty`), and refuses a
+lone surrogate in a key while it reads one in a value, so the two are refused with different sentences
+(`lone-surrogate-in-key`, `lone-surrogate`): the reader's check of a key for a lone surrogate is defence alone and
+never answers. A character outside the Basic Multilingual Plane counts two units in a key as in a question: a key of
+25,000 emoji is taken and one of 25,001 refused, which a unit test pins in each runtime (`CompletionRequestTest`,
+`test_completions.py`) rather than a case of 100 KB. The reader reads every value into its tree, so every string is
+held to its limit of 100,000,000 UTF-16 units, in both runtimes; no case pins it (it would be a 100 MB body).
+
+The other refusals of OpenAI's format are not cases here: they come after the body, and `CompletionRefusal` makes each
+one (`CompletionRequestTest`): 404 `not_found`, `no airlock version answers at this path`; 403 `permission_error`
+`forbidden`, `forbidden`; 503 `server_error` `audit_unavailable`, `audit unavailable`; 502 `server_error`
+`exchange_failed`, the airlock's sentence; each with `param` `null`. `openai/answer.json` pins the body of each.
+
+## openai/answer.json
+
+What an airlock writes in OpenAI's chat completion format, compared byte for byte: the bytes a runtime writes, decoded
+from UTF-8, equal the case's text. Shared inputs: `header`, what a completion and each of its chunks begin with, `id`
+(`chatcmpl-` and the exchange's trace id), `created` (the second the request arrived) and `model` (the airlock's id);
+and `document`, an answer document in the chat endpoint's form, as text, handed over as its UTF-8 bytes. It is written
+as no JSON writer writes one: a space after some colons and none after the others, `\u00a5` where a writer writes the
+character as itself, and `1.0E7`, which Java's reader reads as a double and writes back as `1.0E7` and Python's as
+`10000000.0`. A case's `kind` says what is written, from what:
+
+- `completion`: `content`, `prompt_tokens` and `completion_tokens` (each `null` when the provider did not report it),
+  a `chat.completion`;
+- `content_chunk`: `content`, a stream's one content chunk;
+- `last_chunk`: `prompt_tokens` and `completion_tokens`, a stream's last chunk;
+- `error`: `refusal`, the refusal's code, and for `exchange_failed` its `sentence`, the error object of that refusal;
+- `unauthorized`: `public_url` and `path`, the 401 of a request without a usable token;
+- `model_list`: `ids`, the model list.
+
+`expect` is the body as text; for `error`, `status` and `body`; for `unauthorized`, also `www_authenticate`, the
+challenge's value. The Java runner of `unauthorized` is the identity library's, which writes that 401 for every Java
+pod; the airlock's runs the others. The Python runner runs every case, `unauthorized` with the pod's own 401, which
+picks its body by the path as `SecurityConfig`'s does.
+
+Pinned:
+
+- The keys in OpenAI's order: `id`, `object`, `created`, `model`, `choices`, then `usage` and `aisolate`; a choice's
+  `index`, `message` or `delta`, `finish_reason`. One choice, `index` 0. A completion's message is `role` `assistant`
+  and the answer as `content`, finish reason `stop`. The content chunk's delta is the same, finish reason `stop` too,
+  since the answer is whole, with no `usage` and no `aisolate`. The last chunk holds no choice (`choices: []`), with
+  `usage` and `aisolate`, whatever `stream_options` asked: the shape of OpenAI's own usage chunk, because OpenAI's Java
+  client's stream accumulator takes a chunk that carries `usage` for that chunk, with no choice, and throws when it
+  holds one.
+- `usage`: `prompt_tokens`, `completion_tokens` and their sum, `total_tokens`. A count the provider did not report is 0
+  (`completion-one-count`); `usage` is `null` when it reported neither (`completion-no-usage`, `last-chunk-no-usage`).
+- `aisolate` is the document's bytes as they came: never read and written again. A runtime that reads the document
+  and writes it back fails every `completion` and `last_chunk` case.
+- Compact JSON in UTF-8, strings as Jackson writes them (`completion-escaping`): a character beyond ASCII as itself,
+  one outside the Basic Multilingual Plane too, as its four bytes and not as an escaped pair; a quote and a line break
+  as `\"` and `\n`; a control character as `\u00XX` in upper-case hex (`\u0007`, `\u001F`); a slash as itself. A lone
+  surrogate, which no UTF-8 encodes, as its escape in upper-case hex, in a chunk as in a completion
+  (`content-chunk-lone-surrogate`, `completion-lone-surrogate`): every body is written as UTF-8 bytes, a chunk's too.
+- The error object, `{"error": {"message", "type", "param", "code"}}`, its `message` the refusal's caller message and
+  never the exception's own, and each refusal's status: 403 `forbidden`; 503 `audit_unavailable`; 404 `not_found`,
+  `no airlock version answers at this path`, which a gateway's paths answer too for a path no version of the pod
+  serves; 404 `model_not_found`, `param` `model`; 502 `exchange_failed` with the airlock's sentence, here the one its
+  chat endpoint tells when the model is unavailable (`ChatEvent.Error.MODEL_UNAVAILABLE`, which the Java runner checks).
+  The 400s' fields are `request.json`'s.
+- `unauthorized`: on a path under a version's OpenAI base, OpenAI's error object with `code` `invalid_api_key`, saying
+  no more of why, and the challenge every path carries, naming the discovery document under `public_url`.
+- `model_list`: the airlock's id alone, `object` `model`, `created` 0, `owned_by` `aisolate`, as a gateway lists its
+  models.
+
+Not cases here: the stream's framing, each event `data: <payload>\n\n` and `data: [DONE]` after the last chunk of an
+exchange that ended whole (none after an error event), which each runtime's endpoint tests pin; and the header's own
+rule, `chatcmpl-` and 32 random hex digits when nothing traces the exchange and `created` the second the request
+arrived in, never rounded up, which a unit test pins in each runtime (`CompletionsTest`, `test_completions.py`), since a
+random id is no case.
 
 ## Grounding
 

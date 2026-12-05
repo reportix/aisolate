@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import re
@@ -9,17 +10,18 @@ from datetime import UTC, datetime
 
 import jsonschema
 import pytest
-from aisolate import Conversation, Stage
+from aisolate import AirlockRef, Conversation, Stage
+from aisolate import Principal as SdkPrincipal
 from aisolate.build import Handler
-from support import (AIRLOCK, EMPTY, GOOD, IN_FORMAT, OBLIGATIONS_HASH, PATH, SALARY, AuditBackend,
-                     ConversationBackend, Model, ModelUnavailable, People, Reply, ToolCallFailedException, Tools,
-                     Trickling, Verifier, frames, harness, lines, open_sealed, person, pod_log, record_submissions,
-                     tool_call)
+from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOKEN, IVY, KEEPER, LEO, OBLIGATIONS_HASH,
+                     OPENED, PATH, RECALL, SALARY, AuditBackend, ConversationRecall, Model, ModelUnavailable, People,
+                     Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames, harness, lab, lines,
+                     open_sealed, person, pod_log, prompt, record_submissions, tool_call)
 
-from aisolate_airlock import audit, prompts
+from aisolate_airlock import audit, conversations, prompts
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
-from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE
+from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager
 from conftest import SPANS, conformance_dir
 
 pytestmark = pytest.mark.anyio
@@ -662,51 +664,45 @@ async def test_given_token_without_email_when_refused_then_audit_user_is_sub():
     assert line["user"] == "sa-1"
 
 
+# ── a request in OpenAI's format, as the exchange and admission take it ──
+
+def headless_agent(model, tools) -> tuple[AgentLoop, audit.AuditLog, io.StringIO]:
+    """The exchange of a pod without an ingest, and its stdout."""
+    out = io.StringIO()
+    audit_log = audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=out)
+    return AgentLoop(model, tools, [], audit_log), audit_log, out
+
+
+async def test_given_the_openai_format_when_answered_then_the_line_names_it_and_the_model_is_returned():
+    # Arrange: a request in OpenAI's format whose caller sent system text; two model calls, each reporting its tokens
+    agent, _, out = headless_agent(Model(Reply("", [tool_call()], 100, 20), Reply(IN_FORMAT, [], 100, 20)),
+                                   Tools(SALARY))
+    manager = Manager(SdkPrincipal("u-1", "elena@acme.example", frozenset({"employee"})),
+                      AirlockRef(AIRLOCK.space, AIRLOCK.id, AIRLOCK.version, AIRLOCK.revision))
+    events = []
+
+    # Act
+    used = await agent.answer_user_message(AIRLOCK, ASK["message"], manager, "acme-chat", events.append, "good",
+                                           conversation=conversations.none(None),
+                                           request_format=audit.RequestFormat.openai(True))
+
+    # Assert: the line says how the request came, after client; the caller is handed what the line says the model
+    # used, so the two never disagree
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert (line["outcome"], line["format"], line["caller_system_text"]) == ("answered", "openai", "ignored")
+    keys = list(line)
+    assert keys[keys.index("client"):keys.index("client") + 5] == [
+        "client", "format", "caller_system_text", "conversation", "text"]
+    assert used == {"provider": "ollama", "name": "qwen3.6:27b-q4_K_M", "calls": 2, "input_tokens": 200,
+                    "output_tokens": 40}
+    assert used == line["model"]
+
+
 # ── a person's conversation, kept at the backend (the twins of ConversationChatIntegrationTest) ──
 
-INGEST_TOKEN = "ingest-token-of-memory-lab"
-KEEPER = replace(AIRLOCK, space="memory-lab", id="keeper", tools=(), data_sources=(),
-                 system_prompt="You are the memory lab's assistant.", memories=("ConversationRecall",),
-                 keeps_conversations=True)
 FORGETTER = replace(KEEPER, id="forgetter", keeps_conversations=False)
 KEEPERS_DRAFT = replace(KEEPER, testers=("eric@acme.example",))
-ERIC = person("u-eric", "eric@acme.example", ["employee"])
-LEO = person("u-leo", "leo@acme.example", ["employee"])
-IVY = person("u-ivy", "ivy@acme.example", ["intern"])
-OPENED = "/v1/conversations/open"
-APPENDED = "/v1/conversations/exchanges"
-
-
-class ConversationRecall:
-    """Tells the model the conversation's id and every earlier question, as a context message."""
-
-    def recall(self, exchange, aisolate):
-        conversation = exchange.conversation
-        exchange.add_context(f"Conversation {conversation.id}, asked before:"
-                             + "".join(f" [{q.text}]" for q in conversation.questions))
-
-
-RECALL = Handler("ConversationRecall", Stage.CONVERSATION_MEMORY, 0, None, ConversationRecall())
-
-
-@pytest.fixture
-def conversation_backend():
-    stub = ConversationBackend(INGEST_TOKEN)
-    yield stub
-    stub.stop()
-
-
-@pytest.fixture
-def ingest_token_file(tmp_path):
-    written = tmp_path / "ingest-token"
-    written.write_text(INGEST_TOKEN + "\n", encoding="utf-8")
-    return str(written)
-
-
-def lab(model, conversation_backend, ingest_token_file, airlock=KEEPER):
-    """A pod of the memory lab's v1, which recalls the conversation before the model, on ``conversation_backend``."""
-    return harness(model, airlock=airlock, verifier=People(), handlers=[RECALL],
-                   conversations=Conversations(conversation_backend.url, ingest_token_file))
 
 
 async def ask(client, airlock, token, message, conversation, accept="text/event-stream"):
@@ -718,11 +714,6 @@ async def ask(client, airlock, token, message, conversation, accept="text/event-
 def streamed(response) -> list[tuple[str, dict]]:
     assert response.status_code == 200, response.text
     return frames(response.text)
-
-
-def prompt(model, n: int) -> str:
-    """Everything the model was sent on its nth call."""
-    return "\n".join(m["content"] for m in model.calls[n]["messages"])
 
 
 async def test_given_a_conversation_when_the_second_question_is_asked_then_the_model_is_told_the_first(

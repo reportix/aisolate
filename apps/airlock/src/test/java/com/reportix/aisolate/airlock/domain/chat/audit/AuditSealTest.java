@@ -805,6 +805,8 @@ class AuditSealTest {
             "eric@example.com",
             "acme-chat",
             null,
+            null,
+            null,
             QUESTION,
             answer,
             answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,

@@ -584,7 +584,8 @@ class AgentLoop:
 
     async def answer_user_message(self, airlock: Airlock, message: str, manager, client: str | None,
                                   emit: Callable[[dict], None], bearer: str, exchange_span=None,
-                                  sealing_key: SealingKey | None = None, *, conversation: OpenConversation) -> None:
+                                  sealing_key: SealingKey | None = None, *, conversation: OpenConversation,
+                                  request_format: audit.RequestFormat = audit.CHAT) -> dict:
         """Runs one exchange to its audit line. Nothing is raised to the caller but for a ``conversation`` that breaks
         its contract, a bug raised where it shows: a view that is None or raises is raised after the ``error`` event
         and the audit line; a ``requested`` that raises before any event or line, since the line would name the
@@ -597,12 +598,19 @@ class AgentLoop:
 
         ``conversation`` is the person's as the pod opened it: the handlers read its view, the audit line names the id
         the request named, and an exchange the person got an answer to is recorded in it after the line, with its
-        answer document."""
+        answer document.
+
+        ``request_format`` is how the request came, which the audit line names: :data:`audit.CHAT` for the chat
+        endpoint, whose line carries neither of its fields.
+
+        Answers what the audit line says of the model the exchange used, its tokens among it, for a caller that hands
+        them on: the very ``model`` the line was written from, so the two never disagree."""
         began = datetime.now(UTC)
         started = time.monotonic()
         # the e-mail claim as sent, an empty one too: the sub only of a token without one, as Java writes it
         asked_by = manager.principal.email if manager.principal.email is not None else manager.principal.sub
-        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, conversation.requested, message)
+        exchange_audit = audit.ExchangeAudit(airlock, asked_by, client, conversation.requested, message,
+                                             request_format=request_format)
         # What the caller was handed, which the conversation records as a JSON caller is sent it
         handed: list[dict] = []
 
@@ -635,6 +643,7 @@ class AgentLoop:
             # is no earlier question.
             if line["outcome"] in ("answered", "dont_know"):
                 await _record(airlock, conversation, line, handed)
+        return line["model"]
 
     async def _run(self, airlock, message, manager, conversation, exchange_audit, started, emit, bearer) -> None:
         if self.model is None or self.model.provider != airlock.model:

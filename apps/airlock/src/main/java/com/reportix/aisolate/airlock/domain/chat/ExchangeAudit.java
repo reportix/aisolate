@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.config.Answers;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.MatchResult;
@@ -37,6 +39,9 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   private final AirlockDefinition airlock;
   private final String user;
   private final String client;
+
+  /** How the request came: the chat endpoint, or OpenAI's format. */
+  private final RequestFormat format;
 
   /** The conversation the request named; null when it named none. */
   private final String conversation;
@@ -66,10 +71,17 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   private Integer outputTokens;
 
   ExchangeAudit(
-      AirlockDefinition airlock, String user, String client, String conversation, String question) {
+      AirlockDefinition airlock,
+      String user,
+      String client,
+      RequestFormat format,
+      String conversation,
+      String question) {
     this.airlock = airlock;
     this.user = user;
     this.client = client;
+    // Here, before the exchange runs: read only when the line is built, a null would lose the line
+    this.format = Objects.requireNonNull(format, "format");
     this.conversation = conversation;
     this.question = question;
   }
@@ -194,6 +206,8 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         airlock.revision(),
         user,
         client,
+        format.format(),
+        format.callerSystemText(),
         conversation,
         question,
         said,

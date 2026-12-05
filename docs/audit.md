@@ -121,6 +121,27 @@ question, sealed or, on a line stored before sealing or a development install's,
 airlock's roles, callers, clients and a draft's testers, but it is no exchange, so it asks for no audit key and does not wait
 on the audit buffer, and nothing in the trail records that a person read or deleted a conversation. Only the install's clean slate, `DELETE /v1/spaces`, removes every conversation and every line; the records of erasures (`conversation_events`, which hold persons' `sub`) survive it, the table being append-only.
 
+### A request in OpenAI's format
+
+A chat version also answers OpenAI's chat completions API ([Call an airlock from your
+workflow](integrate.md#openais-format)).
+Such a request is an exchange like any other: it leaves the `exchange` line any question leaves, or the `refusal` line
+any refusal leaves (`reason` `role`, `client` or `tester`), sealed as they are. It differs by two readable fields,
+written right after `client` and before `conversation`, so a sealed line's `text` still follows `conversation`:
+
+- **`format`** is `openai` on every line of a request in OpenAI's format to a chat version, its exchange's and its
+  refusal's. It is absent, not `null`, on every other line: the chat endpoint's, the door's and a gateway's, so those
+  lines keep the bytes they had.
+- **`caller_system_text`** is `ignored` when the request held a `system` or a `developer` message, which the exchange
+  never reads: the airlock's own prompt is the only system text the model sees. It is absent otherwise. It records
+  that the caller sent such text, never the text.
+
+Neither is part of the seal, as `client` is not: both stay readable on a sealed line. The line's `conversation` is
+`null`, since the request names none: its earlier questions are carried in the request and nothing is stored. A
+request refused for its body (400) or its model (404) is no admission and writes no line, as a chat request refused
+for its body writes none; nor does `GET …/openai/v1/models`. Both fields are in
+[the audit event's schema](../conformance/cases/audit/audit-event.schema.json), outside `required`.
+
 ### Gateway lines
 
 A request that reaches a model of a gateway ([Concepts](concepts.md#gateways)) leaves **two lines**, joined by their
@@ -202,7 +223,7 @@ set: `role` and `client` (403, as for an airlock), `on_behalf_of_unlisted` (403)
 `on_behalf_of_invalid` (400), `invalid` (400: not a JSON object, a duplicate key, not UTF-8, nested deeper than 128
 levels, a number longer than 1,000 characters written in full), `field` (400), `unsupported` (400: a field the model's provider cannot honour), `model` (404) and `size` (413:
 the body, its canonical form, or that form with each decimal written in full, past `maxRequestBytes`). A 401 writes no line, and nor does a
-503 `audit unavailable` or a request to a version that is no gateway of the pod (404). `GET …/models` writes no line
+503 `audit unavailable` or a request to a path that names no version of the pod (404). `GET …/models` writes no line
 when it is admitted, and its `refusal` line when it is refused at admission.
 
 In the **Audit** page a gateway's lines are listed with the model's id (`model_id` in the list,

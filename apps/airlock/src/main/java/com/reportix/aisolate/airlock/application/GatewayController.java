@@ -9,6 +9,8 @@ import com.reportix.aisolate.airlock.domain.gateway.AnswerRelay;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRefusal;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayRequest;
 import com.reportix.aisolate.airlock.domain.gateway.GatewayService;
+import com.reportix.aisolate.airlock.domain.openai.CompletionRefusal;
+import com.reportix.aisolate.airlock.domain.openai.Completions;
 import com.reportix.aisolate.airlock.infrastructure.config.AirlockProperties;
 import com.reportix.aisolate.airlock.infrastructure.config.Llms;
 import com.reportix.aisolate.identity.SecurityConfig;
@@ -26,16 +28,15 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * A gateway's two OpenAI paths, which a caller reaches with OpenAI's own client: its base URL the
+ * A version's two OpenAI paths, which a caller reaches with OpenAI's own client: its base URL the
  * version's {@code …/openai/v1}, its API key the person's token. Every answer is in OpenAI's
  * format, a refusal's included, so the client shows it; the airlock's problem documents stay the
- * chat path's. Which version the path names decides: a gateway answers here, and a chat version,
- * which answers on its chat path alone, is 404 {@code not_found}, as a path that names no version
- * of this pod.
+ * chat path's. Which version the path names decides: a chat version is handed to {@link
+ * AirlockOpenAi}, before any of a gateway's tracing, and answers as the exchange it is; a gateway
+ * answers here; a path that names no version of this pod is 404 {@code not_found}.
  */
 @RestController
 @RequiredArgsConstructor
@@ -52,6 +53,8 @@ public class GatewayController {
   private final Llms llms;
   private final AirlockProperties properties;
   private final JsonMapper jsonMapper;
+  private final Completions completions;
+  private final AirlockOpenAi airlockOpenAi;
 
   /** A status and the JSON the caller is answered with. */
   private record Answer(int status, ObjectNode body) {}
@@ -66,8 +69,9 @@ public class GatewayController {
   }
 
   /**
-   * The gateway's models, in its own order. It stops after admission: answered, it writes no line;
-   * refused there, the refusal writes its line, as admission writes every refusal.
+   * A chat version's model list ({@link AirlockOpenAi#models}), or the gateway's models, in its own
+   * order. A gateway's stops after admission: answered, it writes no line; refused there, the
+   * refusal writes its line, as admission writes every refusal.
    */
   @GetMapping(BASE + "/models")
   public void models(
@@ -78,6 +82,10 @@ public class GatewayController {
       HttpServletRequest request,
       HttpServletResponse response)
       throws IOException {
+    if (chatVersion(space, airlock, version)) {
+      airlockOpenAi.models(space, airlock, version, jwt, request, response);
+      return;
+    }
     tracing.gateway(
         space,
         airlock,
@@ -86,23 +94,22 @@ public class GatewayController {
           respond(
               response,
               () -> {
-                if (chatVersion(space, airlock, version)) {
-                  return notFound();
-                }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
-                return new Answer(200, modelList(admitted.gateway().gateway().models()));
+                return new Answer(
+                    200, completions.modelList(admitted.gateway().gateway().models()));
               });
           return null;
         });
   }
 
   /**
-   * After admission, the body: its size (413), then what it holds (400, or 404 for a model the
-   * gateway does not offer), each refusal with its line; then the person's key (503); then the call
-   * between its two lines, which answers the caller ({@link GatewayService#complete}), or 503 when
-   * its request line was not kept and the pod fails closed. The body is read from the request's
-   * stream, to the limit and one byte more.
+   * A chat version's question ({@link AirlockOpenAi#completions}), or a gateway's call. A
+   * gateway's, after admission, the body: its size (413), then what it holds (400, or 404 for a
+   * model the gateway does not offer), each refusal with its line; then the person's key (503);
+   * then the call between its two lines, which answers the caller ({@link
+   * GatewayService#complete}), or 503 when its request line was not kept and the pod fails closed.
+   * The body is read from the request's stream, to the limit and one byte more.
    */
   @PostMapping(BASE + "/chat/completions")
   public void completions(
@@ -113,6 +120,10 @@ public class GatewayController {
       HttpServletRequest request,
       HttpServletResponse response)
       throws IOException {
+    if (chatVersion(space, airlock, version)) {
+      airlockOpenAi.completions(space, airlock, version, jwt, request, response);
+      return;
+    }
     tracing.gateway(
         space,
         airlock,
@@ -121,9 +132,6 @@ public class GatewayController {
           respond(
               response,
               () -> {
-                if (chatVersion(space, airlock, version)) {
-                  return notFound();
-                }
                 GatewayAdmission.Admission admitted =
                     admission.admit(space, airlock, version, jwt, onBehalfOf(request));
                 GatewayRequest parsed;
@@ -219,28 +227,14 @@ public class GatewayController {
         .json(answer.status(), jsonMapper.writeValueAsBytes(answer.body()));
   }
 
+  /** A path no version of this pod serves, in the words a chat version's paths use too. */
   private Answer notFound() {
-    return error(
-        404, "no gateway answers at this path", "invalid_request_error", null, "not_found");
+    CompletionRefusal notFound = CompletionRefusal.notFound();
+    return new Answer(notFound.status(), completions.error(notFound));
   }
 
   /** OpenAI's error object: {@code {"error": {"message", "type", "param", "code"}}}. */
   private static Answer error(int status, String message, String type, String param, String code) {
     return new Answer(status, AnswerRelay.error(message, type, param, code));
-  }
-
-  /** OpenAI's model list: each model by the gateway's id, owned by AIsolate, created at 0. */
-  private ObjectNode modelList(List<String> models) {
-    ObjectNode list = jsonMapper.createObjectNode();
-    list.put("object", "list");
-    ArrayNode data = list.putArray("data");
-    for (String id : models) {
-      ObjectNode model = data.addObject();
-      model.put("id", id);
-      model.put("object", "model");
-      model.put("created", 0);
-      model.put("owned_by", "aisolate");
-    }
-    return list;
   }
 }

@@ -58,10 +58,12 @@ public record ChatAnswer(
   public record Verification(boolean verified, List<AuditEvent.Verifier> verdicts) {}
 
   /**
+   * The document of an exchange's events, which a request in OpenAI's format is answered with too.
+   *
    * @throws ExchangeFailedException the exchange ended in an {@code error} event: there is no
    *     answer to collect
    */
-  static ChatAnswer from(List<ChatEvent> events, String revision, String traceId) {
+  public static ChatAnswer from(List<ChatEvent> events, String revision, String traceId) {
     StringBuilder answer = new StringBuilder();
     List<EvidenceSummary> evidence = new ArrayList<>();
     List<ToolErrorSummary> toolErrors = new ArrayList<>();

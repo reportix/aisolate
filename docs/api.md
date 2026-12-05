@@ -4,7 +4,8 @@ Every path sits under `/v1`. On the release host, `/airlocks` and each version's
 `/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by
 the airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the
 AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves
-OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)).
+OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat
+version's pod answers it on the same two paths ([An airlock in OpenAI's format](#an-airlock-in-openais-format)).
 
 ## Connect a client
 
@@ -38,8 +39,8 @@ from your workflow](integrate.md).
 | Method and path | Served by | Caller | Purpose |
 |---|---|---|---|
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/chat` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a caller the airlock lists; or a machine client the airlock lists | The version's endpoint, below. A draft answers its testers alone: any other caller the airlock admits is 403, the reason `tester` |
-| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions` | that gateway version's airlock pod | the same callers as the chat path, or a machine client the gateway lists in `gateway.onBehalfOf` naming a person | OpenAI's chat completions, for the gateway's models ([The gateway endpoints](#the-gateway-endpoints)). On a chat version, 404 `not_found` |
-| `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models` | that gateway version's airlock pod | as above | The gateway's models in OpenAI's list format; an admitted read writes no audit line, one refused at admission writes its `refusal` line |
+| `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/chat/completions` | that version's airlock pod | the same callers as the chat path, or, on a gateway, a machine client the gateway lists in `gateway.onBehalfOf` naming a person | OpenAI's chat completions: for a gateway version, its models ([The gateway endpoints](#the-gateway-endpoints)); for a chat version, a question to the airlock ([An airlock in OpenAI's format](#an-airlock-in-openais-format)). A path that names no version of the pod is 404 `not_found`, "no airlock version answers at this path" |
+| `GET /spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1/models` | that version's airlock pod | as above | The version's models in OpenAI's list format: a gateway's models, or a chat version's one entry, the airlock's id; an admitted read writes no audit line, one refused at admission writes its `refusal` line on a gateway and none on a chat version |
 | `POST /spaces/{space}/airlocks/{airlock}/versions/{version}/mcp` | that version's airlock pod | a user holding a role its space or the airlock itself lists, from a client the airlock names in `access.toolCallers`; or a machine client the airlock lists in `access.clients` and `access.toolCallers` | The door to the version's tools, MCP over HTTP: the handshake, `tools/list` and `tools/call`, with no model. 404 when the airlock names no tool callers, and on a gateway, which runs no tool ([The door to an airlock's tools](#the-door-to-an-airlocks-tools)) |
 | `GET /airlocks` | the discovery pods, through the release Service | any valid token | The airlocks of every space that admit this user (by a role of their space or their own) and this client, or this machine client, each with its space's id, its description, whether it keeps conversations and the versions it may post to, sorted by name, digit runs as numbers: `{id, space, name, description, conversations, versions: [{version, description, kind, endpoint, tools, tools_endpoint, models}]}`, `kind` `chat` or `gateway`, `tools` of a chat version, none without code, `tools_endpoint` the door's endpoint where the door admits this token for that version and left out otherwise; a gateway's `endpoint` is its OpenAI base URL, `…/versions/{version}/openai/v1`, and it lists `models` (the ids a request names, in the gateway's order) where a chat version lists `tools` and no `tools_endpoint`: a gateway runs no tool. Who an airlock admits is judged here and not listed. An airlock or a chat version is listed to a token its chat or its door admits, a gateway to a token its chat path would admit. `conversations` is `true` when the airlock's `spec.conversations.keep` is `true`, else `false`, on an install with a backend and on a headless one alike; a client reads it to know whether to ask for a person's history ([Call an airlock from your workflow](integrate.md#read-a-persons-conversations)). It speaks of the airlock's chat versions: a gateway keeps no conversations, and its history paths answer 404. An airlock without a version lists none. A draft is listed to its testers alone, and an airlock whose every version is a draft the caller does not test is left out |
 | `GET /.well-known/oauth-protected-resource` (no prefix) | the discovery pods and every airlock pod; the backend too (the operators' issuer) | anyone | RFC 9728 metadata naming the identity provider and the `aisolate` scope |
@@ -450,7 +451,8 @@ GET  /v1/spaces/acme/airlocks/models/versions/v1/openai/v1/models
 
 The base URL is `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`: discovery gives it as the
 version's `endpoint`, and the AIsolate UI shows it with a copy button. A chat
-version answers its chat path alone, so these two paths on it, and the chat path on a gateway, are 404.
+version answers the two paths too, as [an airlock](#an-airlock-in-openais-format), not as a gateway; the chat path on
+a gateway is 404, and so is a path that names no version of the pod.
 
 **Who is asking.** The bearer is the person's token from the users' identity provider, the same token and the same
 admission as the chat path: the person is the token's `sub`, the airlock's `access` decides, and the person's key
@@ -543,7 +545,7 @@ them. A refusal's message names a field's path, never a value from the body:
 | 400 | `invalid_request_error` / the reason: `invalid`, `field`, `unsupported`, `on_behalf_of_person`, `on_behalf_of_invalid` | The body or the header is refused; `param` is the field's path (`messages[2].content[0].type`) |
 | 401 | `invalid_request_error` / `invalid_api_key` | No token, or an invalid one, on these paths and on the bare base URL; `WWW-Authenticate: Bearer resource_metadata=…` is kept |
 | 403 | `permission_error` / `forbidden`, message `forbidden` | The person or the client is not admitted, or an unlisted client sent the header; the reason stays in the audit line |
-| 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model the gateway does not offer; a path that is no gateway of this pod |
+| 404 | `invalid_request_error` / `model_not_found`, or `not_found` | A model the gateway does not offer; a path that names no version of this pod (`no airlock version answers at this path`) |
 | 413 | `invalid_request_error` / `request_too_large` | The body, or its canonical form, is past the limit |
 | 502 | `server_error` / `upstream_error`, `credentials_refused` or `answer_too_large` | The model's server is unreachable or fails, or answers in no way the gateway can relay; its catalogue credentials are refused (a 401 or 403 from it, with a plain message, never the credentials); a plain answer read past `maxAnswerBytes` + 65536 bytes, or holding a message past `maxAnswerBytes`, is `answer_too_large`, with the outcome `cut` and no `answer` part |
 | 503 | `server_error` / `audit_unavailable`, message `audit unavailable` | The pod's audit buffer is full, the person's audit key cannot be had, or the request line was not kept, with `platform.audit.failClosed` on; **no line is written and no model is reached**, so asking again is safe |
@@ -558,6 +560,98 @@ can quote the conversation.
 **The lines.** A request that reaches a model leaves a `gateway_request` line before the model is called and a
 `gateway_answer` line when the call ends; one the gateway refuses (401 apart) leaves one `refusal` line and reaches
 no model ([Audit, Gateway lines](audit.md#gateway-lines)).
+
+## An airlock in OpenAI's format
+
+A chat version answers OpenAI's chat completions API on the same two paths a gateway does, under the version's path:
+
+```
+POST /v1/spaces/acme/airlocks/hr/versions/v1/openai/v1/chat/completions
+GET  /v1/spaces/acme/airlocks/hr/versions/v1/openai/v1/models
+```
+
+The base URL is `<host>/v1/spaces/{space}/airlocks/{airlock}/versions/{version}/openai/v1`. Discovery does not change:
+a chat version's `endpoint` is still its chat path, and its OpenAI base is that with `/chat` replaced by `/openai/v1`.
+A gateway relays to a provider's model ([The gateway endpoints](#the-gateway-endpoints)); a chat version runs the
+exchange of a question to the chat endpoint, through every gate, and answers in OpenAI's format
+([Integrate](integrate.md#openais-format)). The bearer is the person's token, admitted as for the chat path: roles,
+callers, clients, a draft's testers. `AIsolate-On-Behalf-Of` is not read on these paths: a listed machine client that
+sends it is answered as itself.
+
+**The order of the checks**, each ending the request where it fails: the token (401); a path that names no version of
+the pod (404 `not_found`); the body, its top-level keys in the body's order first, then its values (400); `model` (404
+`model_not_found`); then admission as for a question: the audit buffer (503), the person's audit key (503), then roles,
+callers, clients and a draft's testers (403, one `refusal` line). A 400 or a 404 writes no line.
+
+**What a request may hold.** The body is UTF-8, one JSON object, each key once at every depth, and no string holds a
+lone surrogate. A field set to `null` counts as absent.
+
+| Field | Holds |
+|---|---|
+| `model` | The airlock's id (404 `model_not_found` otherwise) |
+| `messages` | One message or more, the roles `system`, `developer`, `user`, `assistant` and `tool`; the last one is `role` `user`, the question. A message's keys are `role`, `content` and `name`; an `assistant`'s also `tool_calls`, `refusal`, `audio`, `function_call` and `annotations`; a `tool`'s `role`, `content` and `tool_call_id`. `content` is a string, or an array of `{"type": "text", "text": …}` parts with no other key, joined with a line break; an `assistant`'s or a `tool`'s may be absent. Only `user` messages are read, and of `system` and `developer` only that one was sent |
+| `stream`, `stream_options` | `stream: true` streams; `stream_options` is `{"include_usage"}` alone, not read, since the last chunk always carries the usage |
+| `n` | 1 only |
+| `response_format` | `{"type": "text"}` only |
+| `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty` | Ignored, whatever their value: the airlock decides its model's settings |
+
+The question and every earlier `user` message are held to the chat endpoint's rule: not blank (as `@NotBlank` judges),
+at most 4,000 UTF-16 units. The earlier `user` messages are the conversation's earlier questions, the last 20, oldest
+first, carried in the request: the conversation's id reads `default` and no earlier question has a time. `assistant`
+and `tool` messages are not used, and `system` and `developer` messages are ignored. Nothing is stored: the pod opens
+no conversation at the backend and appends nothing.
+
+**What is refused**, as 400, with `param` the path of the value (`messages[2].content[0].type`):
+
+| Code | When |
+|---|---|
+| `invalid` | The body is no UTF-8, no JSON object or holds a key twice or a lone surrogate; a value of the wrong shape; the last message is no `user` message; the question or an earlier one is blank or longer than 4,000 characters |
+| `field` | Any key the airlock does not take, `user` among them: `<path> is not a field this airlock takes` |
+| `unsupported` | `tools` and `tool_choice` (`<key>: an airlock runs its own tools`); `response_format` of another type; `n` other than 1; a content part that is not `text` |
+
+**The answer.** A `chat.completion`, in this order of keys:
+
+```json
+{"id":"chatcmpl-4bf92f3577b34da6a3ce929d0e0e4736","object":"chat.completion","created":1764950400,"model":"hr",
+ "choices":[{"index":0,"message":{"role":"assistant","content":"Your gross salary is 78,000 EUR."},"finish_reason":"stop"}],
+ "usage":{"prompt_tokens":1840,"completion_tokens":212,"total_tokens":2052},
+ "aisolate":{"answer":"Your gross salary is 78,000 EUR.", …}}
+```
+
+`id` is `chatcmpl-` and the exchange's trace id (32 random hex digits when nothing traces it), `created` the second the
+request arrived, `model` the airlock's id. `usage` sums the exchange's model calls: a count the provider did not report
+is 0, and `usage` is `null` when it reported neither. `aisolate` is the chat endpoint's JSON answer document
+([Integrate](integrate.md#the-json-answer)), whole, in the bytes that endpoint writes.
+
+**Streaming.** `stream: true` answers 200 with its headers once admission has passed, and before the exchange runs, so
+every refusal above is a real status. Each event is `data: <JSON>` and a blank line: one chunk
+(`object` `chat.completion.chunk`) whose `choices[0].delta` is `{"role": "assistant", "content": <the answer>}` with
+`finish_reason` `stop`; a last chunk with `"choices": []`, `usage` and `aisolate`, the shape of OpenAI's own usage
+chunk; then `data: [DONE]`. An exchange that fails ends the stream with OpenAI's error object as its last event and no
+`[DONE]`. A caller that leaves stops the writing, not the exchange, which runs to its audit line.
+
+**The model list.** `GET …/models` answers `{"object": "list", "data": [{"id": "<the airlock's id>", "object": "model",
+"created": 0, "owned_by": "aisolate"}]}`. Admitted as a request for a person's history is, it writes no line, asks for
+no audit key and does not wait on the audit buffer; a person the airlock does not admit gets 403.
+
+**Errors**, in OpenAI's error format, `{"error": {"message", "type", "param", "code"}}`:
+
+| Status | `type` / `code` | When |
+|---|---|---|
+| 400 | `invalid_request_error` / `invalid`, `field`, `unsupported` | The body, as above |
+| 401 | `invalid_request_error` / `invalid_api_key` | No token, or an invalid one; `WWW-Authenticate` is kept |
+| 403 | `permission_error` / `forbidden`, message `forbidden` | Admission refused: a role, a caller, a client or a tester |
+| 404 | `invalid_request_error` / `model_not_found` (`param` `model`), or `not_found` | A model that is not the airlock's id; a path that names no version of this pod |
+| 502 | `server_error` / `exchange_failed` | The exchange could not complete; the message is the airlock's own sentence, the one the chat endpoint tells |
+| 503 | `server_error` / `audit_unavailable`, message `audit unavailable` | The audit buffer is full or the person's key cannot be had: the exchange did not run |
+
+A body past the ingress controller's own limit (ingress-nginx's `proxy-body-size`, 1 MiB by default) is refused by
+the ingress with its own 413 page, not OpenAI's error object, and reaches no pod, so it writes no line. A chat
+version's Ingress keeps that default, as its chat endpoint's does: only a gateway's raises it
+([The gateway endpoints](#the-gateway-endpoints)). A long carried conversation is the likely way to reach it.
+
+**The line.** The exchange's usual line, or its usual `refusal` line, with `format` `openai` and, when the body held a
+`system` or `developer` message, `caller_system_text` `ignored` ([Audit](audit.md#a-request-in-openais-format)).
 
 ## The door to an airlock's tools
 

@@ -15,7 +15,7 @@ AUDIT = conformance_dir() / "audit"
 SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-8"))
 # One line of each kind and shape: a pod without an ingest writes them, as each shows.
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
-            "tool-error.json", "tool-call.json", "tool-call-error.json"]
+            "tool-error.json", "tool-call.json", "tool-call-error.json", "openai.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
@@ -28,7 +28,8 @@ TOOL = ("properties", "tools", "items")
 def _event(example: str) -> dict:
     """The example's line without ``text``, which AuditLog adds, built as its writer builds it: a ``tool_call`` line by
     :func:`audit.tool_call_line`, its failed call by :func:`audit.failed_tool_entry`; a refusal without a question, the
-    door's, by :func:`audit.door_refusal`; any other of the line's fields."""
+    door's, by :func:`audit.door_refusal`; any other of the line's fields, those of a request's format by their
+    keywords, which a line has only when they are set."""
     fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
     del fields["text"]
     ts = datetime.fromisoformat(fields.pop("ts"))
@@ -36,7 +37,8 @@ def _event(example: str) -> dict:
         return _tool_call(ts, fields)
     if fields["event"] == "refusal" and fields["question"] is None:
         return _door_refusal(ts, fields)
-    return audit._line(ts, *fields.values())
+    request_format = {name: fields.pop(name) for name in ("format", "caller_system_text") if name in fields}
+    return audit._line(ts, *fields.values(), **request_format)
 
 
 def _tool_call(ts: datetime, line: dict) -> dict:
@@ -76,6 +78,17 @@ def _at(node: dict, path: tuple[str, ...]) -> dict:
     for name in path:
         node = node.get(name, {})
     return node
+
+
+def _without(names, *left: str) -> list[str]:
+    return [name for name in names if name not in left]
+
+
+def _held(line: dict) -> set[str]:
+    """The keys the line holds: those the schema requires of its kind and text, and each key no part of the schema ever
+    requires (format and caller_system_text) where the line has it, since a line has those only when they are set."""
+    ever_required = set(SCHEMA["required"]).union(*(rule["then"].get("required", []) for rule in SCHEMA["allOf"]))
+    return _required(line) | {name for name in SCHEMA["properties"] if name in line and name not in ever_required}
 
 
 def _required(line: dict, at: tuple[str, ...] = ()) -> set[str]:
@@ -126,13 +139,13 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     # Act
     log.record(_event(example))
 
-    # Assert: a clear line's keys are those the schema requires of its kind and text, in the order of its properties,
-    # and so are a tool entry's
+    # Assert: a clear line's keys are those the schema requires of its kind and text, and those it may leave off that it
+    # has, in the order of its properties, and so are a tool entry's
     assert out.getvalue() == text + "\n"
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "clear"
-    assert list(line) == _in_order(SCHEMA["properties"], _required(line))
+    assert list(line) == _in_order(SCHEMA["properties"], _held(line))
     tool = _at(SCHEMA, TOOL)
     assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
 
@@ -146,18 +159,36 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     # Act
     log.record(_event(example), key)
 
-    # Assert: a sealed line's keys are those the schema requires of its kind and text, in the order of its properties,
-    # and so are a tool entry's, never with its args
+    # Assert: a sealed line's keys are those the schema requires of its kind and text, and those it may leave off that it
+    # has, in the order of its properties, and so are a tool entry's, never with its args
     line = json.loads(out.getvalue())
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "sealed"
-    assert list(line) == _in_order(SCHEMA["properties"], _required(line))
+    assert list(line) == _in_order(SCHEMA["properties"], _held(line))
+    # and the example's readable fields as they are, no more: format and caller_system_text where it has them
+    clear = json.loads((AUDIT / example).read_text(encoding="utf-8"))
+    assert {name: line[name] for name in _without(line, "text", "tools", "sealed")} == {
+        name: clear[name] for name in _without(clear, "text", "question", "answer", "grounding", "tools")}
     tool = _at(SCHEMA, TOOL)
     assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
     assert not any("args" in entry for entry in line["tools"])
     sealed = SCHEMA["properties"]["sealed"]
     assert list(line["sealed"]) == list(sealed["properties"])
     assert _is_subsequence(list(line["sealed"]["parts"]), list(sealed["properties"]["parts"]["properties"]))
+
+
+def test_given_the_openai_example_without_its_format_when_validated_then_its_caller_system_text_is_refused():
+    # Arrange: caller_system_text says what a request in OpenAI's format held, so no line has it without the format
+    line = json.loads((AUDIT / "openai.json").read_text(encoding="utf-8"))
+    del line["format"]
+
+    # Act
+    with pytest.raises(jsonschema.ValidationError) as refused:
+        jsonschema.validate(line, SCHEMA)
+
+    # Assert
+    assert (refused.value.validator, refused.value.validator_value) == ("dependentRequired",
+                                                                         {"caller_system_text": ["format"]})
 
 
 def _events_of(tools: list[dict]) -> list[dict]:

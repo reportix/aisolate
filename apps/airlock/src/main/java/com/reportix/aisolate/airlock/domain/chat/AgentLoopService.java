@@ -3,6 +3,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
+import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
@@ -108,14 +109,19 @@ public class AgentLoopService {
    *     key could not be had without failing closed: the line is then dropped and counted
    * @param conversation the person's conversation as the pod opened it: the handlers read its view,
    *     the audit line names the id the request named, and an answered exchange is recorded in it
+   * @param format how the request came, which the audit line names: {@link RequestFormat#CHAT} for
+   *     the chat endpoint, whose line carries neither of its fields
+   * @return what the audit line says of the model the exchange used, its tokens among it, for a
+   *     caller that hands them on; the same object the line was written from
    */
-  public void answerUserMessage(
+  public AuditEvent.Model answerUserMessage(
       AirlockDefinition airlock,
       String userMessage,
       AIsolateManager manager,
       String client,
       SealingKey sealingKey,
       OpenConversation conversation,
+      RequestFormat format,
       Consumer<ChatEvent> eventSink) {
     Instant started = Instant.now();
     ExchangeAudit audit =
@@ -125,6 +131,7 @@ public class AgentLoopService {
                 ? manager.principal().email()
                 : manager.principal().sub(),
             client,
+            format,
             conversation.requested(),
             userMessage);
     // What the caller was handed, which the conversation records as a JSON caller is sent it
@@ -135,6 +142,7 @@ public class AgentLoopService {
           handed.add(event);
           eventSink.accept(event);
         };
+    AuditEvent line;
     try {
       // Outside runExchange's catch, so a seam that breaks its contract is thrown at its cause and
       // not turned into the exchange's own failure; inside this try, so the line is still written.
@@ -149,7 +157,7 @@ public class AgentLoopService {
       runExchange(airlock, userMessage, manager, view, audit, started, watched);
     } finally {
       // The one place every outcome passes: streamed or collected, answered or failed.
-      AuditEvent line =
+      line =
           audit.toEvent(
               started, Duration.between(started, Instant.now()).toMillis(), tracing.traceId());
       tracing.finished(line.outcome().json(), line.figures());
@@ -161,6 +169,31 @@ public class AgentLoopService {
         record(airlock, conversation, line, handed);
       }
     }
+    return line.model();
+  }
+
+  /**
+   * The chat endpoint's exchange: {@link #answerUserMessage(AirlockDefinition, String,
+   * AIsolateManager, String, SealingKey, OpenConversation, RequestFormat, Consumer)} with {@link
+   * RequestFormat#CHAT}.
+   */
+  public void answerUserMessage(
+      AirlockDefinition airlock,
+      String userMessage,
+      AIsolateManager manager,
+      String client,
+      SealingKey sealingKey,
+      OpenConversation conversation,
+      Consumer<ChatEvent> eventSink) {
+    answerUserMessage(
+        airlock,
+        userMessage,
+        manager,
+        client,
+        sealingKey,
+        conversation,
+        RequestFormat.CHAT,
+        eventSink);
   }
 
   /**
