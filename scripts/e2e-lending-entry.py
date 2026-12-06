@@ -67,13 +67,13 @@
 # too: step 4 counts the lending airlock's lines before its request and again after three times what step 3's line took
 # to arrive, at least 10 s and at most 60 s, by when a line the 404 had written would be there; right after its 404 it
 # sends the right secret with no token, which must still get 401 (and writes no line): a lending gone in between would
-# give the changed secret its 404 as well. Steps 5 and 6 find the
-# airlock's lines grown by exactly the one refusal, so the outsider's list left none. The start is this machine's clock
-# and ts the pods': the window assumes the two agree within a few seconds, as on a kind cluster on this machine; against
-# a remote cluster, check its nodes' clocks first. The lines are sealed, so the install must seal (platform.audit.text:
-# sealed, the default): a development install's clear lines fail step 3. What the steps compare stays readable (the
-# event, the tool's name, its rows, the user, the client, the borrower, the reason), and the arguments must be absent
-# from the line's tool entry, kept only in sealed.parts as a part with a nonce and a ciphertext.
+# give the changed secret its 404 as well. Steps 5 and 6 find the airlock's lines grown by exactly the one refusal, so
+# the outsider's list left none. The start is this machine's clock and ts the pods': the window assumes the two agree
+# within a few seconds, as on a kind cluster on this machine; against a remote cluster, check its nodes' clocks first.
+# The lines are sealed, so the install must seal (platform.audit.text: sealed, the default): a development install's
+# clear lines fail step 3. What the steps compare stays readable (the event, the tool's name, its rows, the user, the
+# client, the borrower, the reason), and the arguments must be absent from the line's tool entry, kept only in
+# sealed.parts as a part with a nonce and a ciphertext.
 #
 # The run makes no pod, label or policy of its own: kubectl exec runs the client in a pod that is there, and helm test
 # deletes its pod when it passes. It leaves behind, per lending version, one tool_call line and two refusal lines
@@ -857,14 +857,23 @@ class Run:
                 f"to {self.borrower.space}/{self.borrower.airlock}: {await self.write_lendings(self.lenders)}")
 
     async def remove_lendings(self) -> list[str]:
-        removed = []
+        """The entry for the borrowing airlock removed from each lending Airlock that holds one, and read back; the
+        Airlocks it was removed from. Every lender is attempted whatever befell the one before, so a withdrawal after a
+        FAIL leaves none untried; then what failed is raised, naming each."""
+        removed, failed = [], []
         for lender in self.lenders:
-            airlock = await self.resource("airlocks", lender.airlock)
-            patch = withdrawal_patch(airlock, self.borrower)
-            if patch is not None:
-                await self.patch(lender, patch, lambda a: entry_for(a, self.borrower) is None,
-                                 f"without an entry for {self.borrower.airlock}")
-                removed.append(lender.airlock)
+            try:
+                airlock = await self.resource("airlocks", lender.airlock)
+                patch = withdrawal_patch(airlock, self.borrower)
+                if patch is not None:
+                    await self.patch(lender, patch, lambda a: entry_for(a, self.borrower) is None,
+                                     f"without an entry for {self.borrower.airlock}")
+                    removed.append(lender.airlock)
+            except (Failed, ValueError, OSError, subprocess.SubprocessError) as failure:
+                failed.append(f"Airlock {lender.airlock}: {failure}")
+        if failed:
+            raise Failed(f"the entry for {self.borrower.airlock} removed from {removed or 'no Airlock'}; not from "
+                         + "; nor from ".join(failed))
         return removed
 
     async def withdraw(self) -> str:
@@ -1081,7 +1090,12 @@ class Run:
     # lending Airlock's block and problems, which say why a lending does not hold.
     def diagnose(self, lender: Version | None) -> None:
         def kubectl(*words: str) -> str:
-            done = subprocess.run(self.kubectl_command(*words), check=False, capture_output=True, text=True)
+            # The other calls' 120 s: a hung API server must not hang a FAIL's diagnosis
+            try:
+                done = subprocess.run(self.kubectl_command(*words), check=False, capture_output=True, text=True,
+                                      timeout=120)
+            except subprocess.TimeoutExpired:
+                return f"kubectl {' '.join(words[:3])}… gave no answer in 120 s\n"
             return done.stdout + done.stderr
 
         print(f"--- the cluster at the failure (namespace {self.args.namespace}; the client ran in {self.pod})")
@@ -1183,8 +1197,10 @@ async def cluster(run: Run) -> None:
     try:
         run.crd_lends = crd_lends(await run.kube_json("get", "customresourcedefinitions", CRD, "-o", "json"))
     except Failed as unread:
-        run.notes.append(f"the Airlock resource definition ({CRD}) could not be read, {unread}; each patch is read "
-                         "back instead")
+        # A run without --lend or --withdraw patches nothing, so it has no patch to read back
+        patches = args.lend or args.withdraw
+        run.notes.append(f"the Airlock resource definition ({CRD}) could not be read, {unread}"
+                         + ("; each patch is read back instead" if patches else ""))
     if run.crd_lends is False:
         raise Precondition(run.crd_advice())
     versions = (await run.resource("airlockversions")).get("items") or []
@@ -1254,8 +1270,9 @@ async def cluster(run: Run) -> None:
     try:
         values = json.loads(done.stdout)
     except ValueError:
-        raise Precondition(f"helm get values {args.release} -n {args.namespace} answered no JSON: "
-                           f"{short(done.stdout, 300)}") from None
+        # Its length alone: a release's computed values can hold credentials
+        raise Precondition(f"helm get values {args.release} -n {args.namespace} answered no JSON "
+                           f"({len(done.stdout)} characters, not shown)") from None
     run.probes_lending = helm_values(values if isinstance(values, dict) else {}, lenders, args.release)
 
     # The client, once, with no token: the pod runs it and reads borrowed.json
