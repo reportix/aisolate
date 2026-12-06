@@ -146,14 +146,18 @@ async def test_given_a_lent_call_when_relayed_then_its_meta_names_the_borrower_a
     assert (relayed.text, relayed.is_error) == ('{"row_count":1}', False)
 
 
-async def test_given_an_empty_borrower_when_a_lent_call_is_relayed_then_refused_and_nothing_sent():
-    # Arrange: the MCP server reads an empty borrower as no mark, so the call would be judged as a question's
+@pytest.mark.parametrize("borrower",
+                         ["", 7, True, b"workforce-cost", ["workforce-cost"], {"airlock": "workforce-cost"}],
+                         ids=["empty", "a number", "a boolean", "bytes", "a list", "an object"])
+async def test_given_a_borrower_that_is_empty_or_no_text_when_a_lent_call_is_relayed_then_refused_and_nothing_sent(
+        borrower):
+    # Arrange: the MCP server reads such a borrower as no mark, so the call would be judged by the caller lists
     sent = []
     tools = mcp_client.ToolServer("http://tools:8081/mcp", transport=_recording_server(sent))
 
     # Act / Assert
     with pytest.raises(ValueError):
-        await tools.relay("read_records", {}, "user-jwt", PIN, borrower="")
+        await tools.relay("read_records", {}, "user-jwt", PIN, borrower=borrower)
     assert sent == []
 
 

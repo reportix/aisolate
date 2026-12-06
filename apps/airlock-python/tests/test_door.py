@@ -3,17 +3,23 @@ Java airlock: what it refuses, in which order, with which bodies, and the one li
 MCP client, in its default mode, over the pod's ASGI callable in-process, connecting, listing and calling."""
 
 import dataclasses
+import io
 import json
 import logging
+import time
+from datetime import UTC, datetime
 
 import httpx2
 import mcp_types
 import pytest
 from aisolate import Stage
 from aisolate.build import Handler
+from aisolate_runtime.identity import Principal
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
+from opentelemetry import trace
+from starlette.requests import Request
 from support import (AIRLOCK, DOOR_AIRLOCK, DOOR_PATH, SALARY, SCHEMA, AuditBackend, Model, People, Reply, Tools,
                      door_app, door_pod, lines, person)
 
@@ -648,6 +654,43 @@ async def test_given_a_version_with_no_tools_when_its_door_lists_then_nothing_an
     assert response.json()["result"]["tools"] == []
     assert tools.listings == 0
     assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(("lent", "served", "listings"), [
+    pytest.param(("aggregate_records", "read_my_records"), ["aggregate_records", "read_my_records"], 1,
+                 id="the lending's order, not the version's"),
+    pytest.param(("read_all_records", "read_my_records"), ["read_my_records"], 1,
+                 id="a tool the version does not list left out"),
+    pytest.param(("read_my_records", "aggregate_records", "read_my_records"), ["read_my_records", "aggregate_records"],
+                 1, id="a tool lent twice served once"),
+    pytest.param((), [], 0, id="none lent"),
+    pytest.param(("read_all_records",), [], 0, id="only tools the version does not list"),
+])
+async def test_given_lent_tools_when_a_door_is_built_for_them_then_it_serves_those_the_version_lists_in_the_lendings_order(
+        lent, served, listings):
+    # Arrange: the version lists read_my_records then aggregate_records; its MCP server lists both, in an order of its
+    # own, and read_all_records besides. A door for one request, as the lending entry builds it
+    tools = Tools(listed=LISTED)
+    audit_log = audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=io.StringIO())
+    built = door.Door(TWO_TOOLS, tools, audit_log, door.DoorLimit(30, 1), tools=lent)
+    caller = door.DoorCaller(Principal.of({"sub": "u-eric", "azp": "workforce-chat"}), AGENTS, None,
+                             datetime.now(UTC), time.monotonic(), None, None, trace.INVALID_SPAN)
+    request = Request({"type": "http", "method": "POST", "path": "/lending/mcp", "raw_path": b"/lending/mcp",
+                       "query_string": b"", "headers": [(b"host", b"airlock")], "scheme": "http",
+                       "server": ("airlock", 8082), "client": ("127.0.0.1", 50000), "root_path": "", "state": {}})
+
+    # Act
+    unlisted = await built.add_tools(AGENTS)
+    async with built.run():
+        listed = await built.answer(caller, door.DoorRequest.parse(LIST.encode()), request)
+
+    # Assert: those the version lists and its server lists, as lent, each once; a door with nothing of the version's
+    # to serve costs the server nothing
+    assert unlisted is None
+    assert [t["name"] for t in json.loads(listed.body)["result"]["tools"]] == served
+    assert {name for name in ("read_my_records", "aggregate_records", "read_all_records") if built.serves(name)} == (
+        set(served))
+    assert tools.listings == listings
 
 
 async def test_given_a_version_that_borrows_when_its_door_is_called_then_the_borrowed_tool_is_absent_and_no_call_naming_it_is_served(

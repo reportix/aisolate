@@ -132,7 +132,9 @@ def main(env=os.environ) -> None:
                                                                 settings, limit, directory)}
               if directory.strip() else None)
     try:
-        server.run(app, 8080, telemetry.management_app(lambda: True), others)
+        # No port of the airlock pod names its HTTP server: the lending port's 404, and the chat port's at the lending
+        # path, carry no header of the pod's, and the Java pod sends no Server header on either port
+        server.run(app, 8080, telemetry.management_app(lambda: True), others, server_header=False)
     finally:
         audit_log.sink.close()
         if audit_log.keys is not None:

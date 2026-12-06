@@ -108,8 +108,9 @@ class ToolServer:
         A tool error is answered, not raised; a transport failure raises :class:`ToolCallFailedException` with one of
         the two fixed sentences.
 
-        ``ValueError``, nothing sent, for an empty borrower, which the MCP server would read as no mark."""
-        if borrower == "":
+        ``ValueError``, nothing sent, for a borrower that is no text or is empty, which the MCP server would read as no
+        mark: the call would then be judged by the caller lists."""
+        if borrower is not None and (not isinstance(borrower, str) or not borrower):
             raise ValueError("a lent call names its borrowing airlock")
         mark = {"door": True} if borrower is None else {"borrower": borrower}
         result = await self._rpc("tools/call", {"name": name, "arguments": arguments, "_meta": {**pin, **mark}},

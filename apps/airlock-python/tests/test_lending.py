@@ -42,6 +42,9 @@ SILENT_DENY = ('{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version"
 TOKEN_IN_THE_FAILURE = "eyJhbGciOiJSUzI1NiJ9.a-persons-token"
 TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 NOT_FOUND = b'{"status":404,"title":"Not Found"}'
+# The Java entry's 503 and 500 (LendingEntryIntegrationTest), byte for byte in its key order
+UNAVAILABLE = b'{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}'
+BROKEN = b'{"title":"Internal Server Error","status":500}'
 # What the lending port's 404 may carry: the HTTP server's own framing, no header of the pod's
 FRAMING = {"content-type", "content-length", "date", "connection", "keep-alive"}
 INITIALIZE = ('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",'
@@ -302,9 +305,8 @@ async def test_given_a_full_buffer_when_a_lent_tool_is_called_then_503_nothing_r
         response = await _entry(pod, ERIC if who == "eric" else JASMINE, SECRET, _call("read_records"))
 
         # Assert: no lent call without its record
-        assert response.status_code == 503
-        assert response.json() == {"type": "about:blank", "title": "Service Unavailable", "status": 503,
-                                   "detail": "audit unavailable", "instance": LENDING_ROUTE}
+        assert (response.status_code, response.content) == (503, UNAVAILABLE)
+        assert response.headers["content-type"] == "application/problem+json"
         assert tools.relays == []
         assert pod.out.getvalue() == ""
 
@@ -321,26 +323,34 @@ async def test_given_a_full_buffer_when_the_lent_tools_are_listed_then_answered(
         assert [t["name"] for t in response.json()["result"]["tools"]] == ["read_records"]
 
 
+@pytest.mark.parametrize("where", ["the person's limit", "the call handed to the door's MCP server"])
 async def test_given_the_entry_breaks_unexpectedly_when_a_lent_tool_is_called_then_500_and_the_failures_type_alone(
-        lent_dir, caplog):
-    # Arrange: a bug past admission and the tool, whose message quotes what it held
+        lent_dir, caplog, monkeypatch, where):
+    # Arrange: a bug past admission and the tool, whose message quotes what it held: in the limit, or within the
+    # request's door, whose session manager hands a failure on in a group of one
+    failure = LookupError(f"no window for {TOKEN_IN_THE_FAILURE} {SECRET}")
+
     class Broken(DoorLimit):
         def try_acquire(self, subject):
-            raise RuntimeError(f"no window for {TOKEN_IN_THE_FAILURE} {SECRET}")
+            raise failure
 
+    async def handed_over(self, caller, message, request, answer=None):
+        raise failure
+
+    limit = Broken(2, 1) if where == "the person's limit" else DoorLimit(2, 1)
+    if where != "the person's limit":
+        monkeypatch.setattr(door.Door, "handed_over", handed_over)
     tools = Tools(EVIDENCE, listed=LENT_LISTED)
-    async with lending_pod(tools, lent_dir, limit=Broken(2, 1)) as pod:
+    async with lending_pod(tools, lent_dir, limit=limit) as pod:
 
         # Act
         with caplog.at_level(logging.DEBUG):
             response = await _entry(pod, ERIC, SECRET, _call("read_records"))
 
-        # Assert: the door's 500; the pod's log names the type alone, with no traceback, so neither the token nor the
-        # secret reaches it or the answer; nothing was relayed, so no line
-        assert response.status_code == 500
-        assert response.json() == {"type": "about:blank", "title": "Internal Server Error", "status": 500,
-                                   "instance": LENDING_ROUTE}
-        assert "the lending entry of hr-acme/hr-contracts/v2 failed: RuntimeError" in caplog.text
+        # Assert: the Java entry's 500; the pod's log names what failed by its type alone, with no traceback, so
+        # neither the token nor the secret reaches it or the answer; nothing was relayed, so no line
+        assert (response.status_code, response.content) == (500, BROKEN)
+        assert "the lending entry of hr-acme/hr-contracts/v2 failed: LookupError" in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
         for text in (response.text, caplog.text):
             assert TOKEN_IN_THE_FAILURE not in text and SECRET not in text and lent.sha256_hex(SECRET) not in text
@@ -419,36 +429,53 @@ async def test_given_the_mcp_client_throws_quoting_a_token_and_the_secret_when_a
         assert (line["outcome"], line["tools"][0]["error"]) == ("error", "failed")
 
 
-@pytest.mark.parametrize(("with_a_role", "stating_a_version", "body", "results"), [
-    pytest.param(True, True, INITIALIZE, (), id="a handshake"),
-    pytest.param(True, True, LIST, (), id="a list"),
-    pytest.param(True, True, _call("read_records"), (EVIDENCE,), id="a call served"),
-    pytest.param(False, True, _call("read_records"), (), id="a call refused for the role"),
-    pytest.param(True, True, _call("aggregate_records"), (), id="a call refused for the tool"),
-    pytest.param(True, True, _call("read_records", '{"boom":true}'),
+JSON = "application/json"
+
+
+@pytest.mark.parametrize(("bearer", "method", "content_type", "version", "body", "results", "full_buffer", "status"), [
+    pytest.param(ERIC, "POST", JSON, "v1", INITIALIZE, (), False, 200, id="a handshake"),
+    pytest.param(ERIC, "POST", JSON, "v1", LIST, (), False, 200, id="a list"),
+    pytest.param(ERIC, "POST", JSON, "v1", _call("read_records"), (EVIDENCE,), False, 200, id="a call served"),
+    pytest.param(JASMINE, "POST", JSON, "v1", _call("read_records"), (), False, 200, id="a call refused for the role"),
+    pytest.param(ERIC, "POST", JSON, "v1", _call("aggregate_records"), (), False, 200,
+                 id="a call refused for the tool"),
+    pytest.param(ERIC, "POST", JSON, "v1", _call("read_records", '{"boom":true}'),
                  (RuntimeError(f"POST /mcp Authorization: Bearer {TOKEN_IN_THE_FAILURE} AIsolate-Lending: {SECRET}"),),
-                 id="a call that failed"),
-    pytest.param(True, False, LIST, (), id="a request with no stated version"),
+                 False, 200, id="a call that failed"),
+    pytest.param(ERIC, "POST", JSON, None, LIST, (), False, 400, id="a request with no stated version"),
+    pytest.param(None, "POST", JSON, "v1", LIST, (), False, 401, id="a proven request with no token"),
+    pytest.param("not-a-token", "POST", JSON, "v1", LIST, (), False, 401, id="a proven request with a refused token"),
+    pytest.param(ERIC, "GET", None, "v1", None, (), False, 405, id="a GET"),
+    pytest.param(ERIC, "POST", "text/plain", "v1", LIST, (), False, 415, id="a body that is not JSON"),
+    pytest.param(ERIC, "POST", JSON, "v1", LIST.ljust(65_537), (), False, 413, id="a body over the bound"),
+    pytest.param(ERIC, "POST", JSON, "v1", _call("read_records"), (), True, 503, id="a call on a full buffer"),
 ])
 async def test_given_any_request_at_the_entry_when_it_ends_then_no_log_line_span_or_line_holds_the_secret(
-        lent_dir, caplog, with_a_role, stating_a_version, body, results):
-    # Arrange: a traceparent too, so the request's spans are the ones searched
+        lent_dir, request, caplog, bearer, method, content_type, version, body, results, full_buffer, status):
+    # Arrange: the right secret on every request, and a traceparent too, so the spans a request opens are searched
     SPANS.clear()
-    async with lending_pod(Tools(*results, listed=LENT_LISTED), lent_dir) as pod:
+    trail = request.getfixturevalue("full") if full_buffer else {}
+    headers = {"Accept": "application/json, text/event-stream", "AIsolate-Lending": SECRET,
+               "traceparent": f"00-{TRACE}-00f067aa0ba902b7-01"}
+    for name, value in (("Authorization", None if bearer is None else f"Bearer {bearer}"),
+                        ("Content-Type", content_type), ("AIsolate-Borrowing-Version", version)):
+        if value is not None:
+            headers[name] = value
+    async with lending_pod(Tools(*results, listed=LENT_LISTED), lent_dir, **trail) as pod:
 
         # Act
         with caplog.at_level(logging.DEBUG):
-            response = await _entry(pod, ERIC if with_a_role else JASMINE, SECRET, body,
-                                    "v1" if stating_a_version else None,
-                                    traceparent=f"00-{TRACE}-00f067aa0ba902b7-01")
+            response = await pod.entry.request(method, LENDING_ROUTE, headers=headers,
+                                               content=None if body is None else body.encode("utf-8"))
 
-        # Assert: neither the secret nor its hash, in the log, the spans, the line or the answer
-        assert response.status_code in (200, 400)
+        # Assert: neither the secret nor its hash, in the log, the spans, the line or the answer, whichever step ended
+        # the request; a request past the body's checks opens its spans, and they are among those searched
+        assert response.status_code == status
         spans = SPANS.get_finished_spans()
         exposed = [caplog.text, response.text, pod.out.getvalue(),
                    *(f"{s.name} {dict(s.attributes)} {[(e.name, dict(e.attributes)) for e in s.events]} "
                      f"{s.status.description}" for s in spans)]
-        if stating_a_version:
+        if status in (200, 503):
             assert spans
         for text in exposed:
             assert SECRET not in text and lent.sha256_hex(SECRET) not in text
@@ -484,6 +511,11 @@ NOT_PROVEN = [
     pytest.param("entry", "POST", LENDING_ROUTE, [SECRET, SECRET], id="the secret twice"),
     pytest.param("entry", "POST", LENDING_ROUTE, [SECRET, UNKNOWN_SECRET], id="the secret and another"),
     pytest.param("entry", "POST", LENDING_ROUTE, lent.sha256_hex(SECRET), id="its hash as the secret"),
+    pytest.param("entry", "POST", LENDING_ROUTE, SECRET[:42], id="42 characters"),
+    pytest.param("entry", "POST", LENDING_ROUTE, SECRET + "A", id="44 characters"),
+    pytest.param("entry", "POST", LENDING_ROUTE, SECRET + "=", id="base64 with padding"),
+    pytest.param("entry", "POST", LENDING_ROUTE, [UNKNOWN_SECRET, SECRET], id="the secret twice, wrong then right"),
+    pytest.param("entry", "POST", LENDING_ROUTE, f"{SECRET}, {UNKNOWN_SECRET}", id="right and wrong in one field"),
     *(pytest.param("entry", method, path, SECRET, id=f"the secret at {path}, {method}")
       for path in ("/lending/mcp/", "/lending", "/", "/lending/mcp/tools", "/v1/spaces/hr-acme/airlocks/hr-contracts"
                    "/versions/v2/mcp") for method in ("POST", "GET")),
@@ -494,23 +526,26 @@ NOT_PROVEN = [
 
 @pytest.mark.parametrize(("at", "method", "path", "secret"), NOT_PROVEN)
 async def test_given_any_request_when_the_entry_is_asked_then_no_token_is_verified_before_the_secret_is_proven(
-        lent_dir, at, method, path, secret):
+        lent_dir, caplog, at, method, path, secret):
     # Arrange: a valid token and a stated version, so nothing but the secret and the path can refuse it
     verifier = Counting()
     tools = Tools(EVIDENCE, listed=LENT_LISTED)
+    sent = [] if secret is None else secret if isinstance(secret, list) else [secret]
     fields = [("Authorization", f"Bearer {ERIC}"), ("AIsolate-Borrowing-Version", "v1"),
-              ("Content-Type", "application/json")]
-    fields += [("AIsolate-Lending", value) for value in ([] if secret is None else
-                                                         secret if isinstance(secret, list) else [secret])]
+              ("Content-Type", "application/json"), *(("AIsolate-Lending", value) for value in sent)]
     async with lending_pod(tools, lent_dir, verifier=verifier) as pod:
         client = pod.entry if at == "entry" else pod.pod
 
         # Act
-        response = await client.request(method, path, headers=fields,
-                                        content=None if method in ("GET", "HEAD", "OPTIONS", "TRACE")
-                                        else _call("read_records").encode())
+        with caplog.at_level(logging.DEBUG):
+            response = await client.request(method, path, headers=fields,
+                                            content=None if method in ("GET", "HEAD", "OPTIONS", "TRACE")
+                                            else _call("read_records").encode())
 
-        # Assert: the lending port's own 404, decided before any token is looked at
+        # Assert: the lending port's own 404, decided before any token is looked at; no value sent, nor the secret, nor
+        # its hash, in the pod's log
+        for held in (*sent, SECRET, lent.sha256_hex(SECRET)):
+            assert held not in caplog.text
         assert response.status_code == 404
         assert response.headers.get_list("content-type") == ["application/problem+json"]
         if method != "HEAD":
@@ -519,6 +554,35 @@ async def test_given_any_request_when_the_entry_is_asked_then_no_token_is_verifi
         assert verifier.verified == 0
         assert tools.relays == []
         assert pod.out.getvalue() == ""
+
+
+async def test_given_a_proven_request_when_the_entry_serves_it_then_nothing_behind_the_gate_holds_the_secrets_field(
+        lent_dir, monkeypatch):
+    # Arrange: the request the entry reads its body from, and the one its door hands the SDK, each seen as it is
+    seen = []
+    read, handed_over = door.read, door.Door.handed_over
+
+    async def reading(request):
+        seen.append(request.scope["headers"])
+        return await read(request)
+
+    async def handing_over(self, caller, message, request, answer=None):
+        seen.append(request.scope["headers"])
+        return await handed_over(self, caller, message, request, answer=answer)
+
+    monkeypatch.setattr(door, "read", reading)
+    monkeypatch.setattr(door.Door, "handed_over", handing_over)
+    async with lending_pod(Tools(EVIDENCE, listed=LENT_LISTED), lent_dir) as pod:
+
+        # Act
+        listed = await _entry(pod, ERIC, SECRET, LIST)
+        called = await _entry(pod, ERIC, SECRET, _call("read_records"))
+
+    # Assert: both served, so the gate proved the secret; behind it, neither its field nor its value
+    assert (listed.status_code, called.status_code) == (200, 200)
+    assert len(seen) == 4
+    assert [name for headers in seen for name, _ in headers if name == b"aisolate-lending"] == []
+    assert [value for headers in seen for _, value in headers if SECRET.encode() in value] == []
 
 
 def test_given_the_entrys_source_when_read_then_it_names_neither_callers_nor_tool_callers():

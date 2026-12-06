@@ -310,7 +310,8 @@ def test_given_rendered_code_env_when_located_then_fetched_into_fresh_dir(tmp_pa
 
 
 # A pod of server.run's in a process of its own, which takes SIGTERM as a pod does: its API on argv[1], with a lifespan,
-# another server on argv[2] that answers the kinds of scope it was given, the management port on argv[3]
+# another server on argv[2] that answers the kinds of scope it was given, the management port on argv[3]; with a
+# fourth argument, run with that as server_header
 _POD = """
 import sys
 from aisolate_runtime import server, telemetry
@@ -334,7 +335,8 @@ async def other(scope, receive, send):
     await answer(send, ",".join(seen).encode())
 
 server.MANAGEMENT_PORT = int(sys.argv[3])
-server.run(api, int(sys.argv[1]), telemetry.management_app(lambda: True), {int(sys.argv[2]): other})
+options = {"server_header": sys.argv[4] == "True"} if len(sys.argv) > 4 else {}
+server.run(api, int(sys.argv[1]), telemetry.management_app(lambda: True), {int(sys.argv[2]): other}, **options)
 """
 
 
@@ -360,10 +362,10 @@ def _get(port: int, path: str = "/") -> tuple[int, str] | None:
         return None
 
 
-def _header_names(port: int) -> set[str]:
-    """The names of the headers a GET at that port is answered with, lowercase."""
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
-        return {name.lower() for name in response.headers}
+def _headers(port: int, path: str = "/") -> dict[str, str]:
+    """The headers a GET at that port is answered with, by lowercase name."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
+        return {name.lower(): value for name, value in response.headers.items()}
 
 
 def _until_served(port: int, seconds: float = 30.0) -> tuple[int, str] | None:
@@ -381,7 +383,6 @@ def test_given_another_server_when_run_then_it_is_served_and_stopped_with_the_re
     try:
         served = _until_served(other)
         answers = (_get(api), _get(management, "/actuator/health/liveness"))
-        headers = _header_names(other)
 
         # Act
         pod.send_signal(signal.SIGTERM)
@@ -390,13 +391,39 @@ def test_given_another_server_when_run_then_it_is_served_and_stopped_with_the_re
         pod.kill()
         pod.wait()
 
-    # Assert: the other server answered beside the API and the management port, with no lifespan of its own, and with
-    # what it wrote and the framing alone, no server header; one SIGTERM stopped all three
+    # Assert: the other server answered beside the API and the management port, with no lifespan of its own; one
+    # SIGTERM stopped all three
     assert served == (200, "http")
     assert answers == ((200, "api"), (200, '{"status":"UP"}'))
-    assert headers <= {"content-type", "content-length", "transfer-encoding", "date", "connection"}
     assert code == 0
     assert [_get(port) for port in (api, other, management)] == [None, None, None]
+
+
+@pytest.mark.parametrize(("asked", "named"), [
+    pytest.param(None, ["uvicorn", "uvicorn", "uvicorn"], id="as before, when not asked"),
+    pytest.param(False, [None, None, None], id="none"),
+])
+def test_given_a_server_header_asked_or_not_when_run_then_every_port_names_its_server_or_none(asked, named) -> None:
+    # Arrange
+    api, other, management = _free_ports(3)
+    pod = subprocess.Popen([sys.executable, "-c", _POD, str(api), str(other), str(management),
+                            *([] if asked is None else [str(asked)])],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        _until_served(other)
+
+        # Act
+        answered = [_headers(api), _headers(other), _headers(management, "/actuator/health/liveness")]
+    finally:
+        pod.send_signal(signal.SIGTERM)
+        pod.wait(timeout=30)
+
+    # Assert: the API, the other server and the management port alike; without the header, an answer carries what its
+    # callable wrote and the framing alone
+    assert [headers.get("server") for headers in answered] == named
+    if asked is False:
+        framing = {"content-type", "content-length", "transfer-encoding", "date", "connection"}
+        assert all(set(headers) <= framing for headers in answered)
 
 
 def test_given_another_servers_port_taken_when_run_then_the_pod_stops() -> None:

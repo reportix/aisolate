@@ -26,11 +26,12 @@ In this order, each step ending the request where it refuses:
 12. the version's MCP server, whose call the door relays with the borrower's mark and records.
 
 Each list and call goes through a door built for the request, whose session manager runs around that request alone.
-Anything else that fails once the message is read is a bug: the door's 500, the failure logged by its type alone.
+Anything else that fails once the message is read is a bug: a 500, the failure logged by its type alone. The 503 and
+the 500 are the Java entry's documents, ``title``, ``status`` and the 503's ``detail``.
 
 The lending airlock's caller lists are never read: the borrowing airlock stands where they would. The secret never
-reaches a log line, a span, an exception or anything the entry adds to the request: the gate keeps the entry it proves,
-never the value."""
+reaches a log line, a span, an exception or anything behind the gate: the gate keeps the entry it proves, and drops the
+secret's field from the request it hands on."""
 
 from __future__ import annotations
 
@@ -49,7 +50,6 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from aisolate_airlock import app, audit, door, tracing
-from aisolate_airlock.audit_keys import AuditKeyUnavailable
 from aisolate_airlock.exchange import Airlock
 
 log = logging.getLogger("aisolate_airlock.lending")
@@ -86,6 +86,9 @@ def create_lending_app(airlock: Airlock, tool_server, verifier, audit_log: audit
         if holder is None or scope["path"] != app.LENDING_ROUTE:
             await app.not_found()(scope, receive, send)
             return
+        # Proven: the value has done its work. Nothing behind the gate, Starlette's request, the SDK's transport or a
+        # line that prints headers, holds it
+        scope = {**scope, "headers": [(name, value) for name, value in scope["headers"] if name != _SECRET_FIELD]}
 
         async def entry(scope: Scope, receive: Receive, send: Send) -> None:
             response = await serve(Request(scope, receive), holder)
@@ -129,11 +132,13 @@ def create_lending_app(airlock: Airlock, tool_server, verifier, audit_log: audit
                 end(503, unavailable)
                 return unavailable.response
             except Exception as broken:  # noqa: BLE001 - an entry that broke its contract: a bug
-                # By its class alone, as at the door: its message could quote what the call held
+                # By its class alone, as at the door: its message could quote what the call held. A failure within a
+                # door's session manager comes wrapped in a group of one: named by what failed
+                cause = _cause_of(broken)
                 log.error("the lending entry of %s/%s/%s failed: %s", airlock.space, airlock.id, airlock.version,
-                          type(broken).__name__)
-                end(500, broken)
-                return app.problem(500, None, path)
+                          type(cause).__name__)
+                end(500, cause)
+                return door.problem_document(500)
             end(response.status_code)
             return response
         finally:
@@ -152,7 +157,7 @@ def create_lending_app(airlock: Airlock, tool_server, verifier, audit_log: audit
             # A list leaves no line, so it asks neither the buffer nor the key
             admitted = failure(caller.user) is None
             return await through(lent_door(holder.tools if admitted else ()), caller, message, request)
-        caller, refused = await admit_call(caller, request.url.path)
+        caller, refused = await admit_call(caller)
         built = lent_door(holder.tools)
         if refused is not None:
             # Judged before the tool: a person refused learns nothing of what is lent. The door's MCP server answers
@@ -172,25 +177,16 @@ def create_lending_app(airlock: Airlock, tool_server, verifier, audit_log: audit
         async with built.run():
             return await built.handed_over(caller, message, request)
 
-    async def admit_call(caller: door.DoorCaller, path: str) -> tuple[door.DoorCaller, str | None]:
-        """Step 8 (``AirlockAdmissionService.admitLentCall``): the buffer (503), then the person's audit key (503),
-        since a refusal's line is sealed for its asker too, then the person by the lending form of gate 2. Answers the
-        caller with the key its lines are sealed with, and why the person is refused, None when admitted; reports to the
-        ``admission`` span as the door's admission does, and writes no line."""
+    async def admit_call(caller: door.DoorCaller) -> tuple[door.DoorCaller, str | None]:
+        """Step 8 (``AirlockAdmissionService.admitLentCall``): the buffer, then the person's audit key, as the chat's
+        admission asks them (``app.buffer_then_key``), each refusing with the Java entry's 503; then the person by the
+        lending form of gate 2. Answers the caller with the key its lines are sealed with, and why the person is
+        refused, None when admitted; reports to the ``admission`` span as the door's admission does, and writes no
+        line."""
         user = caller.user
         with tracing.span("admission") as span:
-            if not audit_log.accepting():
-                raise app.AuditUnavailableException(app.problem(503, "audit unavailable", path))
-            for target in (caller.span, span):
-                for key, value in tracing.describe(airlock).items():
-                    tracing.tag(target, key, value)
-            tracing.tag(caller.span, "aisolate.client", user.azp)
-            tracing.tag(span, "aisolate.admitted", True)
-            try:
-                # The person is the token's sub: an e-mail can change hands, a sub cannot
-                sealing_key = await app.sealing_key_of(audit_log, airlock, user.sub)
-            except AuditKeyUnavailable:
-                raise app.AuditUnavailableException(app.problem(503, "audit unavailable", path)) from None
+            sealing_key = await app.buffer_then_key(audit_log, airlock, user, caller.span, span,
+                                                    lambda: door.problem_document(503, "audit unavailable"))
             reason = failure(user)
             if reason is not None:
                 if reason not in _PERSON_REFUSED:
@@ -229,6 +225,13 @@ def _stated_version(headers: list[tuple[bytes, bytes]]) -> str | None:
         return None
     stated = fields[0].decode("latin-1")
     return stated if config.VERSION_LABEL.fullmatch(stated) else None
+
+
+def _cause_of(failure: BaseException) -> BaseException:
+    """What failed: the one exception of a group of one, unwrapped as deep as it goes; any other failure itself."""
+    while isinstance(failure, BaseExceptionGroup) and len(failure.exceptions) == 1:
+        failure = failure.exceptions[0]
+    return failure
 
 
 def _trace_of(headers: list[tuple[bytes, bytes]]) -> Context:

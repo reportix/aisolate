@@ -21,18 +21,20 @@ class _Quiet(uvicorn.Server):
         yield
 
 
-def run(app: ASGIApp, port: int, management: ASGIApp, others: Mapping[int, ASGIApp] | None = None) -> None:
+def run(app: ASGIApp, port: int, management: ASGIApp, others: Mapping[int, ASGIApp] | None = None, *,
+        server_header: bool = True) -> None:
     """Serve ``app`` on ``0.0.0.0:port``, ``management`` on 9464 and each of ``others`` on its port, in one event loop
-    until SIGTERM. Only ``app`` has a lifespan. Each of ``others`` answers with no ``server`` header, so an answer it
-    writes carries what it writes and the framing alone, as the lending port's 404 must."""
+    until SIGTERM. Only ``app`` has a lifespan. ``server_header`` False: no port names its HTTP server, so an answer
+    carries what its ASGI callable writes and the framing alone."""
 
     async def serve() -> None:
         servers = [
-            _Quiet(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, log_config=None)),
+            _Quiet(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, log_config=None,
+                                  server_header=server_header)),
             _Quiet(uvicorn.Config(management, host="0.0.0.0", port=MANAGEMENT_PORT, access_log=False,
-                                  log_config=None, lifespan="off")),
+                                  log_config=None, lifespan="off", server_header=server_header)),
             *(_Quiet(uvicorn.Config(other, host="0.0.0.0", port=other_port, access_log=False, log_config=None,
-                                    lifespan="off", server_header=False))
+                                    lifespan="off", server_header=server_header))
               for other_port, other in (others or {}).items()),
         ]
 

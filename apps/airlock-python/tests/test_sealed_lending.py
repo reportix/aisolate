@@ -27,6 +27,8 @@ ROW_VALUE = SALARY["rows"][0]["full_name"]
 EVIDENCE = jsonw.dumps({**SALARY, "rules": ["own-record"]})
 # A value of the arguments sent: sealed, never in clear
 SENT = "إريك"
+# The Java entry's 503 (LendingEntryIntegrationTest), byte for byte in its key order
+UNAVAILABLE = b'{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}'
 PEOPLE = {"eric": person("u-eric", "eric@example.com", ["employee"], azp="workforce-chat"),
           "jasmine": person("u-jasmine", "jasmine@example.com", [], azp="workforce-chat")}
 
@@ -171,8 +173,7 @@ async def test_given_no_audit_key_on_a_pod_that_fails_closed_when_a_lent_tool_is
         response = await pod.call(PEOPLE[who], "read_records", "{}")
 
         # Assert: no lent call without its record, and no line, sealed or clear
-        assert response.status_code == 503
-        assert response.json()["detail"] == "audit unavailable"
+        assert (response.status_code, response.content) == (503, UNAVAILABLE)
         assert tools.relays == []
         assert pod.pod.out.getvalue() == ""
         assert backend.received == []

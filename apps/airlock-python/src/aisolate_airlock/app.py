@@ -238,6 +238,32 @@ async def sealing_key_of(audit_log: audit.AuditLog, airlock: Airlock, subject: s
         audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
 
 
+async def buffer_then_key(audit_log: audit.AuditLog, airlock: Airlock, user, exchange_span, admission_span,
+                          unavailable: Callable[[], Response],
+                          between: Callable[[], None] | None = None) -> SealingKey | None:
+    """No exchange and no call without its record, the one place it is held: the buffer, then ``between`` (the chat's
+    check of the version, whose 404 writes no line), then, the request described on both spans, the asker's audit key
+    by the token's sub, before any check that writes a line, since a refusal's line is sealed for its asker too.
+
+    ``AuditUnavailableException`` holding ``unavailable()``, the caller's own 503, when the buffer is full or the key
+    cannot be had on a pod that fails closed. Answers the key: None when the pod does not seal, or could not have it and
+    does not fail closed."""
+    if not audit_log.accepting():
+        raise AuditUnavailableException(unavailable())
+    if between is not None:
+        between()
+    for target in (exchange_span, admission_span):
+        for key, value in tracing.describe(airlock).items():
+            tracing.tag(target, key, value)
+    tracing.tag(exchange_span, "aisolate.client", user.azp)
+    tracing.tag(admission_span, "aisolate.admitted", True)
+    try:
+        # The person is the token's sub: an e-mail can change hands, a sub cannot
+        return await sealing_key_of(audit_log, airlock, user.sub)
+    except AuditKeyUnavailable:
+        raise AuditUnavailableException(unavailable()) from None
+
+
 def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.AuditLog, settings: Settings,
                pools=None, llms=None, conversations: Conversations | None = None,
                limit: door.DoorLimit | None = None) -> Starlette:
@@ -285,21 +311,11 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         Answers the key the exchange's line is sealed with: None when the pod does not seal, or could not have the key
         and does not fail closed."""
         with tracing.span("admission") as span:
-            if not audit_log.accepting():
-                raise AuditUnavailableException(problem(503, "audit unavailable", path))
             began = datetime.now(UTC)
             started = time.monotonic()
-            served(space_id, airlock_id, version, path, entrance.opens)
-            for target in (exchange_span, span):
-                for key, value in tracing.describe(airlock).items():
-                    tracing.tag(target, key, value)
-            tracing.tag(exchange_span, "aisolate.client", user.azp)
-            tracing.tag(span, "aisolate.admitted", True)
-            try:
-                # The person is the token's sub: an e-mail can change hands, a sub cannot
-                sealing_key = await sealing_key_of(audit_log, airlock, user.sub)
-            except AuditKeyUnavailable:
-                raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
+            sealing_key = await buffer_then_key(
+                audit_log, airlock, user, exchange_span, span, lambda: problem(503, "audit unavailable", path),
+                lambda: served(space_id, airlock_id, version, path, entrance.opens))
             reason = entrance.failure(user)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)

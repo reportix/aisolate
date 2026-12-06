@@ -1,7 +1,10 @@
 import dataclasses
 import os
+import signal
+import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import httpx2
@@ -184,13 +187,13 @@ def test_given_tools_settings_no_install_renders_when_read_then_the_start_is_ref
 
 
 def _started(monkeypatch, documents: Path, **env: str) -> dict:
-    """What the pod's start hands its servers, served by nothing: the API's port, the other servers by port, and the
-    door limit each ASGI callable was made with. ``documents`` holds hr's v1, a chat version (conftest's
-    ``borrowing``)."""
+    """What the pod's start hands its servers, served by nothing: the API's port, the other servers by port, the
+    options it serves them with, and the door limit each ASGI callable was made with. ``documents`` holds hr's v1, a
+    chat version (conftest's ``borrowing``)."""
     started: dict = {"limits": []}
 
-    def run(api, port, management, others=None):
-        started.update(port=port, others=others)
+    def run(api, port, management, others=None, **options):
+        started.update(port=port, others=others, options=options)
 
     def create_app(*args, limit=None, **kwargs):
         started["limits"].append(limit)
@@ -241,6 +244,7 @@ async def test_given_a_lending_directory_when_started_then_the_entry_is_served_o
     assert (unknown.status_code, unknown.content) == (404, b'{"status":404,"title":"Not Found"}')
     [door, entry_limit] = started["limits"]
     assert door is entry_limit is not None
+    assert started["options"] == {"server_header": False}
 
 
 @pytest.mark.parametrize("directory", [None, "", "   "], ids=["unset", "empty", "blank"])
@@ -256,3 +260,91 @@ def test_given_no_lending_directory_when_started_then_no_server_but_the_two(borr
     assert started["port"] == 8080
     assert not started["others"]
     assert len(started["limits"]) == 1
+    assert started["options"] == {"server_header": False}
+
+
+# The pod's own start in a process of its own, as its image runs it, its three ports moved to the free ones given:
+# 8080 to argv[1], the lending port to argv[2], 9464 to argv[3]. Nothing else of the start changes.
+_STARTED_POD = """
+import sys
+from aisolate_runtime import server
+from aisolate_airlock import __main__ as pod
+
+api, lending_port, management = (int(port) for port in sys.argv[1:4])
+serve = server.run
+
+def on_free_ports(app, port, management_app, others=None, **options):
+    serve(app, api, management_app, {lending_port: entry for entry in (others or {}).values()}, **options)
+
+server.MANAGEMENT_PORT = management
+server.run = on_free_ports
+pod.main()
+"""
+
+
+def _raw(port: int, request: bytes) -> tuple[int, dict[str, str], bytes]:
+    """One request over a socket of its own, as written; the answer's status, its headers by lowercase name and its
+    body."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(request)
+        answer = b""
+        while chunk := s.recv(65536):
+            answer += chunk
+    head, _, body = answer.partition(b"\r\n\r\n")
+    status, *fields = head.decode("latin-1").split("\r\n")
+    headers = {name.strip().lower(): value.strip() for name, _, value in (field.partition(":") for field in fields)}
+    return int(status.split(" ")[1]), headers, body
+
+
+def _until_listening(port: int, seconds: float = 60.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def test_given_the_pod_started_when_the_lending_path_is_asked_on_either_port_then_framing_alone(borrowing, tmp_path):
+    # Arrange: the pod as its image starts it, with a lending directory; its documents are hr's v1 (conftest)
+    case = read_case("lending", "lent-file.json")
+    directory = tmp_path / "lending"
+    directory.mkdir()
+    (directory / lent.FILE).write_text(case["file"], encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AISOLATE_", "MANAGEMENT_", "SPRING_"))}
+    env |= {"AISOLATE_CONFIG_DIR": str(tmp_path), "AISOLATE_AIRLOCK": "hr", "AISOLATE_VERSION": "v1",
+            "AISOLATE_LLM": "granite", "AISOLATE_LLM_0_ID": "granite", "AISOLATE_LLM_0_PROVIDER": "ollama",
+            "AISOLATE_LLM_0_URL": "http://ollama:11434", "AISOLATE_LLM_0_MODEL": "granite4.1:8b",
+            "AISOLATE_ISSUER_URI": "http://idp/realms/acme", "AISOLATE_LENDING_DIR": str(directory)}
+    ports = []
+    for _ in range(3):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            ports.append(s.getsockname()[1])
+    api, lending_port, management = ports
+    started = subprocess.Popen([sys.executable, "-c", _STARTED_POD, *map(str, ports)], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def asked(secret: str) -> bytes:
+        return (b"POST /lending/mcp HTTP/1.1\r\nHost: airlock\r\nConnection: close\r\n"
+                b"Content-Type: application/json\r\nAIsolate-Lending: " + secret.encode() + b"\r\n"
+                b"Content-Length: 0\r\n\r\n")
+
+    try:
+        assert _until_listening(lending_port) and _until_listening(api), "the pod did not start"
+
+        # Act: the lending path on the chat port with the right secret; the lending port with a secret no entry holds,
+        # 'lending conformance secret no. 3'
+        answers = [_raw(api, asked(case["secrets"]["workforce-cost"])),
+                   _raw(lending_port, asked("bGVuZGluZyBjb25mb3JtYW5jZSBzZWNyZXQgbm8uIDM"))]
+    finally:
+        started.send_signal(signal.SIGTERM)
+        started.wait(timeout=30)
+
+    # Assert: the lending port's 404 on both, its type, its length and the server's framing alone, no server header
+    for status, headers, body in answers:
+        assert (status, body) == (404, b'{"status":404,"title":"Not Found"}')
+        assert set(headers) == {"content-type", "content-length", "date", "connection"}
+        assert headers["content-type"] == "application/problem+json"
