@@ -80,8 +80,10 @@
 #     --lender java=hr-space/hr-contracts/v1 --lender python=hr-space/hr-people/v1 \
 #     --borrower java=sales-space/workforce-java/v1 --borrower python=sales-space/workforce-python/v1 \
 #     --tool hr-contracts=read_contract_terms --tool hr-people=read_contract_terms \
-#     --question 'hr-contracts=How many vacation days do I get according to hr-contracts?' \
-#     --question 'hr-people=How many vacation days do I get according to hr-people?' \
+#     --question 'hr-contracts=Read my own contract terms with hr-contracts__read_contract_terms, called with no
+#                filters: how many vacation days do I get?' \
+#     --question 'hr-people=Read my own contract terms with hr-people__read_contract_terms, called with no filters:
+#                how many vacation days do I get?' \
 #     --namespace aisolate --lend --withdraw
 #
 #   --api <url>                  the backend: the audit endpoint
@@ -100,7 +102,8 @@
 #                                per lender, the tool lent and called: one that reads the asking person's own rows
 #   --question <lending airlock>=<text>
 #                                per lender, the question that leads the model to that lender's tool, and to cite a
-#                                figure of its rows
+#                                figure of its rows: naming the tool as the model is offered it, <airlock>__<tool>, and
+#                                how to call it for the asking person's own row helps a small model
 #   --lend, --withdraw           write the four lendings before the first step; remove them after the last (see above)
 #   --namespace <ns>             the install's namespace: the resources, the Secrets, the pods
 #   --kube-context <ctx>         the kube context of kubectl; default the current one (KUBECONFIG)
@@ -456,7 +459,8 @@ class Run:
         """What the version's lending Secret says: by lending airlock, what borrowed.json names (version, url, tools,
         the secret's SHA-256), and by borrowing airlock, what lent.json names (tools, the hash it holds)."""
         try:
-            text = await self.kube.run("get", "secret", v.lending_secret, "-o", "json", "--ignore-not-found")
+            text = await self.kube.run("get", "secret", v.lending_secret, "-o", "json", "--ignore-not-found",
+                                       quiet=True)
         except Failed as failure:
             raise Failed(f"the lending Secret {v.lending_secret} could not be read: {failure}") from None
         if not text.strip():
@@ -482,7 +486,7 @@ class Run:
         return named
 
     async def view(self) -> dict:
-        """The four lending Secrets, by airlock."""
+        """The four lending Secrets, by airlock (kubectl get secret, one a version, not logged one by one)."""
         return {v.airlock: await self.secret_files(v) for v in (*self.borrowers, *self.lenders)}
 
     def unsettled(self, view: dict, lenders: list[Version]) -> list[str]:
@@ -509,7 +513,7 @@ class Run:
         """The lenders whose Airlock no longer lends their tool to both borrowing airlocks from their version."""
         dropped = []
         for l in lenders:
-            airlock = await self.kube.resource("airlocks", l.airlock)
+            airlock = await self.kube.resource("airlocks", l.airlock, quiet=True)
             if not all(lends(airlock, l, b, l.tool) for b in self.borrowers):
                 dropped.append(l)
         return dropped
@@ -571,7 +575,10 @@ class Run:
         return f"; lent again first, a resync having dropped it: {await self.write(dropped)}"
 
     async def snapshot(self) -> tuple:
-        return tuple(l.airlock for l in await self.standing(self.lenders)), await self.view()
+        """The lenders whose lending is gone from their Airlock, and the four lending Secrets."""
+        found = tuple(l.airlock for l in await self.standing(self.lenders)), await self.view()
+        log(f"the lendings read (Airlocks and Secrets): {'dropped from ' + ', '.join(found[0]) if found[0] else 'standing'}")
+        return found
 
     async def lent(self, ask):
         """An ask that needs the four lendings standing throughout: made between two readings of them, and made again,

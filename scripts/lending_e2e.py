@@ -205,9 +205,11 @@ class Kube:
     def command(self, *words: str) -> list[str]:
         return ["kubectl", *self.kube("--context"), "-n", self.namespace, *words]
 
-    async def run(self, *words: str) -> str:
+    async def run(self, *words: str, quiet: bool = False) -> str:
+        """``quiet``: the command is not logged, for a read the caller sums up in a line of its own."""
         command = self.command(*words)
-        log("$ " + " ".join(command))
+        if not quiet:
+            log("$ " + " ".join(command))
         try:
             done = await asyncio.to_thread(subprocess.run, command, check=False, capture_output=True, text=True,
                                            timeout=120)
@@ -220,15 +222,15 @@ class Kube:
             log(f"kubectl {' '.join(words[:3])}… said: {short(done.stderr.strip(), 600)}")
         return done.stdout
 
-    async def json(self, *words: str) -> dict:
-        text = await self.run(*words)
+    async def json(self, *words: str, quiet: bool = False) -> dict:
+        text = await self.run(*words, quiet=quiet)
         try:
             return json.loads(text)
         except ValueError:
             raise Failed(f"kubectl {' '.join(words[:3])}… answered no JSON: {short(text, 300)}") from None
 
-    async def resource(self, kind: str, name: str = "") -> dict:
-        return await self.json("get", f"{kind}.aisolate.dev", *([name] if name else []), "-o", "json")
+    async def resource(self, kind: str, name: str = "", quiet: bool = False) -> dict:
+        return await self.json("get", f"{kind}.aisolate.dev", *([name] if name else []), "-o", "json", quiet=quiet)
 
 
 class Lendings:
