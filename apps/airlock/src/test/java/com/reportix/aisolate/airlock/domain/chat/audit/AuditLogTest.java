@@ -433,7 +433,8 @@ class AuditLogTest {
             NullPointerException.class,
             "borrower"),
         arguments(named("no tool", BORROWER), null, "role", NullPointerException.class, "tool"),
-        // The entry admits no clients: the reason is the person's, the tool's or the limit's
+        // The entry refuses no client, neither caller list being consulted: the reason is the
+        // person's, the tool's or the limit's
         arguments(
             named("the reason client", BORROWER),
             "read_headcount",

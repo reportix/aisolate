@@ -24,8 +24,9 @@ import org.springframework.ai.model.observation.ModelObservationContext;
  * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
  * instead, which admission and the model calls inside it treat as an exchange's root. A request
  * through the door to a version's tools has the exchange's root, named {@code door
- * <space>/<airlock>}, with {@code admission} under it. No span holds a prompt, an answer, a row or
- * the user: the audit line, which names the trace, says who asked.
+ * <space>/<airlock>}, with {@code admission} under it; one through the lending entry, {@code
+ * lending <space>/<airlock>}, tagged {@code aisolate.borrower} as well. No span holds a prompt, an
+ * answer, a row or the user: the audit line, which names the trace, says who asked.
  *
  * <p>Observations, not a tracer: Spring AI's spans nest under the current observation, so ours have
  * to be observations for its model calls to land inside the exchange. Every attribute is high
@@ -46,6 +47,7 @@ public final class ExchangeTracing {
   public static final String AIRLOCK = "aisolate.airlock";
   public static final String VERSION = "aisolate.version";
   public static final String REVISION = "aisolate.revision";
+  static final String BORROWER = "aisolate.borrower";
   static final String OUTCOME = "aisolate.outcome";
   static final String CLIENT = "aisolate.client";
   static final String ADMITTED = "aisolate.admitted";
@@ -121,6 +123,25 @@ public final class ExchangeTracing {
     return root(EXCHANGE, "door", spaceId, airlockId, version, body);
   }
 
+  /**
+   * The root span of one request at the lending entry: the exchange's observation, as the door's,
+   * named {@code lending <space>/<airlock>} and tagged with the borrowing airlock. A proven pod's
+   * trace context is taken, so it joins the borrowing exchange's trace.
+   *
+   * @param borrower the borrowing airlock's id, as the lending's entry names it
+   */
+  public <T, E extends Throwable> T lending(
+      String spaceId,
+      String airlockId,
+      String version,
+      String borrower,
+      Observation.CheckedCallable<T, E> body)
+      throws E {
+    return rootNamed(EXCHANGE, "lending", spaceId, airlockId, version)
+        .highCardinalityKeyValue(BORROWER, borrower)
+        .observeChecked(body);
+  }
+
   private <T, E extends Throwable> T root(
       String name,
       String spanName,
@@ -129,12 +150,16 @@ public final class ExchangeTracing {
       String version,
       Observation.CheckedCallable<T, E> body)
       throws E {
+    return rootNamed(name, spanName, spaceId, airlockId, version).observeChecked(body);
+  }
+
+  private Observation rootNamed(
+      String name, String spanName, String spaceId, String airlockId, String version) {
     return Observation.createNotStarted(name, registry)
         .contextualName(spanName + " " + spaceId + "/" + airlockId)
         .highCardinalityKeyValue(SPACE, spaceId)
         .highCardinalityKeyValue(AIRLOCK, airlockId)
-        .highCardinalityKeyValue(VERSION, version)
-        .observeChecked(body);
+        .highCardinalityKeyValue(VERSION, version);
   }
 
   /** The {@code admission} span around {@code body}, which reports to it what it decided. */

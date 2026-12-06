@@ -5,9 +5,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * One tool server as the chat runtime and the door see it: list the tools, call a tool, relay a
- * call from the door. The implementation authorises every call as the user of the current request;
- * neither the chat runtime nor the door sees, carries or names a credential.
+ * One tool server as the chat runtime, the door and the lending entry see it: list the tools, call
+ * a tool, relay a call from the door or from the lending entry. The implementation authorises every
+ * call as the user of the current request; none of them sees, carries or names a credential.
  */
 public interface McpToolClient {
 
@@ -56,4 +56,17 @@ public interface McpToolClient {
    *     message is one of the fixed sentences, never what the server or the transport said
    */
   Relayed relay(String toolName, Map<String, Object> arguments, AirlockDefinition airlock);
+
+  /**
+   * MCP {@code tools/call} for the lending entry: {@link #relay} with {@code "borrower":
+   * "<borrowing airlock>"} in the place of {@code "door": true}, so the tool server admits the
+   * token by the airlock's lending to that airlock, in the place of its callers. Never both marks:
+   * a call with both is admitted by neither.
+   *
+   * @param borrower the borrowing airlock's id, as the lending's entry names it; not empty, since
+   *     the tool server reads an empty one as no mark
+   * @throws ToolCallFailedException as {@link #relay}
+   */
+  Relayed relayLent(
+      String toolName, Map<String, Object> arguments, AirlockDefinition airlock, String borrower);
 }

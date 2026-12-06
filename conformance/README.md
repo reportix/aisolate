@@ -45,6 +45,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
+| `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -1415,6 +1416,113 @@ the file at each request, with no cache, so a lending made, changed or withdrawn
 `LendingSecrets.isSecret` and `sha256Hex`, with which the controller tells a secret and hashes it, are `Lent`'s, and the
 controller's `RendererTest` reads the file it renders for a lending with `Lent.parse`: the record the controller
 writes from (`LendingView.Lent`) and the one the pods read (`Lent`) stay in step.
+
+## lending/entry.json
+
+The lending entry of a chat version's pod, `POST /lending/mcp` on its lending port, as a borrowing airlock's pod meets
+it. Shared inputs: `token`, `public_url`, `tool_server` and `limit`, `door/door.json`'s (two calls a minute on one
+pod); `version`, the version the pod serves and lends from, `hr-acme/hr-contracts/v2` (`roles` the space's and the
+airlock's together, `callers` `acme-chat`, `clients` `reporter`, `toolCallers` `agents`, `tools` `read_records`,
+`aggregate_records`, `count_records`); `secrets`, `lending/lent-file.json`'s two secrets by borrowing airlock; and
+`lent`, the text of the pod's `lent.json`: `budget-view` of `finance` is lent `aggregate_records`, `workforce-cost` of
+`planning` is lent `read_records`, `count_records`, which the MCP server does not list, and `read_all_records`, which
+the version does not list, each entry the hash of its secret.
+
+A case: `claims`, signed into the bearer as in `door/door.json`; `secret`, the `AIsolate-Lending` value (absent:
+`workforce-cost`'s; `null`: no header); `borrowing_version`, the `AIsolate-Borrowing-Version` value (absent: `v1`;
+`null`: no header); optionally `lent`, the text in the file's place (`null`: no file), `testers`, which make the
+version a draft, `answers` and `listing.status`, as in `door/door.json`; and `requests`, posted in order within one
+second. A request: `at`, where it goes: `entry` (the default) on the lending port, `door`, the version's door
+(`/v1/spaces/hr-acme/airlocks/hr-contracts/versions/v2/mcp`) on the pod's own port, or `chat-port`, `/lending/mcp` on
+the pod's own port; `path`, another path on the lending port; `lent`, the text written in the file's place before the
+request is sent (`null`: the file removed), as the kubelet swaps a Secret's file under a running pod; `secret` and
+`borrowing_version`, replacing the case's, or `secrets` and `borrowing_versions`, the header given once per item;
+`headers`, `method`, `body` and `pad_to`, as in `door/door.json`. Every request carries `Content-Type:
+application/json`, `Accept: application/json, text/event-stream`, the bearer, the secret and the stated version unless
+told otherwise. A header's value is sent as HTTP/1.1 carries it: white space around it is no part of it (RFC 9110,
+section 5.5), and the value `v1\r\n x` is a line break folded into one field (an obs-fold), which only a raw request
+can send; a runner that is no HTTP server of its own hands the pod each value as its HTTP server would.
+
+`expect` is `door/door.json`'s, with these besides: `body` is also the lending port's 404 document, compared in its key
+order; `only_headers`, when true, says the answer carries no header but those `headers` names and the HTTP server's own
+framing (`Content-Length`, `Date`, `Connection`, `Keep-Alive`, `Transfer-Encoding`): no challenge, no
+`x-aisolate-revision`, nothing of the pod's; `listed`, when false, says the MCP server received no `tools/list` while
+the request ran; `trace_id`, the line's `trace_id`; `trace_id_not`, a trace id the line's is not, which is then 32 hex
+digits of the pod's own. The Java runner serves every case from one pod whose clock it moves a day between cases, as
+`door/door.json`'s does, except a case with `listing` or a request expecting `listed`: the pod's MCP client keeps the
+version's tool list once a listing succeeds, so each such case gets a pod of its own, which has not listed yet. Each
+runner also checks that no model was asked and that each relayed call carried the case's bearer.
+
+What is pinned, in the order the entry checks:
+
+- **The secret, before the token** (`unknown-secret`, `unknown-secret-and-no-token`,
+  `unknown-secret-and-a-bad-token`, `no-secret`, `the-secret-twice`, `the-hash-as-the-secret`,
+  `a-path-beside-the-entry`, `the-lending-path-on-the-chat-port`, `no-lent-file`,
+  `a-file-that-is-not-the-controllers`): a secret no entry holds the hash of, none, the header twice, an entry's hash
+  sent as the secret, the right secret at another path of the lending port, or the entry's path on the pod's own port,
+  is `404`, `Content-Type: application/problem+json`, the body `{"status":404,"title":"Not Found"}` and no header of
+  the pod's, whatever the token, a `GET` included; nothing relayed and no line. So is any request while `lent.json` is
+  missing or not the controller's. The secret with white space around it is the secret
+  (`the-secret-with-white-space-around-it`): served.
+- **The token** (`no-token`, `a-bad-token`): with the right secret, no token or a bearer that is no token is `401`
+  with the chat's challenge naming `public_url`. Then the Spring chain's own (`not-a-post-of-json`): a `GET` or a
+  `DELETE` is `405` with `Allow: POST`, a body that is not `application/json` `415` with `Accept: application/json`.
+- **The stated version** (`no-borrowing-version`, `borrowing-version-no-label`): `AIsolate-Borrowing-Version` given
+  once and a version's label, `[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?`, or `400` with the problem document `{"title":"Bad
+  Request","status":400,"detail":"AIsolate-Borrowing-Version is required: a version's label"}`, for a list and a call,
+  with no line. A capital, 32 characters, a folded line break and the header twice are refused; so is a request
+  without it whose body is over the bound and no JSON: the version is judged before the body is read.
+- **The door's own three** (`the-bodys-faults`), sent by a person the entry would refuse with a line: a body over
+  65,536 bytes (`413`, `door/door.json`'s document), an `MCP-Protocol-Version` the entry does not speak, no JSON, no
+  request object, a call naming a tool outside MCP's grammar, the borrowed form `hr-contracts/read_records` among
+  them: each refused as at the door, before anything else, with no line.
+- **The method** (`other-methods`): a notification is `202`, nothing asked; anything but `initialize`,
+  `tools/list` and `tools/call` is `200 -32601`, no line. The handshake (`borrower-lists`) names the server
+  `hr-acme/hr-contracts`, version `v2`.
+- **The person, by the lending form of gate 2** (`admission/airlock.json`): a role the lending airlock's space or the
+  airlock lists, or a machine client its own `clients` lists, and a draft's testers after those; `callers` and
+  `toolCallers` are never consulted. A person through a client neither list names is served (`a-client-on-no-list`,
+  and `borrower-calls`, through `workforce-chat`); a machine client among the clients is served, its `sub` the line's
+  user (`machine-client-listed`); a machine client that is a tool caller (`machine-client-not-listed`) or a caller
+  (`machine-client-a-caller`) and no client holds no role, and is refused. A list by a person refused gets
+  `tools: []`, the MCP server not asked, no line (`no-role-lists`, `draft-not-a-tester`). A call by a person refused
+  is answered by the pod itself with the empty result, `isError: false`, the text
+  `{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":"<revision>","rules":[],"sql_hash":"","labels":null,"obligations_hash":"","data_source":null}`
+  and its parse as `structuredContent`, after one `refusal` line, reason `role` or `tester`, naming the tool and the
+  arguments sent, with `borrower`; nothing relayed (`no-role-calls`, `machine-client-not-listed`,
+  `machine-client-a-caller`, `draft-not-a-tester`). The person is judged before the tool: a tool nobody lends gets the
+  same (`no-role-calls-a-tool-nobody-lists`).
+- **The tool** (`tool-lent-to-another-airlock`, `tool-lent-and-not-listed-by-the-version`,
+  `tool-lent-and-not-listed-by-the-server`): the entry serves the tools lent to the borrowing airlock that the version
+  lists and its MCP server lists, in the lending's order (`borrower-lists`: `read_records` alone;
+  `the-other-borrower-lists`: `aggregate_records` alone). A tool lent to another airlock, one the version does not
+  list, one the server does not list: left out of the list, and a call is `200 -32602 Unknown tool: <name>`, one
+  sentence for all three, with one `refusal` line, reason `tool`, nothing relayed.
+- **The limit** (`limit`, `limit-shared-with-the-door`, `limit-shared-with-the-door-refused-at-the-door`,
+  `limit-shared-between-borrowers`): the door's own, by the token's `sub`: a person's calls through the door and through
+  every borrower fill one window. Past it, `200 -32000 Tool call limit reached: 2 calls per minute` with one `refusal`
+  line, reason `limit`, the entry's with `borrower`, the door's without. The tool is judged first: a call the entry
+  would never relay takes nothing of the window; a list is never limited.
+- **The relay**: `_meta` is the version's pin and the borrower's mark, `{"airlock", "version", "revision",
+  "borrower": "<the borrowing airlock>"}`, never `door`; the bearer is the caller's. A call's own `_meta`, the door's
+  mark and another borrower's among it, is neither read nor relayed (`a-calls-own-meta`).
+- **The answer and the line**, as at the door (`borrower-calls`, `silent-deny`, `failed-call`, `unreadable-answer`,
+  `tool-server-fails-a-call`): one `tool_call` line per relayed call, its `client` the token's `azp`, its `user` the
+  e-mail or the `sub` of a token without one, and `borrower`, `{space, airlock, version}`, the version the one stated,
+  right after `client`. The MCP server's silent deny is relayed as any result and recorded with `rows` 0.
+- **A failed listing** (`listing-fails`): the handshake is answered; a list and a call get `200 -32603` with the pod's
+  fixed sentence, nothing relayed and no line.
+- **No restart** (`withdrawn-between-requests`, `lent-anew-between-requests`): `lent.json` is read at each request; a
+  lending withdrawn is the 404 at the next request, a lending made anew is served at the next.
+- **The trace** (`a-proven-pods-trace`, `a-trace-at-the-door`): a lent call's `traceparent` is taken, so its line's
+  `trace_id` is that trace's; the same header at the door is not, and the line's trace is the pod's own.
+
+What no case here holds, and where it is held: a full audit buffer, and no audit key on a pod that fails closed,
+refuse a call `503 audit unavailable` before anything is relayed, and leave a list answered (Java
+`LendingEntryIntegrationTest`, `SealedLendingIntegrationTest`); a pod that serves no version, several or a gateway,
+with a lending directory, answers the lending port's 404 at the entry whatever the secret (Java
+`LendingEntryIntegrationTest`); no log line, span or audit line holds the secret or its hash (Java
+`LendingEntryIntegrationTest`).
 
 ## openai/request.json
 

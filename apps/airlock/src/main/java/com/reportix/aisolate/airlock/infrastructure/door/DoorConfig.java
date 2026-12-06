@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.InstantSource;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,9 +36,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The MCP server behind each version's door: the SDK's stateless server of the handshake era, one
  * per version this pod serves (one per pod in a cluster), built at the version's first admitted
- * request. It runs its handlers on the request's thread ({@code immediateExecution}), where the
- * person's token and the request's observation are, and leaves the arguments to the MCP server,
- * which words its own refusals ({@code validateToolInputs} off).
+ * request. The lending entry has a server of the same kind for each request, holding the tools lent
+ * to the borrowing airlock alone. It runs its handlers on the request's thread ({@code
+ * immediateExecution}), where the person's token and the request's observation are, and leaves the
+ * arguments to the MCP server, which words its own refusals ({@code validateToolInputs} off).
  */
 @Configuration
 @Slf4j
@@ -87,12 +89,33 @@ public class DoorConfig {
           airlock.spaceId() + "/" + airlock.id() + "/" + airlock.version(),
           key -> new Door(airlock, toolServer, calls));
     }
+
+    /**
+     * A door for one request at the lending entry: its tools those of {@code lent} that the version
+     * lists, in the lending's order, and never kept, so the next request sees the lending as
+     * lent.json has it then, and a server that holds the lent tools alone can neither list nor call
+     * another. Building one does no I/O.
+     *
+     * @param lent the tools the lending lends to the borrowing airlock; none for a person the
+     *     lending airlock does not admit, whose door lists nothing
+     */
+    public Door lent(AirlockDefinition airlock, List<String> lent) {
+      return new Door(
+          airlock,
+          lent.stream().filter(airlock.tools()::contains).distinct().toList(),
+          toolServer,
+          calls);
+    }
   }
 
   /** One version's door: its MCP server, the transport the server answers through, its tools. */
   public static final class Door {
 
     private final AirlockDefinition airlock;
+
+    /** The tools it may add: the version's, or at the lending entry those lent of them. */
+    private final List<String> tools;
+
     private final McpToolClient toolServer;
     private final DoorCalls calls;
     private final DoorTransport transport = new DoorTransport();
@@ -103,7 +126,13 @@ public class DoorConfig {
     private volatile Set<String> served = Set.of();
 
     Door(AirlockDefinition airlock, McpToolClient toolServer, DoorCalls calls) {
+      this(airlock, airlock.tools(), toolServer, calls);
+    }
+
+    private Door(
+        AirlockDefinition airlock, List<String> tools, McpToolClient toolServer, DoorCalls calls) {
       this.airlock = airlock;
+      this.tools = tools;
       this.toolServer = toolServer;
       this.calls = calls;
       this.server =
@@ -121,7 +150,8 @@ public class DoorConfig {
      * order, each with the name, description and input schema the server gives it. A version's tool
      * the server does not list is left out and logged, and so is one whose name is outside MCP's
      * grammar, which no call could name. Asked at every admitted request until a listing succeeds,
-     * so a server that was down at the first is listed at the next.
+     * so a server that was down at the first is listed at the next. A door with no tool to add asks
+     * the MCP server nothing.
      *
      * @return null once the tools are added; else the pod's fixed sentence of why the MCP server
      *     could not list them, no tool added and the next request trying again: rejected when the
@@ -134,6 +164,11 @@ public class DoorConfig {
       }
       synchronized (this) {
         if (toolsAdded) {
+          return null;
+        }
+        if (tools.isEmpty()) {
+          // A person the lending does not admit gets such a door: they cost the server nothing
+          toolsAdded = true;
           return null;
         }
         Map<String, McpToolClient.ToolSpec> listed;
@@ -158,7 +193,7 @@ public class DoorConfig {
               : ToolCallFailedException.SERVER_UNREACHABLE;
         }
         Set<String> added = new LinkedHashSet<>();
-        for (String name : airlock.tools()) {
+        for (String name : tools) {
           McpToolClient.ToolSpec spec = listed.get(name);
           if (!DoorRequest.isToolName(name)) {
             // A call naming it is refused as no request: the door never lists what it would refuse.
@@ -209,7 +244,20 @@ public class DoorConfig {
      *     the body, as the Python door's {@code _wire}
      */
     public String answer(DoorCaller caller, DoorRequest request) {
-      McpSchema.JSONRPCResponse response = transport.request(contextOf(caller), wire(request));
+      return written(transport.request(contextOf(caller), wire(request)));
+    }
+
+    /**
+     * The JSON-RPC answer of a call the lending entry answers itself, as {@link #answer} gives the
+     * server's: the request's id and the result, written by the SDK's mapper, so a borrower reads
+     * it as any other call's.
+     */
+    public static String answered(DoorRequest request, McpSchema.CallToolResult result) {
+      return written(
+          new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.id(), result, null));
+    }
+
+    private static String written(McpSchema.JSONRPCResponse response) {
       try {
         return JSON.writeValueAsString(response);
       } catch (IOException unwritable) {

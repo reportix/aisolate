@@ -342,6 +342,29 @@ class McpSyncToolClientTest {
   }
 
   @Test
+  void givenALentCall_whenRelayed_thenItsMetaNamesTheBorrowerAndNeverTheDoor() {
+    // Arrange
+    jwtOnThisThread("t1-token");
+
+    // Act
+    McpToolClient.Relayed relayed =
+        client.relayLent(
+            "read_records", Map.of("entity", "hr.compensation"), AIRLOCK, "workforce-cost");
+
+    // Assert: the server admits a call marked as lent by the lending in the place of the callers,
+    // so the borrower's mark travels beside the version's pin, and the door's never with it: a
+    // call with both marks is admitted by neither
+    assertThat(relayed).isEqualTo(new McpToolClient.Relayed("Bearer t1-token", false, null, null));
+    assertThat(authorizationHeaders).containsOnly("Bearer t1-token").hasSize(requests.get());
+    assertThat(metas).hasSize(1);
+    assertThat(JSON.readTree(metas.getFirst()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"airlock\":\"acme-hr\",\"version\":\"v1\",\"revision\":\"7\","
+                    + "\"borrower\":\"workforce-cost\"}"));
+  }
+
+  @Test
   void givenAChatsToolCall_whenToolCalled_thenItCarriesNoDoorMark() {
     // Arrange: only the door's relay is judged by the tool callers
     jwtOnThisThread("t1-token");

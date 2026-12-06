@@ -28,9 +28,10 @@ import org.springframework.stereotype.Service;
  * Principal#admissionFailure}: its space's roles and its own, its callers and its machine clients,
  * no role among them, and for a draft its testers after those; the tool server repeats it on its
  * own reading of the token. The door to a version's tools is admitted in the same order by {@link
- * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers. Discovery
- * shows each token the airlocks whose chat or door would admit it, with the versions it may use,
- * and names a version's door only to a token the door would admit.
+ * Principal#toolCallerAdmissionFailure}, its tool callers in the place of its callers; the lending
+ * entry by {@link Principal#lendingAdmissionFailure}, the lending in the place of both lists.
+ * Discovery shows each token the airlocks whose chat or door would admit it, with the versions it
+ * may use, and names a version's door only to a token the door would admit.
  */
 @Service
 @RequiredArgsConstructor
@@ -151,6 +152,95 @@ public class AirlockAdmissionService {
                     reason,
                     durationMs),
             span));
+  }
+
+  /**
+   * The chat version this pod lends from: the one version it serves, as a cluster's pod serves one.
+   * Empty when it serves none, several or a gateway, which runs no tool: such a pod lends nothing,
+   * whatever its lending directory holds.
+   */
+  public Optional<AirlockDefinition> lender() {
+    List<AirlockDefinition> served = airlocks.served();
+    return served.size() == 1 && served.getFirst().gateway() == null
+        ? Optional.of(served.getFirst())
+        : Optional.empty();
+  }
+
+  /**
+   * Check 3 of the lending entry alone, for a list or the handshake, which leave no line: whether
+   * the lending airlock admits the token by its lending form. No buffer, no key, no line.
+   *
+   * @param lender the version this pod lends from ({@link #lender})
+   */
+  public boolean admitsLent(AirlockDefinition lender, Jwt userToken) {
+    return lentFailure(lender, Principal.of(userToken.getClaims(), properties.rolesClaim()))
+        .isEmpty();
+  }
+
+  /**
+   * A call at the lending entry, in this order: the buffer (503), the person's audit key (503),
+   * then check 3 ({@link Principal#lendingAdmissionFailure}): a role the lending airlock's space or
+   * the airlock lists, or a machine client its own {@code clients} lists, and a draft's testers
+   * after those. Neither {@code callers} nor {@code toolCallers} is read: the borrowing airlock
+   * stands where they would, and the lending team agreed to it whichever client a person used. The
+   * buffer and the key come first because the refusal's line is sealed for the person; no line is
+   * written here, since the line of a refused call names its tool, its arguments and its borrower,
+   * which the entry writes.
+   *
+   * @param lender the version this pod lends from ({@link #lender})
+   * @return the version with the key its lines are sealed with, and why the person is refused: null
+   *     when admitted, else {@code role} or {@code tester}
+   * @throws AuditUnavailableException the pod cannot keep another line: its buffer is full, or it
+   *     seals and cannot have the person's key and fails closed. Nothing is relayed
+   */
+  public LentAdmission admitLentCall(AirlockDefinition lender, Jwt userToken) {
+    return tracing.admission(span -> {
+      if (!auditLog.accepting()) {
+        throw new AuditUnavailableException();
+      }
+      Principal user = Principal.of(userToken.getClaims(), properties.rolesClaim());
+      span.asked(lender, user.azp());
+      SealingKey key;
+      try {
+        // The person is the token's sub: an e-mail can change hands, a sub cannot
+        key = auditLog.sealingKey(lender.spaceId(), lender.id(), lender.version(), user.sub());
+      } catch (AuditKeyUnavailableException unavailable) {
+        throw new AuditUnavailableException();
+      }
+      String refused =
+          lentFailure(lender, user).map(AirlockAdmissionService::lentReason).orElse(null);
+      if (refused != null) {
+        span.refused(refused);
+      }
+      return new LentAdmission(new Admitted(lender, key), refused);
+    });
+  }
+
+  /**
+   * A call the lending entry admitted or refused for the person.
+   *
+   * @param refused null when admitted; else {@code role} or {@code tester}, a reason the lending
+   *     entry's line takes
+   */
+  public record LentAdmission(Admitted admitted, String refused) {}
+
+  /** The lending form of gate 2: the lending stands where callers and toolCallers would. */
+  private static Optional<Principal.AdmissionFailure> lentFailure(
+      AirlockDefinition lender, Principal user) {
+    return user.lendingAdmissionFailure(
+        lender.access().roles(), lender.access().clients(), lender.testers());
+  }
+
+  /**
+   * The line's reason, of the lending entry's closed set: the lending form consults no caller list,
+   * so it never refuses a client, and a reason outside the set would be no line the schema has.
+   */
+  private static String lentReason(Principal.AdmissionFailure failure) {
+    return switch (failure) {
+      case ROLE -> "role";
+      case TESTER -> "tester";
+      case CLIENT -> throw new IllegalStateException("the lending form of gate 2 refused a client");
+    };
   }
 
   /** The chat and the door, the one sequence: which versions open, whom they let in. */

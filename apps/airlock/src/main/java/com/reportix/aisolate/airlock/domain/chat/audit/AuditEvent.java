@@ -274,10 +274,10 @@ public record AuditEvent(
    * @param borrower the airlock the call came from, readable on the line
    * @param tool the tool the refused call named
    * @param args the arguments the refused call sent; null when it sent none
-   * @param reason {@code role}, {@code tester}, {@code tool} or {@code limit}: the entry admits no
-   *     client, so never {@code client}
+   * @param reason {@code role}, {@code tester}, {@code tool} or {@code limit}: the entry refuses no
+   *     client (neither caller list is consulted), so never {@code client}
    * @throws NullPointerException without a borrower or a tool: the schema has no such line
-   * @throws IllegalArgumentException a reason of no other set, null included: the schema has no
+   * @throws IllegalArgumentException a reason outside that set, null included: the schema has no
    *     such line, and the reason labels {@value AuditLog#LENDING_REFUSALS}, whose labels are of a
    *     closed set
    */

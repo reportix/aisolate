@@ -72,8 +72,9 @@ import tools.jackson.databind.json.JsonMapper;
  * The lending port of a chat version's pod, before the entry's controller, with real Keycloak
  * tokens: everything on it but a proven request to the entry is one 404, decided before any token
  * is read, and the entry's path is that 404 on the pod's own port. That holds for what the
- * connector refuses itself and dispatches to the error page too. The documents are the chat's; the
- * lent file is lent-file.json's, two borrowing airlocks and their secrets.
+ * connector refuses itself and dispatches to the error page too. The documents are the chat's,
+ * served for acme-hr's v1 alone, as a cluster's pod serves one version: the version it lends from.
+ * The lent file is lent-file.json's, two borrowing airlocks and their secrets.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -147,6 +148,8 @@ class LendingPortTest {
   static void lendingPort(DynamicPropertyRegistry properties) {
     properties.add("aisolate.lending.dir", lending::toString);
     properties.add("aisolate.lending.port", () -> "0");
+    properties.add("aisolate.airlock", () -> "acme-hr");
+    properties.add("aisolate.version", () -> "v1");
   }
 
   @RegisterExtension final AuditCapture audit = new AuditCapture();
