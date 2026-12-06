@@ -13,6 +13,7 @@ import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.lending.LendingState.Lent;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.OwnDatabase;
+import com.reportix.aisolate.config.BorrowedTool;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -227,6 +228,43 @@ class LendingStateIntegrationTest {
             entry(contracts, List.of("read_contract_terms")));
   }
 
+  @Test
+  void givenALendingVersionThatBorrows_whenWhatIsLentIsAsked_thenItsOwnToolAlone() {
+    // Arrange: v1 lists its own read_contract_terms and a tool it borrows from budget, and the
+    // entry names both. The save refuses such an entry; one that got past it lends no borrowed
+    // tool, which would lend it onward.
+    String s = suffix();
+    String lender = "hr-contracts-" + s;
+    String borrowed = "budget-" + s + "/read_budget";
+    lender(
+        "hr-" + s,
+        lender,
+        new LendingFormDTO(
+            "v1",
+            List.of(
+                new LendingFormDTO.Borrower(
+                    "planning-" + s,
+                    "workforce-cost-" + s,
+                    List.of("read_contract_terms", borrowed)))));
+    developersVersion(lender, "v1", List.of("read_contract_terms", borrowed), false, false);
+
+    // Act
+    List<Lent> lent = lending.lent().stream().filter(l -> l.lender().equals(lender)).toList();
+    Map<String, List<String>> lentTo = lending.lentTo("planning-" + s, "workforce-cost-" + s);
+
+    // Assert
+    assertThat(lent)
+        .containsExactly(
+            new Lent(
+                "hr-" + s,
+                lender,
+                "v1",
+                "planning-" + s,
+                "workforce-cost-" + s,
+                List.of("read_contract_terms")));
+    assertThat(lentTo).containsExactly(entry(lender, List.of("read_contract_terms")));
+  }
+
   /** Ids of this test alone: the class's database holds every test's airlocks. */
   private static String suffix() {
     return UUID.randomUUID().toString().substring(0, 8);
@@ -260,11 +298,18 @@ class LendingStateIntegrationTest {
     }
   }
 
-  /** A developer's version with code that publishes the tools it lists, or a gateway's. */
+  /**
+   * A developer's version with code that publishes the tools it lists as its own, or a gateway's. A
+   * borrowed tool it lists is the lending airlock's, never its code's.
+   */
   private void developersVersion(
       String airlock, String version, List<String> tools, boolean gateway, boolean opened) {
     String published =
-        JSON.writeValueAsString(tools.stream().map(tool -> Map.of("name", tool)).toList());
+        JSON.writeValueAsString(
+            tools.stream()
+                .filter(tool -> !BorrowedTool.isBorrowed(tool))
+                .map(tool -> Map.of("name", tool))
+                .toList());
     db.sql(
             "INSERT INTO airlock_versions (airlock_id, version, definition, jar_digest, jar_size,"
                 + " jar_tools, jar_handlers, jar_rules, jar_language, opened) VALUES (?, ?,"

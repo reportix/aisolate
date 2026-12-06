@@ -67,9 +67,7 @@ public class LendingState {
       if (lending.isEmpty()) {
         continue;
       }
-      // Its own tools alone: a borrowed tool is never lent onward.
-      List<String> own =
-          lending.get().tools().stream().filter(tool -> !BorrowedTool.isBorrowed(tool)).toList();
+      List<String> own = ownTools(lending.get());
       for (LendingFormDTO.Borrower entry : block.to()) {
         // The save refuses an airlock that lends to itself; an entry that got past it lends to
         // nobody, as the controller has it.
@@ -89,7 +87,7 @@ public class LendingState {
         }
       }
     }
-    return lent;
+    return List.copyOf(lent);
   }
 
   /**
@@ -117,17 +115,43 @@ public class LendingState {
   }
 
   /**
+   * A built draft, or one awaiting approval: it answers its testers alone, so it lends to nobody,
+   * whatever it runs.
+   */
+  public static boolean isDraft(Row row) {
+    return row.built() != null && row.built().isDraft();
+  }
+
+  /**
+   * What the version runs is a gateway, which runs no tool. A version that runs nothing is none: a
+   * built version is never a gateway.
+   *
+   * @param byName a version of the same airlock by its name, as stored now; null for none
+   */
+  public static boolean isGateway(Row row, Function<String, Row> byName) {
+    return runs(row, byName).filter(VersionFormDTO::isGateway).isPresent();
+  }
+
+  /** The tools the version lists that are its own: a borrowed tool is never lent onward. */
+  public static List<String> ownTools(VersionFormDTO form) {
+    return form.tools().stream().filter(tool -> !BorrowedTool.isBorrowed(tool)).toList();
+  }
+
+  /**
    * What the version runs, when it can lend.
    *
    * @param byName a version of the same airlock by its name, as stored now; null for none
    */
   private static Optional<VersionFormDTO> lendingForm(Row row, Function<String, Row> byName) {
-    // A draft answers its testers alone, so it lends to nobody, whatever it runs.
-    if (row.built() != null && row.built().isDraft()) {
+    if (isDraft(row)) {
       return Optional.empty();
     }
-    // A version that runs nothing (stopped, withdrawn, Invalid) lends nothing, and a gateway runs
-    // no tool.
-    return Effective.of(row, byName).map(Effective::form).filter(form -> !form.isGateway());
+    // A version that runs nothing (stopped, withdrawn, Invalid) lends nothing.
+    return runs(row, byName).filter(form -> !form.isGateway());
+  }
+
+  /** What the version runs ({@link Effective}); empty for one that runs nothing. */
+  private static Optional<VersionFormDTO> runs(Row row, Function<String, Row> byName) {
+    return Effective.of(row, byName).map(Effective::form);
   }
 }

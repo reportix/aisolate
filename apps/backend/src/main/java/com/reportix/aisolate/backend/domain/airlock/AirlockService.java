@@ -5,6 +5,7 @@ import com.reportix.aisolate.backend.domain.builder.BuiltVersionRecheck;
 import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingChecks;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
@@ -50,6 +51,7 @@ public class AirlockService {
   private final ClusterSyncService clusterSync;
   private final DataSourceSecrets secrets;
   private final BuiltVersionRecheck builtVersions;
+  private final LendingChecks lendingChecks;
   private final TransactionOperations transactions;
 
   public List<Airlock> listAirlocks(String spaceId) {
@@ -66,11 +68,23 @@ public class AirlockService {
    * ask it; it adds the roles the form names, none by default, and admits the callers the form
    * names, else any caller. Airlock ids are global, unique across the install. An id derived from
    * the name steps past a cluster name as past a taken id, since the form has no id field to fix it
-   * in.
+   * in. A lending is held to the airlock's versions ({@link LendingChecks#lendingProblems}): a new
+   * airlock has none, so it lends once a version is saved.
    *
    * @throws ConflictException the id is taken, or would collide
    */
   public Airlock createAirlock(String spaceId, AirlockFormDTO submitted, Creator actor) {
+    return createAirlock(spaceId, submitted, actor, true);
+  }
+
+  /**
+   * {@link #createAirlock(String, AirlockFormDTO, Creator)}, the lending checked or not.
+   *
+   * @param checkLending false for a deploy, which saves its version after the airlock and checks
+   *     the lending against it at the end of its own transaction
+   */
+  public Airlock createAirlock(
+      String spaceId, AirlockFormDTO submitted, Creator actor, boolean checkLending) {
     spaces.require(spaceId);
     return transactions.execute(status -> {
       spaces.lockNames();
@@ -105,7 +119,11 @@ public class AirlockService {
           .ifPresent(other -> {
             throw ConflictException.collision("id", "id", form.id(), other);
           });
-      return storeCredentials(airlocks.insert(spaceId, form, actor), form, owner);
+      Airlock inserted = airlocks.insert(spaceId, form, actor);
+      if (checkLending) {
+        requireLendingHolds(inserted);
+      }
+      return storeCredentials(inserted, form, owner);
     });
   }
 
@@ -142,13 +160,26 @@ public class AirlockService {
    * is refused, never widened. The stored row is read locked, so a concurrent save cannot keep a
    * Secret this one replaces. A save that would leave a version of it without what it resolves
    * today (its LLM, a data source its code reads) is refused ({@link
-   * #requireVersionsStillResolve}).
+   * #requireVersionsStillResolve}), and so is a lending that does not hold over its versions
+   * ({@link LendingChecks#lendingProblems}). The form's lending replaces the stored one whole: a
+   * form without one lends nothing.
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
    */
   public Airlock updateAirlock(
       String spaceId, String id, AirlockFormDTO submitted, String ifMatch) {
+    return updateAirlock(spaceId, id, submitted, ifMatch, true);
+  }
+
+  /**
+   * {@link #updateAirlock(String, String, AirlockFormDTO, String)}, the lending checked or not.
+   *
+   * @param checkLending false for a deploy, which saves its version after the airlock and checks
+   *     the lending against it at the end of its own transaction
+   */
+  public Airlock updateAirlock(
+      String spaceId, String id, AirlockFormDTO submitted, String ifMatch, boolean checkLending) {
     DataSourceSecrets.Owner owner = DataSourceSecrets.Owner.ofAirlock(spaceId, id);
     return transactions.execute(status -> {
       Airlock stored = airlocks.lock(spaceId, id);
@@ -168,6 +199,9 @@ public class AirlockService {
       Airlock updated = airlocks.update(id, form);
       requireVersionsStillResolve(
           space, space, List.of(stored), airlock -> updated, "on the space", "space or version");
+      if (checkLending) {
+        requireLendingHolds(updated);
+      }
       Airlock saved = storeCredentials(updated, form, owner);
       secrets.publishReplaced(stored.dataSources(), saved.dataSources());
       secrets.publishReplaced(stored.llms(), saved.llms());
@@ -248,6 +282,9 @@ public class AirlockService {
    * sync that follows the save renders what still fits with the new code and takes what does not
    * out of the cluster.
    *
+   * <p>A save of the airlock's lending version that leaves out a tool its lending lends is refused
+   * ({@link LendingChecks#droppedLentTools}): a tool leaves a borrower by the lending alone.
+   *
    * @param code what a deploy brings in place of the stored code; null keeps it
    */
   public AirlockVersion updateVersion(
@@ -257,8 +294,14 @@ public class AirlockService {
       VersionFormDTO submitted,
       AirlockVersionRepository.Code code,
       String ifMatch) {
-    Airlock airlock = airlocks.require(spaceId, airlockId);
+    // Another space's airlock is a 404 before any lock, which would hold its row until then.
+    airlocks.require(spaceId, airlockId);
     return transactions.execute(status -> {
+      // Locked first, as the airlock's own save locks it before it reads the versions: a save of
+      // the lending and a save of its version run one after the other, so neither is checked
+      // against what the other is replacing. The airlock before the version, as every path that
+      // takes both locks.
+      Airlock airlock = airlocks.lock(spaceId, airlockId);
       AirlockVersionRepository.Row stored =
           versions
               .lock(airlockId, version)
@@ -276,8 +319,10 @@ public class AirlockService {
       Space space = spaces.require(spaceId);
       GlobalDocument global = globals.document();
       List<String> errors =
-          validateVersion(
-              global, space, airlock, form, code == null ? stored.jar() : code.contents());
+          new ArrayList<>(
+              validateVersion(
+                  global, space, airlock, form, code == null ? stored.jar() : code.contents()));
+      errors.addAll(lendingChecks.droppedLentTools(airlock, version, form.tools()));
       if (!errors.isEmpty()) {
         throw new InvalidFormException(errors);
       }
@@ -566,6 +611,20 @@ public class AirlockService {
         .ifPresent(other -> {
           throw ConflictException.collision("version", "name", version, other);
         });
+  }
+
+  /**
+   * Refuses the airlock's lending when it does not hold over its versions. Called after the row is
+   * written and before its credentials are: the last check of the save, ahead of the cluster's
+   * Secrets, so a refusal leaves none behind.
+   *
+   * @throws InvalidFormException each sentence of {@link LendingChecks#lendingProblems}
+   */
+  private void requireLendingHolds(Airlock saved) {
+    List<String> problems = lendingChecks.lendingProblems(saved);
+    if (!problems.isEmpty()) {
+      throw new InvalidFormException(problems);
+    }
   }
 
   private Airlock storeCredentials(

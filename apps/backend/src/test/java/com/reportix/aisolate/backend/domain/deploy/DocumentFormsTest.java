@@ -13,6 +13,7 @@ import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
+import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.builder.Effective;
@@ -76,6 +77,12 @@ class DocumentFormsTest {
           null);
 
   private static final Airlock AIRLOCK = stored(STORED_FORM);
+
+  /** What the stored airlock lends before a deploy: v1's read_records to planning's budget. */
+  private static final LendingFormDTO STORED_LENDING =
+      new LendingFormDTO(
+          "v1",
+          List.of(new LendingFormDTO.Borrower("planning", "budget", List.of("read_records"))));
 
   /** The stored airlock with this form. */
   private static Airlock stored(AirlockFormDTO form) {
@@ -417,37 +424,77 @@ class DocumentFormsTest {
   }
 
   static Stream<Arguments>
-      givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenRefusedAndNothingDropped() {
-    String notWritten =
-        "aisolate.yaml: Airlock hr-assistant: spec.lending: a deploy does not write an airlock's"
-            + " lending";
+      givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenTheFormHoldsIt() {
     return Stream.of(
         arguments(
             named(
                 "a lending",
                 "{version: v1, to: [{space: hr-acme, airlock: hr-contracts, tools:"
                     + " [read_records]}]}"),
-            notWritten),
-        // Read, each would withdraw every lending the airlock makes: the key alone is refused
-        arguments(named("no borrowing airlock", "{version: v1, to: []}"), notWritten),
-        arguments(named("an empty block", "{}"), notWritten),
-        arguments(named("the key alone", ""), notWritten),
-        // The loader's refusal comes first, in its words, as for a wildcard tool caller
+            new LendingFormDTO(
+                "v1",
+                List.of(
+                    new LendingFormDTO.Borrower(
+                        "hr-acme", "hr-contracts", List.of("read_records"))))),
+        // Written, the block replaces the stored one whole: each of these withdraws every entry
         arguments(
-            named(
-                "a wildcard tool",
-                "{version: v1, to: [{space: hr-acme, airlock: hr-contracts, tools: ['*']}]}"),
-            "aisolate.yaml: Airlock hr-assistant: spec.lending.to[0].tools * is no wildcard: list"
-                + " each tool"));
+            named("no borrowing airlock", "{version: v1, to: []}"),
+            new LendingFormDTO("v1", List.of())),
+        arguments(named("an empty block", "{}"), new LendingFormDTO(null, List.of())),
+        arguments(named("the key alone", ""), null));
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource
-  void givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenRefusedAndNothingDropped(
-      String block, String expected) {
-    // Arrange
+  void givenAProjectAirlockWithALendingBlock_whenToAirlockForm_thenTheFormHoldsIt(
+      String block, LendingFormDTO expected) {
+    // Arrange: the stored airlock lends; the file writes the key
     String yaml =
         PROJECT.replace("spec:\n  dataSources:", "spec:\n  lending: " + block + "\n  dataSources:");
+    DocumentForms.Project project = DocumentForms.scan(yaml, VARIABLES);
+    Airlock stored = stored(STORED_FORM.withLending(STORED_LENDING));
+
+    // Act
+    AirlockFormDTO form = DocumentForms.toAirlockForm(project, SPACE, stored);
+
+    // Assert: what the file wrote, never the stored block beside it
+    assertThat(form.lending()).isEqualTo(expected);
+  }
+
+  @Test
+  void givenAProjectAirlockWithoutLending_whenToAirlockForm_thenTheStoredOneIsKept() {
+    // Arrange: the file's Airlock writes only what the stored airlock already says, and no lending
+    String yaml =
+        """
+        apiVersion: aisolate.dev/v1
+        kind: Airlock
+        metadata: {name: hr-assistant}
+        spec:
+          description: From the UI.
+        ---
+        """
+            + VERSION_DOCUMENT;
+    Airlock stored = stored(STORED_FORM.withLending(STORED_LENDING));
+
+    // Act
+    AirlockFormDTO form =
+        DocumentForms.toAirlockForm(DocumentForms.scan(yaml, VARIABLES), SPACE, stored);
+
+    // Assert: kept, and the deploy reads the airlock as unchanged, so it saves nothing over it: a
+    // deploy never withdraws a lending it was not asked to
+    assertThat(form.lending()).isEqualTo(STORED_LENDING);
+    assertThat(DeployService.changes(stored, form)).isFalse();
+  }
+
+  @Test
+  void
+      givenAProjectAirlockWithAWildcardLentTool_whenToAirlockForm_thenTheLoaderRefusesItInItsWords() {
+    // Arrange
+    String yaml =
+        PROJECT.replace(
+            "spec:\n  dataSources:",
+            "spec:\n  lending: {version: v1, to: [{space: hr-acme, airlock: hr-contracts, tools:"
+                + " ['*']}]}\n  dataSources:");
     DocumentForms.Project project = DocumentForms.scan(yaml, VARIABLES);
 
     // Act
@@ -455,9 +502,12 @@ class DocumentFormsTest {
         catchThrowableOfType(
             InvalidFormException.class, () -> DocumentForms.toAirlockForm(project, SPACE, AIRLOCK));
 
-    // Assert: refused, so no form leaves the block behind
+    // Assert: the loader's refusal, in its words, as for a wildcard tool caller
     assertThat(thrown).isNotNull();
-    assertThat(thrown.getErrors()).containsExactly(expected);
+    assertThat(thrown.getErrors())
+        .containsExactly(
+            "aisolate.yaml: Airlock hr-assistant: spec.lending.to[0].tools * is no wildcard: list"
+                + " each tool");
   }
 
   @Test

@@ -696,6 +696,63 @@ class DeployIntegrationTest {
     assertThat(errors(response)).anySatisfy(error -> assertThat(error).startsWith(expected));
   }
 
+  @Test
+  @Order(28)
+  void givenALendingNamingAToolTheVersionLacks_whenDeployed_thenTheDesignsSentence() {
+    // Arrange: one deploy creates hr-contracts and its v2, and lends a tool v2 does not list
+    String project = contractsProject("read_payroll");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, DEPLOY, PROJECT_JAR, project);
+
+    // Assert: checked once v2 is saved, and refused whole: no airlock, no version
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "Airlock hr-contracts: lending.to[0].tools read_payroll is not a tool of version v2");
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts").statusCode()).isEqualTo(404);
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts/versions/v2").statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
+  @Order(29)
+  void givenAProjectThatCreatesAVersionAndLendsIt_whenDeployed_thenSaved() {
+    // Arrange: the same deploy, lending a tool v2 lists
+    String project = contractsProject("read_records");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, DEPLOY, PROJECT_JAR, project);
+
+    // Assert: one deploy may create a version and lend it
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = JSON.readTree(response.body());
+    assertThat(body.path("airlock").path("created").asBoolean()).isTrue();
+    assertThat(body.path("version").path("created").asBoolean()).isTrue();
+    assertThat(JSON.readTree(get(jasmine, SPACE + "/airlocks/hr-contracts").body()).path("lending"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"version\":\"v2\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                    + "\"tools\":[\"read_records\"]}]}"));
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts/versions/v2").statusCode())
+        .isEqualTo(200);
+  }
+
+  /** hr-contracts' Airlock lending v2's {@code tool} to planning's workforce-cost, and its v2. */
+  private static String contractsProject(String tool) {
+    return airlockOf(
+            "hr-contracts",
+            "  lending:\n"
+                + "    version: v2\n"
+                + "    to:\n"
+                + "      - {space: planning, airlock: workforce-cost, tools: ["
+                + tool
+                + "]}\n")
+        + versionOf("hr-contracts")
+            .replace("{name: hr-contracts-v1}", "{name: hr-contracts-v2}")
+            .replace("version: v1", "version: v2");
+  }
+
   /** The project file's version for another airlock: the same code and settings. */
   private static String versionOf(String airlock) {
     return PROJECT

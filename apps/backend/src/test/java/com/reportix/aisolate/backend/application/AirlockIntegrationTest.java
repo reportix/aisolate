@@ -9,6 +9,7 @@ import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
+import com.reportix.aisolate.plugins.testing.PluginJars;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -16,6 +17,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -39,6 +41,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -70,9 +73,31 @@ class AirlockIntegrationTest {
   /** Created by its tests: two roles, an airlock that lists one of them, then that one removed. */
   private static final String LEDGER = "/v1/spaces/ledger";
 
+  /** Created by the lending tests: an airlock of its own with versions of every kind. */
+  private static final String LENDING_LAB = "/v1/spaces/lending-lab";
+
+  private static final String LAB_CONTRACTS = LENDING_LAB + "/airlocks/lab-contracts";
+
+  /** lab-contracts' v1 as a deploy writes it: both HR tools. */
+  private static final String LAB_VERSION =
+      """
+      apiVersion: aisolate.dev/v1
+      kind: AirlockVersion
+      metadata: {name: lab-contracts-v1}
+      spec:
+        airlock: lab-contracts
+        version: v1
+        llm: granite
+        prompt: Answer from the tools.
+        tools: [read_records, aggregate_records]
+      """;
+
+  private static final byte[] HR_TOOLS_JAR = PluginJars.buildPluginJar(PluginJars.HR_TOOLS);
+
   @LocalServerPort int port;
   @LocalManagementPort int managementPort;
   @Autowired DataSource dataSource;
+  @Autowired JdbcClient db;
 
   private final String jasmine = Tokens.forOperator("jasmine", "password");
   private final String rita = Tokens.forOperator("andrew", "password");
@@ -1237,6 +1262,206 @@ class AirlockIntegrationTest {
         .containsExactly(
             "llms: gateway-home/gateway-hub/models would have no model granite; define it on their"
                 + " space or version first");
+  }
+
+  static Stream<Arguments>
+      givenALendingThatDoesNotHold_whenTheAirlockIsSaved_thenRefusedInOneSentenceAndNothingSaved() {
+    return Stream.of(
+        arguments(
+            named("no version of the airlock", lending("v9", "read_records")),
+            "lending.version v9 is no version of this airlock"),
+        arguments(
+            named("a gateway", lending("gw", "read_records")),
+            "lending.version gw is a gateway: a gateway runs no tool and cannot lend"),
+        arguments(
+            named("a built draft", lending("draft", "read_records")),
+            "lending.version draft is a draft: a draft answers its testers alone and cannot lend"),
+        // Its testers still alone ask it, so it is a draft as far as lending goes
+        arguments(
+            named("a built version awaiting approval", lending("waiting", "read_records")),
+            "lending.version waiting is a draft: a draft answers its testers alone and cannot"
+                + " lend"),
+        arguments(
+            named("a tool the version lacks", lending("v1", "read_payroll")),
+            "lending.to[0].tools read_payroll is not a tool of version v1"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(41)
+  @MethodSource
+  void givenALendingThatDoesNotHold_whenTheAirlockIsSaved_thenRefusedInOneSentenceAndNothingSaved(
+      String lending, String expected) {
+    // Arrange: lab-contracts has a deployed v1, a gateway, and built versions of each state
+    lendingLab();
+    String before = get(jasmine, LAB_CONTRACTS).body();
+
+    // Act
+    HttpResponse<String> response = put(jasmine, LAB_CONTRACTS, labForm(lending));
+
+    // Assert: one sentence, and the airlock as it was, its revision included
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response)).containsExactly(expected);
+    assertThat(JSON.readTree(get(jasmine, LAB_CONTRACTS).body())).isEqualTo(JSON.readTree(before));
+  }
+
+  static Stream<Arguments> givenALendingTheVersionsNeedNotHold_whenSaved_thenSaved() {
+    return Stream.of(
+        // A chat version and no draft, which lends nothing while it runs nothing
+        arguments(named("a stopped built version", lending("stopped", "read_records"))),
+        arguments(named("an Invalid built version", lending("broken", "read_records"))),
+        // A withdrawal: no entry, so nothing is held to the versions, whatever it names
+        arguments(named("no entry", "{\"version\":\"v9\",\"to\":[]}")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(42)
+  @MethodSource
+  void givenALendingTheVersionsNeedNotHold_whenSaved_thenSaved(String lending) {
+    // Arrange
+    lendingLab();
+
+    // Act
+    HttpResponse<String> response = put(jasmine, LAB_CONTRACTS, labForm(lending));
+
+    // Assert: saved as sent, and answered so
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(JSON.readTree(get(jasmine, LAB_CONTRACTS).body()).path("lending"))
+        .isEqualTo(JSON.readTree(lending));
+  }
+
+  @Test
+  @Order(43)
+  void givenAnAirlockThatLends_whenSavedWithoutTheKey_thenItLendsNothing() {
+    // Arrange: v1 lends read_records to planning's workforce-cost
+    lendingLab();
+    String lending = lending("v1", "read_records");
+    HttpResponse<String> lent = put(jasmine, LAB_CONTRACTS, labForm(lending));
+    JsonNode read = JSON.readTree(get(jasmine, LAB_CONTRACTS).body());
+
+    // Act: the key left out, as tool_callers are: the API takes what it is sent
+    HttpResponse<String> saved = put(jasmine, LAB_CONTRACTS, labForm(null));
+    JsonNode after = JSON.readTree(get(jasmine, LAB_CONTRACTS).body());
+
+    // Assert
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    assertThat(read.path("lending")).isEqualTo(JSON.readTree(lending));
+    assertThat(read.path("form").path("lending")).isEqualTo(JSON.readTree(lending));
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+    assertThat(after.path("lending").isNull()).isTrue();
+    assertThat(after.path("form").path("lending").isNull()).isTrue();
+  }
+
+  static Stream<Arguments> givenTheLendingVersion_whenSavedWithoutALentTool_thenRefused() {
+    String sentence =
+        "tools: aggregate_records is lent by this airlock's lending (lending.to[0]); take it out of"
+            + " the lending first";
+    return Stream.of(
+        arguments(named("in the version's form", false), sentence),
+        arguments(named("by a deploy", true), "AirlockVersion lab-contracts-v1: " + sentence));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(44)
+  @MethodSource
+  void givenTheLendingVersion_whenSavedWithoutALentTool_thenRefused(
+      boolean deploy, String expected) {
+    // Arrange: v1 lends aggregate_records, which its code still carries
+    lendingLab();
+    HttpResponse<String> lent =
+        put(jasmine, LAB_CONTRACTS, labForm(lending("v1", "aggregate_records")));
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    String before = get(jasmine, LAB_CONTRACTS + "/versions/v1").body();
+
+    // Act: v1 saved listing read_records alone
+    HttpResponse<String> response =
+        deploy
+            ? deployLab(LAB_VERSION.replace("[read_records, aggregate_records]", "[read_records]"))
+            : put(
+                jasmine,
+                LAB_CONTRACTS + "/versions/v1",
+                "{\"version\":\"v1\",\"llm\":\"granite\",\"prompt\":\"Answer from the tools.\","
+                    + "\"tools\":[\"read_records\"]}");
+
+    // Assert: a tool leaves a borrower by the lending alone; the version is as it was
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response)).containsExactly(expected);
+    assertThat(JSON.readTree(get(jasmine, LAB_CONTRACTS + "/versions/v1").body()))
+        .isEqualTo(JSON.readTree(before));
+  }
+
+  /**
+   * lending-lab and its lab-contracts once: v1 deployed with the HR tools, the gateway gw, and
+   * versions built from v1, each in its state, written as the build pages leave them.
+   */
+  private void lendingLab() {
+    if (get(rita, LAB_CONTRACTS).statusCode() == 200) {
+      return;
+    }
+    HttpResponse<String> space =
+        post(
+            rita,
+            "/v1/spaces",
+            """
+            {"id":"lending-lab","name":"Lending lab","developers":["jasmine@example.com"],
+             "roles":["employee"],
+             "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434",
+                      "model":"granite4.1:8b"}],
+             "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
+                              "secret_ref":"lending-lab-ds-acme-hr-abc123"}]}
+            """);
+    assertThat(space.statusCode()).as(space.body()).isEqualTo(201);
+    HttpResponse<String> airlock = post(jasmine, LENDING_LAB + "/airlocks", labForm(null));
+    assertThat(airlock.statusCode()).as(airlock.body()).isEqualTo(201);
+    HttpResponse<String> v1 = deployLab(LAB_VERSION);
+    assertThat(v1.statusCode()).as(v1.body()).isEqualTo(200);
+    HttpResponse<String> gateway =
+        post(
+            jasmine,
+            LAB_CONTRACTS + "/versions",
+            "{\"version\":\"gw\",\"gateway\":{\"models\":[\"granite\"]}}");
+    assertThat(gateway.statusCode()).as(gateway.body()).isEqualTo(201);
+    builtVersion("draft", "draft", null);
+    builtVersion("waiting", "awaiting_approval", null);
+    builtVersion("stopped", "stopped", null);
+    builtVersion("broken", "published", "the tool read_records is gone");
+  }
+
+  /** A version of lab-contracts built from v1, listing read_records; testers while a draft. */
+  private void builtVersion(String version, String state, String invalid) {
+    boolean draft = state.equals("draft") || state.equals("awaiting_approval");
+    db.sql(
+            "INSERT INTO airlock_versions (airlock_id, version, definition, built_from, built_by,"
+                + " state, testers, invalid_reason, running_since) VALUES ('lab-contracts', ?,"
+                + " '{\"llm\":\"granite\",\"tools\":[\"read_records\"]}'::jsonb, 'v1',"
+                + " 'builder@example.com', ?, ?::jsonb, ?, now())")
+        .params(version, state, draft ? "[\"builder@example.com\"]" : null, invalid)
+        .update();
+  }
+
+  /** lab-contracts' form, with this lending block or none. */
+  private static String labForm(String lending) {
+    return "{\"id\":\"lab-contracts\",\"name\":\"Lab contracts\",\"callers\":[\"*\"]"
+        + (lending == null ? "" : ",\"lending\":" + lending)
+        + "}";
+  }
+
+  /** A block lending that version's tool to workforce-cost of planning. */
+  private static String lending(String version, String tool) {
+    return "{\"version\":\""
+        + version
+        + "\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"tools\":[\""
+        + tool
+        + "\"]}]}";
+  }
+
+  /** jasmine's deploy of this project file into lending-lab, with the HR tools. */
+  private HttpResponse<String> deployLab(String documents) {
+    Map<String, Object> parts = new LinkedHashMap<>();
+    parts.put("jar", new Http.FilePart("project.jar", HR_TOOLS_JAR));
+    parts.put("documents", documents);
+    HttpRequest.Builder request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + LENDING_LAB + "/deploy"));
+    return Http.send(Http.bearer(Http.multipart(request, "POST", parts), jasmine).build());
   }
 
   /** What runs is a version's: v1 of the airlock, created or saved, answering with that model. */

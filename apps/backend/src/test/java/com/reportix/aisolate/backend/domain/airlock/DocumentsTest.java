@@ -255,6 +255,72 @@ class DocumentsTest {
   }
 
   @Test
+  void givenAnAirlockThatLends_whenItsDocumentIsMade_thenSpecLendingAsStored() {
+    // Arrange: v2's two tools lent to workforce-cost, one of them to budget, in that order
+    LendingFormDTO lending =
+        new LendingFormDTO(
+            "v2",
+            List.of(
+                new LendingFormDTO.Borrower(
+                    "planning", "workforce-cost", List.of("read_payroll", "read_contract_terms")),
+                new LendingFormDTO.Borrower("finance", "budget", List.of("read_payroll"))));
+    Airlock stored = airlock(airlock(ConversationsFormDTO.OFF).form().withLending(lending), 1);
+
+    // Act
+    AirlockDocument document = Documents.toAirlock(stored);
+    JsonNode spec = renderedSpec(stored);
+
+    // Assert: the controller reads the block the backend stored, its order and its tools' order
+    assertThat(document.spec().lending()).isEqualTo(lending.toDocument());
+    assertThat(spec.path("lending"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                {"version":"v2","to":[
+                  {"space":"planning","airlock":"workforce-cost",
+                   "tools":["read_payroll","read_contract_terms"]},
+                  {"space":"finance","airlock":"budget","tools":["read_payroll"]}]}
+                """));
+  }
+
+  @Test
+  void givenAnAirlockThatLendsNothing_whenItsDocumentIsMade_thenNoLendingKey() {
+    // Arrange: as every airlock stored before the block reads
+    Airlock stored = airlock(ConversationsFormDTO.OFF);
+
+    // Act
+    JsonNode spec = renderedSpec(stored);
+    String revision = revisionWith(Documents.toAirlock(stored));
+
+    // Assert: no key, so the document, and the revision its pods are served by, stay as they were
+    // before the block: an upgrade restarts nothing for it
+    assertThat(stored.form().lending()).isNull();
+    assertThat(spec.has("displayName")).isTrue();
+    assertThat(spec.has("lending")).isFalse();
+    assertThat(revision)
+        .isEqualTo(
+            revisionWith(
+                new AirlockDocument(
+                    new Metadata("hr-contracts"),
+                    new AirlockDocument.Spec(
+                        "hr-space",
+                        "HR contracts",
+                        "",
+                        new AirlockDocument.Access(List.of(), List.of("*")),
+                        List.of(),
+                        List.of()))));
+  }
+
+  /** The revision of the Global, the space and this airlock, as the loader hashes them. */
+  private static String revisionWith(AirlockDocument airlock) {
+    return ConfigurationLoader.parse(
+            Map.of(
+                "served.yaml",
+                ConfigurationLoader.toYaml(List.of(GLOBAL, Documents.toSpace(SPACE), airlock))))
+        .revision();
+  }
+
+  @Test
   void givenAGateway_whenToDocuments_thenItsDocumentHoldsItsBlockAndNothingOfAChatVersion() {
     // Arrange: models of hr-models offers AIsolate's granite and the space's nomic, and lets
     // reporting name the person it asks for; a gateway's form holds blanks where a chat version's

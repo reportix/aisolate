@@ -15,6 +15,7 @@ import com.reportix.aisolate.backend.domain.airlock.Documents;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingChecks;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
@@ -44,11 +45,12 @@ import tools.jackson.databind.json.JsonMapper;
  * AIsolate UI or by a deploy: the file's Airlock, when it has one, creates it, or saves each field
  * it writes over the stored one on every deploy, as the UI's form would, with a Secret for each
  * data source whose credentials the file carries. The file and the jar must agree: what the file
- * lists, the code carries; the loader and the version's own checks refuse otherwise, each once.
- * Everything or nothing: one transaction, the airlock's save included. A gateway takes no code: a
- * deploy onto one is refused before anything is saved. The result says where each Bedrock model the
- * version sees processes its requests, and when its conversation memory handlers will remember
- * nothing because its airlock keeps no conversations.
+ * lists, the code carries; the loader and the version's own checks refuse otherwise, each once. The
+ * airlock's lending is held to its versions once the version is saved, so one deploy may create a
+ * version and lend it. Everything or nothing: one transaction, the airlock's save included. A
+ * gateway takes no code: a deploy onto one is refused before anything is saved. The result says
+ * where each Bedrock model the version sees processes its requests, and when its conversation
+ * memory handlers will remember nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -68,6 +70,7 @@ public class DeployService {
   private final AirlockRepository airlocks;
   private final AirlockVersionRepository versions;
   private final AirlockService airlockService;
+  private final LendingChecks lendingChecks;
   private final GlobalRepository globals;
   private final ClusterSyncService clusterSync;
   private final ClusterProperties cluster;
@@ -153,11 +156,13 @@ public class DeployService {
     if (project.airlockDocument() != null) {
       AirlockFormDTO form = DocumentForms.toAirlockForm(project, space, airlock);
       try {
+        // The lending is checked once the version is saved: it may name the one this deploy
+        // creates.
         if (airlock == null) {
-          airlock = airlockService.createAirlock(spaceId, form, actor);
+          airlock = airlockService.createAirlock(spaceId, form, actor, false);
           airlockCreated = true;
         } else if (changes(airlock, form)) {
-          airlock = airlockService.updateAirlock(spaceId, airlock.id(), form, null);
+          airlock = airlockService.updateAirlock(spaceId, airlock.id(), form, null, false);
           airlockUpdated = true;
         }
       } catch (InvalidFormException refused) {
@@ -179,6 +184,15 @@ public class DeployService {
                   spaceId, airlock.id(), project.version(), form, code, null);
     } catch (InvalidFormException refused) {
       throw prefixed("AirlockVersion " + project.name(), refused);
+    }
+    // What the airlock's save left to the end of the deploy's transaction: a refusal rolls back the
+    // version and the airlock with it. An airlock this deploy did not save lends as it did, and
+    // its lending version's save was held to it above.
+    if (airlockCreated || airlockUpdated) {
+      List<String> lending = lendingChecks.lendingProblems(airlock);
+      if (!lending.isEmpty()) {
+        throw prefixed("Airlock " + project.airlock(), new InvalidFormException(lending));
+      }
     }
     return new DeployResultDTO(
         new DeployResultDTO.AirlockOutcome(

@@ -61,7 +61,7 @@ class AirlockJsonTest {
   }
 
   @Test
-  void givenAnAirlock_whenSerialised_thenTheTenFormFieldsStayAtTheTopLevelBesideForm() {
+  void givenAnAirlock_whenSerialised_thenTheElevenFormFieldsStayAtTheTopLevelBesideForm() {
     // Arrange
     // Act
     JsonNode json = JSON.readTree(JSON.writeValueAsString(AIRLOCK));
@@ -80,6 +80,7 @@ class AirlockJsonTest {
             "llms",
             "data_sources",
             "conversations",
+            "lending",
             "revision",
             "versions",
             "created_by",
@@ -99,7 +100,8 @@ class AirlockJsonTest {
             "tool_callers",
             "llms",
             "data_sources",
-            "conversations")) {
+            "conversations",
+            "lending")) {
       assertThat(json.get(key)).as(key).isEqualTo(form.get(key));
     }
     assertThat(json.get("name").asString()).isEqualTo("HR assistant");
@@ -144,6 +146,42 @@ class AirlockJsonTest {
     assertThat(json.get("conversations")).hasToString(off);
     assertThat(json.get("form").get("conversations")).hasToString(off);
     assertThat(List.copyOf(json.propertyNames()))
-        .containsSequence("data_sources", "conversations", "revision");
+        .containsSequence("data_sources", "conversations", "lending", "revision");
+  }
+
+  @Test
+  void givenAnAirlockThatLends_whenWritten_thenLendingAfterConversations() {
+    // Arrange: v2's read_records lent to workforce-cost of planning
+    LendingFormDTO lending =
+        new LendingFormDTO(
+            "v2",
+            List.of(
+                new LendingFormDTO.Borrower(
+                    "planning", "workforce-cost", List.of("read_records"))));
+    Airlock lends =
+        new Airlock(
+            AIRLOCK.id(),
+            AIRLOCK.spaceId(),
+            AIRLOCK.revision(),
+            AIRLOCK.versions(),
+            AIRLOCK.createdBy(),
+            AIRLOCK.createdByName(),
+            AIRLOCK.createdAt(),
+            AIRLOCK.updatedAt(),
+            FORM.withLending(lending));
+
+    // Act
+    JsonNode json = JSON.readTree(JSON.writeValueAsString(lends));
+
+    // Assert: where the AIsolate UI reads it, and in the form it sends back on a save
+    String written =
+        "{\"version\":\"v2\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+            + "\"tools\":[\"read_records\"]}]}";
+    assertThat(List.copyOf(json.propertyNames()))
+        .containsSequence("conversations", "lending", "revision");
+    assertThat(json.get("lending")).isEqualTo(JSON.readTree(written));
+    assertThat(json.get("form").get("lending")).isEqualTo(JSON.readTree(written));
+    assertThat(JSON.treeToValue(json.get("form"), AirlockFormDTO.class).lending())
+        .isEqualTo(lending);
   }
 }

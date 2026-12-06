@@ -1,6 +1,7 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.reportix.aisolate.config.LendingRules;
 import com.reportix.aisolate.config.Names;
 import java.util.ArrayList;
 import java.util.List;
@@ -128,6 +129,11 @@ public record AirlockFormDTO(
     // pods start with refuses them.
     if (conversations.retentionDays() != null && conversations.retentionDays() < 1) {
       errors.add("conversations.retention_days: at least 1");
+    }
+    // The loader's own rules for the block, in its words: what the AIsolate UI is told is what
+    // the pods would refuse. What depends on the versions is checked at the end of the save.
+    if (lending != null) {
+      errors.addAll(LendingRules.problems(id, lending.toDocument()));
     }
     return errors;
   }
