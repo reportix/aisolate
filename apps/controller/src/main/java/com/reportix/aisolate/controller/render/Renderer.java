@@ -3,6 +3,7 @@ package com.reportix.aisolate.controller.render;
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.AuditIngestToken;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DataSource;
@@ -1059,13 +1060,7 @@ public final class Renderer {
                   .put("space", entry.space())
                   .put("airlock", entry.airlock())
                   .put("version", entry.version())
-                  .put(
-                      "url",
-                      "http://"
-                          + airlockPodName(entry.space(), entry.airlock(), entry.version())
-                          + ":"
-                          + LENDING_PORT
-                          + "/lending/mcp")
+                  .put("url", Borrowed.address(entry.space(), entry.airlock(), entry.version()))
                   .put("secret", entry.secret());
           ArrayNode tools = json.putArray("tools");
           entry.tools().forEach(tools::add);

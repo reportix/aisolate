@@ -46,8 +46,10 @@ public record Lent(List<Entry> to) {
   private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
 
   // A member written twice is no text the controller writes, and Jackson would believe its last
-  // value. A second value after the object, and nesting past the limit, it refuses by default.
-  private static final JsonMapper JSON =
+  // value. A second value after the object, a number of more than 1,000 digits, NaN, and nesting
+  // past the limit, it refuses by default. Borrowed reads borrowed.json with it too, so that the
+  // controller's two files are read alike.
+  static final JsonMapper JSON =
       JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
   public Lent {

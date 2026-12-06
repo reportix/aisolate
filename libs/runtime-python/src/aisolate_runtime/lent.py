@@ -78,27 +78,34 @@ NOTHING: Final = Lent()
 def read(directory: str | os.PathLike[str] | None) -> Lent:
     """The file of that directory, a ``str`` or a path; :data:`NOTHING` for anything else, for a blank directory, for
     a path that names the working directory and for any file :func:`parse` refuses. Never raises."""
+    text = read_text(directory, FILE)
+    return NOTHING if text is None else parse(text)
+
+
+def read_text(directory: str | os.PathLike[str] | None, name: str) -> str | None:
+    """The text of the file of that name in that directory, a ``str`` or a path, as both readers of the version's
+    lending directory read it (this module's and :mod:`aisolate_runtime.borrowed`); None for any other directory, for
+    a blank one, for a path that names the working directory and for a file that cannot be read. Never raises."""
     if isinstance(directory, os.PathLike):
         try:
             directory = os.fspath(directory)
         except Exception:  # noqa: BLE001 - a path-like's own __fspath__ may raise anything, and read never raises
-            return NOTHING
+            return None
         # pathlib reads Path("") as Path("."), so an empty path would lead to the working directory as a blank str does
         if directory == os.curdir:
-            return NOTHING
+            return None
     # A blank directory would resolve the file against the pod's working directory. strip() takes a few characters for
     # white space that Java's isBlank does not (a no-break space), so it errs toward lending nothing.
     if not isinstance(directory, str) or not directory.strip():
-        return NOTHING
+        return None
     try:
         # Bytes decoded strictly, as Java's Files.readString: no newline translated, no byte replaced, and a
         # byte-order mark kept, which parse then refuses as Jackson does
-        text = Path(directory, FILE).read_bytes().decode("utf-8")
+        return Path(directory, name).read_bytes().decode("utf-8")
     except (OSError, ValueError):
         # Absent, unreadable, a directory, not UTF-8, or a path with a NUL: a file the pod cannot read lends nothing.
         # The exception is dropped, not logged, so that no part of the file reaches a line.
-        return NOTHING
-    return parse(text)
+        return None
 
 
 def parse(text: str | None) -> Lent:
@@ -109,14 +116,7 @@ def parse(text: str | None) -> Lent:
     if not isinstance(text, str):
         return NOTHING
     try:
-        # Refused as the Java reader refuses them, at any depth, though json.loads would read them: a member written
-        # twice, NaN and Infinity, and a number of more than 1,000 digits. A second value after the object json.loads
-        # refuses by itself, and read refuses text that is not UTF-8. Two of Jackson's limits are not held: nesting
-        # deeper than its 500 levels (json.loads reads to the interpreter's own depth, past which nothing is lent) and
-        # a member name of more than 50,000 UTF-16 units. Only the writer of the version's Secret can write either,
-        # and that writer can lend anything with a valid file.
-        file = json.loads(text, object_pairs_hook=_once, parse_constant=_no_constant, parse_int=_int,
-                          parse_float=_float)
+        file = strict_json(text)
     except (ValueError, RecursionError):
         # Not JSON, not one value, or nested past the interpreter's depth: dropped, not logged, as in read
         return NOTHING
@@ -136,6 +136,20 @@ def parse(text: str | None) -> Lent:
         hashes.add(entry.secret_sha256)
         entries.append(entry)
     return Lent(tuple(entries))
+
+
+def strict_json(text: str) -> Any:
+    """The text's one JSON value, read as the Java readers read the files of the version's lending directory (with
+    ``Lent``'s one JSON reader, which ``Borrowed`` shares): :func:`parse` and :func:`aisolate_runtime.borrowed.parse`
+    both call it. Raises ValueError for a text it refuses, RecursionError for one nested past the interpreter's
+    depth."""
+    # Refused as the Java reader refuses them, at any depth, though json.loads would read them: a member written twice,
+    # NaN and Infinity, and a number of more than 1,000 digits. A second value after the object json.loads refuses by
+    # itself, and read_text refuses text that is not UTF-8. Two of Jackson's limits are not held: nesting deeper than
+    # its 500 levels (json.loads reads to the interpreter's own depth, past which nothing is lent) and a member name of
+    # more than 50,000 UTF-16 units. Only the writer of the version's Secret can write either, and that writer can lend
+    # anything with a valid file.
+    return json.loads(text, object_pairs_hook=_once, parse_constant=_no_constant, parse_int=_int, parse_float=_float)
 
 
 def is_secret(text: Any) -> bool:
