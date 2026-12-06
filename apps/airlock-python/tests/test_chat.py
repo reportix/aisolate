@@ -1970,27 +1970,76 @@ async def test_given_a_call_whose_result_text_is_null_when_run_then_it_is_an_unr
     assert (entry["name"], entry["error"]) == (tool, "failed")
 
 
-@pytest.mark.parametrize(("called_as", "tool"), [
-    ("estimate_cost", "estimate_cost"),
-    ("hr-contracts__read_headcount", "hr-contracts/read_headcount"),
-], ids=["own", "borrowed"])
-async def test_given_a_result_text_nested_past_the_readers_depth_when_run_then_it_is_an_unreadable_result(called_as,
-                                                                                                        tool):
-    # Arrange: a text Java's reader refuses for its depth, which a lending airlock of another team may send
-    nested = "[" * 100_000 + "]" * 100_000
+def nested_headcount(depth: int) -> str:
+    """read_headcount's result nested ``depth`` levels deep, the outermost object counted as Jackson counts it: the
+    result, its rows and its one row, whose headcount is lists within lists."""
+    cell = "[" * (depth - 3) + "]" * (depth - 3)
+    return ('{"entity":"hr.headcount","row_count":1,"columns":["team","headcount"],"rows":[{"team":"Payroll",'
+            f'"headcount":{cell}}}],"rule_version":"2","rules":[],"sql_hash":"9d4e1f0a2b3c","data_source":"acme_hr",'
+            '"labels":null,"obligations_hash":""}')
+
+
+# A call of each kind, as the model names it, and as the events and the line name it
+CALLED = [pytest.param("estimate_cost", "estimate_cost", id="own"),
+          pytest.param("hr-contracts__read_headcount", "hr-contracts/read_headcount", id="borrowed")]
+
+
+@pytest.mark.parametrize("depth", [499, 500], ids=["just under the reader's depth", "at it"])
+@pytest.mark.parametrize(("called_as", "tool"), CALLED)
+async def test_given_a_result_text_nested_up_to_the_readers_depth_when_answered_then_it_is_read_shown_and_recorded(
+        called_as, tool, depth):
+    # Arrange: a text Java's reader takes, whose deepest cell the answer's table cites, so the cell is hashed, shown
+    # to the model, grounded, streamed and written on the line. Asked at the chat endpoint
+    text = nested_headcount(depth)
     airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
     lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
-               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: nested))
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: text))
+    model = Model(Reply("", [tool_call(called_as, "{}")]), json.dumps({
+        "text": "{t1}", "figures": [{"id": "t1", "table": {"evidence": "ev-1", "rows": ["r1"],
+                                                           "columns": ["team", "headcount"]}}],
+        "quotes": [], "dont_know": False}))
+    client, out = harness(model, Tools(text, listed=ESTIMATE_COST), airlock=airlock, lenders=lenders)
+
+    # Act
+    response = await client.post(WORKFORCE_COST_PATH, json={"message": "Headcount?"}, headers=GOOD)
+
+    # Assert: read as Java reads it, never the end of the exchange
+    events = frames(response.text)
+    assert [kind for kind, _ in events] == ["tool_call", "evidence", "answer_chunk", "done"]
+    assert events[-1][1]["tables"][0]["status"] == "sourced"
+    assert model.calls[1]["messages"][-1]["content"].startswith('{"evidence_id":"ev-1","row_count":1,"rows":[')
+    [line] = lines(out)
+    assert line["outcome"] == "answered"
+    [entry] = line["tools"]
+    assert (entry["name"], entry["error"]) == (tool, None)
+    assert entry["rows_hash"] == audit.rows_hash(jsonw.read_text(text)["rows"])
+
+
+@pytest.mark.parametrize("depth", [501, 600, 100_000], ids=["one past the reader's depth", "600", "past the parser's"])
+@pytest.mark.parametrize(("called_as", "tool"), CALLED)
+async def test_given_a_result_text_nested_past_the_readers_depth_when_run_then_it_is_an_unreadable_result(called_as,
+                                                                                                        tool, depth):
+    # Arrange: a text Java's reader refuses for its depth, past 500 levels, which a lending airlock of another team
+    # may send as much as the own tool server
+    text = nested_headcount(depth)
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: text))
     model = Model(Reply("", [tool_call(called_as, "{}")]), "Payroll has 40 people.")
 
     # Act
-    events, line = await borrowing_exchange(model, Tools(nested, listed=ESTIMATE_COST), lenders, airlock=airlock)
+    events, line = await borrowing_exchange(model, Tools(text, listed=ESTIMATE_COST), lenders, airlock=airlock)
 
-    # Assert: a failed call the model is told of, as for text that is no JSON, never the end of the exchange
+    # Assert: refused as it is read, before anything of it is emitted, walked or shown: a failed call the model is
+    # told of, as for text that is no JSON, and its entry on the line names the failure, so the lender is blamed and
+    # not the pod that borrows
+    assert [e["type"] for e in events] == ["tool_call", "tool_error", "answer_chunk", "done"]
     assert [(e["tool"], e["error"]) for e in events if e["type"] == "tool_error"] == [(tool, "failed")]
     assert "Error: the tool server returned an unreadable result" in prompt(model, 1)
     assert [e["content"] for e in events if e["type"] == "answer_chunk"] == [prompts.I_DONT_KNOW]
     assert line["outcome"] == "dont_know"
+    [entry] = line["tools"]
+    assert (entry["name"], entry["error"], entry["rows_hash"]) == (tool, "failed", None)
 
 
 async def test_given_a_version_that_borrows_nothing_when_answered_then_no_lender_is_asked():

@@ -43,7 +43,40 @@ def _java_order(item) -> bytes:
     return str(item[0]).encode("utf-16-be", "surrogatepass")
 
 
+class _Written(str):
+    """Text already written, waiting on :func:`dumps`'s stack for its place among the values."""
+
+
 def dumps(value, sort_keys: bool = False) -> str:
+    """Iterative, so that no depth the reader takes can exhaust the stack: a tool's result is read up to 500 levels
+    (:data:`MAX_DEPTH`), and what was read is written again, its rows hashed and shown to the model."""
+    written: list[str] = []
+    pending: list = [value]
+    while pending:
+        item = pending.pop()
+        if type(item) is _Written:
+            written.append(item)
+        elif isinstance(item, dict):
+            items = sorted(item.items(), key=_java_order) if sort_keys else list(item.items())
+            pending.append(_Written("}"))
+            for at in range(len(items) - 1, -1, -1):
+                name, member = items[at]
+                pending.append(member)
+                pending.append(_Written(("," if at else "") + _string(str(name)) + ":"))
+            pending.append(_Written("{"))
+        elif isinstance(item, (list, tuple)):
+            pending.append(_Written("]"))
+            for at in range(len(item) - 1, -1, -1):
+                pending.append(item[at])
+                if at:
+                    pending.append(_Written(","))
+            pending.append(_Written("["))
+        else:
+            written.append(_scalar(item))
+    return "".join(written)
+
+
+def _scalar(value) -> str:
     if value is None:
         return "null"
     if value is True:
@@ -58,11 +91,6 @@ def dumps(value, sort_keys: bool = False) -> str:
         return str(value.copy_abs() if value.is_zero() else value)  # BigDecimal has no negative zero
     if isinstance(value, float):
         return _double(value)
-    if isinstance(value, dict):
-        items = sorted(value.items(), key=_java_order) if sort_keys else value.items()
-        return "{" + ",".join(_string(str(k)) + ":" + dumps(v, sort_keys) for k, v in items) + "}"
-    if isinstance(value, (list, tuple)):
-        return "[" + ",".join(dumps(v, sort_keys) for v in value) + "]"
     raise TypeError(f"not JSON: {type(value).__name__}")
 
 

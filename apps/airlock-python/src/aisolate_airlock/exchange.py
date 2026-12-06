@@ -551,10 +551,11 @@ class ChatExchange:
                 return f"Error: {failed}"
             try:
                 returned = ToolEvidence.parse(text)
-            except (ValueError, RecursionError):
+            except ValueError:
                 # Never quoted: the parser's message holds the text it choked on, and that holds rows. The text null
                 # reads as no evidence at all, no more readable than text that is no JSON or nested past the reader's
-                # depth, which a lending airlock's answer may be as much as the own tool server's
+                # depth, which a lending airlock's answer may be as much as the own tool server's: refused here,
+                # before anything of it is emitted or walked again
                 self.tool_failures += 1
                 self.emit({"call_id": call_id, "tool": name, "error": mcp_client.FAILED, "type": "tool_error",
                            "_data_source": None, **lent})
