@@ -1485,7 +1485,8 @@ What is pinned, in the order the entry checks:
   and `borrower-calls`, through `workforce-chat`); a machine client among the clients is served, its `sub` the line's
   user (`machine-client-listed`); a machine client that is a tool caller (`machine-client-not-listed`) or a caller
   (`machine-client-a-caller`) and no client holds no role, and is refused. A list by a person refused gets
-  `tools: []`, the MCP server not asked, no line (`no-role-lists`, `draft-not-a-tester`). A call by a person refused
+  `tools: []`, the MCP server not asked, no line (`no-role-lists`, `draft-not-a-tester`, and the two machine clients
+  refused, whose clients a caller list names: neither list admits them to a list either). A call by a person refused
   is answered by the pod itself with the empty result, `isError: false`, the text
   `{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":"<revision>","rules":[],"sql_hash":"","labels":null,"obligations_hash":"","data_source":null}`
   and its parse as `structuredContent`, after one `refusal` line, reason `role` or `tester`, naming the tool and the
@@ -1495,7 +1496,9 @@ What is pinned, in the order the entry checks:
 - **The tool** (`tool-lent-to-another-airlock`, `tool-lent-and-not-listed-by-the-version`,
   `tool-lent-and-not-listed-by-the-server`): the entry serves the tools lent to the borrowing airlock that the version
   lists and its MCP server lists, in the lending's order (`borrower-lists`: `read_records` alone;
-  `the-other-borrower-lists`: `aggregate_records` alone). A tool lent to another airlock, one the version does not
+  `the-other-borrower-lists`: `aggregate_records` alone; `the-lendings-order`: lent `aggregate_records` then
+  `read_records`, listed so, which is not the version's order, then the file rewritten to lend them the other way,
+  listed so, which is not the MCP server's). A tool lent to another airlock, one the version does not
   list, one the server does not list: left out of the list, and a call is `200 -32602 Unknown tool: <name>`, one
   sentence for all three, with one `refusal` line, reason `tool`, nothing relayed.
 - **The limit** (`limit`, `limit-shared-with-the-door`, `limit-shared-with-the-door-refused-at-the-door`,
@@ -1522,7 +1525,11 @@ refuse a call `503 audit unavailable` before anything is relayed, and leave a li
 `LendingEntryIntegrationTest`, `SealedLendingIntegrationTest`); a pod that serves no version, several or a gateway,
 with a lending directory, answers the lending port's 404 at the entry whatever the secret (Java
 `LendingEntryIntegrationTest`); no log line, span or audit line holds the secret or its hash (Java
-`LendingEntryIntegrationTest`).
+`LendingEntryIntegrationTest`); a failure past the checks is a 500 whose log line names its type alone, a lent
+call's failure logged as the lent call from its borrower (Java `LendingEntryIntegrationTest`); a served call counts
+once in `aisolate.lending.calls` and a refusal once in `aisolate.lending.refusals`, and a list, a 404 and a 503 in
+neither (Java `LendingEntryIntegrationTest`); a lent tool the MCP server does not list is logged once per pod, though
+the entry's door is made per request (Java `DoorConfigTest`).
 
 ## openai/request.json
 

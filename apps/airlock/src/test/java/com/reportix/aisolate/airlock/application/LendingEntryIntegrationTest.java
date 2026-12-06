@@ -5,7 +5,9 @@ import static com.reportix.aisolate.airlock.support.LentFixture.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockCatalog;
@@ -14,6 +16,7 @@ import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.door.DoorCalls;
+import com.reportix.aisolate.airlock.domain.door.DoorLimit;
 import com.reportix.aisolate.airlock.infrastructure.config.RevisionHeaderFilter;
 import com.reportix.aisolate.airlock.infrastructure.lending.LendingGate;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
@@ -28,6 +31,8 @@ import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.identity.testing.Http;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -263,8 +268,13 @@ class LendingEntryIntegrationTest {
   @Autowired InMemorySpanExporter spans;
   @Autowired SdkTracerProvider tracerProvider;
 
+  @Autowired MeterRegistry meters;
+
   /** The pod's own, spied on so a test can fill its buffer. */
   @MockitoSpyBean AuditLog auditLog;
+
+  /** The pod's own, spied on so a test can break it. */
+  @MockitoSpyBean DoorLimit limit;
 
   private final String eric =
       ISSUER.person("u-eric", "eric@example.com", "workforce-chat", List.of("employee"));
@@ -464,13 +474,16 @@ class LendingEntryIntegrationTest {
     assertThat(audit.events().getLast().path("reason").asString()).isEqualTo("limit");
   }
 
-  @Test
-  void givenAFullBuffer_whenALentToolIsCalled_then503NothingRelayedAndNoLine() {
-    // Arrange: failing closed, the pod cannot keep another line
+  @ParameterizedTest
+  @ValueSource(strings = {"eric", "jasmine"})
+  void givenAFullBuffer_whenALentToolIsCalled_then503NothingRelayedAndNoLine(String who) {
+    // Arrange: failing closed, the pod cannot keep another line; eric holds a role, jasmine none,
+    // so her call would be refused with a line: the buffer is asked before the person is judged
     doReturn(false).when(auditLog).accepting();
+    String person = "eric".equals(who) ? eric : jasmine;
 
     // Act
-    HttpResponse<String> response = entry(eric, SECRET, call("read_records", "{}"));
+    HttpResponse<String> response = entry(person, SECRET, call("read_records", "{}"));
 
     // Assert: no lent call without its record
     assertThat(response.statusCode()).isEqualTo(503);
@@ -494,6 +507,92 @@ class LendingEntryIntegrationTest {
     // Assert
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(names(response)).containsExactly("read_records");
+  }
+
+  @Test
+  void givenTheEntryBreaksUnexpectedly_whenALentToolIsCalled_then500AndTheFailuresTypeAlone(
+      CapturedOutput log) {
+    // Arrange: a bug past admission and the tool, whose message quotes what it held
+    doThrow(new IllegalStateException("no window for " + TOKEN_IN_THE_FAILURE + " " + SECRET))
+        .when(limit)
+        .tryAcquire(anyString());
+
+    // Act
+    HttpResponse<String> response = entry(eric, SECRET, call("read_records", "{}"));
+
+    // Assert: the problem 500, as at the door; the pod's log names the type alone, with no trace,
+    // so neither the token nor the secret reaches it or the error page; nothing was relayed, so
+    // no line
+    assertThat(response.statusCode()).isEqualTo(500);
+    assertThat(JSON.readTree(response.body()))
+        .isEqualTo(JSON.readTree("{\"title\":\"Internal Server Error\",\"status\":500}"));
+    String failed = "the lending entry of hr-acme/hr-contracts/v2 failed: IllegalStateException";
+    assertThat(log.getAll()).contains(failed);
+    assertThat(log.getAll().substring(log.getAll().indexOf(failed))).doesNotContain("\tat ");
+    assertThat(List.of(response.body(), log.getAll()))
+        .allSatisfy(text ->
+            assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE, SECRET, Lent.sha256Hex(SECRET)));
+    assertThat(fake().relays()).isEmpty();
+    assertThat(audit.lines()).isEmpty();
+  }
+
+  /** One request at the entry, and the state of the pod it is sent to. */
+  record Sent(String who, String secret, String body, boolean fullBuffer) {}
+
+  static Stream<Arguments> requestsAndTheCountersTheyMove() {
+    return Stream.of(
+        arguments(
+            named("a call served", new Sent("eric", SECRET, call("read_records", "{}"), false)),
+            1,
+            null),
+        arguments(
+            named(
+                "a call refused for the role",
+                new Sent("jasmine", SECRET, call("read_records", "{}"), false)),
+            0,
+            "role"),
+        arguments(
+            named(
+                "a call refused for the tool",
+                new Sent("eric", SECRET, call("aggregate_records", "{}"), false)),
+            0,
+            "tool"),
+        arguments(named("a list", new Sent("eric", SECRET, list(), false)), 0, null),
+        arguments(
+            named(
+                "a 404",
+                new Sent("eric", LentFixture.UNKNOWN_SECRET, call("read_records", "{}"), false)),
+            0,
+            null),
+        arguments(
+            named("a 503", new Sent("eric", SECRET, call("read_records", "{}"), true)), 0, null));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("requestsAndTheCountersTheyMove")
+  void givenARequestAtTheEntry_whenItEnds_thenTheLendingCountersMoveByItsLine(
+      Sent sent, int calls, String refusedFor) {
+    // Arrange: the counters as the pod exports them, before
+    if (sent.fullBuffer()) {
+      doReturn(false).when(auditLog).accepting();
+    }
+    double callsBefore = counted(AuditLog.LENDING_CALLS);
+    double refusalsBefore = counted(AuditLog.LENDING_REFUSALS);
+    double servedBefore = servedCalls();
+    double refusedBefore = refusedFor == null ? 0 : refusals(refusedFor);
+
+    // Act
+    entry("eric".equals(sent.who()) ? eric : jasmine, sent.secret(), sent.body());
+
+    // Assert: a served call once in the lending's calls, by its borrower and tool; a refusal once
+    // in its refusals, under its reason; anything without a line in neither
+    assertThat(counted(AuditLog.LENDING_CALLS) - callsBefore).isEqualTo(calls);
+    assertThat(servedCalls() - servedBefore).isEqualTo(calls);
+    assertThat(counted(AuditLog.LENDING_REFUSALS) - refusalsBefore)
+        .isEqualTo(refusedFor == null ? 0 : 1);
+    if (refusedFor != null) {
+      assertThat(refusals(refusedFor) - refusedBefore).isEqualTo(1);
+    }
   }
 
   @Test
@@ -735,6 +834,51 @@ class LendingEntryIntegrationTest {
         false,
         null,
         null);
+  }
+
+  /** Every series of one meter, summed. */
+  private double counted(String meter) {
+    return meters.find(meter).counters().stream().mapToDouble(Counter::count).sum();
+  }
+
+  /** The lent calls workforce-cost made to read_records and were answered. */
+  private double servedCalls() {
+    return meters
+        .find(AuditLog.LENDING_CALLS)
+        .tags(
+            "airlock",
+            "hr-contracts",
+            "version",
+            "v2",
+            "borrower",
+            "workforce-cost",
+            "tool",
+            "read_records",
+            "outcome",
+            "answered")
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
+  }
+
+  /** workforce-cost's calls the entry refused for this reason. */
+  private double refusals(String reason) {
+    return meters
+        .find(AuditLog.LENDING_REFUSALS)
+        .tags(
+            "airlock",
+            "hr-contracts",
+            "version",
+            "v2",
+            "borrower",
+            "workforce-cost",
+            "reason",
+            reason)
+        .counters()
+        .stream()
+        .mapToDouble(Counter::count)
+        .sum();
   }
 
   private static void assertTheSilentDeny(HttpResponse<String> response) {

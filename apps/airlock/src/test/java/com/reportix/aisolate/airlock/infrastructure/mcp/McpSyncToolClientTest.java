@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -362,6 +363,24 @@ class McpSyncToolClientTest {
             JSON.readTree(
                 "{\"airlock\":\"acme-hr\",\"version\":\"v1\",\"revision\":\"7\","
                     + "\"borrower\":\"workforce-cost\"}"));
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  void givenNoBorrower_whenALentCallIsRelayed_thenRefusedAndNothingSent(String borrower) {
+    // Arrange: the MCP server reads an empty borrower as no mark, and would judge the call by the
+    // callers
+    jwtOnThisThread("t1-token");
+
+    // Act
+    IllegalArgumentException refused =
+        catchThrowableOfType(
+            IllegalArgumentException.class,
+            () -> client.relayLent("read_records", Map.of(), AIRLOCK, borrower));
+
+    // Assert
+    assertThat(refused).isNotNull();
+    assertThat(requests.get()).isZero();
   }
 
   @Test

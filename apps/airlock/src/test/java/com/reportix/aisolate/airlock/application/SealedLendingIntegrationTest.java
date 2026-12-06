@@ -45,6 +45,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -238,13 +239,17 @@ class SealedLendingIntegrationTest {
     assertThat(JSON.readTree(opened.get("tools[0].args"))).isEqualTo(JSON.readTree(arguments));
   }
 
-  @Test
-  void givenNoAuditKeyOnAPodThatFailsClosed_whenALentToolIsCalled_then503AndNothingRelayed() {
-    // Arrange: the backend makes no key now, and the pod fails closed, as it does by default
+  @ParameterizedTest
+  @ValueSource(strings = {"eric", "jasmine"})
+  void givenNoAuditKeyOnAPodThatFailsClosed_whenALentToolIsCalled_then503AndNothingRelayed(
+      String username) {
+    // Arrange: the backend makes no key now, and the pod fails closed, as it does by default.
+    // eric holds a role, jasmine none, so her call would be refused with a line sealed for her:
+    // the key is asked before the person is judged
     BACKEND.answerKeys(503, "");
 
     // Act
-    HttpResponse<String> response = post(person("eric"), call("read_records", "{}"));
+    HttpResponse<String> response = post(person(username), call("read_records", "{}"));
 
     // Assert: no lent call without its record, and no line, sealed or clear
     assertThat(response.statusCode()).isEqualTo(503);
