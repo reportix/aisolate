@@ -68,7 +68,7 @@ as for a question. No model, handler or verifier runs, so there is none of their
 reads a root that starts with `door ` as kind `door`.
 
 A request at the lending entry of the lending airlock's pod, `POST /lending/mcp` ([Security, The lending entry's
-path](security.md#the-lending-entrys-path)), is a root named `lending <space>/<airlock>` in place of `exchange
+path](security.md#the-lending-entrys-path)), has a root span named `lending <space>/<airlock>` in place of `exchange
 <space>/<airlock>`, tagged `aisolate.borrower` with the borrowing airlock's id, under the pod's HTTP span. A list and the
 handshake have no `admission` span, since they judge no one for a line; a call has one, and, when it is relayed, one
 `tool <name>` span with the tool server's spans under it as for a question. A request the 404 refuses has no `lending`

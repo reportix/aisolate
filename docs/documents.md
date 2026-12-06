@@ -274,7 +274,7 @@ credentials, and its NetworkPolicy reaches those models' hosts alone ([Configura
 An airlock lends tools of one of its versions to other airlocks with a `lending` block on its `Airlock`. The airlock
 that lends names each airlock that may borrow, and which tools; a borrowing airlock declares nothing on its own
 `Airlock`. The controller prepares a lending, and the lending airlock's pod serves the lent tools at its lending entry
-([Security](security.md#the-lending-entrys-path)); no airlock pod calls one yet.
+([Security, The lending entry's path](security.md#the-lending-entrys-path)); no airlock pod calls one yet.
 
 ```yaml
 apiVersion: aisolate.dev/v1
@@ -308,7 +308,7 @@ withdrawing a lending restarts no pod.
 
 Nothing is lent by default. A lending is the lending team's trust in the borrowing team: once a lent tool is called,
 its rows reach the borrowing airlock's pod, its handlers and its model, and the lending team sees, on the line of
-every lent call, who uses the borrowing airlock ([Security](security.md#a-lent-call)).
+every lent call, who uses the borrowing airlock ([Security, A lent call](security.md#a-lent-call)).
 
 **Where the block is written.** A deploy refuses a `lending` block in a project's `aisolate.yaml`, since it would read
 and drop it, and a developer would believe a lending made or withdrawn:
@@ -461,7 +461,8 @@ compiled: [Rules become SQL](security.md#rules-become-sql).
 A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`, its
 `Airlock` without its `lending` block, and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every
 response carries `x-aisolate-revision` (but for the lending port's 404 and the chat port's at `/lending/mcp`:
-[Security](security.md#the-lending-entrys-path)), every MCP call carries `_meta.revision`, and every evidence's `rule_version`
+[Security, The lending entry's path](security.md#the-lending-entrys-path)), every MCP call carries `_meta.revision`,
+and every evidence's `rule_version`
 starts with it. A change to a version restarts only that version's pods; a change to an airlock restarts the pods of
 its versions (a change to its `lending` block restarts none), a change to a space those of every version in it, a
 change to a global LLM or data source every version's. The MCP server answers only for the revision it loaded, so an

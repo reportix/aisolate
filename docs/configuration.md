@@ -80,7 +80,7 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 | `AISOLATE_LLM_<i>_SECRET_ACCESS_KEY` | unset | That access key's secret, from its Secret's `secretAccessKey`; required for a `bedrock` LLM |
 | `AISOLATE_MODEL_READ_TIMEOUT` | `90s` | A stuck model becomes an `error` event |
 | `AISOLATE_EXCHANGE_MAX_DURATION` | `8m` | The budget of one exchange, checked before each model round and after each tool call |
-| `AISOLATE_TOOLS_CALLS_PER_MINUTE` | `30` | The calls one person (the token's `sub`) may make in any 60 seconds through this version's door to its tools, with their calls lent to it through the lending entry, one window for both: the install's figure, `platform.tools.callsPerMinute`, which the refusal names. Java binds it as `aisolate.tools.calls-per-minute`. At least 1, or the pod does not start. An empty value is the default in the Python pod and fails the Java pod's start. The controller sets it on the airlock pods of every chat version, and on no gateway's |
+| `AISOLATE_TOOLS_CALLS_PER_MINUTE` | `30` | The calls one person (the token's `sub`) may make in any 60 seconds through this version's door to its tools, with their calls to it through its lending entry, one window for both: the install's figure, `platform.tools.callsPerMinute`, which the refusal names. Java binds it as `aisolate.tools.calls-per-minute`. At least 1, or the pod does not start. An empty value is the default in the Python pod and fails the Java pod's start. The controller sets it on the airlock pods of every chat version, and on no gateway's |
 | `AISOLATE_TOOLS_PODS` | `1` | How many airlock pods of the version share that figure, the Deployment's replicas (`platform.airlock.replicas`): each pod admits `max(1, ⌊calls per minute ÷ pods⌋)` calls per person in any 60 seconds and keeps no state with its siblings, so together they never pass the figure. Java binds it as `aisolate.tools.pods`. At least 1, or the pod does not start; empty as above. Set by the controller on the same pods |
 | `MANAGEMENT_OTLP_TRACING_ENDPOINT` | unset | The trace collector's OTLP/HTTP base URL; the pod appends `/v1/traces`. Unset or blank: no span leaves the pod ([Observability](observability.md#traces)) |
 | `AISOLATE_AUDIT_URL`, `AISOLATE_AUDIT_TOKEN_FILE` | empty | The backend's audit ingest, `http://backend.<namespace>.svc:8085/v1/audit/events`, and the airlock's ingest token the controller mounted, `/var/run/aisolate/audit/token`, read for every send. A pod with a URL, on a sealing install, seals every line with the asker's key and asks the key endpoint beside the ingest for it (a development install's pod asks for none, `AISOLATE_AUDIT_TEXT`): the URL's last path segment replaced by `keys`, `http://backend.<namespace>.svc:8085/v1/audit/keys`, with the same token. Empty URL (headless): the lines go to stdout alone, in clear ([Audit](audit.md)) |
@@ -226,7 +226,8 @@ directory, which it does for every chat version and for no gateway. The Java air
 `aisolate.lending.port`, 8082; the Python airlock reads the variable and serves the port as a third server of its own.
 On it `POST /lending/mcp` is the lending entry, which a borrowing airlock's pod asks for the tools this version lends it
 ([Security, The lending entry's path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no
-airlock pod calls it yet. Every other request on that port is a 404, as is the lending path on the chat port; a chat
+airlock pod calls it yet. A request that is not a proven request to `/lending/mcp` is a 404, as is the lending path on
+the chat port; a chat
 version that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
 covers](security.md#the-lending-entrys-path)).
 
@@ -338,7 +339,7 @@ checks](release.md#what-the-controller-checks)). The value is read exactly: any 
 `Geo-graphy` included, refuses to bind and the controller does not start. It judges `provider: bedrock` models
 only.
 `tools.callsPerMinute`, the chart's `platform.tools.callsPerMinute` (default 30): the calls one person may make in a
-minute through one version's door to its tools, with their calls lent to that version's airlock through its lending
+minute through one version's door to its tools, with their calls to that version through its lending
 entry, one window for both. The airlock pods of a version share it, each admitting its share,
 `max(1, ⌊figure ÷ replicas⌋)`, so the controller refuses to start when it is below 1 or below
 `platform.airlock.replicas` (`platform.tools.callsPerMinute is at least platform.airlock.replicas, 3, not 2`): a

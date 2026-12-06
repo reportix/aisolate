@@ -7,7 +7,8 @@ AIsolate keeps itself, and the audit report, an XBRL report built from those lin
 
 **The audit record** is one JSON line per exchange, per refused request and per call made at the door to an
 airlock's tools, written by the airlock pod. A call a lending airlock's pod relays for a borrowing airlock's pod,
-which no airlock pod asks for yet, leaves the same lines and names the borrowing airlock. It says who asked which airlock, what came of it and what it cost; it
+which no airlock pod asks for yet, leaves the same lines and names the borrowing airlock. It says who asked which
+airlock, what came of it and what it cost; it
 holds provenance, never rows. The text of the
 exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
 key of the person who asked, and AIsolate shows it only within an approved, recorded opening
@@ -31,14 +32,15 @@ or kept in clear alike on a development install ([A development install](#a-deve
 - **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door,
   whose request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one
   call it refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at
-  the chat, or at the door alone `tool` (a call to a tool the version does not list) and `limit` (a call past the
+  the chat, or at the door and the lending entry alone `tool` (a call to a tool the version does not list) and `limit`
+  (a call past the
   calls a person may make in a minute). A gateway's refusal holds no question either ([Gateway lines](#gateway-lines)):
   for `role`, `client` or `tester` with no call, the two lines are alike.
   A refusal of the lending entry is the same line with `borrower` (below), whose `reason` is `role`, `tester`, `tool` or
   `limit`: the person is not admitted, the tool is not lent to the borrowing airlock or not listed, or the person is past
   the limit.
-- **`tool_call`**: one call an agent made through the door, or the lending entry relayed for a borrowing airlock's pod,
-  and the airlock relayed to the version's MCP server
+- **`tool_call`**: one call the airlock relayed to the version's MCP server, for an agent that made it at the door or for
+  a borrowing airlock's pod at the lending entry
   ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). Its `outcome` is `answered` when the
   server returned a result, an empty one included, and `error` when the call failed, its kind in the tool's `error`
   (`login_refused`, `unreachable` or `failed`). It has no conversation, question, answer, reason, evidence,
