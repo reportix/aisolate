@@ -44,10 +44,10 @@ import tools.jackson.databind.node.ObjectNode;
  * .appends}, labelled by the served version alone), and a failure is logged by its status or its
  * exception's class. History is counted by nothing (decision 14), and its failure logged alike.
  *
- * <p>Beside the MCP client, the one class that reads the person's raw token: it goes into the
- * {@value #USER_TOKEN} header of the open and of a history request and nowhere else, and is not
- * kept once the request is sent. Nothing here logs, counts or throws a token, the ticket, a
- * question, an answer or the conversation's id.
+ * <p>Beside the MCP client and the client of the lending entries, the one class that reads the
+ * person's raw token: it goes into the {@value #USER_TOKEN} header of the open and of a history
+ * request and nowhere else, and is not kept once the request is sent. Nothing here logs, counts or
+ * throws a token, the ticket, a question, an answer or the conversation's id.
  */
 @Slf4j
 public final class BackendConversations {
