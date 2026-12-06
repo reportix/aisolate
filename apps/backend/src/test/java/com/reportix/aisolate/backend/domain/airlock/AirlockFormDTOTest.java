@@ -56,12 +56,23 @@ class AirlockFormDTOTest {
 
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
-    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null, null, null);
+    return new AirlockFormDTO(
+        id, name, description, roles, callers, null, null, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
     return new AirlockFormDTO(
-        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null, null, null);
+        "hr-app-1",
+        "HR app 1",
+        null,
+        List.of(),
+        List.of("*"),
+        clients,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   @Test
@@ -106,6 +117,7 @@ class AirlockFormDTOTest {
                     null)),
             List.of(
                 new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)),
+            null,
             null);
 
     // Act

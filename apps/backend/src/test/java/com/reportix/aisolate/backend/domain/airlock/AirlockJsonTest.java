@@ -41,6 +41,7 @@ class AirlockJsonTest {
           List.of(
               new DataSourceFormDTO(
                   "acme_hr", "jdbc:postgresql://db:5432/hr", "hr-ds-acme-hr-a1b2c3", null, null)),
+          null,
           null);
 
   private static final Airlock AIRLOCK =
@@ -114,7 +115,8 @@ class AirlockJsonTest {
     // Act
     JsonNode form = JSON.readTree(JSON.writeValueAsString(AIRLOCK)).get("form");
 
-    // Assert: nothing of what runs, which is a version's
+    // Assert: nothing of what runs, which is a version's; the lending block too, null when it lends
+    // nothing, so a save sends back the block it was given
     assertThat(keys(form))
         .containsExactlyInAnyOrder(
             "id",
@@ -126,7 +128,8 @@ class AirlockJsonTest {
             "tool_callers",
             "llms",
             "data_sources",
-            "conversations");
+            "conversations",
+            "lending");
     assertThat(JSON.treeToValue(form, AirlockFormDTO.class)).isEqualTo(FORM);
   }
 

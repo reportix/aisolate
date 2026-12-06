@@ -279,6 +279,7 @@ class BuildRulesTest {
               null,
               List.of(model("qwen", "qwen3.6"), model("granite", "granite4.1:3b")),
               null,
+              null,
               null));
 
   @ParameterizedTest

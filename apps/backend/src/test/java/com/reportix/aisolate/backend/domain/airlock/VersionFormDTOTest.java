@@ -357,6 +357,7 @@ class VersionFormDTOTest {
             null,
             llms,
             List.of(),
+            null,
             null));
   }
 
@@ -603,6 +604,7 @@ class VersionFormDTOTest {
                 "",
                 List.of(),
                 List.of("*"),
+                null,
                 null,
                 null,
                 null,

@@ -279,7 +279,17 @@ public final class DocumentForms {
     AirlockFormDTO base =
         stored == null
             ? new AirlockFormDTO(
-                project.airlock(), project.airlock(), "", null, null, null, null, null, null, null)
+                project.airlock(),
+                project.airlock(),
+                "",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null)
             : stored.form();
     JsonNode writtenAccess = written.path("access");
     return new AirlockFormDTO(
@@ -296,7 +306,10 @@ public final class DocumentForms {
         written.has("dataSources")
             ? rows(project.airlock(), parsed.spec().dataSources(), project.credentials())
             : base.dataSources(),
-        written.has("conversations") ? conversations(parsed) : base.conversations());
+        written.has("conversations") ? conversations(parsed) : base.conversations(),
+        // The file cannot write the block (refused above), so the stored one stays: a deploy never
+        // withdraws a lending it was not asked to.
+        base.lending());
   }
 
   /**

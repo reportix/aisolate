@@ -75,7 +75,8 @@ class DocumentsTest {
             null,
             null,
             null,
-            conversations),
+            conversations,
+            null),
         1);
   }
 
@@ -135,10 +136,11 @@ class DocumentsTest {
                     "acme_hr", DB, "hr-space-hr-app-ds-acme-hr-b2c3d4", null, null),
                 new DataSourceFormDTO(
                     "hr-documents", DB, "hr-space-hr-app-ds-hr-documents-d4e5f6", null, null)),
+            null,
             null);
     AirlockFormDTO idle =
         new AirlockFormDTO(
-            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null, null);
+            "hr-idle", "HR idle", "", List.of(), List.of("*"), null, null, null, null, null, null);
     String deployed =
         """
         {"llm":"granite","prompt":"p","tools":["read_records"],"verifiers":["SalaryVerifier"],
@@ -265,7 +267,17 @@ class DocumentsTest {
         """;
     AirlockFormDTO form =
         new AirlockFormDTO(
-            "hr-models", "HR models", "", List.of(), List.of("*"), null, null, null, null, null);
+            "hr-models",
+            "HR models",
+            "",
+            List.of(),
+            List.of("*"),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
     AirlockVersionRepository.Row row =
         new AirlockVersionRepository.Row(
             "hr-models",
@@ -317,6 +329,7 @@ class DocumentsTest {
               "",
               List.of(),
               List.of("*"),
+              null,
               null,
               null,
               null,

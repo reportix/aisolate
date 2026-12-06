@@ -18,10 +18,11 @@ import tools.jackson.databind.json.JsonMapper;
  * allowed, the OAuth clients they may call from (the token's azp, {@code *} for any), and the
  * machine clients admitted without an e-mail (the token's azp, exact); the OAuth clients that may
  * call its versions' tools through their door (the token's azp, exact, none unless named); its own
- * LLMs and data sources, beside the space's and the global ones, an id of theirs replacing it; and
- * whether it keeps conversations, which it does not unless the form says so. What runs is its
- * versions' ({@link VersionFormDTO}). Stored flat as the airlock's definition JSON, the id, name
- * and description in their own columns.
+ * LLMs and data sources, beside the space's and the global ones, an id of theirs replacing it;
+ * whether it keeps conversations, which it does not unless the form says so; and the tools of one
+ * of its versions it lends to other airlocks ({@link LendingFormDTO}), null when it lends nothing.
+ * What runs is its versions' ({@link VersionFormDTO}). Stored flat as the airlock's definition
+ * JSON, the id, name and description in their own columns.
  */
 @With
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -36,7 +37,8 @@ public record AirlockFormDTO(
     List<String> toolCallers,
     List<LlmFormDTO> llms,
     List<DataSourceFormDTO> dataSources,
-    ConversationsFormDTO conversations) {
+    ConversationsFormDTO conversations,
+    LendingFormDTO lending) {
 
   /** The longest id {@link Names#SLUG} allows. */
   public static final int MAX_ID = 41;
@@ -57,6 +59,8 @@ public record AirlockFormDTO(
     dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
     // Off unless said: a definition stored before the setting has no such key.
     conversations = conversations == null ? ConversationsFormDTO.OFF : conversations;
+    // Left null when absent: an airlock lends nothing unless its form names what, and a definition
+    // stored before the block has no such key.
   }
 
   /**

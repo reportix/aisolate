@@ -284,6 +284,7 @@ class DeployServiceTest {
               List.of(
                   new DataSourceFormDTO(
                       "hr", "jdbc:postgresql://db:5432/hr", "acme-hr-ds-hr-ab12cd", null, null)),
+              null,
               null));
 
   @ParameterizedTest

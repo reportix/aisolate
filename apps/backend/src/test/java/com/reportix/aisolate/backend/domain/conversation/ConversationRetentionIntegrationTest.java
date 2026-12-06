@@ -247,7 +247,7 @@ class ConversationRetentionIntegrationTest {
     String id = kind + "-" + suffix;
     airlocks.insert(
         space,
-        new AirlockFormDTO(id, null, null, null, null, null, null, null, null, conversations),
+        new AirlockFormDTO(id, null, null, null, null, null, null, null, null, conversations, null),
         ADMIN);
     return id;
   }

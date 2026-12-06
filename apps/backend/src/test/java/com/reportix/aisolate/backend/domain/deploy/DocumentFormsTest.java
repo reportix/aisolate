@@ -72,6 +72,7 @@ class DocumentFormsTest {
           List.of("hr-agent"),
           null,
           null,
+          null,
           null);
 
   private static final Airlock AIRLOCK = stored(STORED_FORM);
