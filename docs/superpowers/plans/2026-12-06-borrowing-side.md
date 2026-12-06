@@ -908,3 +908,23 @@ last line says what the run leaves behind.
   their Python twins are each produced once, by the task that names them, and named as written there.
 - **Review Focus.** 1: Task 6. 2: Tasks 4, 6. 3: Tasks 5, 6. 4: Tasks 4, 5, 7. 5: Tasks 5, 6.
 - **Open at approval:** Decisions 5, 6, 7 and 9, the execution method.
+
+## What changed while it was executed
+
+- **The conformance secrets** are the base64url of `borrowing conformance secret #01`, `#02` and `#03`. The sentence
+  this plan gave, `… no. 1`, is 34 bytes, which encode to 46 characters, not a secret's 43.
+- **Task 2** also pins `hr-contracts/read/headcount` in both SDKs: the list of refused names was a floor.
+- **Task 3's schema** takes one slash in an `unavailable` name (`/[^/]+$`, as `BorrowedTool.parse`), not `/.+$`.
+- **A `null` tool result** reads as Decision 4's unreadable result (`failed`), not as an exchange error.
+- **One deadline check before `borrowed.json` is read**, beside the one at the lists: out of time there, the exchange
+  ends `deadline` having read no file, told nothing and sent nothing. A borrowed call with no time left is not sent.
+- **A list item without a string `name`** makes the lender's whole list `failed`; an answer cut off is
+  `lender_unreachable`.
+- **The backend's data error** is neither named nor cleared by an exchange that only borrowed.
+- **Python reads a tool result to depth 500** at most, as Jackson does, and writes JSON without recursion.
+- **Task 12** sharpened the run's projects' prompt and its questions for `granite4.1:8b`, and asks again when the
+  answer did not cite the borrowed rows. `e2e-lending-entry.py` now waits for the lending version's MCP server's copy
+  of `lent.json`, a latent race. On the install, a withdrawn lending reads `lender_unreachable` for up to about 90 s
+  before `not_lent`, and a lending made anew offers nothing for up to about 90 s: the Secret mounts catch up in about
+  the minute section 5.1 describes.
+- **Escalations ran on Opus 5.5**, not Fable, as the handoff requires; none was needed.
