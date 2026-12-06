@@ -78,6 +78,12 @@ public class DoorConfig {
     private final DoorCalls calls;
     private final Map<String, Door> byVersion = new ConcurrentHashMap<>();
 
+    /**
+     * The lent tools whose leaving out the entry's doors have logged, by version and tool: a door
+     * there is made per request, so without it each request would log again what one line says.
+     */
+    private final Set<String> leftOutAtTheEntry = ConcurrentHashMap.newKeySet();
+
     Doors(McpToolClient toolServer, DoorCalls calls) {
       this.toolServer = toolServer;
       this.calls = calls;
@@ -104,7 +110,8 @@ public class DoorConfig {
           airlock,
           lent.stream().filter(airlock.tools()::contains).distinct().toList(),
           toolServer,
-          calls);
+          calls,
+          leftOutAtTheEntry);
     }
   }
 
@@ -118,6 +125,13 @@ public class DoorConfig {
 
     private final McpToolClient toolServer;
     private final DoorCalls calls;
+
+    /**
+     * The tools whose leaving out has been logged, by version and tool: the door's own, which adds
+     * its tools once, or the pod's for the entry's doors, so each is logged once per pod.
+     */
+    private final Set<String> leftOut;
+
     private final DoorTransport transport = new DoorTransport();
     private final McpStatelessSyncServer server;
     private volatile boolean toolsAdded;
@@ -126,15 +140,20 @@ public class DoorConfig {
     private volatile Set<String> served = Set.of();
 
     Door(AirlockDefinition airlock, McpToolClient toolServer, DoorCalls calls) {
-      this(airlock, airlock.tools(), toolServer, calls);
+      this(airlock, airlock.tools(), toolServer, calls, ConcurrentHashMap.newKeySet());
     }
 
     private Door(
-        AirlockDefinition airlock, List<String> tools, McpToolClient toolServer, DoorCalls calls) {
+        AirlockDefinition airlock,
+        List<String> tools,
+        McpToolClient toolServer,
+        DoorCalls calls,
+        Set<String> leftOut) {
       this.airlock = airlock;
       this.tools = tools;
       this.toolServer = toolServer;
       this.calls = calls;
+      this.leftOut = leftOut;
       this.server =
           McpServer.sync(transport)
               .serverInfo(airlock.spaceId() + "/" + airlock.id(), airlock.version())
@@ -198,15 +217,21 @@ public class DoorConfig {
           if (!DoorRequest.isToolName(name)) {
             // A call naming it is refused as no request: the door never lists what it would refuse.
             // Escaped as a JSON string: a newline in it would start a line of its own on stdout
-            log.warn(
-                "{}: tool \"{}\" is no MCP tool name, so its door leaves it out",
-                key(),
-                new String(JsonStringEncoder.getInstance().quoteAsCharArray(name)));
+            if (firstLeftOut(name)) {
+              log.warn(
+                  "{}: tool \"{}\" is no MCP tool name, so its door leaves it out",
+                  key(),
+                  new String(JsonStringEncoder.getInstance().quoteAsCharArray(name)));
+            }
             continue;
           }
           if (spec == null) {
-            log.warn(
-                "{}: its MCP server does not list tool {}, so its door leaves it out", key(), name);
+            if (firstLeftOut(name)) {
+              log.warn(
+                  "{}: its MCP server does not list tool {}, so its door leaves it out",
+                  key(),
+                  name);
+            }
             continue;
           }
           try {
@@ -214,11 +239,13 @@ public class DoorConfig {
             added.add(name);
           } catch (RuntimeException refused) {
             // The SDK refuses a schema it cannot read; the rest of the version's tools stay
-            log.warn(
-                "{}: tool {} is left out of its door: {}",
-                key(),
-                name,
-                refused.getClass().getSimpleName());
+            if (firstLeftOut(name)) {
+              log.warn(
+                  "{}: tool {} is left out of its door: {}",
+                  key(),
+                  name,
+                  refused.getClass().getSimpleName());
+            }
           }
         }
         served = Set.copyOf(added);
@@ -323,6 +350,11 @@ public class DoorConfig {
 
     private String key() {
       return airlock.spaceId() + "/" + airlock.id() + "/" + airlock.version();
+    }
+
+    /** Whether this is the first time the tool is left out of this version's door. */
+    private boolean firstLeftOut(String name) {
+      return leftOut.add(key() + "/" + name);
     }
   }
 }

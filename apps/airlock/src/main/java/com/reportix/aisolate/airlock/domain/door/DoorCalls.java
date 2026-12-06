@@ -98,11 +98,14 @@ public class DoorCalls {
    * A call the door refused after admission, for a tool it does not serve ({@code tool}) or past
    * the person's limit ({@code limit}): one {@code refusal} line, naming the tool and sealing the
    * arguments as sent, as a chat refusal seals its question. A caller with a borrower is refused on
-   * the lending entry's line ({@link AuditEvent#lendingRefusal}), which names it. Never throws.
+   * the lending entry's line ({@link AuditEvent#lendingRefusal}), which names it.
    *
    * @param arguments as the door read them, {@code {}} when the call sent none
    * @param reason at the lending entry, {@code role}, {@code tester}, {@code tool} or {@code
    *     limit}, the only reasons its line takes
+   * @throws IllegalArgumentException at the lending entry, for any other reason: no such line
+   *     exists, and every caller passes one of the four, so it is a bug, answered 500. Nothing else
+   *     throws
    */
   public void refuse(DoorCaller caller, String tool, Map<String, Object> arguments, String reason) {
     AirlockDefinition airlock = caller.admitted().airlock();
@@ -144,10 +147,11 @@ public class DoorCalls {
    * A call the lending entry answers itself, refused for the person ({@code role}) or a draft's
    * testers ({@code tester}): {@link #refuse}'s line, then the empty result the version's MCP
    * server gives a person its rules give nothing, so a borrower learns no more than from that
-   * silent deny. Nothing is relayed. Never throws.
+   * silent deny. Nothing is relayed.
    *
    * @return {@link #emptyEvidence} of the caller's version as the result's one text, {@code
    *     isError} false, its parse as structured content
+   * @throws IllegalArgumentException as {@link #refuse} does
    */
   public CallToolResult refuseSilently(
       DoorCaller caller, String tool, Map<String, Object> arguments, String reason) {
@@ -204,7 +208,8 @@ public class DoorCalls {
       return failed(tool, null, sentence, ToolCallFailedException.FAILED);
     } catch (RuntimeException broken) {
       log.warn(
-          "the door's call to tool {} of {}/{}/{} failed: {}",
+          "{} to tool {} of {}/{}/{} failed: {}",
+          callOf(borrower),
           tool,
           airlock.spaceId(),
           airlock.id(),
@@ -226,10 +231,10 @@ public class DoorCalls {
       if (evidence != null && structured != null) {
         return answered(tool, sent, relayed.text(), evidence, structured, span);
       }
-      unreadable(airlock, tool, "null");
+      unreadable(airlock, tool, borrower, "null");
     } catch (RuntimeException unreadable) {
       // Its type alone: a parser's message quotes the text, which holds rows
-      unreadable(airlock, tool, unreadable.getClass().getSimpleName());
+      unreadable(airlock, tool, borrower, unreadable.getClass().getSimpleName());
     }
     // As the chat records an answer it cannot read: failed, on no data source
     return failed(tool, null, UNREADABLE, ToolCallFailedException.FAILED);
@@ -265,14 +270,24 @@ public class DoorCalls {
         entry);
   }
 
-  private static void unreadable(AirlockDefinition airlock, String tool, String why) {
+  private static void unreadable(
+      AirlockDefinition airlock, String tool, String borrower, String why) {
     log.warn(
-        "the door's call to tool {} of {}/{}/{} returned no evidence: {}",
+        "{} to tool {} of {}/{}/{} returned no evidence: {}",
+        callOf(borrower),
         tool,
         airlock.spaceId(),
         airlock.id(),
         airlock.version(),
         why);
+  }
+
+  /**
+   * How the pod's log names a call, so a lent call is told from one through the door: by the
+   * borrowing airlock, which the lending's entry names, never by what proved it.
+   */
+  private static String callOf(String borrower) {
+    return borrower == null ? "the door's call" : "the lent call from " + borrower;
   }
 
   /** A call that produced no evidence: the caller gets the sentence, the line no arguments. */

@@ -192,6 +192,50 @@ class DoorConfigTest {
     assertThat(toolServer.listings()).isZero();
   }
 
+  @Test
+  void givenALentToolTheMcpServerDoesNotList_whenTwoRequestsAddTheirDoorsTools_thenOneWarning(
+      CapturedOutput log) {
+    // Arrange: count_records is lent and the version lists it; its server does not
+    FakeToolClient toolServer =
+        new FakeToolClient().tool("read_records", args -> FakeToolClient.evidence(1));
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr(
+            "7b2280eab4b5",
+            "granite",
+            List.of("read_records", "count_records"),
+            TestAirlocks.NO_HANDLERS);
+    DoorConfig.Doors doors = new DoorConfig.Doors(toolServer, null);
+    List<String> lent = List.of("read_records", "count_records");
+
+    // Act: the entry builds a door for each request
+    doors.lent(airlock, lent).addTools();
+    doors.lent(airlock, lent).addTools();
+
+    // Assert: the operator is told once per pod, not once per request
+    String warning =
+        "hr-acme/acme-hr/v1: its MCP server does not list tool count_records, so its door leaves"
+            + " it out";
+    assertThat(log.getAll().lines().filter(line -> line.contains(warning))).hasSize(1);
+  }
+
+  @Test
+  void givenAVersionWithNoTools_whenItsDoorAddsTools_thenItListsNothingAndTheMcpServerIsNotAsked() {
+    // Arrange: a server that cannot be reached, which a listing would answer with -32603
+    FakeToolClient toolServer = new FakeToolClient().unreachable();
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr("7b2280eab4b5", "granite", List.of(), TestAirlocks.NO_HANDLERS);
+    DoorConfig.Door door = new DoorConfig.Doors(toolServer, null).of(airlock);
+
+    // Act
+    String unlisted = door.addTools();
+    String listed = door.answer(caller(airlock), DoorRequest.parse(LIST));
+
+    // Assert: nothing to add, so nothing asked, and an empty list rather than an error
+    assertThat(unlisted).isNull();
+    assertThat(names(listed)).isEmpty();
+    assertThat(toolServer.listings()).isZero();
+  }
+
   static Stream<Arguments> noLentTool() {
     return Stream.of(
         arguments(named("none lent", List.of())),

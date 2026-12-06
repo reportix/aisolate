@@ -535,7 +535,11 @@ class LendingEntryIntegrationTest {
             JSON.readTree(
                 "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\","
                     + "\"text\":\"the tool server could not be reached\"}],\"isError\":true}}"));
-    assertThat(log.getAll()).contains("IllegalStateException");
+    // Named as a lent call, by its borrower, so the lending pod's log tells it from a door call
+    assertThat(log.getAll())
+        .contains(
+            "the lent call from workforce-cost to tool read_records of hr-acme/hr-contracts/v2"
+                + " failed: IllegalStateException");
     assertThat(List.of(response.body(), log.getAll()))
         .allSatisfy(text ->
             assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE, SECRET, Lent.sha256Hex(SECRET)));
