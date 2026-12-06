@@ -7,11 +7,13 @@ import static org.mockito.Mockito.doThrow;
 
 import com.reportix.aisolate.airlock.AirlockApplication;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
+import com.reportix.aisolate.airlock.domain.chat.Lenders;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.door.DoorLimit;
 import com.reportix.aisolate.airlock.support.AirlockTestConfig;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
+import com.reportix.aisolate.airlock.support.FakeLenders;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.identity.testing.Http;
@@ -22,9 +24,13 @@ import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +48,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -55,13 +64,13 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The door as an MCP client meets it: the SDK's own client connects, lists and is refused what the
  * door does not serve. The tool server is a stub listing three tools, of which acme-hr's v1 lists
- * two, in another order.
+ * two, in another order. Its v1 borrows read_headcount from hr-contracts too, which borrowed.json
+ * lends it.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     classes = AirlockApplication.class)
-@ContextConfiguration(
-    initializers = {AirlockTestConfig.class, ChatEndpointSecurityTest.Documents.class})
+@ContextConfiguration(initializers = {AirlockTestConfig.class, DoorIntegrationTest.Documents.class})
 @Import(DoorIntegrationTest.Stubs.class)
 @ExtendWith(OutputCaptureExtension.class)
 class DoorIntegrationTest {
@@ -89,6 +98,47 @@ class DoorIntegrationTest {
 
   /** How often the pod asked for the version's handlers. */
   static final AtomicInteger HANDLERS_ASKED = new AtomicInteger();
+
+  /**
+   * The security tests' documents, acme-hr's v1 borrowing hr-contracts' read_headcount after its
+   * own two tools: a copy, so no other test's version borrows.
+   */
+  static final class Documents
+      implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+
+    private static final String OWN_TOOLS = "  tools: [read_records, aggregate_records]\n  jar:";
+
+    @Override
+    public void initialize(ConfigurableApplicationContext context) {
+      Path security = Path.of("src/test/resources/documents-security").toAbsolutePath();
+      try {
+        Path copy = Files.createTempDirectory("door-documents");
+        // Deleted at exit in the reverse order: its files, then the directory
+        copy.toFile().deleteOnExit();
+        for (String file : List.of("space.yaml", "airlocks.yaml", "airlock-versions.yaml")) {
+          Files.writeString(copy.resolve(file), Files.readString(security.resolve(file)))
+              .toFile()
+              .deleteOnExit();
+        }
+        Path versions = copy.resolve("airlock-versions.yaml");
+        String written = Files.readString(versions);
+        if (!written.contains(OWN_TOOLS)) {
+          throw new IllegalStateException("acme-hr's v1 no longer lists " + OWN_TOOLS);
+        }
+        Files.writeString(
+            versions,
+            written.replace(
+                OWN_TOOLS,
+                "  tools: [read_records, aggregate_records, hr-contracts/read_headcount]\n  jar:"));
+        TestPropertyValues.of(
+                "aisolate.config.dir=" + copy,
+                "aisolate.tool-server.url=http://hr-acme-acme-hr-mcp-server:8081/mcp")
+            .applyTo(context);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+  }
 
   @TestConfiguration
   static class Stubs {
@@ -121,6 +171,19 @@ class DoorIntegrationTest {
               })
           .tool("read_all_records", READ_ALL_SCHEMA, args -> FakeToolClient.evidence(2))
           .tool("read_records", READ_SCHEMA, args -> FakeToolClient.evidence(1, "own-record"));
+    }
+
+    /** borrowed.json lends acme-hr read_headcount, which hr-contracts' list holds. */
+    @Bean
+    @Primary
+    Lenders fakeLenders() {
+      return new FakeLenders()
+          .lending(FakeLenders.HR_CONTRACTS)
+          .tool(
+              "hr-contracts",
+              "read_headcount",
+              READ_ALL_SCHEMA,
+              args -> FakeToolClient.evidence(1));
     }
 
     /**
@@ -158,6 +221,7 @@ class DoorIntegrationTest {
   @LocalServerPort int port;
   @Autowired ScriptedChatModel model;
   @Autowired McpToolClient toolServer;
+  @Autowired Lenders lenders;
 
   /** The pod's own, spied on so one test can break it. */
   @MockitoSpyBean DoorLimit limit;
@@ -193,6 +257,27 @@ class DoorIntegrationTest {
       // Neither a line nor a model call: the door lists, it does not exchange
       assertThat(audit.lines()).isEmpty();
       assertThat(model.prompts()).isEmpty();
+    }
+  }
+
+  @Test
+  void givenAVersionThatBorrows_whenItsDoorIsListed_thenNoBorrowedToolIsThere() {
+    // Arrange: acme-hr's v1 lists hr-contracts/read_headcount, which borrowed.json lends it
+    try (McpSyncClient client = client(agents("eric"))) {
+      client.initialize();
+
+      // Act
+      List<McpSchema.Tool> tools = client.listTools().tools();
+
+      // Assert: its own tools alone, under no name of the borrowed one; no lending airlock was
+      // asked, nor borrowed.json read
+      assertThat(tools)
+          .extracting(McpSchema.Tool::name)
+          .containsExactly("read_records", "aggregate_records");
+      FakeLenders fake = (FakeLenders) lenders;
+      assertThat(fake.reads()).isZero();
+      assertThat(fake.lists()).isEmpty();
+      assertThat(fake.calls()).isEmpty();
     }
   }
 

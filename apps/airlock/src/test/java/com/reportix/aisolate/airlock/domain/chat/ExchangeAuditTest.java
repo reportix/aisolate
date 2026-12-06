@@ -141,6 +141,7 @@ class ExchangeAuditTest {
             // Its own tools alone: a borrowed tool is never one of the version's
             List.of("read_cost_rates"),
             List.of(),
+            List.of(),
             "prompt",
             new AirlockDefinition.HandlerSelection(null, null, null, null),
             false,

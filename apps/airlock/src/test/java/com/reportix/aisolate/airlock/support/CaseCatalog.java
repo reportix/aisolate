@@ -76,6 +76,7 @@ public final class CaseCatalog implements AirlockCatalog {
         "granite",
         strings(c.has("tools") ? c.path("tools") : version.path("tools")),
         List.of(),
+        List.of(),
         "",
         TestAirlocks.NO_HANDLERS,
         false,

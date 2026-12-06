@@ -12,6 +12,7 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
+import com.reportix.aisolate.airlock.support.FakeLenders;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.Observations;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
@@ -217,6 +218,7 @@ class BedrockLiveTest {
             llm(region, model).chatModel(),
             "bedrock",
             tools,
+            new FakeLenders(),
             new FakeHandlerCatalog(),
             JsonMapper.builder().build(),
             Duration.ofMinutes(8),

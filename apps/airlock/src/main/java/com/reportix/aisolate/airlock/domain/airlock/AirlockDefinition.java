@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.domain.airlock;
 
 import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.DataSource;
 import com.reportix.aisolate.config.SpaceDocument;
@@ -10,13 +11,13 @@ import java.util.Objects;
 
 /**
  * One airlock version as the runtime needs it: who may use it, its model and prompt, the tools of
- * its own code its model may call, the data sources its code reads and the handlers it lists. A
- * tool another airlock lends it is not among them. {@code revision} names the release it came from.
- * Built by {@link #from}, whichever catalog serves it. Rules are not part of it: they ship in the
- * version's jar and only the tool server applies them. A draft also carries its testers, who alone,
- * of those its airlock admits, may ask it. A gateway carries its models instead, and runs no model,
- * prompt, tool, handler, data source or conversation of its own: who may call it is its airlock's,
- * as for any version.
+ * its own code its model may call, the tools other airlocks lend it, the data sources its code
+ * reads and the handlers it lists. A tool another airlock lends it is never among its own tools.
+ * {@code revision} names the release it came from. Built by {@link #from}, whichever catalog serves
+ * it. Rules are not part of it: they ship in the version's jar and only the tool server applies
+ * them. A draft also carries its testers, who alone, of those its airlock admits, may ask it. A
+ * gateway carries its models instead, and runs no model, prompt, tool, handler, data source or
+ * conversation of its own: who may call it is its airlock's, as for any version.
  *
  * @param version the version's label within its airlock, for example {@code v1}
  * @param description empty when the version has none
@@ -24,6 +25,11 @@ import java.util.Objects;
  *     callers by {@code azp}, {@code *} for any, and its machine clients by {@code azp}, exact
  * @param model the provider id its model runs on: its own, its airlock's, its space's or a global
  *     one; null for a gateway, which has no model that answers
+ * @param tools the tools of its own code, as {@code spec.tools} orders them: what its pod serves,
+ *     at its door among others
+ * @param borrowed the tools other airlocks lend it, as {@code spec.tools} orders them: its model
+ *     may be offered them in an exchange, and nothing else of the pod serves them; none for a
+ *     gateway
  * @param dataSources the ids of the data sources its code reads: its space's and its airlock's;
  *     none for a gateway, which has no code
  * @param keepsConversations whether its airlock keeps each person's conversations: false unless its
@@ -43,6 +49,7 @@ public record AirlockDefinition(
     AirlockDocument.Access access,
     String model,
     List<String> tools,
+    List<BorrowedTool> borrowed,
     List<String> dataSources,
     String systemPrompt,
     HandlerSelection handlers,
@@ -85,6 +92,7 @@ public record AirlockDefinition(
         gateway ? null : configuration.mainLlmOf(version.name()).provider(),
         // Its own alone: a borrowed name is the lending airlock's tool, never one this pod serves
         version.ownTools(),
+        gateway ? List.of() : version.borrowedTools(),
         gateway
             ? List.of()
             : configuration.dataSourcesOf(version.name()).stream().map(DataSource::id).toList(),

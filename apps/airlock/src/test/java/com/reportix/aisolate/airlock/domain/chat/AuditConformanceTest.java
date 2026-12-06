@@ -409,6 +409,7 @@ class AuditConformanceTest {
         "ollama",
         List.of(),
         List.of(),
+        List.of(),
         "prompt",
         new AirlockDefinition.HandlerSelection(null, null, null, null),
         false,

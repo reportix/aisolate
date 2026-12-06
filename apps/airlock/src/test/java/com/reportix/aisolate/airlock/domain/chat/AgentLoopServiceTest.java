@@ -11,12 +11,14 @@ import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
 import com.reportix.aisolate.airlock.domain.chat.audit.SealingKey;
 import com.reportix.aisolate.airlock.support.AuditBackendStub;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
+import com.reportix.aisolate.airlock.support.FakeLenders;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
@@ -45,6 +47,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,6 +73,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.StructuredOutputChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.retry.TransientAiException;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.ResourceAccessException;
@@ -126,6 +131,10 @@ class AgentLoopServiceTest {
 
   private final ScriptedChatModel model = new ScriptedChatModel();
   private final FakeToolClient tools = new FakeToolClient();
+
+  /** Lends nothing, as a pod with no borrowed.json, except where a test borrows. */
+  private final FakeLenders lenders = new FakeLenders();
+
   private final FakeHandlerCatalog handlers = new FakeHandlerCatalog();
   private final List<ChatEvent> events = new ArrayList<>();
 
@@ -150,6 +159,7 @@ class AgentLoopServiceTest {
         model,
         "ollama",
         tools,
+        lenders,
         handlerCatalog,
         airlockJson,
         exchangeMaxDuration,
@@ -184,6 +194,7 @@ class AgentLoopServiceTest {
         model,
         "ollama",
         tools,
+        lenders,
         handlers,
         json,
         Duration.ofMinutes(8),
@@ -2315,5 +2326,573 @@ class AgentLoopServiceTest {
           assertThat(line.path("outcome").asString()).isEqualTo("error");
           assertThat(line.path("conversation").asString()).isEqualTo(CONVERSATION_ID);
         });
+  }
+
+  // ── borrowing: the tools other airlocks lend the version ──
+
+  /** planning/workforce-cost/v1: its own estimate_cost, and three tools two airlocks lend it. */
+  private static final AirlockDefinition BORROWING =
+      TestAirlocks.workforceCost(
+          "estimate_cost",
+          "hr-contracts/read_headcount",
+          "hr-contracts/read_salaries",
+          "budget/read_budget");
+
+  private static final String TEAM_SCHEMA =
+      "{\"type\":\"object\",\"properties\":{\"team\":{\"type\":\"string\"}}}";
+
+  private static final String NO_ARGUMENTS = "{\"type\":\"object\",\"properties\":{}}";
+
+  /** The lending version of hr-contracts, as borrowed.json names it. */
+  private static final Lender HR_CONTRACTS_V2 = new Lender("hr-acme", "hr-contracts", "v2");
+
+  /** One team's headcount, as hr-contracts' MCP server writes the result of read_headcount. */
+  private static String headcount() {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("team", "Payroll");
+    row.put("headcount", 12);
+    return JsonMapper.shared()
+        .writeValueAsString(
+            new ToolEvidence(
+                "hr.headcount",
+                1,
+                List.of("team", "headcount"),
+                List.of(row),
+                "2",
+                List.of("lent-headcount"),
+                "9d4e1f0a2b3c",
+                "acme_hr",
+                new ToolEvidence.Labels(
+                    null, "team", null, Map.of(), Map.of(), Map.of(), List.of(), null, List.of()),
+                ""));
+  }
+
+  /**
+   * Every tool of {@link #BORROWING} lent and listed: estimate_cost on its own MCP server, the
+   * three borrowed ones by the two airlocks borrowed.json names.
+   */
+  private void lendEveryTool() {
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> headcount())
+        .tool("hr-contracts", "read_salaries", NO_ARGUMENTS, args -> FakeToolClient.evidence(1))
+        .tool("budget", "read_budget", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+  }
+
+  /** The tools a prompt offers the model, in order; none for a prompt sent without tools. */
+  private static List<ToolDefinition> offered(Prompt prompt) {
+    return prompt.getOptions() instanceof ToolCallingChatOptions options
+            && options.getToolCallbacks() != null
+        ? options.getToolCallbacks().stream().map(ToolCallback::getToolDefinition).toList()
+        : List.of();
+  }
+
+  private static ChatEvent.ToolError unavailable(String tool, String error) {
+    return new ChatEvent.ToolError(null, tool, error, null, null);
+  }
+
+  private static JsonNode json(String text) {
+    return JsonMapper.shared().readTree(text);
+  }
+
+  @Test
+  void givenABorrowedToolOffered_whenTheModelCallsIt_thenItIsCalledByItsLendingNameAndGrounded() {
+    // Arrange: the version borrows read_headcount; hr-contracts' list holds read_payroll too, which
+    // neither the version lists nor borrowed.json names
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "hr-contracts/read_headcount");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> headcount())
+        .tool("hr-contracts", "read_payroll", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    List<com.reportix.aisolate.sdk.Evidence> seen = new ArrayList<>();
+    handlers.verifier(
+        "Recorder",
+        1,
+        (answer, evidence, aisolate) -> {
+          seen.addAll(evidence);
+          return Verdict.pass("seen");
+        });
+    model
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answer(
+            "{\"text\":\"Payroll has {f1} people.\\n\\n{t1}\",\"figures\":[{\"id\":\"f1\","
+                + "\"cell\":{\"evidence\":\"ev-1\",\"row\":\"r1\",\"column\":\"headcount\"}},"
+                + "{\"id\":\"t1\",\"table\":{\"evidence\":\"ev-1\",\"rows\":[\"r1\"],"
+                + "\"columns\":[\"team\",\"headcount\"]}}],\"quotes\":[],\"dont_know\":false}");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock,
+            "How many people work in payroll?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: offered under the model's name, as hr-contracts' list describes it, after the own
+    // tool; read_payroll under no name
+    List<ToolDefinition> offered = offered(model.prompts().getFirst());
+    assertThat(offered)
+        .extracting(ToolDefinition::name)
+        .containsExactly("estimate_cost", "hr-contracts__read_headcount");
+    assertThat(offered.get(1).description()).isEqualTo("read_headcount as hr-contracts lends it");
+    assertThat(offered.get(1).inputSchema()).isEqualTo(TEAM_SCHEMA);
+    // one list, given 3 s of the 8 min left; one call by the tool's name at the lending version,
+    // with the model's arguments and this version's label, given 20 s
+    assertThat(lenders.lists())
+        .containsExactly(
+            new FakeLenders.ListRequest(
+                List.of(FakeLenders.HR_CONTRACTS), "v1", Duration.ofSeconds(3)));
+    assertThat(lenders.calls())
+        .containsExactly(
+            new FakeLenders.Call(
+                "hr-contracts",
+                "read_headcount",
+                Map.of("team", "Payroll"),
+                "v1",
+                Duration.ofSeconds(20)));
+    assertThat(tools.calls()).isEmpty();
+    // the events name it as the documents do; its lender rides with the call, for the line alone
+    assertThat(events.getFirst())
+        .isEqualTo(
+            new ChatEvent.ToolCall(
+                "call-1",
+                "hr-contracts/read_headcount",
+                Map.of("team", "Payroll"),
+                HR_CONTRACTS_V2));
+    ChatEvent.Evidence evidence = (ChatEvent.Evidence) events.get(1);
+    assertThat(evidence.callId()).isEqualTo("call-1");
+    assertThat(evidence.tool()).isEqualTo("hr-contracts/read_headcount");
+    assertThat(evidence.rowCount()).isEqualTo(1);
+    // grounded in the borrowed rows, the table captioned with the documents' name and the
+    // arguments the list's schema declares
+    ChatEvent.Done done = (ChatEvent.Done) events.getLast();
+    assertThat(done.answer()).startsWith("Payroll has 12 people.");
+    assertThat(done.figures().getFirst().status()).isEqualTo("sourced");
+    assertThat(done.figures().getFirst().source().evidence()).isEqualTo("ev-1");
+    assertThat(done.tables().getFirst().call())
+        .isEqualTo(
+            new GroundedAnswer.Call("hr-contracts/read_headcount", Map.of("team", "Payroll")));
+    // the verifier knows whose rows they are
+    assertThat(seen)
+        .containsExactly(
+            new com.reportix.aisolate.sdk.Evidence(
+                "ev-1", "hr-contracts/read_headcount", headcount(), "hr-contracts"));
+    // the line's entry names its lender, right after its name, and the rows by their hash
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("outcome").asString()).isEqualTo("answered");
+    JsonNode entry = line.path("tools").get(0);
+    assertThat(entry.path("name").asString()).isEqualTo("hr-contracts/read_headcount");
+    assertThat(entry.path("lender"))
+        .isEqualTo(json("{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+    assertThat(entry.propertyNames()).containsSubsequence("name", "lender");
+    assertThat(entry.path("rows_hash").asString())
+        .isEqualTo(RowsHash.of(ToolEvidence.read(headcount()).rows()));
+    assertThat(line.has("unavailable")).isFalse();
+  }
+
+  @Test
+  void givenTheLenderListsNothing_whenAsked_thenTheModelIsNotOfferedItsToolsAndNothingIsSaid() {
+    // Arrange: hr-contracts does not admit the person, or lends nothing: its list is empty. The
+    // model asks for one of its tools all the same
+    lendEveryTool();
+    lenders.listing("hr-contracts", new Lenders.Listing.Listed(List.of()));
+    model
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answer("I cannot tell.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            BORROWING, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: its tools are offered under no name, and nothing says why: no tool error, nothing on
+    // the line; the name the model asked for anyway runs nothing
+    assertThat(offered(model.prompts().getFirst()))
+        .extracting(ToolDefinition::name)
+        .containsExactly("estimate_cost", "budget__read_budget");
+    assertThat(toolDefinitions(model.prompts().getFirst())).doesNotContain("hr-contracts");
+    assertThat(events).noneMatch(ChatEvent.ToolError.class::isInstance);
+    assertThat(lenders.calls()).isEmpty();
+    assertThat(promptText(model.prompts().get(1)))
+        .contains("Tool not available: hr-contracts__read_headcount");
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.has("unavailable")).isFalse();
+    assertThat(line.path("tools")).isEmpty();
+  }
+
+  @Test
+  void givenUnavailableTools_whenAsked_thenEachIsAToolErrorBeforeTheModelAndOnTheLine() {
+    // Arrange: budget is silent, staffing has no entry in borrowed.json, hr-contracts' list lacks
+    // read_salaries; read_headcount is lent and listed
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost(
+            "estimate_cost",
+            "budget/read_budget",
+            "staffing/read_vacancies",
+            "hr-contracts/read_headcount",
+            "hr-contracts/read_salaries");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> headcount())
+        .listing("budget", new Lenders.Listing.Unreachable());
+    AtomicReference<List<ChatEvent>> beforeTheModel = new AtomicReference<>();
+    model
+        .onCall(() -> beforeTheModel.compareAndSet(null, List.copyOf(events)))
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answerCiting("Payroll has {f1} people.", "ev-1", "r1", "headcount");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: one tool error each, no call id, in spec.tools order, all before the model is asked;
+    // staffing, which borrowed.json does not name, was never listed
+    List<ChatEvent.ToolError> reported =
+        List.of(
+            unavailable("budget/read_budget", ToolCallFailedException.LENDER_UNREACHABLE),
+            unavailable("staffing/read_vacancies", ToolCallFailedException.NOT_LENT),
+            unavailable("hr-contracts/read_salaries", ToolCallFailedException.NOT_LENT));
+    assertThat(beforeTheModel.get()).containsExactlyElementsOf(reported);
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactlyElementsOf(reported);
+    assertThat(lenders.lists())
+        .singleElement()
+        .satisfies(listed ->
+            assertThat(listed.lendings())
+                .containsExactlyInAnyOrder(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET));
+    assertThat(offered(model.prompts().getFirst()))
+        .extracting(ToolDefinition::name)
+        .containsExactly("estimate_cost", "hr-contracts__read_headcount");
+    // on the line in unavailable, none in tools, which holds the one call; the answer stands
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("unavailable"))
+        .isEqualTo(
+            json(
+                "[{\"name\":\"budget/read_budget\",\"error\":\"lender_unreachable\"},"
+                    + "{\"name\":\"staffing/read_vacancies\",\"error\":\"not_lent\"},"
+                    + "{\"name\":\"hr-contracts/read_salaries\",\"error\":\"not_lent\"}]"));
+    assertThat(line.path("tools").valueStream().map(tool -> tool.path("name").asString()))
+        .containsExactly("hr-contracts/read_headcount");
+    assertThat(line.path("outcome").asString()).isEqualTo("answered");
+  }
+
+  static Stream<Arguments> listingsOfALender() {
+    return Stream.of(
+        arguments(named("404", new Lenders.Listing.NotLent()), ToolCallFailedException.NOT_LENT),
+        arguments(
+            named("silent", new Lenders.Listing.Unreachable()),
+            ToolCallFailedException.LENDER_UNREACHABLE),
+        arguments(named("anything else", new Lenders.Listing.Failed()), "failed"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("listingsOfALender")
+  void givenAListThatEndsWithoutTools_whenAsked_thenEachOfItsToolsIsReportedByItsWord(
+      Lenders.Listing listing, String word) {
+    // Arrange
+    lendEveryTool();
+    lenders.listing("hr-contracts", listing);
+    model.answer("Hello!").answer("Hello!");
+
+    // Act
+    service()
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: both of its tools, by the list's word; budget's offered
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(
+            unavailable("hr-contracts/read_headcount", word),
+            unavailable("hr-contracts/read_salaries", word));
+    assertThat(offered(model.prompts().getFirst()))
+        .extracting(ToolDefinition::name)
+        .containsExactly("estimate_cost", "budget__read_budget");
+  }
+
+  @Test
+  void givenAGreetingWhileEveryBorrowedToolIsUnavailable_whenAnswered_thenTheGreetingStands() {
+    // Arrange: no borrowed.json at all; the model greets, and greets again when nudged
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    model.answer("Hello!").answer("Hello!");
+
+    // Act
+    service()
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the greeting as written, never "I don't know": an unavailable tool is no failed
+    // call. Nor an attempt: the nudge still came, as for any greeting with a tool offered
+    assertThat(answerText()).isEqualTo("Hello!");
+    assertThat(model.prompts()).hasSize(2);
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(
+            unavailable("hr-contracts/read_headcount", ToolCallFailedException.NOT_LENT),
+            unavailable("hr-contracts/read_salaries", ToolCallFailedException.NOT_LENT),
+            unavailable("budget/read_budget", ToolCallFailedException.NOT_LENT));
+    // nothing to list, so nobody was asked
+    assertThat(lenders.lists()).isEmpty();
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("outcome").asString()).isEqualTo("answered");
+    assertThat(line.path("answer").asString()).isEqualTo("Hello!");
+    assertThat(line.path("unavailable")).hasSize(3);
+    assertThat(line.path("tools")).isEmpty();
+  }
+
+  @Test
+  void givenAListedToolWithoutADescription_whenOffered_thenItIsDescribedByItsDocumentsName() {
+    // Arrange: hr-contracts' list gives read_headcount no description, which no tool definition
+    // may lack
+    lendEveryTool();
+    lenders.listing(
+        "hr-contracts",
+        new Lenders.Listing.Listed(
+            List.of(new McpToolClient.ToolSpec("read_headcount", "", TEAM_SCHEMA))));
+    model.answer("Hello!").answer("Hello!");
+
+    // Act
+    service()
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: offered all the same, and the exchange answered
+    assertThat(offered(model.prompts().getFirst()))
+        .filteredOn(tool -> tool.name().equals("hr-contracts__read_headcount"))
+        .singleElement()
+        .extracting(ToolDefinition::description)
+        .isEqualTo("hr-contracts/read_headcount");
+    assertThat(answerText()).isEqualTo("Hello!");
+  }
+
+  @Test
+  void givenThreeCallsOneBorrowed_whenTheModelAsksAFourth_thenItIsNotRun() {
+    // Arrange: read_salaries is not on hr-contracts' list, so it is unavailable and no call; the
+    // model makes three calls, one of them borrowed, then asks for a fourth, borrowed too
+    lendEveryTool();
+    lenders.listing(
+        "hr-contracts",
+        new Lenders.Listing.Listed(
+            List.of(
+                new McpToolClient.ToolSpec("read_headcount", "Headcount by team", TEAM_SCHEMA))));
+    model
+        .toolCall("estimate_cost", "{}")
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .toolCall("estimate_cost", "{\"limit\":5}")
+        .toolCall("budget__read_budget", "{}")
+        .answerCiting("Payroll has {f1} people.", "ev-2", "r2", "headcount");
+
+    // Act
+    service()
+        .answerUserMessage(
+            BORROWING,
+            "What does payroll cost?",
+            MANAGER,
+            CLIENT,
+            null,
+            NO_CONVERSATION,
+            events::add);
+
+    // Assert: three calls ran, the borrowed one among them; the fourth never reached budget, and
+    // the model answered from the evidence with no tool to call
+    assertThat(tools.calls()).hasSize(2);
+    assertThat(lenders.calls())
+        .extracting(FakeLenders.Call::tool)
+        .containsExactly("read_headcount");
+    assertThat(toolDefinitions(model.prompts().getLast())).isEmpty();
+    assertThat(model.prompts().getLast().getUserMessage().getText())
+        .startsWith(ChatExchange.ANSWER_NOW);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("tools")).hasSize(3);
+    assertThat(line.path("unavailable")).hasSize(1);
+  }
+
+  @Test
+  void givenTheSameBorrowedCallTwice_whenRun_thenTheLenderIsCalledOnce() {
+    // Arrange: the same call twice, its keys in another order the second time
+    lendEveryTool();
+    model
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\",\"limit\":5}")
+        .toolCall("hr-contracts__read_headcount", "{\"limit\":5,\"team\":\"Payroll\"}")
+        .answerCiting("Payroll has {f1} people.", "ev-1", "r1", "headcount");
+
+    // Act
+    service()
+        .answerUserMessage(
+            BORROWING, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the repeat is told by the name the model called, and costs the lender nothing
+    assertThat(lenders.calls()).hasSize(1);
+    assertThat(promptText(model.prompts().get(2)))
+        .contains(ChatExchange.REPEATED_CALL.formatted("hr-contracts__read_headcount"));
+    assertThat(audit.events().getFirst().path("tools")).hasSize(1);
+  }
+
+  @Test
+  void givenEveryCallUnreachable_whenAnswered_thenTheDataCouldNotBeReached() {
+    // Arrange: hr-contracts listed in time, then did not answer the call
+    lendEveryTool();
+    lenders.tool(
+        "hr-contracts",
+        "read_headcount",
+        TEAM_SCHEMA,
+        args -> {
+          throw ToolCallFailedException.borrowed(
+              ToolCallFailedException.LENDER_UNREACHABLE_SENTENCE,
+              ToolCallFailedException.LENDER_UNREACHABLE);
+        });
+    model
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answer("Payroll has 40 people.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            BORROWING, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the model heard the sentence, the person that the data could not be reached; the
+    // failed call keeps its lender, and names no data source
+    assertThat(promptText(model.prompts().get(1)))
+        .contains("Error: " + ToolCallFailedException.LENDER_UNREACHABLE_SENTENCE);
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(
+            new ChatEvent.ToolError(
+                "call-1",
+                "hr-contracts/read_headcount",
+                ToolCallFailedException.LENDER_UNREACHABLE,
+                null,
+                HR_CONTRACTS_V2));
+    assertThat(answerText()).isEqualTo(ChatExchange.COULD_NOT_REACH_DATA);
+    JsonNode entry = audit.events().getFirst().path("tools").get(0);
+    assertThat(entry.path("error").asString()).isEqualTo("lender_unreachable");
+    assertThat(entry.path("lender").path("airlock").asString()).isEqualTo("hr-contracts");
+    assertThat(entry.path("data_source").isNull()).isTrue();
+  }
+
+  @Test
+  void givenLittleTimeLeft_whenListing_thenTheBudgetIsTheTimeLeft() {
+    // Arrange: an exchange of 500 ms, less than the 3 s a list may take
+    lendEveryTool();
+    model.answer("Hello!").answer("Hello!");
+
+    // Act
+    service(Duration.ofMillis(500))
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the exchange's own limit holds
+    assertThat(lenders.lists())
+        .singleElement()
+        .satisfies(listed ->
+            assertThat(listed.budget()).isPositive().isLessThanOrEqualTo(Duration.ofMillis(500)));
+  }
+
+  @Test
+  void givenTwoExchanges_whenTheFileChangesBetween_thenTheSecondReadsItAndListsAgain() {
+    // Arrange: budget's lending is withdrawn between the two
+    lendEveryTool();
+    model.answer("Hello!").answer("Hello!").answer("Hello!").answer("Hello!");
+    List<ChatEvent> second = new ArrayList<>();
+
+    // Act
+    service()
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+    lenders.lending(FakeLenders.HR_CONTRACTS);
+    service()
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, second::add);
+
+    // Assert: read and listed anew; nothing of the first exchange's kept
+    assertThat(lenders.reads()).isEqualTo(2);
+    assertThat(lenders.lists()).hasSize(2);
+    assertThat(lenders.lists().get(1).lendings()).containsExactly(FakeLenders.HR_CONTRACTS);
+    assertThat(events).noneMatch(ChatEvent.ToolError.class::isInstance);
+    assertThat(second)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(unavailable("budget/read_budget", ToolCallFailedException.NOT_LENT));
+    assertThat(offered(model.prompts().get(2)))
+        .extracting(ToolDefinition::name)
+        .containsExactly(
+            "estimate_cost", "hr-contracts__read_headcount", "hr-contracts__read_salaries");
+  }
+
+  @Test
+  void givenAVersionThatBorrowsNothing_whenAnswered_thenNoLenderIsAsked() {
+    // Arrange: borrowed.json lends this airlock tools its version does not list
+    lendEveryTool();
+    tools.tool("read_records", args -> FakeToolClient.evidence(1, "own-record"));
+    model.toolCall("read_records", "{}").answerCiting("{f1}", "ev-1", "r1", "gross_salary");
+
+    // Act
+    service()
+        .answerUserMessage(AIRLOCK, "salary?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: not even the file is read; the version's own tools alone are offered
+    assertThat(lenders.reads()).isZero();
+    assertThat(lenders.lists()).isEmpty();
+    assertThat(offered(model.prompts().getFirst()))
+        .extracting(ToolDefinition::name)
+        .containsExactly("read_records");
+  }
+
+  @Test
+  void givenABorrowedCall_whenTraced_thenTheListsRunInTheirSpanAndTheCallInOneNamingItsLender() {
+    // Arrange: a tracer that keeps its spans; the lenders note the span current when asked, whose
+    // trace context the real client sends
+    SimpleTracer tracer = new SimpleTracer();
+    ObservationRegistry registry = ObservationRegistry.create();
+    registry.observationConfig().observationHandler(new DefaultTracingObservationHandler(tracer));
+    tracing = new ExchangeTracing(registry);
+    lendEveryTool();
+    List<SimpleSpan> currentWhenAsked = new ArrayList<>();
+    lenders.onAsk(() -> currentWhenAsked.add(tracer.currentSpan()));
+    model
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answerCiting("Payroll has {f1} people.", "ev-1", "r1", "headcount");
+
+    // Act
+    tracing.exchange(
+        "planning",
+        "workforce-cost",
+        "v1",
+        () -> {
+          service()
+              .answerUserMessage(
+                  BORROWING, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+          return null;
+        });
+
+    // Assert: each named once it ended
+    assertThat(currentWhenAsked)
+        .extracting(SimpleSpan::getName)
+        .containsExactly("borrowed tools", "tool hr-contracts/read_headcount");
+    List<SimpleSpan> spans = List.copyOf(tracer.getSpans());
+    SimpleSpan root = spanNamed(spans, "exchange planning/workforce-cost");
+    SimpleSpan lists = spanNamed(spans, "borrowed tools");
+    assertThat(lists.getParentId()).isEqualTo(root.getSpanId());
+    assertThat(lists.getTags())
+        .containsEntry("aisolate.space", "planning")
+        .containsEntry("aisolate.airlock", "workforce-cost")
+        .containsEntry("aisolate.version", "v1");
+    assertThat(spanNamed(spans, "tool hr-contracts/read_headcount").getTags())
+        .containsEntry("aisolate.tool", "hr-contracts/read_headcount")
+        .containsEntry("aisolate.lender", "hr-contracts")
+        .containsEntry("aisolate.rows", "1");
+    // no secret in any span, in its name, a tag or an event
+    assertThat(spans)
+        .flatExtracting(span -> {
+          List<String> said = new ArrayList<>(List.of(span.getName()));
+          span.getTags().forEach((key, value) -> said.add(key + "=" + value));
+          span.getEvents().forEach(event -> said.add(event.getValue()));
+          return said;
+        })
+        .noneMatch(said ->
+            said.contains(FakeLenders.HR_CONTRACTS.secret())
+                || said.contains(FakeLenders.BUDGET.secret()));
   }
 }

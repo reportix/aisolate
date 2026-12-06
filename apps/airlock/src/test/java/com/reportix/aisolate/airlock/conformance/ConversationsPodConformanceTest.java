@@ -419,6 +419,7 @@ class ConversationsPodConformanceTest {
         "ollama",
         List.of(),
         List.of(),
+        List.of(),
         "You answer questions about contracts.",
         TestAirlocks.NO_HANDLERS,
         keep,

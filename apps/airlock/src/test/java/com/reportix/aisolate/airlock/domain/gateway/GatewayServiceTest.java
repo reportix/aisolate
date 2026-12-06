@@ -61,6 +61,7 @@ class GatewayServiceTest {
           null,
           List.of(),
           List.of(),
+          List.of(),
           null,
           TestAirlocks.NO_HANDLERS,
           false,
