@@ -371,7 +371,7 @@ class VersionFormDTOTest {
         new JarInspector.Contents(
             "sha256:ab",
             10,
-            List.of(new JarInspector.Tool("export_payslips", "", "payroll-tools", "payroll")),
+            List.of(new JarInspector.Tool("export_payslips", "", "payroll-tools", "payroll", null)),
             List.of(),
             List.of(),
             "java");
@@ -496,7 +496,7 @@ class VersionFormDTOTest {
         new JarInspector.Contents(
             "sha256:ab",
             10,
-            List.of(new JarInspector.Tool("read_records", "", "hr-tools", null)),
+            List.of(new JarInspector.Tool("read_records", "", "hr-tools", null, null)),
             List.of(),
             List.of(),
             "java");
@@ -655,7 +655,7 @@ class VersionFormDTOTest {
         new JarInspector.Contents(
             "sha256:ab",
             10,
-            List.of(new JarInspector.Tool("estimate_cost", "", "hr-tools", null)),
+            List.of(new JarInspector.Tool("estimate_cost", "", "hr-tools", null, null)),
             List.of(),
             List.of(),
             "java");

@@ -119,6 +119,35 @@ public class LendingEvents {
   }
 
   /**
+   * The newest row of the lending airlock's record the developer was shown ({@code lending_seen});
+   * 0 when they were shown none, which every row's id is above.
+   *
+   * @param email as {@code Access.callerEmail} gives it
+   */
+  public long seen(String space, String airlock, String email) {
+    return db.sql("SELECT seen FROM lending_seen WHERE space = ? AND airlock = ? AND email = ?")
+        .params(space, airlock, email)
+        .query(Long.class)
+        .optional()
+        .orElse(0L);
+  }
+
+  /**
+   * Records that the developer was shown the lending airlock's record up to the row {@code newest}.
+   * The greater of the stored and the given id is kept, so a page read in an older tab, which
+   * answers after a newer one, moves nothing back. The backend's own role owns the table, and
+   * writes it outside the record's append-only rule: it is no part of the record.
+   */
+  public void markSeen(String space, String airlock, String email, long newest) {
+    db.sql(
+            "INSERT INTO lending_seen (space, airlock, email, seen) VALUES (?, ?, ?, ?) ON"
+                + " CONFLICT (space, airlock, email) DO UPDATE SET seen ="
+                + " GREATEST(lending_seen.seen, EXCLUDED.seen)")
+        .params(space, airlock, email, newest)
+        .update();
+  }
+
+  /**
    * For each lending entry the record names, its last {@code lent}, {@code tools_changed} or {@code
    * withdrawn}: whether the record says it lends, and what.
    */

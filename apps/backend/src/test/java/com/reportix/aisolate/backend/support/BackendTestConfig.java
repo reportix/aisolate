@@ -43,11 +43,9 @@ public final class BackendTestConfig
             "aisolate.audit.ingest-key=" + INGEST_KEY,
             "aisolate.credentials.key=" + CREDENTIALS_KEY,
             "aisolate.audit.keys.master-key=" + AUDIT_KEY,
-            // The resync's schedule, which the lending record's reconciliation shares, pushed out
-            // of
-            // reach: a cached context outlives five minutes, and a run then would append rows a
-            // test
-            // did not cause. A test that wants a run calls it.
+            // The resync's schedule, which the lending record's reconciliation shares, is pushed
+            // out of reach. A cached context outlives five minutes, and a run then would append
+            // rows a test did not cause. A test that wants a run calls it.
             "aisolate.cluster.resync=PT24H",
             // Test-only seed: the demo space and airlock the tests drive.
             "spring.flyway.locations=classpath:db/migration,classpath:db/migration-test")

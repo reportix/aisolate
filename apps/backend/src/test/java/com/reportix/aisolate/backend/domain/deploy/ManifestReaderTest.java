@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.deploy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -15,9 +16,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 class ManifestReaderTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   @Test
   void givenTheBuildsArtifact_whenRead_thenTheContentsAJarWouldGiveInPython() {
@@ -33,14 +37,49 @@ class ManifestReaderTest {
     assertThat(contents.size()).isEqualTo(zip.length);
     assertThat(contents.tools())
         .containsExactly(
-            new JarInspector.Tool("aggregate_records", "Aggregate", "hr-tools", "acme_hr"),
-            new JarInspector.Tool("read_records", "Read", "hr-tools", "acme_hr"));
+            new JarInspector.Tool(
+                "aggregate_records", "Aggregate", "hr-tools", "acme_hr", Map.of("type", "object")),
+            new JarInspector.Tool(
+                "read_records", "Read", "hr-tools", "acme_hr", Map.of("type", "object")));
     assertThat(contents.handlers())
         .containsExactly(
             new JarInspector.Handler(
                 "HandbookPreparator", "context_prep", 1, "Reads the handbook", List.of("hr")),
             new JarInspector.Handler("SalaryVerifier", "verifier", 0, null, List.of()));
     assertThat(contents.ruleSets()).containsExactly(new JarInspector.RuleSet("hr.compensation", 1));
+  }
+
+  @Test
+  void givenATool_whenRead_thenItsInputSchema() {
+    // Arrange: read_records tells the model the department it needs
+    ObjectNode manifest = PythonArtifacts.manifest();
+    ((ObjectNode) manifest.path("tools").get(1))
+        .set(
+            "input_schema",
+            JSON.readTree(
+                """
+                {"type": "object", "properties": {"department": {"type": "string"}},
+                 "required": ["department"]}
+                """));
+
+    // Act
+    JarInspector.Contents contents =
+        ManifestReader.read(PythonArtifacts.write(zip(manifest, PythonArtifacts.files())));
+
+    // Assert
+    assertThat(contents.tools())
+        .extracting(JarInspector.Tool::name, JarInspector.Tool::inputSchema)
+        .containsExactly(
+            tuple("aggregate_records", Map.of("type", "object")),
+            tuple(
+                "read_records",
+                Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of("department", Map.of("type", "string")),
+                    "required",
+                    List.of("department"))));
   }
 
   static Stream<Arguments> refused() {

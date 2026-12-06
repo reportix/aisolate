@@ -35,8 +35,8 @@ class DeployServiceTest {
           "sha256:ab",
           10,
           List.of(
-              new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr"),
-              new JarInspector.Tool("aggregate_records", "", "hr-acme-tools", "acme_hr")),
+              new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr", null),
+              new JarInspector.Tool("aggregate_records", "", "hr-acme-tools", "acme_hr", null)),
           List.of(
               new JarInspector.Handler(
                   "HrDocumentsContextPreparator", "context_prep", 1, null, List.of()),

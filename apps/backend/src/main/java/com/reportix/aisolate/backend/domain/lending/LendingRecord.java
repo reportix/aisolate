@@ -2,22 +2,15 @@ package com.reportix.aisolate.backend.domain.lending;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
-import com.reportix.aisolate.backend.domain.airlock.AirlockService;
-import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
-import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
-import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
-import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingDTO.BorrowingVersion;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
 import com.reportix.aisolate.backend.domain.lending.LendingEvents.Event;
 import com.reportix.aisolate.backend.domain.lending.LendingState.Lent;
-import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
-import com.reportix.aisolate.config.BorrowedTool;
-import com.reportix.aisolate.config.GlobalDocument;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,11 +18,8 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -48,9 +38,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * deploy that creates a version and lends it is compared once, as a whole.
  *
  * <p>Every service that writes an airlock, a version, a space's or the global models, a build or a
- * publication step marks its transaction ({@link #changed}). The resync's schedule reconciles too
- * ({@link #reconcileAll}), so a save that forgot to mark is recorded within one round, as {@code
- * aisolate}.
+ * publication step marks its transaction ({@link #changed}). Each reconciliation compares the whole
+ * install, so a save that forgot to mark is recorded by the next marked commit anywhere, under that
+ * commit's actor, or else by the resync's schedule ({@link #reconcileAll}), as {@code aisolate}.
  */
 @Service
 @RequiredArgsConstructor
@@ -101,8 +91,10 @@ public class LendingRecord {
       return;
     }
     Reconciliation reconciliation = new Reconciliation();
-    TransactionSynchronizationManager.bindResource(MARK, reconciliation);
+    // Registered before the mark is bound: a registration that failed would otherwise leave the
+    // mark on a pooled thread, where every later changed() would find it and mark nothing.
     TransactionSynchronizationManager.registerSynchronization(reconciliation);
+    TransactionSynchronizationManager.bindResource(MARK, reconciliation);
   }
 
   /**
@@ -187,7 +179,7 @@ public class LendingRecord {
           lentAnew.contains(lent.getKey())
               ? Map.of()
               : recorded.models().getOrDefault(lent.getKey(), Map.of());
-      for (Borrowing borrowing : now.borrowing().getOrDefault(lent.getKey(), List.of())) {
+      for (BorrowingVersion borrowing : now.borrowing().getOrDefault(lent.getKey(), List.of())) {
         if (!borrowing.models().equals(written.get(borrowing.version()))) {
           rows.add(Rows.borrowerVersion(actor, lent.getKey(), lent.getValue(), borrowing));
         }
@@ -220,8 +212,8 @@ public class LendingRecord {
       blocks.put(new Lender(airlock.spaceId(), airlock.id()), airlock.form().lending());
     }
     Map<Lender, List<Lent>> entries = new HashMap<>();
-    Map<Entry, List<Borrowing>> borrowing = new HashMap<>();
-    Borrowers borrowers = new Borrowers();
+    Map<Entry, List<BorrowingVersion>> borrowing = new HashMap<>();
+    Borrowers borrowers = new Borrowers(airlocks, versions, spaces, globals);
     // Once: it reads every airlock with a block.
     for (Lent lent : lending.lent()) {
       entries
@@ -254,69 +246,6 @@ public class LendingRecord {
           .put(row.borrowingVersion(), row.models());
     }
     return new Recorded(versions, entries, models);
-  }
-
-  /**
-   * The versions borrowing from an entry, read once per borrowing airlock however many entries name
-   * it, and the global models once.
-   */
-  private final class Borrowers {
-
-    private final Map<String, Optional<Airlock>> airlocksById = new HashMap<>();
-    private final Map<String, List<Row>> versionsByAirlock = new HashMap<>();
-    private final Map<String, Space> spacesById = new HashMap<>();
-    private GlobalDocument global;
-
-    /**
-     * The chat versions of the borrowing airlock that run and list a tool the entry lends, each
-     * with the model that answers it: read from that airlock in the space the entry names, and
-     * nowhere else.
-     */
-    List<Borrowing> of(Lent lent) {
-      Optional<Airlock> found =
-          airlocksById
-              .computeIfAbsent(lent.borrower(), airlocks::find)
-              .filter(airlock -> airlock.spaceId().equals(lent.borrowerSpace()));
-      if (found.isEmpty()) {
-        return List.of();
-      }
-      Airlock airlock = found.get();
-      List<Row> rows = versionsByAirlock.computeIfAbsent(airlock.id(), versions::list);
-      Map<String, Row> byName =
-          rows.stream().collect(Collectors.toMap(Row::version, Function.identity()));
-      Set<String> borrowed =
-          lent.tools().stream()
-              .map(tool -> new BorrowedTool(lent.lender(), tool).name())
-              .collect(Collectors.toSet());
-      List<Borrowing> borrowing = new ArrayList<>();
-      for (Row row : rows) {
-        Optional<VersionFormDTO> runs = Effective.of(row, byName::get).map(Effective::form);
-        if (runs.isEmpty()
-            || runs.get().isGateway()
-            || runs.get().tools().stream().noneMatch(borrowed::contains)) {
-          continue;
-        }
-        borrowing.add(new Borrowing(row.version(), models(airlock, runs.get())));
-      }
-      return borrowing;
-    }
-
-    /**
-     * The model that answers the version as it runs, resolved over its levels as its page resolves
-     * it ({@link AirlockService#llmLevels}): none when nothing defines its id.
-     */
-    private List<Model> models(Airlock airlock, VersionFormDTO form) {
-      if (global == null) {
-        global = globals.document();
-      }
-      Space space = spacesById.computeIfAbsent(airlock.spaceId(), spaces::require);
-      AirlockVersion.MainLlm main =
-          AirlockVersion.MainLlm.of(
-              form.llm(), AirlockService.llmLevels(global, space, airlock, form));
-      return main == null
-          ? List.of()
-          : List.of(new Model(main.id(), main.provider(), main.model()));
-    }
   }
 
   /** The synchronization a mark binds to its transaction. */
@@ -367,9 +296,6 @@ public class LendingRecord {
     }
   }
 
-  /** A version borrowing from an entry, and the model that answers it. */
-  private record Borrowing(String version, List<Model> models) {}
-
   /**
    * What the rows say now.
    *
@@ -380,7 +306,7 @@ public class LendingRecord {
   private record Now(
       Map<Lender, LendingFormDTO> blocks,
       Map<Lender, List<Lent>> lending,
-      Map<Entry, List<Borrowing>> borrowing) {}
+      Map<Entry, List<BorrowingVersion>> borrowing) {}
 
   /**
    * What the record last wrote.
@@ -477,7 +403,8 @@ public class LendingRecord {
           null);
     }
 
-    static LendingEvent borrowerVersion(String actor, Entry entry, Lent lent, Borrowing borrowing) {
+    static LendingEvent borrowerVersion(
+        String actor, Entry entry, Lent lent, BorrowingVersion borrowing) {
       return new LendingEvent(
           0,
           null,

@@ -29,8 +29,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarFile;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What an airlock's jar carries, read from the jar alone: the tools of every plugin class, each
@@ -40,6 +42,9 @@ import tools.jackson.databind.annotation.JsonNaming;
  * residual risk docs/security.md states, until a build-time manifest replaces the scan.
  */
 public final class JarInspector {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final TypeReference<Map<String, Object>> SCHEMA = new TypeReference<>() {};
 
   /**
    * The code of an airlock as the AIsolate UI shows it, read-only.
@@ -73,9 +78,16 @@ public final class JarInspector {
    *
    * @param plugin the plugin's {@link ToolPlugin#name}
    * @param dataSource the id of the data source the plugin reads, null when it names none
+   * @param inputSchema the JSON Schema of its arguments, as the model sees it; null when unknown:
+   *     code stored before the deploy read it, or a plugin that gives none
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-  public record Tool(String name, String description, String plugin, String dataSource) {}
+  public record Tool(
+      String name,
+      String description,
+      String plugin,
+      String dataSource,
+      Map<String, Object> inputSchema) {}
 
   /**
    * One handler class, with the stage its interface makes it and its order there.
@@ -169,10 +181,29 @@ public final class JarInspector {
       String dataSource =
           Optional.ofNullable(instance.dataSource()).filter(id -> !id.isBlank()).orElse(null);
       for (com.reportix.aisolate.sdk.Tool tool : instance.tools()) {
-        tools.add(new Tool(tool.name(), tool.description(), instance.name(), dataSource));
+        tools.add(
+            new Tool(
+                tool.name(), tool.description(), instance.name(), dataSource, inputSchema(tool)));
       }
     }
     return tools;
+  }
+
+  /**
+   * The tool's input schema as JSON holds it, which is how it is stored with the code; null for
+   * none. A schema JSON cannot hold is unknown too: the deploy took such code before it read the
+   * schema, and it does not refuse it now.
+   */
+  private static Map<String, Object> inputSchema(com.reportix.aisolate.sdk.Tool tool) {
+    if (tool.inputSchema() == null) {
+      return null;
+    }
+    try {
+      return JSON.convertValue(tool.inputSchema(), SCHEMA);
+    } catch (RuntimeException notJson) {
+      // The plugin's own map, which its code may implement as it likes.
+      return null;
+    }
   }
 
   /** By stage, then order; an airlock lists a handler by its stage and simple name, so once. */

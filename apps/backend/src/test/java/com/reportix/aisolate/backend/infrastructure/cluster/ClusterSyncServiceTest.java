@@ -888,7 +888,7 @@ class ClusterSyncServiceTest {
         new JarInspector.Contents(
             "sha256:ab",
             10,
-            List.of(new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr")),
+            List.of(new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr", null)),
             List.of(),
             List.of(),
             "java"),

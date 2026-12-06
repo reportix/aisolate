@@ -191,6 +191,21 @@ class LendingEventsIntegrationTest {
     assertThat(events.list(space, "hr-contracts", null)).isEmpty();
   }
 
+  // Two tabs of one developer: the one that read before the newest row came answers last.
+  @Test
+  void givenARowMarkedSeen_whenAnOlderOneIsMarked_thenTheNewerStays() {
+    // Arrange
+    String space = unique("hr");
+    events.markSeen(space, "hr-contracts", JASMINE, 42);
+
+    // Act
+    events.markSeen(space, "hr-contracts", JASMINE, 41);
+
+    // Assert: and nobody else has been shown anything
+    assertThat(events.seen(space, "hr-contracts", JASMINE)).isEqualTo(42);
+    assertThat(events.seen(space, "hr-contracts", "eric@example.com")).isZero();
+  }
+
   private static LendingEvent lent(String space, String airlock, List<String> tools) {
     return new LendingEvent(
         0,

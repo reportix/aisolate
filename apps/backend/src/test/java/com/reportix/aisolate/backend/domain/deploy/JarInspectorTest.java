@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.domain.deploy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -91,6 +92,45 @@ class JarInspectorTest {
           }
           """);
 
+  /**
+   * A tool that tells the model its arguments, and one that tells it nothing: what a move of a
+   * lending compares (section 7.1 of the lending design).
+   */
+  private static final PluginJars.Plugin HEADCOUNT_TOOLS =
+      new PluginJars.Plugin(
+          "com.example.hr.HeadcountTools",
+          """
+          package com.example.hr;
+
+          import com.reportix.aisolate.sdk.*;
+          import java.util.List;
+          import java.util.Map;
+
+          public class HeadcountTools implements ToolPlugin {
+            public String name() {
+              return "headcount-tools";
+            }
+
+            public String dataSource() {
+              return "acme_hr";
+            }
+
+            public List<Entity> entities() {
+              return List.of();
+            }
+
+            public List<Tool> tools() {
+              return List.of(
+                  new Tool("read_headcount", "Counts a department's employees.",
+                      Map.of("type", "object",
+                          "properties", Map.of("department", Map.of("type", "string")),
+                          "required", List.of("department")),
+                      null),
+                  new Tool("read_anything", "Says nothing of its arguments.", null, null));
+            }
+          }
+          """);
+
   @Test
   void givenPluginsInAnyPackage_whenRead_thenEveryToolWithItsPluginAndDataSource() {
     // Arrange: a package with airlocks segments means nothing
@@ -104,14 +144,42 @@ class JarInspectorTest {
     assertThat(contents.tools())
         .containsExactly(
             new JarInspector.Tool(
-                "read_records", "Deep: at most 20 records.", "deep-tools", "acme_hr"),
+                "read_records", "Deep: at most 20 records.", "deep-tools", "acme_hr", Map.of()),
             new JarInspector.Tool(
-                "export_payslips", "Exports the user's payslips.", "payroll-tools", "acme_hr"));
+                "export_payslips",
+                "Exports the user's payslips.",
+                "payroll-tools",
+                "acme_hr",
+                Map.of()));
     assertThat(contents.digest()).isEqualTo(JarDigests.of(jar));
     assertThat(contents.size()).isEqualTo(jar.length);
     assertThat(
             ToolPlugin.class.getClassLoader().getResource("com/example/payroll/PayrollTools.class"))
         .isNull();
+  }
+
+  @Test
+  void givenATool_whenRead_thenItsInputSchema() {
+    // Arrange
+    byte[] jar = PluginJars.buildPluginJar(HEADCOUNT_TOOLS);
+
+    // Act
+    JarInspector.Contents contents = JarInspector.read(PythonArtifacts.write(jar));
+
+    // Assert: as the model sees it, and unknown for a tool that gives none
+    assertThat(contents.tools())
+        .extracting(JarInspector.Tool::name, JarInspector.Tool::inputSchema)
+        .containsExactly(
+            tuple(
+                "read_headcount",
+                Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of("department", Map.of("type", "string")),
+                    "required",
+                    List.of("department"))),
+            tuple("read_anything", null));
   }
 
   @Test

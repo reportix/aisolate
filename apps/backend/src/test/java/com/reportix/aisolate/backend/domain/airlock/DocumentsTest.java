@@ -114,8 +114,8 @@ class DocumentsTest {
             "sha256:ab",
             10,
             List.of(
-                new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr"),
-                new JarInspector.Tool("aggregate_records", "", "hr-tools", "acme_hr")),
+                new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr", null),
+                new JarInspector.Tool("aggregate_records", "", "hr-tools", "acme_hr", null)),
             List.of(new JarInspector.Handler("SalaryVerifier", "verifier", 1, null, List.of())),
             List.of(new JarInspector.RuleSet("hr.compensation", 2)),
             "java");
@@ -431,8 +431,8 @@ class DocumentsTest {
             digest,
             10,
             List.of(
-                new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr"),
-                new JarInspector.Tool("aggregate_records", "", "hr-tools", "acme_hr")),
+                new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr", null),
+                new JarInspector.Tool("aggregate_records", "", "hr-tools", "acme_hr", null)),
             List.of(
                 new JarInspector.Handler("HandbookPreparator", "context_prep", 1, null, List.of()),
                 new JarInspector.Handler("WindowMemory", "memory", 1, null, List.of()),

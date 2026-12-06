@@ -1,10 +1,13 @@
 package com.reportix.aisolate.backend.domain.audit;
 
+import com.reportix.aisolate.backend.domain.lending.LendingDTO;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +27,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class AuditRepository {
+
+  /** How many UTC days of lent calls {@link #lentCallsByDay} counts, today the last. */
+  public static final int LENT_CALL_DAYS = 30;
 
   /** The class half of the chain locks: apart from every other advisory lock of the backend. */
   private static final int CHAIN_LOCK = 0x41554454; // "AUDT"
@@ -286,6 +292,42 @@ public class AuditRepository {
                 rs.getLong("warn"),
                 rs.getLong("fail")))
         .single();
+  }
+
+  /**
+   * The calls a lending airlock lent to each borrowing airlock, by UTC day, in numbers alone: its
+   * {@code tool_call} lines that name a {@code borrower}, which only the body holds, so the body is
+   * read as JSON. A {@code refusal} is no call, and a call through the airlock's own door names no
+   * borrower: both stay in the audit, uncounted. People are the distinct {@code user_email} among
+   * the calls; a machine client's call, which names no person, counts as a call. No text and no
+   * e-mail is returned. Run inside {@link #becomeWriter}'s transaction, as {@link #countsOf} is.
+   *
+   * @param since the lines received from then on, so the trail's partitions before it are not read:
+   *     now less {@value #LENT_CALL_DAYS} days. The days counted are the {@value #LENT_CALL_DAYS}
+   *     whole UTC days after the one it falls in, today the last of them, so a borrower has at most
+   *     that many rows however a pod's clock dated its lines.
+   * @return by the borrower's space, its id, then the day
+   */
+  public List<LendingDTO.DayCount> lentCallsByDay(String space, String airlock, Instant since) {
+    LocalDate first = since.atOffset(ZoneOffset.UTC).toLocalDate().plusDays(1);
+    // ?? is the driver's escape for jsonb's key operator ?, which would read as a parameter.
+    return db.sql(
+            "SELECT b.borrower ->> 'space' AS borrower_space, b.borrower ->> 'airlock' AS"
+                + " borrower, (e.ts AT TIME ZONE 'UTC')::date AS day, count(*) AS calls,"
+                + " count(DISTINCT e.user_email) AS people FROM audit_events e CROSS JOIN LATERAL"
+                + " (SELECT e.body::jsonb -> 'borrower' AS borrower) b WHERE e.event = 'tool_call'"
+                + " AND e.space = ? AND e.airlock = ? AND e.received_at >= ? AND e.body::jsonb ??"
+                + " 'borrower' AND (e.ts AT TIME ZONE 'UTC')::date BETWEEN ? AND ? GROUP BY 1, 2,"
+                + " 3 ORDER BY 1, 2, 3")
+        .params(space, airlock, Timestamp.from(since), first, first.plusDays(LENT_CALL_DAYS - 1))
+        .query((rs, n) ->
+            new LendingDTO.DayCount(
+                rs.getString("borrower_space"),
+                rs.getString("borrower"),
+                rs.getObject("day", LocalDate.class),
+                rs.getLong("calls"),
+                rs.getLong("people")))
+        .list();
   }
 
   /**

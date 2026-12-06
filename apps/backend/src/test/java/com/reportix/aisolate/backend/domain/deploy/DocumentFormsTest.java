@@ -94,7 +94,7 @@ class DocumentFormsTest {
       new JarInspector.Contents(
           "sha256:ab",
           10,
-          List.of(new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr")),
+          List.of(new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr", null)),
           List.of(
               new JarInspector.Handler(
                   "HrDocumentsContextPreparator", "context_prep", 1, null, List.of()),

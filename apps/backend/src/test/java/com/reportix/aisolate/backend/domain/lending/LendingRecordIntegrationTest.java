@@ -664,6 +664,9 @@ class LendingRecordIntegrationTest {
     assertRecord(lender, lender.lent(JASMINE, "v1", new Borrower(BORROWERS, wc), READ));
   }
 
+  // Each reconciliation compares the whole install, so the next marked commit anywhere would
+  // record this change under its own actor. None comes between the SQL and the run here, so the
+  // schedule records it, as aisolate.
   @Test
   void givenAChangeNoServiceMarked_whenTheScheduleRuns_thenRecordedAsAisolate() {
     // Arrange: the lending written into the airlock's row by SQL, which no service saw

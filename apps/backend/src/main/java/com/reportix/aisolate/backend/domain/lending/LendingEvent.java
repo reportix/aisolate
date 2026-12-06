@@ -46,6 +46,26 @@ public record LendingEvent(
     String why,
     Boolean unseen) {
 
+  /** The same row, telling whether the developer reading it has been shown it. */
+  public LendingEvent withUnseen(Boolean unseen) {
+    return new LendingEvent(
+        id,
+        at,
+        actor,
+        event,
+        space,
+        airlock,
+        version,
+        borrower,
+        tools,
+        toolsBefore,
+        versionBefore,
+        borrowingVersion,
+        models,
+        why,
+        unseen);
+  }
+
   /** A borrowing airlock: its space comes with it, since an id can be freed and taken elsewhere. */
   public record Borrower(String space, String airlock) {}
 
