@@ -43,7 +43,8 @@
 # it has no spec.lending, stops and says what to run: this repository's crds/airlocks.yaml applied as the chart's
 # README updates CRDs, kubectl apply --server-side --force-conflicts -f crds/airlocks.yaml. A user who may not read
 # the definition gets a note, and the read-back below. With --lend the script writes on each lending Airlock (kubectl
-# patch --type merge, over the resourceVersion it read) spec.lending: version the lending version, and an entry
+# patch --type merge, over the resourceVersion it read, both made again when the controller wrote the Airlock's status
+# in between) spec.lending: version the lending version, and an entry
 # {space, airlock, tools: [--tool]} for the borrowing airlock, by its space and id, beside those it holds for other
 # airlocks; every patch is read back, and one the API server emptied fails at once. A lending to the borrowing airlock
 # that stood before the run and that the run changes or removes is said, its version and tools, before the first step
@@ -178,6 +179,8 @@ SILENT = ('{{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":{},
           '"labels":null,"obligations_hash":"","data_source":null}}')
 # How long the kubelet may take to refresh a pod's Secret files, and then some
 REFRESH = 120
+# How many times a patch of an Airlock is tried when something wrote the Airlock since it was read
+CONFLICTS = 5
 # The Airlock resource definition, as this repository's crds/airlocks.yaml names it, which holds spec.lending; the
 # chart's copy is a release's, and an install keeps the one it was first installed with
 CRD = "airlocks.aisolate.dev"
@@ -726,15 +729,14 @@ class Run:
         return key
 
     def names_the_borrower(self, line: dict) -> str:
-        """borrower is the borrowing space, airlock and version, written right after client."""
+        """borrower is the borrowing space, airlock and version. Its place on the line, right after client, is the
+        pod's line's and the conformance vectors hold it: the backend keeps a line's JSON with sorted keys
+        (docs/audit.md, Storage), so the line read here cannot show it."""
         b = self.borrower
         wanted = {"space": b.space, "airlock": b.airlock, "version": b.name}
         if line.get("borrower") != wanted:
             raise Failed(f"the line's borrower is {line.get('borrower')!r}, not {wanted}")
-        keys = list(line)
-        if "client" not in keys or keys.index("borrower") != keys.index("client") + 1:
-            raise Failed(f"borrower is not right after client: the line's members are {keys}")
-        return f"borrower {b.path} right after client"
+        return f"borrower {b.path}"
 
     def same_person(self, summary: dict, lender: Version, who: str) -> None:
         user, client = self.users[who]
@@ -758,10 +760,26 @@ class Run:
         log(f"{lost}: written again")
         return f" (lent again first, {await self.write_lendings([lender])})"
 
-    async def patch(self, lender: Version, patch: dict, holds, wanted: str) -> dict:
-        """One merge patch of a lending Airlock, then the Airlock read back: the API server takes a write that holds a
-        field its resource definition lacks, drops the field and says so on kubectl's standard error alone."""
-        await self.kubectl("patch", "airlocks.aisolate.dev", lender.airlock, "--type", "merge", "-p", json.dumps(patch))
+    async def patch(self, lender: Version, build, holds, wanted: str) -> dict | None:
+        """One merge patch of a lending Airlock, which ``build`` makes from the Airlock as just read (None: nothing to
+        write, and None is the answer), then the Airlock read back: the API server takes a write that holds a field
+        its resource definition lacks, drops the field and says so on kubectl's standard error alone. The patch is
+        over the resourceVersion read, and the controller writes the status of every Airlock of a space when a
+        lending in it changes: a write between the read and the patch is a conflict, after which both are made
+        again, CONFLICTS times at most."""
+        for left in reversed(range(CONFLICTS)):
+            patch = build(await self.resource("airlocks", lender.airlock))
+            if patch is None:
+                return None
+            try:
+                await self.kubectl("patch", "airlocks.aisolate.dev", lender.airlock, "--type", "merge", "-p",
+                                   json.dumps(patch))
+                break
+            except Failed as failure:
+                if "(Conflict)" not in str(failure) or not left:
+                    raise
+                log(f"Airlock {lender.airlock} was written between the read and the patch: read and patched again")
+                await asyncio.sleep(1)
         airlock = await self.resource("airlocks", lender.airlock)
         if not holds(airlock):
             cause = (self.crd_advice("most likely has no spec.lending, as kubectl's warning above may say")
@@ -811,7 +829,7 @@ class Run:
             if entry_for(airlock, b) is not None:
                 if self.replaced.get(lender.airlock, ("", False))[1] is False:
                     self.replaced[lender.airlock] = (described_lending(airlock, b), True)
-                await self.patch(lender, withdrawal_patch(airlock, b), lambda a: entry_for(a, b) is None,
+                await self.patch(lender, lambda a: withdrawal_patch(a, b), lambda a: entry_for(a, b) is None,
                                  f"without an entry for {b.airlock}")
         stale = [v for v in writing if (v.space, v.airlock) in before]
         if stale:
@@ -823,11 +841,11 @@ class Run:
                         f"after {took:.0f} s")
         for lender in writing:
             try:
-                patch = lending_patch(await self.resource("airlocks", lender.airlock), lender, b, tool)
+                await self.patch(lender, lambda a, v=lender: lending_patch(a, v, b, tool),
+                                 lambda a, v=lender: lends_exactly(a, v, b, tool),
+                                 f"lending {tool} to {b.space}/{b.airlock} from {lender.name}")
             except Precondition as refused:
                 raise Failed(str(refused)) from None
-            await self.patch(lender, patch, lambda a, v=lender: lends_exactly(a, v, b, tool),
-                             f"lending {tool} to {b.space}/{b.airlock} from {lender.name}")
             done.append(f"{lender.airlock} written and read back")
 
         def unnamed(probe: dict) -> list[str]:
@@ -863,11 +881,9 @@ class Run:
         removed, failed = [], []
         for lender in self.lenders:
             try:
-                airlock = await self.resource("airlocks", lender.airlock)
-                patch = withdrawal_patch(airlock, self.borrower)
-                if patch is not None:
-                    await self.patch(lender, patch, lambda a: entry_for(a, self.borrower) is None,
-                                     f"without an entry for {self.borrower.airlock}")
+                if await self.patch(lender, lambda a: withdrawal_patch(a, self.borrower),
+                                    lambda a: entry_for(a, self.borrower) is None,
+                                    f"without an entry for {self.borrower.airlock}") is not None:
                     removed.append(lender.airlock)
             except (Failed, ValueError, OSError, subprocess.SubprocessError) as failure:
                 # A Failed is its own sentence; anything else is named by its type too, as its trace would have
@@ -1396,4 +1412,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    # A line at a time into a pipe too, so that a run watched through tee shows its steps as they end
+    sys.stdout.reconfigure(line_buffering=True)
     asyncio.run(main())
