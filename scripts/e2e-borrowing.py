@@ -23,18 +23,18 @@
 #      each ask has neither the call nor unavailable, and l has no line of the outsider since the run's start: a person
 #      the lending airlock does not admit is not offered its tools, and learns nothing of why.
 #
-# Then per borrower: 5. its door's tools/list through the tool caller lists its own tools alone, no borrowed tool in
-# any form. Per lender, for both borrowers: 6. the lending withdrawn (both borrowing airlocks' entries removed from l's
-# spec.lending, read back, then waited for until each borrower's lending Secret names l no more and l's names neither,
-# and the kubelet's time more): each borrower's JSON answer to l's question holds {call_id: null, tool: <l>/<tool>,
-# error: not_lent} and its exchange line (found by the answer's trace_id) has unavailable naming <l>/<tool> with
-# not_lent; 7. the lending written again; 8. l's airlock pod deleted, and once its Service has no ready endpoint, each
-# borrower asked at once: its answer holds {call_id: null, tool: <l>/<tool>, error: lender_unreachable}; a borrower
-# whose answer does not is asked again, at most three tries in all, its pod deleted again first if a new one is Ready
-# by then; the step ends once l has a Ready airlock pod again. With --lend the run starts by writing the four lendings,
-# and with --withdraw it ends by removing them. One PASS or FAIL line a step; the first FAIL prints the step's output
-# and, from the cluster, the versions' pods, their logs and the lending Airlocks' lending and problems, and exits 1.
-# The last line says what the run leaves behind.
+# Then per borrower: 5. its door's tools/list through the tool caller, while the lendings stand, lists its own tools
+# alone, no borrowed tool in any form. Per lender, for both borrowers: 6. the lending withdrawn (both borrowing
+# airlocks' entries removed from l's spec.lending, read back, then waited for until each borrower's lending Secret names
+# l no more and l's names neither, and the kubelet's time more): each borrower's JSON answer to l's question holds
+# {call_id: null, tool: <l>/<tool>, error: not_lent} and its exchange line (found by the answer's trace_id) has
+# unavailable naming <l>/<tool> with not_lent; 7. the lending written again; 8. l's airlock pod deleted, and once its
+# Service has no ready endpoint, each borrower asked at once: its answer holds {call_id: null, tool: <l>/<tool>, error:
+# lender_unreachable}; a borrower whose answer does not is asked again, at most three tries in all, its pod deleted
+# again first if a new one is Ready by then; the step ends once l has a Ready airlock pod again. With --lend the run
+# starts by writing the four lendings, and with --withdraw it ends by removing them. One PASS or FAIL line a step; the
+# first FAIL prints the step's output and, from the cluster, the versions' pods, their logs and the lending Airlocks'
+# lending and problems, and exits 1. The last line says what the run leaves behind.
 #
 # The lendings. Each lending version lends its --tool to both borrowing airlocks: spec.lending of its Airlock, {version,
 # to: [{space, airlock, tools: [tool]}]}, which the install's Airlock resource definition must have (the chart installs
@@ -49,7 +49,7 @@
 # backend, the backend writes each Airlock whole at each resync (AISOLATE_CLUSTER_RESYNC, five minutes by default),
 # which drops a lending written by hand, and the controller closes its network path at once, the files following within
 # a minute: a borrowing pod then reports the lending airlock unreachable, then its tool not lent. So every ask that
-# needs the lendings standing (steps 1, 4 and 8) is made between two readings of the four lendings and Secrets: when
+# needs the lendings standing (steps 1, 4, 5 and 8) is made between two readings of the four lendings and Secrets: when
 # they differ, a resync came in between, and with --lend the lendings are written again, waited for and the ask made
 # again, three tries at most; a lending found dropped before an ask is written again first, which the step's line says.
 # Without --lend that step fails, naming the resync. Start a run right after a resync: the first five minutes go
@@ -758,12 +758,17 @@ class Run:
 
     # Step 5
     async def door_lists_own(self, b: Version) -> str:
-        async with httpx2.AsyncClient(timeout=60) as auth:
-            headers = await self.bearer(auth, "tool_caller")
-        async with (httpx2.AsyncClient(timeout=60, headers=headers) as http,
-                    Client(streamable_http_client(self.endpoint(b, "mcp"), http_client=http)) as client):
-            listed = await client.list_tools()
-        names = [tool.name for tool in listed.tools]
+        async def listing() -> list[str]:
+            async with httpx2.AsyncClient(timeout=60) as auth:
+                headers = await self.bearer(auth, "tool_caller")
+            async with (httpx2.AsyncClient(timeout=60, headers=headers) as http,
+                        Client(streamable_http_client(self.endpoint(b, "mcp"), http_client=http)) as client):
+                listed = await client.list_tools()
+            return [tool.name for tool in listed.tools]
+
+        # Listed while the lendings stand: a door that leaked a borrowed tool only while it is lent would list nothing
+        # of it in the minutes after a resync dropped the lending, and pass for nothing
+        names, again = await self.lent(listing)
         log(f"tools/list at {b.path}'s door: {names}")
         forms = {form for l in self.lenders for form in (l.borrowed, l.model_name)}
         borrowed = [n for n in names if n in forms or "/" in n or "__" in n]
@@ -771,8 +776,8 @@ class Run:
             raise Failed(f"the door lists {borrowed}, borrowed tools")
         if names != b.own:
             raise Failed(f"the door lists {names}; the version's own tools, in its order, are {b.own}")
-        return (f"tools/list through {self.tool_caller}: {names}, its own tools; neither "
-                f"{', '.join(sorted(forms))} nor any name of a borrowed tool's form")
+        return (f"tools/list through {self.tool_caller}, the lendings standing: {names}, its own tools; neither "
+                f"{', '.join(sorted(forms))} nor any name of a borrowed tool's form{again}")
 
     # Step 6
     async def withdrawn(self, l: Version) -> str:
