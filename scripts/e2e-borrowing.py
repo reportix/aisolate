@@ -862,8 +862,9 @@ class Run:
             raise Failed(f"{', '.join(b.airlock for b in pending)}: no answer held {{call_id: null, tool: "
                          f"{l.borrowed}, error: lender_unreachable}} in {ASKS} tries: {' | '.join(tries)}")
         return (f"{deleted} airlock pod{'s' if deleted > 1 else ''} of {l.path} deleted, each borrower asked at once "
-                f"once its Service had no ready endpoint: {'; '.join(found)}; a new pod Ready "
-                f"{time.monotonic() - started:.0f} s after the last answer" + again)
+                f"once its Service had no ready endpoint: {'; '.join(found)}"
+                + (f"; tries before: {' | '.join(tries)}" if tries else "")
+                + f"; its new pod Ready {time.monotonic() - started:.0f} s after the answers{again}")
 
     async def lend(self) -> str:
         names = " and ".join(f"{b.space}/{b.airlock}" for b in self.borrowers)
