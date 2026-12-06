@@ -77,16 +77,26 @@ public record Lent(List<Entry> to) {
    * {@link #parse} refuses. Never throws.
    */
   public static Lent read(String dir) {
+    String text = readText(dir, FILE);
+    return text == null ? NOTHING : parse(text);
+  }
+
+  /**
+   * The text of the file of that name in that directory, as both readers of the version's lending
+   * directory read it ({@link #read}, {@link Borrowed#read}); null for a null or blank directory
+   * and for a file that cannot be read. Never throws, never logs.
+   */
+  static String readText(String dir, String name) {
     // A blank directory would resolve the file against the pod's working directory
     if (dir == null || dir.isBlank()) {
-      return NOTHING;
+      return null;
     }
     try {
-      return parse(Files.readString(Path.of(dir, FILE), StandardCharsets.UTF_8));
+      return Files.readString(Path.of(dir, name), StandardCharsets.UTF_8);
     } catch (IOException | InvalidPathException e) {
       // Absent, unreadable or not UTF-8: a file the pod cannot read lends nothing. The exception
-      // is dropped, not logged, so that no part of the file reaches a line.
-      return NOTHING;
+      // is dropped, not logged, so that no part of the file, a secret among it, reaches a line.
+      return null;
     }
   }
 

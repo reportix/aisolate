@@ -1,10 +1,5 @@
 package com.reportix.aisolate.config;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -88,17 +83,9 @@ public record Borrowed(List<Entry> lendings) {
    * {@link #parse} refuses. Never throws.
    */
   public static Borrowed read(String dir) {
-    // A blank directory would resolve the file against the pod's working directory
-    if (dir == null || dir.isBlank()) {
-      return NOTHING;
-    }
-    try {
-      return parse(Files.readString(Path.of(dir, FILE), StandardCharsets.UTF_8));
-    } catch (IOException | InvalidPathException e) {
-      // Absent, unreadable or not UTF-8: a file the pod cannot read lends nothing. The exception
-      // is dropped, not logged, so that no part of the file, a secret among it, reaches a line.
-      return NOTHING;
-    }
+    // Read as lent.json is read, from the same directory, by the one reader of both files
+    String text = Lent.readText(dir, FILE);
+    return text == null ? NOTHING : parse(text);
   }
 
   /**
