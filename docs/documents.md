@@ -273,7 +273,7 @@ credentials, and its NetworkPolicy reaches those models' hosts alone ([Configura
 
 An airlock lends tools of one of its versions to other airlocks with a `lending` block on its `Airlock`. The airlock
 that lends names each airlock that may borrow, and which tools; a borrowing airlock declares nothing on its own
-`Airlock`. The controller prepares a lending, and no pod serves or calls a lent tool yet.
+`Airlock`. The controller prepares a lending, and the lending airlock's pod serves the lent tools at its lending entry ([Security, The lending entry's path](security.md#the-lending-entrys-path)); no airlock pod calls one yet.
 
 ```yaml
 apiVersion: aisolate.dev/v1
@@ -305,8 +305,9 @@ tells ([What a lending leaves out](#what-a-lending-leaves-out)). A `lending` blo
 [revision](#names-ids-and-revision): the version's pods are served the `Airlock` without it, so making, changing or
 withdrawing a lending restarts no pod.
 
-Nothing is lent by default. A lending is the lending team's trust in the borrowing team: once a lent tool can be
-called, its rows reach the borrowing airlock's pod, its handlers and its model.
+Nothing is lent by default. A lending is the lending team's trust in the borrowing team: the rows of a lent call
+reach the borrowing airlock's pod, its handlers and its model, and the lending team sees, on the line of every lent
+call, who uses the borrowing airlock ([Audit trail, A lent call](security.md#a-lent-call)).
 
 **Where the block is written.** A deploy refuses a `lending` block in a project's `aisolate.yaml`, since it would read
 and drop it, and a developer would believe a lending made or withdrawn:

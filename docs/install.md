@@ -500,5 +500,9 @@ helm test aisolate --namespace aisolate
 ```
 
 `helm test` proves from inside the cluster that an airlock pod and an MCP server are unreachable except through the
-ingress. It does not probe the lending port, 8082, which a lending version's airlock pod also opens to the airlock pods
-of its borrowers ([Security, Lending between airlocks](security.md#lending-between-airlocks)).
+ingress. A lending version's airlock pod also opens its lending port, 8082, to the airlock pods of its borrowers
+([Security, Lending between airlocks](security.md#lending-between-airlocks)), and the test probes that port for the
+airlock pod Services the chart's `test.lendingServices` lists (`<space>-<airlock>-<version>-airlock`, none by
+default, so no probe is made until you name one). From the test pod, which is no borrowing airlock's pod, nothing may
+answer at `http://<service>:8082/lending/mcp`: an answer of any kind, a 404 included, fails the test, since it proves
+the NetworkPolicy of that port is not enforced. A Service that is not present is skipped.

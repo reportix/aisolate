@@ -126,7 +126,7 @@ inputs is pinned, case by case, in [`conformance/cases`](../conformance/README.m
 | | Airlock pod | MCP server |
 |---|---|---|
 | Container | `airlock` | `tools` |
-| Ports | `http` 8080 (Service 8080), `lending` 8082 (a chat version's: Service 8082, on no Ingress, [Lending](#lending)), `management` 9464 | `http` 8081 (Service 8081), `management` 9464 |
+| Ports | `http` 8080 (Service 8080), `lending` 8082 (a chat version's: Service 8082, on no Ingress, the lending entry, [Lending](#lending)), `management` 9464 | `http` 8081 (Service 8081), `management` 9464 |
 | Replicas, strategy | `platform.airlock.replicas`, `Recreate` | 1, `Recreate` |
 | Resources | `platform.airlock.resources` | `platform.toolServer.resources` |
 
@@ -220,6 +220,23 @@ Secret holds two files, always both:
 The MCP server mounts `lent.json` alone, so it holds hashes and no secret. Every chat version of a borrowing airlock
 holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
 
+**The lending entry.** The airlock pod serves the lending port, 8082, whenever the controller names a lending
+directory, so every chat version's pod does and a gateway's does not. The Java airlock's property is
+`aisolate.lending.dir` (the variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port
+`aisolate.lending.port`, 8082; the Python airlock reads the variable and serves the port as a third server of its own.
+On it `POST /lending/mcp` is the lending entry, which a borrowing airlock's pod asks for the tools this version lends it
+([Security, The lending entry's path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no
+airlock pod calls it yet. Everything else on that port, and the lending path on any other, is the same 404. A pod that
+serves no version, several or a gateway answers the 404 whatever the secret, and so does a pod whose version lends
+nothing.
+
+Both pods read `lent.json` at each request, and nothing is cached between two: the airlock pod for each request at the
+entry, the MCP server for each call that carries the lending's mark (`_meta.borrower`), so a lending made, changed or
+withdrawn holds at the next request after the kubelet has refreshed the file, with no restart. A file that is missing,
+unreadable or not the controller's lends nothing. The MCP server reads it for no other call. The entry never reads the
+lending airlock's `callers` or `toolCallers`: the lending stands in their place, and a machine client is admitted by
+the airlock's own `access.clients` alone ([Security, The gates](security.md#the-gates)).
+
 Each lending has a Secret of its own, `lending.<lender>.<borrower>` (airlock ids hold no dot, so the name reads one
 way): Opaque, with the keys `secret`, 43 characters, the base64url form without padding of 32 random bytes, and
 `lending`, the lending as JSON, which no reconciler reads back. Its labels are `aisolate.dev/managed-by: controller`,
@@ -236,7 +253,7 @@ Making, changing or withdrawing a lending restarts no pod of either airlock and 
 no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
 change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
-([Documents](documents.md#what-a-lending-leaves-out)). The controller prepares a lending; nothing answers on 8082 yet.
+([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082 (above); no airlock pod calls it yet.
 
 ### A gateway pod
 
