@@ -870,7 +870,9 @@ class Run:
                                      f"without an entry for {self.borrower.airlock}")
                     removed.append(lender.airlock)
             except (Failed, ValueError, OSError, subprocess.SubprocessError) as failure:
-                failed.append(f"Airlock {lender.airlock}: {failure}")
+                # A Failed is its own sentence; anything else is named by its type too, as its trace would have
+                said = str(failure) if isinstance(failure, Failed) else f"{type(failure).__name__}: {failure}"
+                failed.append(f"Airlock {lender.airlock}: {said}")
         if failed:
             raise Failed(f"the entry for {self.borrower.airlock} removed from {removed or 'no Airlock'}; not from "
                          + "; nor from ".join(failed))
@@ -1089,31 +1091,38 @@ class Run:
     # The entry's own reasons for a failure are in its pods' logs, not in what it answered: a FAIL shows them, with the
     # lending Airlock's block and problems, which say why a lending does not hold.
     def diagnose(self, lender: Version | None) -> None:
-        def kubectl(*words: str) -> str:
-            # The other calls' 120 s: a hung API server must not hang a FAIL's diagnosis
-            try:
-                done = subprocess.run(self.kubectl_command(*words), check=False, capture_output=True, text=True,
-                                      timeout=120)
-            except subprocess.TimeoutExpired:
-                return f"kubectl {' '.join(words[:3])}… gave no answer in 120 s\n"
-            return done.stdout + done.stderr
+        def kubectl(*words: str) -> tuple[str, str]:
+            # What kubectl wrote and what it said of itself, apart: its complaint is no pod's name. The other calls'
+            # 120 s, which diagnose lets end it
+            done = subprocess.run(self.kubectl_command(*words), check=False, capture_output=True, text=True,
+                                  timeout=120)
+            return done.stdout, done.stderr
+
+        def shown(*words: str) -> str:
+            return scrub("".join(kubectl(*words)))
 
         print(f"--- the cluster at the failure (namespace {self.args.namespace}; the client ran in {self.pod})")
-        for each in [lender] if lender else self.lenders:
-            selector = f"aisolate.dev/space={each.space},aisolate.dev/airlock={each.airlock}"
-            print(scrub(kubectl("get", "pods", "-l", selector, "-o", "wide")), end="")
-            for pod in kubectl("get", "pods", "-l", selector, "-o", "name").split():
-                print(f"--- logs {pod}")
-                print(scrub(kubectl("logs", pod, "--all-containers", "--prefix", "--tail=60")), end="")
-            airlock = kubectl("get", "airlocks.aisolate.dev", each.airlock, "-o", "json")
-            try:
-                held = json.loads(airlock)
-                airlock = json.dumps({"spec.lending": lending_of(held) or None,
-                                      "status.problems": (held.get("status") or {}).get("problems")})
-            except ValueError:
-                pass
-            print(f"--- Airlock {each.airlock}")
-            print(scrub(airlock.strip()))
+        try:
+            for each in [lender] if lender else self.lenders:
+                selector = f"aisolate.dev/space={each.space},aisolate.dev/airlock={each.airlock}"
+                print(shown("get", "pods", "-l", selector, "-o", "wide"), end="")
+                pods, complaint = kubectl("get", "pods", "-l", selector, "-o", "name")
+                print(scrub(complaint), end="")
+                for pod in pods.split():
+                    print(f"--- logs {pod}")
+                    print(shown("logs", pod, "--all-containers", "--prefix", "--tail=60"), end="")
+                airlock = "".join(kubectl("get", "airlocks.aisolate.dev", each.airlock, "-o", "json"))
+                try:
+                    held = json.loads(airlock)
+                    airlock = json.dumps({"spec.lending": lending_of(held) or None,
+                                          "status.problems": (held.get("status") or {}).get("problems")})
+                except ValueError:
+                    pass
+                print(f"--- Airlock {each.airlock}")
+                print(scrub(airlock.strip()))
+        # A hung API server must not hang a FAIL's diagnosis: the first call it leaves unanswered is the last made
+        except subprocess.TimeoutExpired:
+            print("--- kubectl gave no answer in 120 s: the diagnosis ends here")
 
 
 async def step(run: Run, title: str, work, version: Version | None = None) -> None:
