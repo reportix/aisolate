@@ -559,8 +559,9 @@ async def read_at_most(request: Request, limit: int) -> bytes | None:
 
 
 def problem_document(status: int, detail: str | None = None, headers: dict[str, str] | None = None) -> Response:
-    """The Java pod's problem document for what the door, or the lending entry, refuses before the body is read:
-    ``title``, ``status`` and, when there is one, ``detail``."""
+    """The Java pod's problem document for what the door, or the lending entry, refuses before the body is read, and
+    for the lending entry's 503 and 500, which come after it: ``title``, ``status`` and, when there is one,
+    ``detail``."""
     body: dict[str, Any] = {"title": HTTPStatus(status).phrase, "status": status}
     if detail is not None:
         body["detail"] = detail

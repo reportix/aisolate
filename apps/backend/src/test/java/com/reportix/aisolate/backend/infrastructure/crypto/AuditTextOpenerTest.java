@@ -180,7 +180,10 @@ class AuditTextOpenerTest {
         .isEqualTo(written.path("tools").path(0).path("args"));
     assertThat(clear.path("borrower"))
         .isEqualTo(stored.path("borrower"))
-        .isEqualTo(written.path("borrower"));
+        .isEqualTo(written.path("borrower"))
+        .isEqualTo(
+            SealedLines.JSON.readTree(
+                "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"version\":\"v1\"}"));
     assertThat(clear.path("text").asString()).isEqualTo("clear");
   }
 

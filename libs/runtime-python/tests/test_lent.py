@@ -27,6 +27,13 @@ def _beside_to(value: str) -> str:
     return '{"v":' + value + "," + _lent_file("planning", "workforce-cost")[1:]
 
 
+class _PathThatRaises:
+    """A path-like object whose ``__fspath__`` raises, as one of another library's may."""
+
+    def __fspath__(self) -> str:
+        raise RuntimeError("no path")
+
+
 @pytest.mark.parametrize(
     ("directory", "lends"),
     [
@@ -36,10 +43,13 @@ def _beside_to(value: str) -> str:
         (lambda here: "\t", False),
         (lambda here: bytes(here / "lending"), False),
         (lambda here: 7, False),
+        (lambda here: Path(""), False),
+        (lambda here: _PathThatRaises(), False),
         (lambda here: str(here / "lending"), True),
         (lambda here: here / "lending", True),
     ],
-    ids=["none", "empty", "a space", "a tab", "a path as bytes", "a number", "a path as a str", "a path"],
+    ids=["none", "empty", "a space", "a tab", "a path as bytes", "a number", "an empty path",
+         "a path whose __fspath__ raises", "a path as a str", "a path"],
 )
 def test_given_a_directory_when_read_then_its_file_only_for_a_str_or_a_path_that_is_not_blank(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: Callable[[Path], object], lends: bool) -> None:

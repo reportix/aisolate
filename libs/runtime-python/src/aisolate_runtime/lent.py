@@ -76,10 +76,16 @@ NOTHING: Final = Lent()
 
 
 def read(directory: str | os.PathLike[str] | None) -> Lent:
-    """The file of that directory, a ``str`` or a path; :data:`NOTHING` for anything else, for a blank directory and
-    for any file :func:`parse` refuses. Never raises."""
+    """The file of that directory, a ``str`` or a path; :data:`NOTHING` for anything else, for a blank directory, for
+    a path that names the working directory and for any file :func:`parse` refuses. Never raises."""
     if isinstance(directory, os.PathLike):
-        directory = os.fspath(directory)
+        try:
+            directory = os.fspath(directory)
+        except Exception:  # noqa: BLE001 - a path-like's own __fspath__ may raise anything, and read never raises
+            return NOTHING
+        # pathlib reads Path("") as Path("."), so an empty path would lead to the working directory as a blank str does
+        if directory == os.curdir:
+            return NOTHING
     # A blank directory would resolve the file against the pod's working directory. strip() takes a few characters for
     # white space that Java's isBlank does not (a no-break space), so it errs toward lending nothing.
     if not isinstance(directory, str) or not directory.strip():
