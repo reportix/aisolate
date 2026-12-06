@@ -321,7 +321,11 @@ class DoorIntegrationTest {
             JSON.readTree(
                 "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\","
                     + "\"text\":\"the tool server could not be reached\"}],\"isError\":true}}"));
-    assertThat(log.getAll()).contains("IllegalStateException");
+    // Named as the door's call, so the pod's log tells it from a lent one
+    assertThat(log.getAll())
+        .contains(
+            "the door's call to tool aggregate_records of hr-acme/acme-hr/v1 failed:"
+                + " IllegalStateException");
     assertThat(List.of(response.body(), log.getAll()))
         .allSatisfy(text ->
             assertThat(text).doesNotContain(TOKEN_IN_THE_FAILURE, STATEMENT_IN_THE_FAILURE));

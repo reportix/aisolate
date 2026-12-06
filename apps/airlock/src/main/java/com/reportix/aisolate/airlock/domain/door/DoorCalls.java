@@ -19,6 +19,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.io.JsonStringEncoder;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -284,10 +285,16 @@ public class DoorCalls {
 
   /**
    * How the pod's log names a call, so a lent call is told from one through the door: by the
-   * borrowing airlock, which the lending's entry names, never by what proved it.
+   * borrowing airlock, which the lending's entry names, never by what proved it. Escaped as a JSON
+   * string: the lent file's reader takes any non-empty string as that id, and a newline in it would
+   * start a line of its own on stdout.
    */
   private static String callOf(String borrower) {
-    return borrower == null ? "the door's call" : "the lent call from " + borrower;
+    return borrower == null
+        ? "the door's call"
+        : "the lent call from \""
+            + new String(JsonStringEncoder.getInstance().quoteAsCharArray(borrower))
+            + "\"";
   }
 
   /** A call that produced no evidence: the caller gets the sentence, the line no arguments. */

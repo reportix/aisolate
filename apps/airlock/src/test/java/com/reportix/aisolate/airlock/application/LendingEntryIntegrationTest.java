@@ -176,7 +176,8 @@ class LendingEntryIntegrationTest {
 
     /**
      * The version's MCP server: read_records answers a person's row, its silent deny for a call
-     * that asks for it, or fails as an MCP client's failure reads for one that asks for that.
+     * that asks for it, a text that is no evidence for one that asks for that, or fails as an MCP
+     * client's failure reads for one that asks for that.
      */
     @Bean
     @Primary
@@ -187,6 +188,9 @@ class LendingEntryIntegrationTest {
               args -> {
                 if (args.containsKey("deny")) {
                   return SILENT_DENY;
+                }
+                if (args.containsKey("unreadable")) {
+                  return "entity,row_count";
                 }
                 if (args.containsKey("boom")) {
                   throw new IllegalStateException(
@@ -637,7 +641,7 @@ class LendingEntryIntegrationTest {
     // Named as a lent call, by its borrower, so the lending pod's log tells it from a door call
     assertThat(log.getAll())
         .contains(
-            "the lent call from workforce-cost to tool read_records of hr-acme/hr-contracts/v2"
+            "the lent call from \"workforce-cost\" to tool read_records of hr-acme/hr-contracts/v2"
                 + " failed: IllegalStateException");
     assertThat(List.of(response.body(), log.getAll()))
         .allSatisfy(text ->
@@ -649,6 +653,42 @@ class LendingEntryIntegrationTest {
           assertThat(line.path("tools").path(0).path("error").asString())
               .isEqualTo(ToolCallFailedException.FAILED);
         });
+  }
+
+  @Test
+  void givenTheMcpServerAnswersNoEvidence_whenALentToolIsCalled_thenTheLogNamesTheLentCall(
+      CapturedOutput log) {
+    // Act
+    HttpResponse<String> response =
+        entry(eric, SECRET, call("read_records", "{\"entity\":\"hr\",\"unreadable\":true}"));
+
+    // Assert: the borrower is told the pod's sentence; the log names the call by its borrower and
+    // the parser's failure by its type, never the text, which holds rows
+    assertThat(response.body()).contains(DoorCalls.UNREADABLE);
+    assertThat(log.getAll())
+        .contains(
+            "the lent call from \"workforce-cost\" to tool read_records of hr-acme/hr-contracts/v2"
+                + " returned no evidence: ")
+        .doesNotContain("entity,row_count");
+  }
+
+  @Test
+  void givenABorrowersIdHoldingALineBreak_whenItsLentCallFails_thenTheLogNamesItOnOneLine(
+      CapturedOutput log) throws IOException {
+    // Arrange: the lent file's reader takes any non-empty string as the borrowing airlock's id
+    LentFixture.write(
+        lending,
+        LentFixture.TEXT.replace("\"workforce-cost\"", "\"workforce-cost\\nforged line\""));
+
+    // Act
+    entry(eric, SECRET, call("read_records", "{\"entity\":\"hr\",\"boom\":true}"));
+
+    // Assert: escaped as a JSON string, so the id starts no line of its own on stdout
+    assertThat(log.getAll())
+        .contains(
+            "the lent call from \"workforce-cost\\nforged line\" to tool read_records of"
+                + " hr-acme/hr-contracts/v2 failed: IllegalStateException")
+        .doesNotContain("\nforged line");
   }
 
   static Stream<Arguments> requestsAtTheEntry() {

@@ -421,12 +421,29 @@ async def test_given_the_mcp_client_throws_quoting_a_token_and_the_secret_when_a
         assert response.json() == {"jsonrpc": "2.0", "id": 3, "result": {
             "content": [{"type": "text", "text": "the tool server could not be reached"}], "isError": True}}
         # Named as a lent call, by its borrower, so the lending pod's log tells it from a door call
-        assert ("the lent call from workforce-cost to tool read_records of hr-acme/hr-contracts/v2 failed: "
+        assert ('the lent call from "workforce-cost" to tool read_records of hr-acme/hr-contracts/v2 failed: '
                 "RuntimeError") in caplog.text
         for text in (response.text, caplog.text):
             assert TOKEN_IN_THE_FAILURE not in text and SECRET not in text and lent.sha256_hex(SECRET) not in text
         [line] = lines(pod.out)
         assert (line["outcome"], line["tools"][0]["error"]) == ("error", "failed")
+
+
+async def test_given_a_borrowers_id_holding_a_line_break_when_its_lent_call_fails_then_the_log_names_it_on_one_line(
+        lent_dir, caplog):
+    # Arrange: the lent file's reader takes any non-empty string as the borrowing airlock's id
+    (lent_dir / lent.FILE).write_text(LENT["file"].replace('"workforce-cost"', '"workforce-cost\\nforged line"'),
+                                      encoding="utf-8")
+    async with lending_pod(Tools(RuntimeError("relay failed"), listed=LENT_LISTED), lent_dir) as pod:
+
+        # Act
+        with caplog.at_level(logging.DEBUG):
+            await _entry(pod, ERIC, SECRET, _call("read_records", '{"entity":"hr"}'))
+
+        # Assert: escaped as a JSON string, as the Java pod logs it, so the id starts no line of its own
+        assert ('the lent call from "workforce-cost\\nforged line" to tool read_records of hr-acme/hr-contracts/v2 '
+                "failed: RuntimeError") in caplog.text
+        assert "\nforged line" not in caplog.text
 
 
 JSON = "application/json"

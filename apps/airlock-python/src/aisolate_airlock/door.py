@@ -421,8 +421,12 @@ class Door:
                                     structured_content=json.loads(text), is_error=False)
 
     def _who(self, caller: DoorCaller) -> str:
-        """A call as the pod's log names it: the door's, or a lent one by its borrowing airlock, never its secret."""
-        return "the door's call" if caller.borrower is None else f"the lent call from {caller.borrower['airlock']}"
+        """A call as the pod's log names it: the door's, or a lent one by its borrowing airlock, never its secret. The
+        airlock escaped as a JSON string, as the Java pod logs it: the lent file's reader takes any non-empty string as
+        that id, and a newline in it would start a line of its own."""
+        if caller.borrower is None:
+            return "the door's call"
+        return f"the lent call from {jsonw.dumps(caller.borrower['airlock'])}"
 
     async def _answer(self, caller: DoorCaller, span) -> tuple[types.CallToolResult, dict]:
         """What the caller gets, and the call's entry on its line. What the caller gets is closed: the server's text
