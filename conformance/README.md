@@ -46,7 +46,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
 | `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
 | `cases/lending/borrowed-file.json` | What a chat version's airlock borrows, as its pod reads `borrowed.json` at each exchange: the file the controller's or nothing, each lending's address derived from its own fields, its secret, its tools | `Borrowed.read`, `Borrowed.parse`, `Borrowed.address`, `Lent.isSecret`, `Names.SLUG`, `Names.VERSION_LABEL` | `libs/config` `BorrowedFileConformanceTest` | `libs/runtime-python/tests/conformance/test_borrowed_file.py` (the shared `borrowed.read`) |
-| `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
+| `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings, the very requests a borrowing pod sends (`lending/borrowing.json`) | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
+| `cases/lending/borrowing.json` | What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which borrowed tools the model is offered, under which name and description, each unavailable one told before the model with its word, the request each lending entry receives (address, headers, body), what each answer of a list and a call comes to, the three calls, the tester check first, nothing kept between exchanges, the door and the exchange's budget, the stream and the line's `tools` and `unavailable` | `ChatExchange`, `BorrowedToolCallback`, `HttpLenders`, `AgentLoopService`, `ExchangeAudit` | `apps/airlock` `BorrowingConformanceTest` | `apps/airlock-python/tests/conformance/test_borrowing.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -1493,10 +1494,12 @@ pod reads (`Borrowed`) stay in step.
 ## lending/entry.json
 
 The lending entry of a chat version's pod, `POST /lending/mcp` on its lending port, as a borrowing airlock's pod meets
-it. Shared inputs: `token`, `public_url`, `tool_server` and `limit`, `door/door.json`'s (two calls a minute on one
-pod); `version`, the version the pod serves and lends from, `hr-acme/hr-contracts/v2` (`roles` the space's and the
-airlock's together, `callers` `acme-chat`, `clients` `reporter`, `toolCallers` `agents`, `tools` `read_records`,
-`aggregate_records`, `count_records`); `secrets`, `lending/lent-file.json`'s two secrets by borrowing airlock; and
+it. Shared inputs: `token`, `public_url` and `limit`, `door/door.json`'s (two calls a minute on one pod);
+`tool_server`, `door/door.json`'s with `read_headcount` and `read_salaries` besides, each listed and answered as
+`hr-contracts` lists and answers it in `lending/borrowing.json`; `version`, the version the pod serves and lends from,
+`hr-acme/hr-contracts/v2` (`roles` the space's and the airlock's together, `callers` `acme-chat`, `clients`
+`reporter`, `toolCallers` `agents`, `tools` `read_records`, `aggregate_records`, `count_records`, `read_headcount`,
+`read_salaries`); `secrets`, `lending/lent-file.json`'s two secrets by borrowing airlock; and
 `lent`, the text of the pod's `lent.json`: `budget-view` of `finance` is lent `aggregate_records`, `workforce-cost` of
 `planning` is lent `read_records`, `count_records`, which the MCP server does not list, and `read_all_records`, which
 the version does not list, each entry the hash of its secret.
@@ -1592,6 +1595,15 @@ What is pinned, in the order the entry checks:
   lending withdrawn is the 404 at the next request, a lending made anew is served at the next.
 - **The trace** (`a-proven-pods-trace`, `a-trace-at-the-door`): a lent call's `traceparent` is taken, so its line's
   `trace_id` is that trace's; the same header at the door is not, and the line's trace is the pod's own.
+- **A borrowing pod's requests** (`a-borrowing-pods-request`): the `tools/list` and the `tools/call` that
+  `lending/borrowing.json`'s `a-borrowed-call` pins a borrowing pod sending `hr-contracts`, byte for byte and with each
+  of their headers (`MCP-Protocol-Version` besides the defaults, and a `traceparent` of fixed value in the place of the
+  borrowing pod's own), under `lending/borrowed-file.json`'s secret of that lending, whose hash the case's `lent.json`
+  holds for `workforce-cost`, lending it `read_headcount` and `read_salaries`. The person is the borrowing file's, who
+  also holds `employee`, a role `hr-contracts`' space lists. The list is answered as any proven request's, both tools
+  in the lending's order; the call is relayed, its text answered byte for byte, and its line written with the borrower,
+  the borrowing pod's trace and the `rows_hash` the borrowing pod's line holds. So whichever runtime a borrowing pod
+  runs, either runtime's lending entry takes what it sends, and the two lines hold one hash of one set of rows.
 
 What no case here holds, and where it is held: a full audit buffer, and no audit key on a pod that fails closed,
 refuse a call `503 audit unavailable` before anything is relayed, and leave a list answered (Java
@@ -1603,6 +1615,151 @@ call's failure logged as the lent call from its borrower (Java `LendingEntryInte
 once in `aisolate.lending.calls` and a refusal once in `aisolate.lending.refusals`, and a list, a 404 and a 503 in
 neither (Java `LendingEntryIntegrationTest`); a lent tool the MCP server does not list is logged once per pod, though
 the entry's door is made per request (Java `DoorConfigTest`).
+
+## lending/borrowing.json
+
+What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it: which
+borrowed tools the model is offered and under which name, what each lending airlock receives, what the stream and the
+answer say, and the audit line. Shared inputs: `token`, `door/door.json`'s; `version`, the version the pod serves,
+`planning/workforce-cost/v1` at revision `3f1c0a9e2b7d` (`roles` `planner`, the space's and the airlock's together,
+`callers` `acme-chat`, `toolCallers` `agents`, no testers, `tools` its own `estimate_cost`, then
+`hr-contracts/read_headcount`, `hr-contracts/read_salaries` and `budget/read_budget`, which other airlocks lend it);
+`tool_server`, its MCP server, which lists and answers `estimate_cost` as in `door/door.json`; `borrowed`, the text of
+the pod's `borrowed.json`, `lending/borrowed-file.json`'s `file`: `hr-contracts` of `hr-acme` lends `read_headcount`
+and `read_salaries` by its `v2`, `budget` of `finance` lends `read_budget` by its `v3`; `lenders`, by lending airlock,
+what its lending entry answers: `list`, its answer to every `tools/list`, and `calls`, by tool, its answer to that
+tool's `tools/call` (each lists its tools with a description and an input schema, and answers each with its rows:
+`hr.headcount` and `hr.compensation`, with labels, at `hr-contracts`' revision, and `finance.budget`); `person`, the
+claims of `pat@acme.example`, role `planner`, through `acme-chat`; and `question`, what the person asks.
+
+A lending entry's answer is one of: `result`, the JSON-RPC result answering the request's id; `error` (`code`,
+`message`), a JSON-RPC error; `status`, an HTTP answer of that status, of `content_type` with `body` when given, else
+with no body; `silent`, no answer at all, the request held until the case ends. A tool its entry has no answer for is
+answered the entry's `-32602 Unknown tool`.
+
+A case: `model`, the model's replies in order, each a `tool_call` (`name`, `arguments`) or an `answer` (its text), with
+`after_ms`, when given, how long the model takes to give it; and optionally `question`; `claims`, replacing `person`;
+`testers`, which make the version a draft; `tools`, replacing the version's; `borrowed`, the text in the file's place
+(`null`: no file); `lenders`, laid over the file's by lending airlock, a `list` replacing its list and `calls` laid
+over tool by tool; `call_timeout_ms`, the longest the runner lets a borrowed call take; `max_duration_ms`, the
+exchange's budget (Java `aisolate.exchange.max-duration`, Python `AgentLoop`'s `max_duration`);
+`tool_server_lists_after_ms`, how long the MCP server takes to answer a `tools/list`; `passage` (`source`, `title`,
+`section`, `body`), one passage a context-preparation handler of the version adds; `exchanges`, how many times the
+person asks (one when absent), with `borrowed_between`, the text written in the file's place between them; and `door`,
+a body posted to the version's door (`/v1/spaces/planning/airlocks/workforce-cost/versions/v1/mcp`) instead of a
+question to its chat.
+
+`expect`, each member compared only when given:
+
+- `status`: the chat's HTTP status, 200 when absent.
+- `offered`: the names the model was offered in its first call of the exchange, in order; `described`, by name, what
+  it was offered under it: `description`, and `inputSchema` compared as a value.
+- `requests`: by lending airlock, every request its entry received, in order; an airlock the case does not name
+  received none, and no request went anywhere else. A request: `method`, its JSON-RPC method; and when given `url`,
+  the address it was sent to, absolute, as a proxy receives it; `body`, byte for byte; `headers`, each with its one
+  value, and no other header but the HTTP client's own framing (`Host`, `Content-Length`, `User-Agent`, `Connection`,
+  `Accept-Encoding`). In a value, `<token>` is the case's bearer and `<secret>` the lending's secret in `borrowed`; a
+  `<traceparent>` is a W3C `traceparent`, `00-<32 hex digits>-<16>-<2>`, of the exchange's trace, the line's
+  `trace_id`: the lists of one exchange send one value, the `borrowed tools` span's, and each call another.
+- `events`: the stream's events in order, each by its `type` and the fields given, compared as values, in any key
+  order.
+- `told`: one item per tool result the model was given, in order: a text, compared exactly; `{"starts_with": text}`;
+  or `null`, not compared.
+- `answer`: the `done` event's answer.
+- `line`: the fields given of the exchange's audit line, clear (the pod has no ingest), compared as values in wire
+  order; when `unavailable` is not given the line holds none. `null`: the request left no line.
+- `borrowed_reads`: how many times the pod read `borrowed.json` over the case's exchanges.
+- `asked_to_answer`: the model's last call offered no tool and ended with `prompts/airlock.json`'s `ANSWER_NOW`.
+- `opened_within_ms`: the model was first asked within that many milliseconds of the question.
+- `door_tools`: the names the door's `tools/list` answered, in order.
+- `first`: for a case of two exchanges, the first's `offered`, `events` and `line`; the rest of `expect` is the
+  second's, but `requests` and `borrowed_reads`, which are the whole case's.
+
+Each runner also checks that the model was asked once per reply the case scripts, and never again. The Java runner
+starts a pod of the case's own, as `audit/text-mode.json`'s does: the case's version (`CaseCatalog`), its MCP server
+`door/door.json`'s runner's stub (`McpServerStub`), its lending directory a new one holding the case's
+`borrowed.json`, its lending client the pod's own `HttpLenders`, whose HTTP client has `LendingEntryStub` as its
+proxy, so each request leaves the client as it leaves a pod, its target the lending pod's address and its `Host` that
+pod's, and the scripted model. `call_timeout_ms` is the runner's own (`CappedLenders`, which wraps the pod's client,
+gives each call the smaller of what the exchange gives it and the cap, and counts the reads of `borrowed.json`), never
+a setting of the pod. The Python runner gives every case a pod of its own in process, its ASGI callable with its
+lifespan entered, and a `Lenders` over a transport that plays each lending entry by its address and records what it
+receives.
+
+What is pinned:
+
+- **Which borrowed tools are offered** (`a-borrowed-call`): the own tools first, as the MCP server lists them, then
+  each borrowed tool that `borrowed.json` lends and its airlock's list holds for the person, as `<airlock>__<tool>`, in
+  `spec.tools` order, with the description and input schema the list gave; each lending airlock listed once, all at
+  once. A tool a list holds twice is offered once, with the first's description (`a-tool-listed-twice`: a version
+  cannot name one twice, the loader refuses it). A listed tool without a description, or with an empty one, is
+  described by its documents' name (`a-listed-tool-without-a-description`), since no tool may be offered without one.
+- **Gate 3, twice** (`a-tool-listed-that-is-not-borrowed`): a tool a list holds that the version does not list or
+  `borrowed.json` does not name is offered under no name, and the model naming it runs nothing: its airlock receives
+  no call, the line no entry.
+- **The person a lending airlock does not admit** (`not-admitted-at-one-lender`, `not-admitted-anywhere`): a list
+  holding no tool offers nothing and says nothing, no `tool_error` and no `unavailable`, since the pod cannot tell such
+  a person from a lending that lends nothing.
+- **What is unavailable, told before the model is asked**: a tool `borrowed.json` does not lend is `not_lent`, and its
+  airlock is asked nothing (`not-in-the-borrowed-file`, `no-borrowed-file`); one a list does not hold while holding
+  others, or of a list answered 404, `not_lent` (`withdrawn-from-the-list`, `lender-404-at-the-list`); one of a list
+  with no answer within the 3 s the lists may take, `lender_unreachable`, the model asked all the same within 4 s
+  (`lender-silent`); one of a list answered any other status, or with a body that is no JSON-RPC result holding
+  `tools`, `failed` (`lender-500-at-the-list`, `list-not-json-rpc`). Each is one `tool_error`, `call_id` `null`, the
+  tool by its documents' name, in `spec.tools` order, once the lists have ended and before the handlers run: so
+  before a context-preparation handler's evidence (`the-tool-errors-come-before-the-handlers`) and before the first
+  `tool_call`. Each is on the line in `unavailable`, `{name, error}`, and never among `tools`. An unavailable tool is
+  no call and no failure: a greeting stays a greeting (`greeting-with-tools-unavailable`).
+- **A borrowed call** (`a-borrowed-call`): each request goes to the address `borrowed.json` gives its lending, with
+  `Authorization` the person's bearer, `AIsolate-Lending` the lending's secret, `AIsolate-Borrowing-Version` the
+  version's label, `Content-Type: application/json`, `Accept: application/json, text/event-stream`,
+  `MCP-Protocol-Version: 2025-06-18` and `traceparent`, and nothing else. A list's body is
+  `{"jsonrpc":"2.0","id":<n>,"method":"tools/list","params":{}}`, a call's
+  `{"jsonrpc":"2.0","id":<n>,"method":"tools/call","params":{"name":<the lending version's tool>,"arguments":<the
+  model's>}}`, with no `_meta` and no `initialize` before it; `id` is the pod's client's counter, 1 at its first
+  request, the lists numbered in the order of their airlocks' first tool in `spec.tools` (`hr-contracts`' 1,
+  `budget`'s 2), then each call. The stream, the evidence and the line name the tool `hr-contracts/read_headcount`;
+  the line's entry names its `lender`, `{space, airlock, version}`, right after its name, and its rows by their
+  `rows_hash`; the answer's figure is sourced from the borrowed evidence. An own tool's entry has no `lender`
+  (`no-borrowed-file`). `lending/entry.json`'s `a-borrowing-pods-request` sends these very requests to the lending
+  entry.
+- **What a call comes to**: 404, or the entry's `-32602`, is `not_lent`, the model told `Error: the tool is no longer
+  lent to this airlock` (`call-withdrawn`, `call-unknown-tool`); `-32000` with the limit's exact message, `limit`, the
+  model told that message (`call-over-the-limit`); any other JSON-RPC error, `failed`, `Error: the lending airlock
+  could not answer the call` (`call-other-error`); no answer in time, `lender_unreachable`, `Error: the lending
+  airlock could not be reached` (`call-silent`); a result with `isError`, `failed` with no data source, the model told
+  its text (`call-error-result`); a result whose text is no evidence, the text `null` among them, `failed`, `Error:
+  the tool server returned an unreadable result` (`call-unreadable`, `call-null-result`). A failed call is received
+  once and never sent again; its `tool_error` names its call, and its entry keeps its name, its `lender` and its
+  error, every other field `null`. The empty result, the lending airlock's silent deny, is an evidence of 0 rows and
+  the answer `I don't know` (`call-silent-deny`); when every call failed for a source the pod could not reach
+  (`not_lent`, `lender_unreachable`), the answer is `I couldn't reach the data to answer this.`
+  (`every-call-unreachable`, `call-withdrawn`).
+- **Three calls stay three** (`three-calls-with-a-borrowed-one`): a borrowed call is one of them; a fourth is not run,
+  and the model is asked to answer from the evidence. A repeated call is answered from the first, named as the model
+  called it, `hr-contracts__read_headcount`, and its lending airlock receives it once (`repeated-borrowed-call`).
+- **The tester check first** (`draft-tester`, `draft-anyone-else`): a draft's tester is answered as anyone is; anyone
+  else gets the chat's 403 and one `refusal` line, reason `tester`, before the exchange starts: `borrowed.json` is not
+  read and no lending airlock is asked.
+- **Nothing kept between exchanges** (`nothing-kept-between-exchanges`): `borrowed.json` is read once an exchange and
+  each lending airlock listed anew, so a lending withdrawn between two exchanges is `not_lent` at the second.
+- **A borrowed tool goes no further** (`the-door-lists-no-borrowed-tool`, `a-version-that-borrows-nothing`): the door
+  lists the own tools alone and asks no lending airlock; a version that borrows nothing does not read
+  `borrowed.json`.
+- **The exchange's budget** (`no-time-left-before-the-lists`, `a-borrowed-call-after-the-deadline`): with no time left
+  when the lists would go out, the exchange ends on its deadline (an `error` event, the line's `outcome` `error` and
+  `reason` `deadline`), no lending airlock receives anything, and no tool is told unavailable for want of a list never
+  asked; a borrowed call the model asks for once the time is spent is neither told nor sent, so no entry on the line
+  blames a lending airlock that was never asked.
+
+What no case here holds, and where it is held: with no time left, the Java exchange tells nothing unavailable when a
+list would be needed, since the time is checked before the lists, but tells a tool `borrowed.json` does not lend when
+no list is needed and ends on its deadline only after: a difference of timing that no case could pin without depending
+on it, which no test holds either, so each runtime may tell or not tell such a tool; a listing missing from what the client returns is `failed`, a breach of `Lenders` that
+no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
+`aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
+`aisolate.lender` (Java `AgentLoopServiceTest`); the secret and the token in no log line and no exception's message,
+and a refused connection or a name that does not resolve read as no answer (Java `HttpLendersTest`).
 
 ## openai/request.json
 
