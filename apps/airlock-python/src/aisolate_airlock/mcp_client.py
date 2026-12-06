@@ -26,13 +26,27 @@ PROTOCOL_VERSION = "2025-06-18"
 
 
 # The tool server's word for a failed call (its ``_meta.error``); all the chat and the audit learn of it.
-ERRORS = ("login_refused", "unreachable", "failed")
-DATA_UNREADABLE = ("login_refused", "unreachable")
+FAILED = "failed"
+ERRORS = ("login_refused", "unreachable", FAILED)
+# The borrowing pod's own words for a borrowed call, which no tool server gives: a tool its lending airlock does not
+# lend this airlock, or no longer does; a lending airlock that could not be reached; a call past the person's calls
+# per minute at the lending airlock.
+NOT_LENT, LENDER_UNREACHABLE, LIMIT = "not_lent", "lender_unreachable", "limit"
+WORDS = (*ERRORS, NOT_LENT, LENDER_UNREACHABLE, LIMIT)
+# A lending airlock not reached, or a tool it no longer lends, is a source the exchange could not read either.
+DATA_UNREADABLE = ("login_refused", "unreachable", LENDER_UNREACHABLE, NOT_LENT)
+
+# What the model is told, after "Error: ", of a borrowed call that is not_lent, that is lender_unreachable, and that its
+# lending airlock did not answer as decided (Decision 4).
+NO_LONGER_LENT = "the tool is no longer lent to this airlock"
+LENDER_UNREACHABLE_SENTENCE = "the lending airlock could not be reached"
+LENDER_FAILED = "the lending airlock could not answer the call"
 
 
 def category_of(error) -> str:
-    """The tool server's word for a failed call, as the airlock takes it: anything unknown is ``failed``."""
-    return error if isinstance(error, str) and error in ERRORS else "failed"
+    """The tool server's word for a failed call, as the airlock takes it: anything unknown is ``failed``. The borrowing
+    pod's words are not among them: a tool server that sent one would pass for a lender."""
+    return error if isinstance(error, str) and error in ERRORS else FAILED
 
 
 # Named as the Java exception: the name is the tool span's error.type.
@@ -44,6 +58,18 @@ class ToolCallFailedException(Exception):
         super().__init__(message)
         self.error = category_of(error)
         self.data_source = data_source if isinstance(data_source, str) else None
+
+    @classmethod
+    def borrowed(cls, sentence: str, error: str) -> ToolCallFailedException:
+        """A borrowed call's failure, ``sentence`` what the model is told after ``Error: `` and ``error`` one of the six
+        words, kept as given; with no data source, since the lending entry answers a failed call with its text alone.
+
+        ValueError for any other word, which no reader of the line knows."""
+        if not isinstance(error, str) or error not in WORDS:
+            raise ValueError(f"not an error word of a tool call: {error!r}")
+        failed = cls(sentence)
+        failed.error = error
+        return failed
 
     @property
     def data_unreadable(self) -> bool:

@@ -1,8 +1,9 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
 the egress proxy, the backend's ingest port, its conversation calls and a person's history; the pod with its door open,
-and the pod that lends, its entry beside it; the memory lab, whose airlock keeps conversations; the opener of a sealed
-audit line, with the changes after which a line must not open; and what the door's and the lending entry's conformance
-runners share: the issuer, the version's MCP server and what conforms."""
+and the pod that lends, its entry beside it; the lending entries a borrowing pod asks, as its client's transport; the
+memory lab, whose airlock keeps conversations; the opener of a sealed audit line, with the changes after which a line
+must not open; and what the door's and the lending entry's conformance runners share: the issuer, the version's MCP
+server and what conforms."""
 
 import base64
 import contextlib
@@ -21,10 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 from urllib.parse import parse_qsl
 
+import anyio
 import httpx2
 import jwt
 from aisolate import Stage
 from aisolate.build import Handler
+from aisolate_runtime import borrowed
 from aisolate_runtime.identity import Principal, TokenVerifier, Unauthorized
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
@@ -461,6 +464,190 @@ async def lending_pod(tools, directory, verifier=None, airlock=LENDER, sink=None
             transport=httpx2.ASGITransport(app=entry), base_url="http://airlock") as entry_client, \
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=pod), base_url="http://airlock") as pod_client:
         yield Lending(entry_client, pod_client, out)
+
+
+# The lending entries a borrowing pod asks (Java's LendingEntryStub), for test_lenders and the borrowing cases' runner
+
+SILENCE = 10.0
+"""How long a silent lending entry holds a request, in seconds: longer than any budget a test gives, so that a client
+that does not keep to its own is seen waiting, then meets the read timeout it would meet, and no test hangs."""
+
+
+class Answer(NamedTuple):
+    """What :class:`LendingEntryStub` answers one request with, made by the class methods: ``kind`` says which, the
+    other fields what it needs."""
+
+    kind: str
+    status_code: int = 200
+    content_type: str | None = None
+    text: str = ""
+    code: int = 0
+    location: str | None = None
+
+    @classmethod
+    def result(cls, result: str):
+        """HTTP 200, a JSON-RPC result answering the request's id; ``result`` its JSON text, sent as written."""
+        return cls("result", text=result)
+
+    @classmethod
+    def error(cls, code: int, message: str):
+        """HTTP 200, a JSON-RPC error answering the request's id, as the lending entry writes one."""
+        return cls("error", code=code, text=message)
+
+    @classmethod
+    def status(cls, status: int):
+        """That status and no body."""
+        return cls("status", status_code=status)
+
+    @classmethod
+    def body(cls, status: int, content_type: str, body: str):
+        """That status with that body of that type: whatever an answer that is no JSON-RPC may be."""
+        return cls("status", status_code=status, content_type=content_type, text=body)
+
+    @classmethod
+    def redirect(cls, location: str):
+        """HTTP 307 to ``location``, which a client that followed redirects would ask next, with all it sent here."""
+        return cls("status", status_code=307, location=location)
+
+    @classmethod
+    def event_stream(cls, result: str):
+        """HTTP 200, ``text/event-stream``: a notification, which has no id, then the result answering the request's
+        id, as a streamable HTTP server may send it."""
+        return cls("event_stream", text=result)
+
+    @classmethod
+    def silence(cls):
+        """No answer for :data:`SILENCE`."""
+        return cls("silence")
+
+    @classmethod
+    def cut_off(cls):
+        """The connection closed before the answer was whole, as httpx2 raises it."""
+        return cls("cut_off")
+
+
+class Received(NamedTuple):
+    """One request as :class:`LendingEntryStub` received it: the lending airlock whose address it was sent to (None for
+    an address no lending was declared at), that URL as sent, absolute, its headers by name in any case, and the bytes
+    of its body."""
+
+    lending_airlock: str | None
+    url: str
+    headers: httpx2.Headers
+    body: bytes
+
+    @property
+    def message(self) -> dict:
+        """Its body as a JSON object; empty when it is none."""
+        try:
+            message = json.loads(self.body)
+        except ValueError:
+            return {}
+        return message if isinstance(message, dict) else {}
+
+    @property
+    def method(self) -> str | None:
+        """Its JSON-RPC method; None when its body is no JSON-RPC request."""
+        method = self.message.get("method")
+        return method if isinstance(method, str) else None
+
+    @property
+    def tool(self) -> str | None:
+        """The tool a ``tools/call`` names; None for any other request."""
+        params = self.message.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        return name if self.method == "tools/call" and isinstance(name, str) else None
+
+
+class LendingEntryStub:
+    """The lending entries a borrowing pod asks, for a test and a conformance runner: an httpx transport,
+    :attr:`transport`, that the client under test is given, so that a request reaches it as it leaves the client, its
+    URL the lending pod's address, its headers all the client sends, and nothing in the code under test knows of a
+    stub. It tells the lendings apart by the host and port of that URL, answers a list and each tool as a test sets
+    them, by lending airlock, and keeps every request it receives, whatever it answers.
+
+    Unset, a lending's list is ``tools: []`` and a call the entry's ``-32602``, as the entry answers a person it does
+    not admit and a tool it does not lend. A request for an address no lending was declared at is a proxy's 502."""
+
+    def __init__(self):
+        self.transport = httpx2.MockTransport(self._handle)
+        self._airlocks: dict[tuple[str, int | None], str] = {}
+        self._lists: dict[str, Answer] = {}
+        self._calls: dict[str, dict[str, Answer]] = {}
+        self._received: list[Received] = []
+
+    def lender(self, space: str, airlock: str, version: str) -> "LendingEntryStub":
+        """Declares a lending the stub answers for, at the address ``borrowed.address`` gives its three fields."""
+        url = httpx2.URL(borrowed.address(space, airlock, version))
+        self._airlocks[(url.host, url.port)] = airlock
+        return self
+
+    def answer_list(self, lending_airlock: str, answer: Answer) -> "LendingEntryStub":
+        """What every ``tools/list`` of that lending airlock is answered with from now on."""
+        self._lists[lending_airlock] = answer
+        return self
+
+    def answer_call(self, lending_airlock: str, tool: str, answer: Answer) -> "LendingEntryStub":
+        """What every ``tools/call`` of that tool at that lending airlock is answered with from now on."""
+        self._calls.setdefault(lending_airlock, {})[tool] = answer
+        return self
+
+    def received(self, lending_airlock: str | None = None) -> list[Received]:
+        """Every request received, in order; with ``lending_airlock``, those sent to its address alone."""
+        return [request for request in self._received
+                if lending_airlock is None or request.lending_airlock == lending_airlock]
+
+    async def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        airlock = self._airlocks.get((request.url.host, request.url.port))
+        received = Received(airlock, str(request.url), httpx2.Headers(request.headers), request.content)
+        self._received.append(received)
+        if airlock is None:
+            return httpx2.Response(502)
+        return await self._answer(request, received.message.get("id"), self._answer_for(airlock, received))
+
+    def _answer_for(self, airlock: str, received: Received) -> Answer:
+        if received.method == "tools/list":
+            return self._lists.get(airlock, Answer.result('{"tools":[]}'))
+        if received.method == "tools/call":
+            answer = self._calls.get(airlock, {}).get(received.tool)
+            return answer if answer is not None else Answer.error(-32602, f"Unknown tool: {received.tool}")
+        if received.method is None:
+            return Answer.status(400)
+        return Answer.error(-32601, f"Method not found: {received.method}")
+
+    @staticmethod
+    async def _answer(request: httpx2.Request, request_id, answer: Answer) -> httpx2.Response:
+        if answer.kind == "result":
+            return _json_rpc_answer(request_id, "result", answer.text)
+        if answer.kind == "error":
+            error = json.dumps({"code": answer.code, "message": answer.text}, separators=(",", ":"))
+            return _json_rpc_answer(request_id, "error", error)
+        if answer.kind == "event_stream":
+            events = ('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message",'
+                      '"params":{"level":"info","data":"listing"}}\n\n'
+                      f"event: message\ndata: {_json_rpc_text(request_id, 'result', answer.text)}\n\n")
+            return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=events.encode())
+        if answer.kind == "silence":
+            await anyio.sleep(SILENCE)
+            raise httpx2.ReadTimeout("no answer", request=request)
+        if answer.kind == "cut_off":
+            raise httpx2.RemoteProtocolError("the connection closed before the answer was whole", request=request)
+        headers = {}
+        if answer.content_type is not None:
+            headers["Content-Type"] = answer.content_type
+        if answer.location is not None:
+            headers["Location"] = answer.location
+        return httpx2.Response(answer.status_code, headers=headers, content=answer.text.encode())
+
+
+def _json_rpc_text(request_id, member: str, value: str) -> str:
+    """A JSON-RPC answer to that id, its ``member`` the JSON text ``value`` as written."""
+    return f'{{"jsonrpc":"2.0","id":{json.dumps(request_id)},"{member}":{value}}}'
+
+
+def _json_rpc_answer(request_id, member: str, value: str) -> httpx2.Response:
+    return httpx2.Response(200, headers={"Content-Type": "application/json"},
+                           content=_json_rpc_text(request_id, member, value).encode())
 
 
 # The memory lab, whose airlock keeps a person's conversations at the backend (ConversationChatIntegrationTest's)
