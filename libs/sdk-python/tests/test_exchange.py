@@ -19,7 +19,9 @@ def test_given_three_arguments_when_made_then_the_lending_airlock_is_empty() -> 
     assert evidence.lending_airlock == ""
 
 
-@pytest.mark.parametrize("name", ["read_headcount", "a/b/c", "/read", "hr-contracts/", "Hr/read"])
+@pytest.mark.parametrize(
+    "name", ["read_headcount", "a/b/c", "/read", "hr-contracts/", "Hr/read", "hr-contracts/read/headcount"]
+)
 def test_given_a_name_that_is_no_borrowed_tool_when_made_then_it_is_refused(name: str) -> None:
     # Arrange / Act / Assert
     with pytest.raises(ValueError, match="<airlock>/<tool>"):

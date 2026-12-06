@@ -31,7 +31,15 @@ class EvidenceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"read_headcount", "a/b/c", "/read", "hr-contracts/", "Hr/read"})
+  @ValueSource(
+      strings = {
+        "read_headcount",
+        "a/b/c",
+        "/read",
+        "hr-contracts/",
+        "Hr/read",
+        "hr-contracts/read/headcount"
+      })
   void givenANameThatIsNoBorrowedTool_whenMade_thenItIsRefused(String name) {
     // Arrange / Act
     Throwable refused = catchThrowable(() -> Evidence.borrowed("ev-2", name, "{}"));
