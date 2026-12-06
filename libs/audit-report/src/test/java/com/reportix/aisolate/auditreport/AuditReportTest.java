@@ -35,6 +35,9 @@ class AuditReportTest {
   /** The day of the lending entry's two example lines. */
   private static final LocalDate EXAMPLES_DAY = LocalDate.parse("2026-12-05");
 
+  /** The day of the borrowing example's exchange line. */
+  private static final LocalDate BORROWED_DAY = LocalDate.parse("2026-12-06");
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   @Test
@@ -199,6 +202,33 @@ class AuditReportTest {
             "7d4deef3dc15c5233aabbc34c02b1d31", "context id=\"c-2\"", "planning", "workforce-cost");
   }
 
+  @Test
+  void givenABorrowedCall_whenReported_thenItIsACallOfItsName() throws IOException {
+    // Arrange: the exchange line of a question that borrowed, as its pod writes it; and the same
+    // line without its call's lender and without the tool it could not offer, as an exchange of
+    // the airlock's own calls is written
+    String borrowed = example("exchange-borrowed.json");
+    String own = withoutLenderAndUnavailable(borrowed);
+
+    // Act
+    String reported = xml(List.of(borrowed), BORROWED_DAY);
+    String reportedOwn = xml(List.of(own), BORROWED_DAY);
+
+    // Assert: the borrowed call is a tool call as any, of its name in the documents' form, its data
+    // source and its rows; neither the airlock that lent it nor the tool the exchange could not
+    // offer is a fact, and that tool is no call
+    assertThat(reported)
+        .isEqualTo(reportedOwn)
+        .contains(
+            "<aisolate:ToolName contextRef=\"c-2\">read_cost_rates</aisolate:ToolName>",
+            "<aisolate:ToolName contextRef=\"c-3\">hr-contracts/read_headcount</aisolate:ToolName>",
+            "<aisolate:DataSource contextRef=\"c-3\">hr</aisolate:DataSource>",
+            "<aisolate:RowsReturned contextRef=\"c-3\" unitRef=\"u-1\" decimals=\"INF\">4"
+                + "</aisolate:RowsReturned>",
+            "<aisolate:VerifierName contextRef=\"c-4\">FigureVerifier</aisolate:VerifierName>")
+        .doesNotContain("hr-acme", "budget", "not_lent", "context id=\"c-5\"");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"space", "airlock"})
   void givenAuditLineWithoutAnIdentifier_whenParsed_thenRefused(String field) {
@@ -238,6 +268,13 @@ class AuditReportTest {
     return JSON.writeValueAsString(written);
   }
 
+  private static String withoutLenderAndUnavailable(String line) {
+    ObjectNode written = (ObjectNode) JSON.readTree(line);
+    written.remove("unavailable");
+    written.path("tools").forEach(tool -> ((ObjectNode) tool).remove("lender"));
+    return JSON.writeValueAsString(written);
+  }
+
   private static Path audit(String file) {
     String cases = System.getProperty("aisolate.conformance.dir");
     if (cases == null) {
@@ -253,9 +290,14 @@ class AuditReportTest {
 
   /** The report of these log lines over the examples' day, as the backend's export builds it. */
   private static String xml(List<String> logLines) {
+    return xml(logLines, EXAMPLES_DAY);
+  }
+
+  /** The report of these log lines over that day, as the backend's export builds it. */
+  private static String xml(List<String> logLines, LocalDate day) {
     return AuditReport.of(
             logLines.stream().map(AuditLine::parse).filter(Objects::nonNull).toList(),
-            new AuditReport.Period(EXAMPLES_DAY, EXAMPLES_DAY),
+            new AuditReport.Period(day, day),
             AuditReport.Entity.parse("529900ALDERMOORHSP32"))
         .xml();
   }

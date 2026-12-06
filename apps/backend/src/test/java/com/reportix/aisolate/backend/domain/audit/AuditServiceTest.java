@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,14 +20,23 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.transaction.support.TransactionOperations;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The largest line the ingest takes follows a gateway's limits, a gateway's line holding a whole
  * request or answer sealed, as base64; and it is a size in bytes, as sent. What a read holds in
  * memory is bounded too, since such lines can pass a megabyte each: the JSON export by its stored
- * size, the PDF's and the XBRL report's lines without a gateway's, verify's pages in bytes.
+ * size, the PDF's and the XBRL report's lines without a gateway's, verify's pages in bytes. The
+ * data error names a data source of the airlock's own, never one a borrowed call read.
  */
 class AuditServiceTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** When the borrowing example's exchange began. */
+  private static final Instant BORROWED_AT = Instant.parse("2026-12-06T10:42:17.381Z");
 
   @ParameterizedTest
   @CsvSource({
@@ -158,6 +169,64 @@ class AuditServiceTest {
 
     // Assert
     assertThat(repository.chainBytes).containsExactly(AuditService.CHAIN_BYTES);
+  }
+
+  static Stream<Arguments> borrowedCallsThatFailed() {
+    List<Arguments> lines = new ArrayList<>();
+    // The words a borrowed call's entry takes, and the two a tool server's own _meta gives, which
+    // the borrowing pod never writes on one (Decision 7) but the ingest stores unchecked
+    for (String error :
+        List.of(
+            "failed", "not_lent", "lender_unreachable", "limit", "login_refused", "unreachable")) {
+      lines.add(
+          arguments(
+              named("the borrowed call " + error, borrowedExchange(line -> failed(line, 1, error))),
+              null));
+    }
+    // The airlock's own call that failed after it is still the airlock's to fix
+    lines.add(
+        arguments(
+            named(
+                "the borrowed call login_refused, then an own call unreachable",
+                borrowedExchange(line -> {
+                  failed(line, 1, "login_refused");
+                  failed(line, 0, "unreachable");
+                  ArrayNode tools = (ArrayNode) line.path("tools");
+                  tools.add(tools.remove(0));
+                })),
+            new AuditService.DataError("planning", "unreachable", BORROWED_AT)));
+    return lines.stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowedCallsThatFailed")
+  void givenABorrowedCallThatFailed_whenTheDataErrorIsAsked_thenItIsNoDataSourceOfThisAirlock(
+      String body, AuditService.DataError expected) {
+    // Act
+    Optional<AuditService.DataError> error = AuditService.dataErrorOf(body, BORROWED_AT);
+
+    // Assert: a borrowed call read the lending airlock's data source, which no setting of this
+    // airlock's owner fixes, whatever its entry says
+    assertThat(error).isEqualTo(Optional.ofNullable(expected));
+  }
+
+  /** The borrowing example's exchange line, as its pod writes it, after {@code change}. */
+  private static String borrowedExchange(Consumer<ObjectNode> change) {
+    String cases = System.getProperty("aisolate.conformance.dir");
+    if (cases == null) {
+      throw new IllegalStateException("the build passes aisolate.conformance.dir");
+    }
+    ObjectNode line =
+        (ObjectNode) JSON.readTree(Path.of(cases, "audit", "exchange-borrowed.json").toFile());
+    change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  /** The line's call at this place failed for this reason: it read no row. */
+  private static void failed(ObjectNode line, int call, String error) {
+    ObjectNode tool = (ObjectNode) line.path("tools").path(call);
+    tool.putNull("rows");
+    tool.put("error", error);
   }
 
   private static AuditService service(AuditRepository repository) {

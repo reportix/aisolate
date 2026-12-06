@@ -32,15 +32,17 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.w3c.dom.NodeList;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The PDF names who asked, a person by e-mail and a machine client by its client id, and the
- * airlock a lent call came from, names the event of a line that is no exchange, and prints the text
- * of a line stored before sealing from its body. A sealed line's text is printed and reported only
- * when the export's opening opened it. The XBRL report holds exchanges and refusals alone. The PDF
- * and the XBRL report are an airlock's: a gateway's lines are in the JSON export alone, with an
- * opening or without.
+ * The PDF names who asked, a person by e-mail and a machine client by its client id, the airlock a
+ * lent call came from, the airlock that lent a borrowed call and the borrowed tools an exchange
+ * could not offer, names the event of a line that is no exchange, and prints the text of a line
+ * stored before sealing from its body. A sealed line's text is printed and reported only when the
+ * export's opening opened it. The XBRL report holds exchanges and refusals alone. The PDF and the
+ * XBRL report are an airlock's: a gateway's lines are in the JSON export alone, with an opening or
+ * without.
  */
 class AuditExportTest {
 
@@ -385,6 +387,159 @@ class AuditExportTest {
     assertThat(text.replace(block, "")).doesNotContain("Borrower", "planning", "workforce-cost");
   }
 
+  static Stream<Arguments> exchangesWithAndWithoutBorrowedCalls() throws GeneralSecurityException {
+    String borrowed = SealedLines.sealed("exchange-borrowed");
+    String own = "read_cost_rates (1 row)";
+    String lent = "hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)";
+    String calls = own + ", " + lent;
+    String notLent = "budget/read_budget (not_lent)";
+    // Not lent: as an own call, its name in the documents' form
+    String asOwn = own + ", hr-contracts/read_headcount (4 rows)";
+    return Stream.of(
+        arguments(
+            named("a borrowed call and an unavailable tool", borrowed), Map.of(), calls, notLent),
+        arguments(
+            named("both, opened by the export's opening", borrowed),
+            Map.of(1L, opened("exchange-borrowed")),
+            "read_cost_rates {\"department\":\"Engineering\",\"entity\":\"planning.cost_rates\"} (1"
+                + " row), hr-contracts/read_headcount"
+                + " {\"by\":\"location\",\"department\":\"Engineering\",\"entity\":\"hr.headcount\"}"
+                + " (4 rows, lent by hr-acme/hr-contracts/v2)",
+            notLent),
+        arguments(
+            named(
+                "a borrowed call that failed",
+                borrowedExchange(line -> {
+                  tool(line, 1).putNull("rows");
+                  tool(line, 1).put("error", "lender_unreachable");
+                })),
+            Map.of(),
+            own
+                + ", hr-contracts/read_headcount (lender_unreachable, lent by"
+                + " hr-acme/hr-contracts/v2)",
+            notLent),
+        arguments(
+            named(
+                "two unavailable tools",
+                borrowedExchange(line ->
+                    unavailable(line)
+                        .addObject()
+                        .put("name", "hr-contracts/read_salaries")
+                        .put("error", "lender_unreachable"))),
+            Map.of(),
+            calls,
+            notLent + ", hr-contracts/read_salaries (lender_unreachable)"),
+        arguments(
+            named("an exchange of its own calls", SealedLines.sealed("exchange")),
+            Map.of(),
+            "read_my_records (1 row)",
+            null),
+        // The ingest stores a readable field as the pod wrote it, unchecked: a lender that is not
+        // an
+        // object of three names prints nothing of it, nor does an unavailable tool that is not a
+        // name
+        // and a word
+        arguments(
+            named("lender null", borrowedExchange(line -> tool(line, 1).putNull("lender"))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named(
+                "lender a string",
+                borrowedExchange(line -> tool(line, 1).put("lender", "hr-acme/hr-contracts/v2"))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named(
+                "lender an array of the three",
+                borrowedExchange(line ->
+                    tool(line, 1).putArray("lender").add("hr-acme").add("hr-contracts").add("v2"))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named(
+                "lender without its version",
+                borrowedExchange(line -> lender(line).remove("version"))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named(
+                "lender whose airlock is null",
+                borrowedExchange(line -> lender(line).putNull("airlock"))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named(
+                "lender whose version is a number",
+                borrowedExchange(line -> lender(line).put("version", 2))),
+            Map.of(),
+            asOwn,
+            notLent),
+        arguments(
+            named("unavailable null", borrowedExchange(line -> line.putNull("unavailable"))),
+            Map.of(),
+            calls,
+            null),
+        arguments(
+            named("unavailable empty", borrowedExchange(line -> line.putArray("unavailable"))),
+            Map.of(),
+            calls,
+            null),
+        arguments(
+            named(
+                "unavailable one tool, not in a list",
+                borrowedExchange(line ->
+                    line.putObject("unavailable")
+                        .put("name", "budget/read_budget")
+                        .put("error", "not_lent"))),
+            Map.of(),
+            calls,
+            null),
+        arguments(
+            named(
+                "an unavailable tool without its error, beside one that reads",
+                borrowedExchange(line ->
+                    unavailable(line).insertObject(0).put("name", "hr-contracts/read_salaries"))),
+            Map.of(),
+            calls,
+            notLent),
+        arguments(
+            named(
+                "an unavailable tool whose name is a number",
+                borrowedExchange(line -> ((ObjectNode) unavailable(line).path(0)).put("name", 7))),
+            Map.of(),
+            calls,
+            null));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("exchangesWithAndWithoutBorrowedCalls")
+  void givenABorrowedCall_whenExported_thenItsLendingAirlockAndTheUnavailableToolsArePrinted(
+      String body, Map<Long, Opened> opened, String tools, String unavailable) throws IOException {
+    // Arrange
+    AuditRepository.Row row =
+        new AuditRepository.Row(1, Instant.now(), AuditLine.columnsOf(body), null, null, body);
+
+    // Act
+    String text = text(export.pdf(List.of(row), opened, heading("planning", null)));
+
+    // Assert: each call with its outcome, a borrowed one with the airlock that lent it; then the
+    // borrowed tools the exchange could not offer, each with why, right after the calls, and no
+    // such line when there are none. Nothing else between the calls and the tokens
+    assertThat(text)
+        .contains(
+            "Tools "
+                + tools
+                + (unavailable == null ? "" : " Unavailable " + unavailable)
+                + " Tokens");
+    if (unavailable == null) assertThat(text).doesNotContain("Unavailable");
+  }
+
   @Test
   void givenAnExchangeAndAToolCallLine_whenXbrlExported_thenTheReportHoldsTheExchangeAlone()
       throws Exception {
@@ -421,6 +576,25 @@ class AuditExportTest {
 
   private static ObjectNode borrower(ObjectNode line) {
     return (ObjectNode) line.path("borrower");
+  }
+
+  /** The borrowed exchange's sealed line, as a pod sends it, after {@code change}. */
+  private static String borrowedExchange(Consumer<ObjectNode> change) {
+    ObjectNode line = (ObjectNode) JSON.readTree(SealedLines.sealed("exchange-borrowed"));
+    change.accept(line);
+    return JSON.writeValueAsString(line);
+  }
+
+  private static ObjectNode tool(ObjectNode line, int call) {
+    return (ObjectNode) line.path("tools").path(call);
+  }
+
+  private static ObjectNode lender(ObjectNode line) {
+    return (ObjectNode) tool(line, 1).path("lender");
+  }
+
+  private static ArrayNode unavailable(ObjectNode line) {
+    return (ArrayNode) line.path("unavailable");
   }
 
   /** The case's sealed line, as a pod sends it. */

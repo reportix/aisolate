@@ -277,6 +277,47 @@ class AuditIntegrationTest {
   }
 
   @Test
+  void
+      givenASealedExchangeWithABorrowedCall_whenIngested_thenItIsStoredWithItsLenderAndUnavailable()
+          throws SQLException {
+    // Arrange: a question at the chat, then a question that borrowed a tool, sealed as a pod seals
+    // it: one airlock, one chain
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    long asked =
+        JSON.readTree(ingest(token, line(space, airlock, "asked")).body()).path("id").asLong();
+    String line =
+        SealedLines.sealed("exchange-borrowed", Map.of("space", space, "airlock", airlock));
+    JsonNode sent = JSON.readTree(line);
+
+    // Act
+    HttpResponse<String> response = ingest(token, line);
+
+    // Assert: the body is the line as the pod wrote it, its keys sorted, the borrowed call's lender
+    // and the unavailable tool among them, readable; it chains to the line before it, and verify
+    // finds the chain intact
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    long id = JSON.readTree(response.body()).path("id").asLong();
+    String stored = AS_STORED.writeValueAsString(AS_STORED.readValue(line, LinkedHashMap.class));
+    assertThat(query("SELECT body FROM audit_events WHERE id = " + id)).containsExactly(stored);
+    JsonNode read = event(id);
+    assertThat(read.path("event").path("tools").path(1).path("lender"))
+        .isEqualTo(sent.path("tools").path(1).path("lender"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+    assertThat(read.path("event").path("tools").path(0).has("lender")).isFalse();
+    assertThat(read.path("event").path("unavailable"))
+        .isEqualTo(sent.path("unavailable"))
+        .isEqualTo(JSON.readTree("[{\"name\":\"budget/read_budget\",\"error\":\"not_lent\"}]"));
+    assertThat(read.path("prev_hash").asString()).isEqualTo(event(asked).path("hash").asString());
+    assertThat(read.path("hash").asString())
+        .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
+    JsonNode verification = verify(space, airlock, auditor());
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+  }
+
+  @Test
   void givenTheMigratedTrail_whenItsEventChecksAreRead_thenTheTableAndEveryMonthTakeEveryEvent()
       throws SQLException {
     // Arrange / Act: the check the baseline named, on the partitioned table and on each month,
