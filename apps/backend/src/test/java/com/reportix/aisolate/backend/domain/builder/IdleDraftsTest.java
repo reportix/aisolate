@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import java.time.Clock;
@@ -30,6 +31,7 @@ class IdleDraftsTest {
         new IdleDrafts(
             versions,
             mock(VersionEvents.class),
+            mock(LendingRecord.class),
             clusterSync,
             new BuilderProperties(3, 20, 7, 8000),
             TransactionOperations.withoutTransaction(),

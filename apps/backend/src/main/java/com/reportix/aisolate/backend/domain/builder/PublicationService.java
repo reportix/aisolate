@@ -11,6 +11,7 @@ import com.reportix.aisolate.backend.domain.airlock.ConflictException;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
@@ -27,7 +28,9 @@ import org.springframework.transaction.support.TransactionOperations;
  * Each step is one transaction that locks the version's row, checks the state and the caller,
  * writes and records ({@link VersionEvents}); the state and the Invalid reason are read from the
  * row once its lock is held. What the cluster runs follows from the row: the sync after the step
- * renders a version that runs and removes one that runs nothing.
+ * renders a version that runs and removes one that runs nothing. A built version may lend or
+ * borrow, and each step changes what it runs, so each marks its transaction for the lending record
+ * ({@link LendingRecord#changed}).
  *
  * <p>Rows are locked in the order every writer of them takes: the space's, the airlock's, the row
  * of the version followed, the built version's. {@code approve} takes the airlock's first, for its
@@ -52,6 +55,7 @@ public class PublicationService {
   private final BuildService builds;
   private final BuiltVersionRecheck recheck;
   private final VersionEvents events;
+  private final LendingRecord record;
   private final Access access;
   private final BuilderProperties properties;
   private final TransactionOperations transactions;
@@ -78,6 +82,7 @@ public class PublicationService {
       BuildRules.requireValid(built, verb);
       versions.setState(airlockId, version, State.AWAITING_APPROVAL);
       versions.setNotes(airlockId, version, asked, null);
+      record.changed();
       return recorded(Action.PUBLICATION_ASKED, space, airlock, row, asked);
     });
   }
@@ -120,6 +125,7 @@ public class PublicationService {
       BuildRules.requireRoomToPublish(
           versions.countPublished(airlockId), properties.maxPublished());
       versions.setState(airlockId, version, State.PUBLISHED);
+      record.changed();
       return recorded(Action.APPROVED, space, airlock, row, null);
     });
   }
@@ -144,6 +150,7 @@ public class PublicationService {
       BuildRules.requireState(built, "refused", State.AWAITING_APPROVAL);
       versions.setState(airlockId, version, State.DRAFT);
       versions.setNotes(airlockId, version, built.publicationNote(), why);
+      record.changed();
       return recorded(Action.REFUSED, space, airlock, row, why);
     });
   }
@@ -163,6 +170,7 @@ public class PublicationService {
       builds.requireOwn(row);
       BuildRules.requireState(row.built(), "stopped", State.DRAFT, State.AWAITING_APPROVAL);
       versions.setState(airlockId, version, State.STOPPED);
+      record.changed();
       return recorded(Action.STOPPED, space, airlock, row, null);
     });
   }
@@ -200,6 +208,7 @@ public class PublicationService {
       BuildRules.requireRoomForADraft(
           versions.countRunningDrafts(spaceId, built.by()), properties.maxDrafts());
       versions.setState(airlockId, version, State.DRAFT);
+      record.changed();
       events.record(
           access.actor(), Action.RESTARTED, spaceId, airlockId, version, built.by(), null);
       recheck.refit(row, followed, globals.document(), space, airlock);
@@ -231,6 +240,7 @@ public class PublicationService {
           State.PUBLISHED,
           State.STOPPED);
       versions.setState(airlockId, version, State.WITHDRAWN);
+      record.changed();
       return recorded(Action.WITHDRAWN, space, airlock, row, null);
     });
   }

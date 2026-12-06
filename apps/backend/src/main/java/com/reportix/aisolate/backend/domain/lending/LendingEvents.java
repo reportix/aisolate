@@ -1,0 +1,193 @@
+package com.reportix.aisolate.backend.domain.lending;
+
+import com.fasterxml.jackson.annotation.JsonValue;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The {@code lending_events} table, the lending record ({@link LendingRecord}). Append-only as
+ * {@code version_events} is: a row is written as {@code aisolate_audit_writer}, which may INSERT
+ * and SELECT, and a trigger refuses UPDATE, DELETE and TRUNCATE whoever asks. A row joins the
+ * transaction of the save it records, so the two commit together or not at all.
+ */
+@Repository
+@RequiredArgsConstructor
+public class LendingEvents {
+
+  /** The events of the design (section 7.3), each stored by its name there. */
+  public enum Event {
+    LENT,
+    TOOLS_CHANGED,
+    VERSION_MOVED,
+    WITHDRAWN,
+    BORROWER_VERSION;
+
+    /** The word the row holds and the API answers: the design's name for the event. */
+    @JsonValue
+    public String stored() {
+      return name().toLowerCase(Locale.ROOT);
+    }
+
+    private static Event of(String stored) {
+      return valueOf(stored.toUpperCase(Locale.ROOT));
+    }
+  }
+
+  /** The most rows one read returns; the next page is asked for with the oldest row's id. */
+  static final int PAGE = 500;
+
+  private static final String COLUMNS =
+      "id, at, actor, event, space, airlock, version, borrower_space, borrower, tools::text AS"
+          + " tools, tools_before::text AS tools_before, version_before, borrowing_version,"
+          + " models::text AS models, why";
+
+  private static final TypeReference<List<String>> TOOLS = new TypeReference<>() {};
+  private static final TypeReference<List<LendingEvent.Model>> MODELS = new TypeReference<>() {};
+
+  private final JdbcClient db;
+  private final JsonMapper json;
+
+  /**
+   * One row, in the caller's transaction, as {@code VersionEvents.record} writes one: never in a
+   * transaction of its own, which would commit whatever became of the save. The writer's role for
+   * the INSERT alone, then the role the transaction was found in again; when the INSERT fails no
+   * role is given back, and the transaction is lost with the save. Its id and instant are the
+   * table's; {@code unseen} is no column.
+   *
+   * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void record(LendingEvent row) {
+    String found = db.sql("SELECT current_user").query(String.class).single();
+    db.sql("SET LOCAL ROLE aisolate_audit_writer").update();
+    db.sql(
+            "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+                + " borrower, tools, tools_before, version_before, borrowing_version, models, why)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?)")
+        .params(
+            row.actor(),
+            row.event().stored(),
+            row.space(),
+            row.airlock(),
+            row.version(),
+            row.borrower() == null ? null : row.borrower().space(),
+            row.borrower() == null ? null : row.borrower().airlock(),
+            toJson(row.tools()),
+            toJson(row.toolsBefore()),
+            row.versionBefore(),
+            row.borrowingVersion(),
+            toJson(row.models()),
+            row.why())
+        .update();
+    // SET LOCAL ROLE takes no parameter; set_config is the same setting, local to the transaction.
+    db.sql("SELECT set_config('role', ?, true)").param(found).query(String.class).single();
+  }
+
+  /**
+   * The rows of one lending airlock, newest first, {@link #PAGE} at most.
+   *
+   * @param before only the rows older than the one of this id; null for the newest
+   */
+  public List<LendingEvent> list(String space, String airlock, Long before) {
+    List<Object> params = new ArrayList<>(List.of(space, airlock));
+    String older = "";
+    if (before != null) {
+      older = " AND id < ?";
+      params.add(before);
+    }
+    params.add(PAGE);
+    return db.sql(
+            "SELECT "
+                + COLUMNS
+                + " FROM lending_events WHERE space = ? AND airlock = ?"
+                + older
+                + " ORDER BY id DESC LIMIT ?")
+        .params(params)
+        .query(this::readRow)
+        .list();
+  }
+
+  /**
+   * For each lending entry the record names, its last {@code lent}, {@code tools_changed} or {@code
+   * withdrawn}: whether the record says it lends, and what.
+   */
+  List<LendingEvent> lastOfEachEntry() {
+    return db.sql(
+            "SELECT DISTINCT ON (space, airlock, borrower_space, borrower) "
+                + COLUMNS
+                + " FROM lending_events WHERE event IN ('lent', 'tools_changed', 'withdrawn')"
+                + " ORDER BY space, airlock, borrower_space, borrower, id DESC")
+        .query(this::readRow)
+        .list();
+  }
+
+  /** For each lending airlock the record names, its last row: the version the record holds. */
+  List<LendingEvent> lastOfEachAirlock() {
+    return db.sql(
+            "SELECT DISTINCT ON (space, airlock) "
+                + COLUMNS
+                + " FROM lending_events ORDER BY space, airlock, id DESC")
+        .query(this::readRow)
+        .list();
+  }
+
+  /**
+   * For each borrowing version, its last {@code borrower_version} written since its entry was last
+   * {@code lent}: an entry lent anew has seen no model yet, so every version borrowing from it is
+   * written again.
+   */
+  List<LendingEvent> modelsSinceLent() {
+    // The outer columns are e's, its one table; the subquery names each of its own.
+    return db.sql(
+            "SELECT DISTINCT ON (space, airlock, borrower_space, borrower, borrowing_version) "
+                + COLUMNS
+                + " FROM lending_events e WHERE event = 'borrower_version' AND id > COALESCE(("
+                + "SELECT max(l.id) FROM lending_events l WHERE l.event = 'lent' AND l.space ="
+                + " e.space AND l.airlock = e.airlock AND l.borrower_space = e.borrower_space AND"
+                + " l.borrower = e.borrower), 0)"
+                + " ORDER BY space, airlock, borrower_space, borrower, borrowing_version, id DESC")
+        .query(this::readRow)
+        .list();
+  }
+
+  private String toJson(List<?> list) {
+    return list == null ? null : json.writeValueAsString(list);
+  }
+
+  private LendingEvent readRow(ResultSet rs, int n) throws SQLException {
+    String borrower = rs.getString("borrower");
+    return new LendingEvent(
+        rs.getLong("id"),
+        rs.getObject("at", OffsetDateTime.class).toInstant(),
+        rs.getString("actor"),
+        Event.of(rs.getString("event")),
+        rs.getString("space"),
+        rs.getString("airlock"),
+        rs.getString("version"),
+        borrower == null
+            ? null
+            : new LendingEvent.Borrower(rs.getString("borrower_space"), borrower),
+        fromJson(rs.getString("tools"), TOOLS),
+        fromJson(rs.getString("tools_before"), TOOLS),
+        rs.getString("version_before"),
+        rs.getString("borrowing_version"),
+        fromJson(rs.getString("models"), MODELS),
+        rs.getString("why"),
+        null);
+  }
+
+  private <T> List<T> fromJson(String text, TypeReference<List<T>> type) {
+    return text == null ? null : List.copyOf(json.readValue(text, type));
+  }
+}
