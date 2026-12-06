@@ -262,7 +262,9 @@ final class ChatExchange implements Exchange {
    * <p>A tool told unavailable is no call: it is not among the exchange's tool calls, no tool
    * failure, and no attempt the nudge counts.
    *
-   * @throws ExchangeDeadlineExceededException no time is left to list in
+   * @throws ExchangeDeadlineExceededException no time is left as the borrowing starts, before
+   *     borrowed.json is read, so nothing is told or sent; or it went before the lists, which are
+   *     then not sent
    */
   private void offerBorrowedTools() {
     // Each once: the own tools are each offered once however often spec.tools names them
@@ -270,6 +272,11 @@ final class ChatExchange implements Exchange {
     if (borrowedTools.isEmpty()) {
       // A version that borrows nothing reads no file and asks no lending airlock
       return;
+    }
+    if (outOfTime()) {
+      // Before the file is read: what the person is told must not hang on whether a tool needed a
+      // list, which a check at the lists alone would make it do
+      throw new ExchangeDeadlineExceededException();
     }
     Borrowed borrowed = lenders.borrowed();
     Map<BorrowedTool, Borrowed.Entry> lent = new LinkedHashMap<>();
@@ -297,8 +304,8 @@ final class ChatExchange implements Exchange {
    * The lists of these lendings, under the {@code borrowed tools} span, whose trace context each
    * list sends, within the smaller of {@link #LIST_BUDGET} and the time left; none for none.
    *
-   * @throws ExchangeDeadlineExceededException no time is left: nothing is sent, and no tool told
-   *     unavailable for want of a list never asked
+   * @throws ExchangeDeadlineExceededException the time went since the borrowing started: nothing is
+   *     sent, and no tool told unavailable for want of a list never asked
    */
   private Map<String, Lenders.Listing> list(List<Borrowed.Entry> lendings) {
     if (lendings.isEmpty()) {

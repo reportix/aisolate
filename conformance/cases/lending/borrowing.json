@@ -1,5 +1,5 @@
 {
-  "description": "What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it (Java ChatExchange, BorrowedToolCallback, HttpLenders; Python exchange.py, lenders.py). The runner starts a pod of the case's own that serves version, whose MCP server is tool_server, whose lending directory holds borrowed as its borrowed.json (lending/borrowed-file.json's file: hr-contracts of hr-acme lends read_headcount and read_salaries by its v2, budget of finance lends read_budget by its v3), whose lending client reaches a stub of each lending entry by its address, answering as lenders says, and whose model answers as the case's model says. The person, whose claims are person, signed into a token, asks question at the chat endpoint. A lending entry's answer is one of: result, the JSON-RPC result answering the request's id; error, a JSON-RPC error; status, with content_type and body when given, an HTTP answer that is none of those; silent, no answer at all; a tool it has no answer for is answered -32602. A case: model, the model's replies in order, each a tool_call {name, arguments} or an answer, after_ms the time it takes; optionally question, claims, testers (a draft), tools (replacing the version's), borrowed (the text in the file's place; null: no file), lenders (laid over the file's: a list replacing its list, calls laid over tool by tool), call_timeout_ms (the most the runner lets a borrowed call take, never a setting of the pod), max_duration_ms (the exchange's budget), tool_server_lists_after_ms (how long the MCP server takes to list), passage (one a context-preparation handler adds), exchanges and borrowed_between (two exchanges, the file rewritten between them), door (a body posted to the version's door instead of a question). expect: offered, the names the model was offered, in order; described, what it was offered under a name; requests, every request each lending airlock received, in order, its JSON-RPC method and, when given, its url, its headers (<token>, <secret> and <traceparent> placeholders; no other header but the HTTP client's framing) and its body byte for byte; events, the stream's events in order, each by its type and the fields given; told, each call's result as the model read it; line, fields of the clear audit line (unavailable absent: the line holds none); answer; status; borrowed_reads; asked_to_answer; opened_within_ms; door_tools; first, for the first of two exchanges. See conformance/README.md, lending/borrowing.json.",
+  "description": "What a version's airlock does with the tools other airlocks lend it, as a person asking its chat meets it (Java ChatExchange, BorrowedToolCallback, HttpLenders; Python exchange.py, lenders.py). The runner starts a pod of the case's own that serves version, whose MCP server is tool_server, whose lending directory holds borrowed as its borrowed.json (lending/borrowed-file.json's file: hr-contracts of hr-acme lends read_headcount and read_salaries by its v2, budget of finance lends read_budget by its v3), whose lending client reaches a stub of each lending entry by its address, answering as lenders says, and whose model answers as the case's model says. The person, whose claims are person, signed into a token, asks question at the chat endpoint. A lending entry's answer is one of: result, the JSON-RPC result answering the request's id; error, a JSON-RPC error; status, with content_type and body when given, an HTTP answer that is none of those; silent, no answer at all; a tool it has no answer for is answered -32602. A case: model, the model's replies in order, each a tool_call {name, arguments} or an answer, after_ms the time it takes; optionally question, claims, testers (a draft), tools (replacing the version's), borrowed (the text in the file's place; null: no file), lenders (laid over the file's: a list replacing its list, calls laid over tool by tool), call_timeout_ms (the most the runner lets a borrowed call take, never a setting of the pod), max_duration_ms (the exchange's budget), tool_server_lists_after_ms (how long the MCP server takes to list), passage (one a context-preparation handler adds), exchanges and borrowed_between (two exchanges, the file rewritten between them), door (a body posted to the version's door instead of a question). expect: offered, the names the model was offered, in order; described, what it was offered under a name; requests, every request each lending airlock received, in order, its JSON-RPC method and, when given, its url, its headers (<token>, <secret> and <traceparent> placeholders; no other header but the HTTP client's framing) and its body byte for byte; events, the stream's events in order, each by its type and the fields given, every event holding exactly the keys event_keys gives its type; told, each call's result as the model read it; document, the answer document of the same question asked once more with Accept: application/json, without its trace_id; line, fields of the clear audit line (unavailable absent: the line holds none); answer; status; borrowed_reads; asked_to_answer; opened_within_ms; door_tools; first, for the first of two exchanges. See conformance/README.md, lending/borrowing.json.",
   "token": {"issuer": "https://idp.example/realms/conformance", "audience": "aisolate"},
   "version": {
     "space": "planning",
@@ -34,6 +34,15 @@
         "read_budget": {"result": {"content": [{"type": "text", "text": "{\"entity\":\"finance.budget\",\"row_count\":1,\"columns\":[\"department\",\"budget\"],\"rows\":[{\"department\":\"Finance\",\"budget\":1200000.00}],\"rule_version\":\"5d0e8a1c3b94\",\"rules\":[\"department-budget\"],\"sql_hash\":\"4b6fa363fad1\",\"labels\":null,\"obligations_hash\":\"972eac774a08cc7b85d8e8d6a94bf4bb2939aa113080d4a4ed3b546c6ee7e2f0\",\"data_source\":\"finance_ledger\"}"}], "isError": false}}
       }
     }
+  },
+  "event_keys": {
+    "tool_call": ["id", "tool", "args", "type"],
+    "tool_error": ["call_id", "tool", "error", "type"],
+    "evidence": ["id", "call_id", "tool", "entity", "row_count", "columns", "rule_version", "rules", "sql_hash", "data_source", "type"],
+    "answer_chunk": ["content", "type"],
+    "verification": ["verdicts", "type"],
+    "done": ["evidence_ids", "grounded", "answer", "segments", "figures", "tables", "quotes", "provenance", "type"],
+    "error": ["message", "type"]
   },
   "person": {"sub": "u-pat", "email": "pat@acme.example", "azp": "acme-chat", "realm_access": {"roles": ["planner"]}},
   "question": "How many people work in Finance?",
@@ -240,6 +249,66 @@
       }
     },
     {
+      "id": "lent-in-part",
+      "description": "borrowed.json's hr-contracts entry lends read_headcount alone, though its list holds both tools: hr-contracts/read_salaries is not_lent without regard to the list, offered under no name, and on the line in unavailable. What the file lends is decided per tool, not per lending airlock.",
+      "question": "Hello",
+      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[\"read_budget\"]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\"]}]}",
+      "model": [
+        {"answer": "Hello!"},
+        {"answer": "Hello!"}
+      ],
+      "expect": {
+        "offered": ["estimate_cost", "hr-contracts__read_headcount", "budget__read_budget"],
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_salaries", "error": "not_lent"},
+          {"type": "answer_chunk", "content": "Hello!"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "Hello!"}
+        ],
+        "line": {
+          "outcome": "answered",
+          "tools": [],
+          "unavailable": [{"name": "hr-contracts/read_salaries", "error": "not_lent"}]
+        }
+      }
+    },
+    {
+      "id": "a-lending-of-no-tool",
+      "description": "borrowed.json's budget entry lends no tool: budget receives no request at all, so neither the person's token nor the lending's secret goes to it, and budget/read_budget is not_lent. Only an airlock that lends one of the version's tools is listed.",
+      "question": "Hello",
+      "borrowed": "{\"from\":[{\"space\":\"finance\",\"airlock\":\"budget\",\"version\":\"v3\",\"url\":\"http://finance-budget-v3-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDI\",\"tools\":[]},{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\",\"url\":\"http://hr-acme-hr-contracts-v2-airlock:8082/lending/mcp\",\"secret\":\"Ym9ycm93aW5nIGNvbmZvcm1hbmNlIHNlY3JldCAjMDE\",\"tools\":[\"read_headcount\",\"read_salaries\"]}]}",
+      "model": [
+        {"answer": "Hello!"},
+        {"answer": "Hello!"}
+      ],
+      "expect": {
+        "offered": ["estimate_cost", "hr-contracts__read_headcount", "hr-contracts__read_salaries"],
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"}
+          ],
+          "budget": []
+        },
+        "events": [
+          {"type": "tool_error", "call_id": null, "tool": "budget/read_budget", "error": "not_lent"},
+          {"type": "answer_chunk", "content": "Hello!"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "Hello!"}
+        ],
+        "line": {
+          "outcome": "answered",
+          "tools": [],
+          "unavailable": [{"name": "budget/read_budget", "error": "not_lent"}]
+        }
+      }
+    },
+    {
       "id": "a-tool-listed-that-is-not-borrowed",
       "description": "hr-contracts also lists read_payroll, which neither the version lists nor borrowed.json names: offered under no name (gate 3 holds twice). The model asks for hr-contracts__read_payroll all the same: it runs nothing, hr-contracts receives no call, and the line holds none.",
       "lenders": {
@@ -439,6 +508,32 @@
       }
     },
     {
+      "id": "list-json-rpc-error",
+      "description": "hr-contracts answers the list 200 with a JSON-RPC error, -32603, as a lending entry whose MCP server could not list answers (lending/entry.json, listing-fails): no list of tools, so both of its tools failed.",
+      "question": "Hello",
+      "lenders": {
+        "hr-contracts": {"list": {"error": {"code": -32603, "message": "the tool server could not be reached"}}}
+      },
+      "model": [
+        {"answer": "Hello!"},
+        {"answer": "Hello!"}
+      ],
+      "expect": {
+        "offered": ["estimate_cost", "budget__read_budget"],
+        "events": [
+          {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_headcount", "error": "failed"},
+          {"type": "tool_error", "call_id": null, "tool": "hr-contracts/read_salaries", "error": "failed"},
+          {"type": "answer_chunk", "content": "Hello!"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "Hello!"}
+        ],
+        "line": {
+          "outcome": "answered",
+          "tools": [],
+          "unavailable": [{"name": "hr-contracts/read_headcount", "error": "failed"}, {"name": "hr-contracts/read_salaries", "error": "failed"}]
+        }
+      }
+    },
+    {
       "id": "call-withdrawn",
       "description": "The call is answered 404, the lending withdrawn since the list: not_lent, the model told the tool is no longer lent to this airlock; hr-contracts received the call once, never again. Every call failed for a source the pod could not reach, so the person is told the data could not be reached.",
       "lenders": {
@@ -471,7 +566,8 @@
             {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "not_lent"}
           ]
         },
-        "answer": "I couldn't reach the data to answer this."
+        "answer": "I couldn't reach the data to answer this.",
+        "document": {"answer": "I couldn't reach the data to answer this.", "dont_know": false, "segments": [{"text": "I couldn't reach the data to answer this."}], "figures": [], "tables": [], "quotes": [], "provenance": {"status": "no_figures", "sourced": 0, "computed": 0, "unsourced": 0, "mismatch": 0}, "evidence": [], "tool_errors": [{"call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": "not_lent"}], "verification": {"verified": false, "verdicts": []}, "revision": "3f1c0a9e2b7d"}
       }
     },
     {
@@ -547,10 +643,154 @@
       }
     },
     {
+      "id": "call-limit-message-not-exact",
+      "description": "The call is answered -32000 whose message holds the limit's sentence with more after it: no limit, which is the exact message alone, but failed, the model told the fixed sentence, never the lending airlock's text.",
+      "lenders": {
+        "hr-contracts": {"calls": {"read_headcount": {"error": {"code": -32000, "message": "Tool call limit reached: 30 calls per minute, try again later"}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
+        {"answer": "Finance has 12 people."}
+      ],
+      "expect": {
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the lending airlock could not answer the call"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "call-limit-of-seven-digits",
+      "description": "The call is answered -32000 with the limit's sentence of a 7-digit figure, more than the 1 to 6 digits a limit has: failed, the model told the fixed sentence.",
+      "lenders": {
+        "hr-contracts": {"calls": {"read_headcount": {"error": {"code": -32000, "message": "Tool call limit reached: 1000000 calls per minute"}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
+        {"answer": "Finance has 12 people."}
+      ],
+      "expect": {
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the lending airlock could not answer the call"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
       "id": "call-other-error",
       "description": "The call is answered another JSON-RPC error, -32603: failed, the model told the lending airlock could not answer.",
       "lenders": {
         "hr-contracts": {"calls": {"read_headcount": {"error": {"code": -32603, "message": "the tool server could not be reached"}}}}
+      },
+      "model": [
+        {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
+        {"answer": "Finance has 12 people."}
+      ],
+      "expect": {
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the lending airlock could not answer the call"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "call-500",
+      "description": "The call is answered 500: failed, the model told the lending airlock could not answer.",
+      "lenders": {
+        "hr-contracts": {"calls": {"read_headcount": {"status": 500}}}
+      },
+      "model": [
+        {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
+        {"answer": "Finance has 12 people."}
+      ],
+      "expect": {
+        "requests": {
+          "hr-contracts": [
+            {"method": "tools/list"},
+            {"method": "tools/call"}
+          ],
+          "budget": [
+            {"method": "tools/list"}
+          ]
+        },
+        "events": [
+          {"type": "tool_call", "id": "call-1", "tool": "hr-contracts/read_headcount", "args": {"department": "Finance"}},
+          {"type": "tool_error", "call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": "failed"},
+          {"type": "answer_chunk", "content": "I don't know"},
+          {"type": "done", "evidence_ids": [], "grounded": false, "answer": "I don't know"}
+        ],
+        "told": ["Error: the lending airlock could not answer the call"],
+        "line": {
+          "outcome": "dont_know",
+          "tools": [
+            {"name": "hr-contracts/read_headcount", "lender": {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}, "args": null, "data_source": null, "rows": null, "rule_version": null, "rules": null, "obligations_hash": null, "sql_hash": null, "rows_hash": null, "error": "failed"}
+          ]
+        },
+        "answer": "I don't know"
+      }
+    },
+    {
+      "id": "call-not-json-rpc",
+      "description": "The call is answered 200 with a result outside a JSON-RPC response, its text the rows: no answer to the call, so failed, the model told the lending airlock could not answer, and never shown the rows.",
+      "lenders": {
+        "hr-contracts": {"calls": {"read_headcount": {"status": 200, "content_type": "application/json", "body": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"entity\\\":\\\"hr.headcount\\\",\\\"row_count\\\":1,\\\"columns\\\":[\\\"department\\\",\\\"headcount\\\"],\\\"rows\\\":[{\\\"department\\\":\\\"Finance\\\",\\\"headcount\\\":12}],\\\"rule_version\\\":\\\"7b2280eab4b5\\\",\\\"rules\\\":[\\\"department-totals\\\"],\\\"sql_hash\\\":\\\"52612ddbb88b\\\",\\\"labels\\\":{\\\"row_key\\\":\\\"department\\\",\\\"subject\\\":null,\\\"period\\\":null,\\\"units\\\":{},\\\"unit_columns\\\":{},\\\"masked\\\":[],\\\"function\\\":null},\\\"obligations_hash\\\":\\\"c0040eb4f1f1542cbeacc0be5cb885baa6305da7b161d9679ae0fd004932f8d2\\\",\\\"data_source\\\":\\\"acme_hr\\\"}\"}],\"isError\":false}"}}}
       },
       "model": [
         {"tool_call": {"name": "hr-contracts__read_headcount", "arguments": {"department": "Finance"}}},
@@ -832,7 +1072,8 @@
           "tools": [],
           "unavailable": [{"name": "hr-contracts/read_headcount", "error": "not_lent"}, {"name": "hr-contracts/read_salaries", "error": "not_lent"}, {"name": "budget/read_budget", "error": "not_lent"}]
         },
-        "answer": "Hello!"
+        "answer": "Hello!",
+        "document": {"answer": "Hello!", "dont_know": false, "segments": [{"text": "Hello!"}], "figures": [], "tables": [], "quotes": [], "provenance": {"status": "no_figures", "sourced": 0, "computed": 0, "unsourced": 0, "mismatch": 0}, "evidence": [], "tool_errors": [{"call_id": null, "tool": "hr-contracts/read_headcount", "error": "not_lent"}, {"call_id": null, "tool": "hr-contracts/read_salaries", "error": "not_lent"}, {"call_id": null, "tool": "budget/read_budget", "error": "not_lent"}], "verification": {"verified": false, "verdicts": []}, "revision": "3f1c0a9e2b7d"}
       }
     },
     {
@@ -1070,7 +1311,7 @@
     },
     {
       "id": "no-time-left-before-the-lists",
-      "description": "The exchange may take 200 ms, and its MCP server takes 400 ms to list its tools: no time is left when the lists would go out. The exchange ends on its deadline, no lending airlock receives anything, and no tool is told unavailable for want of a list never asked.",
+      "description": "The exchange may take 200 ms, and its MCP server takes 400 ms to list its tools: no time is left when the borrowing would start. The exchange ends on its deadline: borrowed.json is not read, no lending airlock receives anything, and no tool is told unavailable.",
       "max_duration_ms": 200,
       "tool_server_lists_after_ms": 400,
       "model": [],
@@ -1086,7 +1327,31 @@
           "outcome": "error",
           "reason": "deadline",
           "tools": []
-        }
+        },
+        "borrowed_reads": 0
+      }
+    },
+    {
+      "id": "no-time-left-and-no-borrowed-file",
+      "description": "The same budget spent, and no borrowed.json, so no list would be needed: the exchange still ends on its deadline before the borrowing starts, having read no file and told nothing, as when lists would be needed. Whether a tool needs a list never decides what a person is told when no time is left.",
+      "borrowed": null,
+      "max_duration_ms": 200,
+      "tool_server_lists_after_ms": 400,
+      "model": [],
+      "expect": {
+        "requests": {
+          "hr-contracts": [],
+          "budget": []
+        },
+        "events": [
+          {"type": "error", "message": "The assistant could not complete the request"}
+        ],
+        "line": {
+          "outcome": "error",
+          "reason": "deadline",
+          "tools": []
+        },
+        "borrowed_reads": 0
       }
     },
     {

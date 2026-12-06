@@ -63,6 +63,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * {@code conformance/cases/lending/borrowing.json}: what a version's airlock does with the tools
@@ -265,6 +266,18 @@ class BorrowingConformanceTest {
               .as(id + ": borrowed.json read")
               .isEqualTo(expect.path("borrowed_reads").asInt());
         }
+        if (expect.has("document")) {
+          // The same question once more, its answer as one document: nothing of the first exchange
+          // is kept, so the second is answered alike
+          queue(model, c.path("model"));
+          int promptsBefore = model.prompts().size();
+          HttpResponse<String> answered =
+              post(port, chat(), "application/json", question(c), bearer);
+          assertThat(model.prompts().size() - promptsBefore)
+              .as(id + ": the model's replies, each asked again")
+              .isEqualTo(replies);
+          assertDocument(id, answered, expect.path("document"));
+        }
       } finally {
         audit.detach();
       }
@@ -293,6 +306,7 @@ class BorrowingConformanceTest {
         .isEqualTo(expect.path("status").asInt(200));
     List<Prompt> prompts = model.prompts().subList(asked.promptsFrom(), asked.promptsTo());
     List<JsonNode> events = events(response);
+    assertEventKeys(step, events);
     if (expect.has("events")) {
       assertEvents(step, events, expect.path("events"));
     }
@@ -343,6 +357,32 @@ class BorrowingConformanceTest {
     }
     if (expect.has("line") && !expect.path("line").isNull()) {
       assertLine(step, line, expect.path("line"));
+    }
+  }
+
+  /**
+   * The answer document, every member compared as a value in wire order but {@code trace_id}, which
+   * it must hold.
+   */
+  private static void assertDocument(
+      String step, HttpResponse<String> answered, JsonNode expected) {
+    assertThat(answered.statusCode())
+        .as("%s: the document's status, %s", step, answered.body())
+        .isEqualTo(200);
+    ObjectNode document = (ObjectNode) JSON.readTree(answered.body());
+    assertThat(document.has("trace_id")).as(step + ": the document's trace_id").isTrue();
+    document.remove("trace_id");
+    ConformanceAsserts.assertSame(step + ": the document", document, expected, true);
+  }
+
+  /** Each event holds the keys a browser is sent for its type, and no other. */
+  private static void assertEventKeys(String step, List<JsonNode> events) {
+    for (JsonNode event : events) {
+      String type = event.path("type").asString();
+      assertThat(event.propertyNames())
+          .as("%s: the keys of a %s event, %s", step, type, event)
+          .containsExactlyInAnyOrderElementsOf(
+              CaseCatalog.strings(FILE.path("event_keys").path(type)));
     }
   }
 
@@ -573,16 +613,8 @@ class BorrowingConformanceTest {
    */
   private static int script(ScriptedChatModel model, JsonNode replies, AtomicLong firstAsked) {
     List<Long> delays = new ArrayList<>();
-    for (JsonNode reply : replies) {
-      delays.add(reply.path("after_ms").asLong(0));
-      if (reply.has("tool_call")) {
-        JsonNode call = reply.path("tool_call");
-        model.toolCall(
-            call.path("name").asString(), JSON.writeValueAsString(call.path("arguments")));
-      } else {
-        model.answer(reply.path("answer").asString());
-      }
-    }
+    replies.forEach(reply -> delays.add(reply.path("after_ms").asLong(0)));
+    queue(model, replies);
     model.onCall(() -> {
       firstAsked.compareAndSet(0, System.nanoTime());
       int at = model.prompts().size() - 1;
@@ -591,6 +623,19 @@ class BorrowingConformanceTest {
       }
     });
     return delays.size();
+  }
+
+  /** The model's replies, queued after any it has yet to give. */
+  private static void queue(ScriptedChatModel model, JsonNode replies) {
+    for (JsonNode reply : replies) {
+      if (reply.has("tool_call")) {
+        JsonNode call = reply.path("tool_call");
+        model.toolCall(
+            call.path("name").asString(), JSON.writeValueAsString(call.path("arguments")));
+      } else {
+        model.answer(reply.path("answer").asString());
+      }
+    }
   }
 
   /**

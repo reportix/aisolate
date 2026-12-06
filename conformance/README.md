@@ -1630,7 +1630,9 @@ and `read_salaries` by its `v2`, `budget` of `finance` lends `read_budget` by it
 what its lending entry answers: `list`, its answer to every `tools/list`, and `calls`, by tool, its answer to that
 tool's `tools/call` (each lists its tools with a description and an input schema, and answers each with its rows:
 `hr.headcount` and `hr.compensation`, with labels, at `hr-contracts`' revision, and `finance.budget`); `person`, the
-claims of `pat@acme.example`, role `planner`, through `acme-chat`; and `question`, what the person asks.
+claims of `pat@acme.example`, role `planner`, through `acme-chat`; `question`, what the person asks; and `event_keys`,
+by event type, the keys a browser is sent in an event of that type, `ChatEvent`'s and nothing of the line's (no
+`lender`, no data source of a failed call, no rows' hash).
 
 A lending entry's answer is one of: `result`, the JSON-RPC result answering the request's id; `error` (`code`,
 `message`), a JSON-RPC error; `status`, an HTTP answer of that status, of `content_type` with `body` when given, else
@@ -1662,10 +1664,14 @@ question to its chat.
   `<traceparent>` is a W3C `traceparent`, `00-<32 hex digits>-<16>-<2>`, of the exchange's trace, the line's
   `trace_id`: the lists of one exchange send one value, the `borrowed tools` span's, and each call another.
 - `events`: the stream's events in order, each by its `type` and the fields given, compared as values, in any key
-  order.
+  order. Whether a case gives `events` or not, every event of every exchange holds exactly the keys `event_keys` gives
+  its type, so a key the browser must not see, a lender's among them, fails the case.
 - `told`: one item per tool result the model was given, in order: a text, compared exactly; `{"starts_with": text}`;
   or `null`, not compared.
 - `answer`: the `done` event's answer.
+- `document`: the answer document of the same question asked once more, with `Accept: application/json`, after
+  everything else is compared and the model given the case's replies again (nothing of the first exchange is kept, so
+  the second is answered alike): every member compared as a value, in wire order, but `trace_id`, which it must hold.
 - `line`: the fields given of the exchange's audit line, clear (the pod has no ingest), compared as values in wire
   order; when `unavailable` is not given the line holds none. `null`: the request left no line.
 - `borrowed_reads`: how many times the pod read `borrowed.json` over the case's exchanges.
@@ -1697,6 +1703,9 @@ What is pinned:
 - **Gate 3, twice** (`a-tool-listed-that-is-not-borrowed`): a tool a list holds that the version does not list or
   `borrowed.json` does not name is offered under no name, and the model naming it runs nothing: its airlock receives
   no call, the line no entry.
+- **What the file lends, tool by tool** (`lent-in-part`, `a-lending-of-no-tool`): a tool its airlock's entry does not
+  name is `not_lent` whatever the list holds, and offered under no name; an airlock whose entry lends none of the
+  version's tools is not listed, so neither the person's token nor the lending's secret goes to it.
 - **The person a lending airlock does not admit** (`not-admitted-at-one-lender`, `not-admitted-anywhere`): a list
   holding no tool offers nothing and says nothing, no `tool_error` and no `unavailable`, since the pod cannot tell such
   a person from a lending that lends nothing.
@@ -1705,7 +1714,8 @@ What is pinned:
   others, or of a list answered 404, `not_lent` (`withdrawn-from-the-list`, `lender-404-at-the-list`); one of a list
   with no answer within the 3 s the lists may take, `lender_unreachable`, the model asked all the same within 4 s
   (`lender-silent`); one of a list answered any other status, or with a body that is no JSON-RPC result holding
-  `tools`, `failed` (`lender-500-at-the-list`, `list-not-json-rpc`). Each is one `tool_error`, `call_id` `null`, the
+  `tools`, a JSON-RPC error among them, `failed` (`lender-500-at-the-list`, `list-not-json-rpc`,
+  `list-json-rpc-error`). Each is one `tool_error`, `call_id` `null`, the
   tool by its documents' name, in `spec.tools` order, once the lists have ended and before the handlers run: so
   before a context-preparation handler's evidence (`the-tool-errors-come-before-the-handlers`) and before the first
   `tool_call`. Each is on the line in `unavailable`, `{name, error}`, and never among `tools`. An unavailable tool is
@@ -1725,8 +1735,12 @@ What is pinned:
   entry.
 - **What a call comes to**: 404, or the entry's `-32602`, is `not_lent`, the model told `Error: the tool is no longer
   lent to this airlock` (`call-withdrawn`, `call-unknown-tool`); `-32000` with the limit's exact message, `limit`, the
-  model told that message (`call-over-the-limit`); any other JSON-RPC error, `failed`, `Error: the lending airlock
-  could not answer the call` (`call-other-error`); no answer in time, `lender_unreachable`, `Error: the lending
+  model told that message (`call-over-the-limit`); a `-32000` whose message is not exactly
+  `Tool call limit reached: <1 to 6 digits> calls per minute`, more after it or 7 digits, is no limit
+  (`call-limit-message-not-exact`, `call-limit-of-seven-digits`): with any other JSON-RPC error, any other status, or a
+  body that is no JSON-RPC answer to the call, it is `failed`, the model told `Error: the lending airlock could not
+  answer the call` and never the lending airlock's text (`call-other-error`, `call-500`, `call-not-json-rpc`); no
+  answer in time, `lender_unreachable`, `Error: the lending
   airlock could not be reached` (`call-silent`); a result with `isError`, `failed` with no data source, the model told
   its text (`call-error-result`); a result whose text is no evidence, the text `null` among them, `failed`, `Error:
   the tool server returned an unreadable result` (`call-unreadable`, `call-null-result`). A failed call is received
@@ -1734,7 +1748,9 @@ What is pinned:
   error, every other field `null`. The empty result, the lending airlock's silent deny, is an evidence of 0 rows and
   the answer `I don't know` (`call-silent-deny`); when every call failed for a source the pod could not reach
   (`not_lent`, `lender_unreachable`), the answer is `I couldn't reach the data to answer this.`
-  (`every-call-unreachable`, `call-withdrawn`).
+  (`every-call-unreachable`, `call-withdrawn`). The answer document holds each failed call's `tool_errors` entry with
+  its call's id (`call-withdrawn`), and each tool told unavailable with `call_id` `null`
+  (`greeting-with-tools-unavailable`), as the stream told them.
 - **Three calls stay three** (`three-calls-with-a-borrowed-one`): a borrowed call is one of them; a fourth is not run,
   and the model is asked to answer from the evidence. A repeated call is answered from the first, named as the model
   called it, `hr-contracts__read_headcount`, and its lending airlock receives it once (`repeated-borrowed-call`).
@@ -1746,17 +1762,15 @@ What is pinned:
 - **A borrowed tool goes no further** (`the-door-lists-no-borrowed-tool`, `a-version-that-borrows-nothing`): the door
   lists the own tools alone and asks no lending airlock; a version that borrows nothing does not read
   `borrowed.json`.
-- **The exchange's budget** (`no-time-left-before-the-lists`, `a-borrowed-call-after-the-deadline`): with no time left
-  when the lists would go out, the exchange ends on its deadline (an `error` event, the line's `outcome` `error` and
-  `reason` `deadline`), no lending airlock receives anything, and no tool is told unavailable for want of a list never
-  asked; a borrowed call the model asks for once the time is spent is neither told nor sent, so no entry on the line
-  blames a lending airlock that was never asked.
+- **The exchange's budget** (`no-time-left-before-the-lists`, `no-time-left-and-no-borrowed-file`,
+  `a-borrowed-call-after-the-deadline`): the time left is checked once as the borrowing starts, before `borrowed.json`
+  is read; with none left, the exchange ends on its deadline (an `error` event, the line's `outcome` `error` and
+  `reason` `deadline`) having read no file, told nothing unavailable and sent nothing, whether its tools would have
+  needed lists or, `borrowed.json` lending none of them, not. A borrowed call the model asks for once the time is spent
+  is neither told nor sent, so no entry on the line blames a lending airlock that was never asked.
 
-What no case here holds, and where it is held: with no time left, the Java exchange tells nothing unavailable when a
-list would be needed, since the time is checked before the lists, but tells a tool `borrowed.json` does not lend when
-no list is needed and ends on its deadline only after: a difference of timing that no case could pin without depending
-on it, which no test holds either, so each runtime may tell or not tell such a tool; a listing missing from what the client returns is `failed`, a breach of `Lenders` that
-no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
+What no case here holds, and where it is held: a listing missing from what the client returns is `failed`, a breach
+of `Lenders` that no lending entry's answer can produce (Java `ChatExchange`); the counters `aisolate.borrowing.calls` and
 `aisolate.borrowing.unavailable` (Java `AuditLogTest`); the spans `borrowed tools` and `tool <airlock>/<tool>` with
 `aisolate.lender` (Java `AgentLoopServiceTest`); the secret and the token in no log line and no exception's message,
 and a refused connection or a name that does not resolve read as no answer (Java `HttpLendersTest`).

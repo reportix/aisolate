@@ -2793,6 +2793,41 @@ class AgentLoopServiceTest {
             assertThat(listed.budget()).isPositive().isLessThanOrEqualTo(Duration.ofMillis(500)));
   }
 
+  static Stream<Arguments> borrowingsWithNoTimeLeft() {
+    return Stream.of(
+        arguments(named("no borrowed.json: every tool not_lent with no list to make", false)),
+        arguments(named("a borrowed.json whose tools need their lists", true)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowingsWithNoTimeLeft")
+  void givenNoTimeLeftWhenTheBorrowingStarts_whenAsked_thenItEndsOnItsDeadlineHavingToldNothing(
+      boolean lent) {
+    // Arrange: an exchange whose budget is spent by the time its borrowed tools would be offered
+    if (lent) {
+      lendEveryTool();
+    } else {
+      tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    }
+    model.answer("Hello!").answer("Hello!");
+
+    // Act
+    service(Duration.ZERO)
+        .answerUserMessage(BORROWING, "hi", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: alike whether a list would have been needed or not: borrowed.json not read, nothing
+    // told unavailable, no lending airlock asked, no model asked
+    assertThat(lenders.reads()).isZero();
+    assertThat(lenders.lists()).isEmpty();
+    assertThat(events).noneMatch(ChatEvent.ToolError.class::isInstance);
+    assertThat(events).containsExactly(ChatEvent.Error.COULD_NOT_COMPLETE);
+    assertThat(model.prompts()).isEmpty();
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("outcome").asString()).isEqualTo("error");
+    assertThat(line.path("reason").asString()).isEqualTo("deadline");
+    assertThat(line.has("unavailable")).isFalse();
+  }
+
   @Test
   void givenTwoExchanges_whenTheFileChangesBetween_thenTheSecondReadsItAndListsAgain() {
     // Arrange: budget's lending is withdrawn between the two
