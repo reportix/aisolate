@@ -69,7 +69,11 @@ val largeArtifactTest by tasks.registering(Test::class) {
     useJUnitPlatform { includeTags("large-artifact") }
     maxHeapSize = "128m"
 }
-tasks.named<Test>("test") { useJUnitPlatform { excludeTags("large-artifact") } }
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("large-artifact") }
+    // The suite's cached Spring contexts outgrow the default 512 MB: the worker thrashes instead of exiting.
+    maxHeapSize = "1g"
+}
 tasks.named("check") { dependsOn(largeArtifactTest) }
 
 // The manifest's schema has one home, docs/: the deploy reads that file.
