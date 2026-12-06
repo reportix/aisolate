@@ -1099,6 +1099,67 @@ the run. The person's token travels on standard input with the client, never on 
 
 ---
 
+## Changed while executing
+
+What the plan above says and the branch does differently, each decided while the tasks ran. The code and the pages
+under `docs/` are the authority; this list says where to look.
+
+- **A change the plan missed: the person's limit on every chat version's pod.** The controller rendered
+  `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` only for a version whose airlock names tool callers, so
+  a lending version without a door would have limited a person at the pod's defaults, whatever
+  `platform.tools.callsPerMinute` and the replica count were. The controller now renders both for every chat
+  version and for no gateway, as it renders `AISOLATE_LENDING_DIR`. Rendering them only for a version that lends
+  would restart its pods when a lending is made or withdrawn, which the design forbids. The cost: a new limit or a
+  new replica count now restarts every chat version's airlock pods, where before only the versions with a door
+  restarted. No task above names this change; it was made with the review of the whole branch.
+- **Decision 1, "any other port".** The lending path is the 404 on the chat port. The management port answers it as
+  it answers every unknown path, and what the HTTP server refuses itself (a request it cannot parse, `OPTIONS *`)
+  is the server's own answer on every port, before any secret or token is read.
+- **Decision 2, white space.** Both HTTP servers drop optional white space around a header's value before any code
+  of the pod sees it, a folded line included. The secret sent with white space around it is the secret: the entry
+  case `a-trailing-space` became `the-secret-with-white-space-around-it`, which pins that it is served. The reader's
+  own cases stand: a value that keeps a space has no holder.
+- **Task 8, more than a filter on the request.** The lending port's filter also judges the error dispatch, by the
+  request as it arrived, so that what the connector refuses before any filter (`TRACE`, a path under `WEB-INF` or
+  `META-INF`) is the same 404 and not the chat's 401; it answers the 404 for a pod that lends from no single version
+  too, so that no 404 of the entry is written after the token is read. The trace headers are taken for a proven
+  request to `/lending/mcp` alone (`LendingGate.provenAtTheEntry`). The connector's request-parsing logger is held at
+  WARN, because it quoted a rejected header line whole.
+- **Task 2, one test for two.** The two testers tests of its Step 1 are one parameterized test.
+- **A third runner of `admission/airlock.json`.** The Python MCP server's admission runner reads that file too. It
+  leaves the lending cases out (Task 2) and has a test of the lending form of its own (Task 4).
+- **The lent file, stricter than Task 1 says.** A member written twice at any depth, `NaN`, `Infinity` and a number
+  of more than 1,000 digits make the file not the controller's, in both runtimes. Two limits of the parsers are not
+  made equal and are described in `conformance/README.md`: the nesting depth, and a member name of more than 50,000
+  UTF-16 units.
+- **Check 3, a token without an e-mail.** It is admitted by a listed role whatever client it came through; "a
+  machine client only by `access.clients`" speaks of admission without a role. Cases of a token without an e-mail
+  through a caller and through a tool caller, each refused `role`, were added to the shared files.
+- **Tasks 9 and 10, shared code.** `LendingController` shares the door's HTTP helpers through `DoorHttp`, and the
+  door's and the entry's conformance runners share their comparator, their MCP server stub and their issuer
+  (`AT/support`, `PT/support.py`). In Python the chat's admission and the entry share one "the buffer, then the key"
+  (`app.buffer_then_key`).
+- **Tasks 9 and 10, added.** The cases `machine-client-a-caller` and `the-lendings-order`, and a `tools/list` in the
+  two machine-client cases. The entry warns once per pod of a lent tool it leaves out of its list. A door with no
+  tool to add asks its MCP server nothing, which also holds for the ordinary door of a version with no tools. A lent
+  call's failure is named as one in the log, the borrower's id escaped.
+- **Task 10, on the wire.** The Python airlock pod sends no `server` header on any of its ports (the MCP server
+  pod is unchanged). The Python entry's 503 and 500 are the Java entry's documents by their members and values; the
+  key order differs, as it does for every problem document of the two pods but the 404, and the conformance cases
+  compare a `problem` unordered. The Python entry drops the secret's header field from the request once it is
+  proven.
+- **Task 12, a stronger invariant.** The chart's render invariant runs the rendered test script under a stub `curl`
+  and `getent`, so that a probe that lets an open port pass fails it.
+- **Task 13, what the script checks first.** It reads the install's Airlock definition and stops when it has no
+  `spec.lending`, reads the Airlock back after each patch, and waits on what changed since a snapshot. Its Step 4,
+  the run on an install, was not made with the branch: it waits for the install to be named.
+- **Task 11, more pages.** `docs/architecture.md`, `docs/api.md`, `docs/integrate.md`, `docs/verification.md` and
+  `docs/compliance.md` changed as well: each held a sentence this branch made untrue.
+- **The order.** Task 12 ran beside Task 8's review, Task 13's script before Task 11, and the items the task reviews
+  put off were fixed in one wave after the review of the whole branch. What that wave's own review still found was
+  fixed in Task 14: the cluster script's diagnosis ends at the first call a hung API server leaves unanswered, and
+  three comments say that the limit is the lending entry's too.
+
 ## Handed to plans O and P
 
 Two things this plan meets and does not change, since nothing calls the entry from an airlock pod yet:
@@ -1109,6 +1170,22 @@ Two things this plan meets and does not change, since nothing calls the entry fr
   section 7's, plan P's.
 - **The AIsolate UI shows a lent call as a call at the door.** Its audit page reads `tool_call` and knows no
   `borrower`; `TraceTree.kind` knows no `lending` root. Both are plan P's.
+- **The chart's Airlock definition has no `spec.lending` yet.** The chart copies its definitions from a release tag
+  of this repository (`scripts/sync-app.sh` there), and no tag holds the commit that added the field. On an install
+  whose definition came from the chart, the API server drops a lending written on an Airlock, without an error.
+  Until a release is tagged and the chart is synced, an install needs
+  `kubectl apply --server-side --force-conflicts -f crds/airlocks.yaml` from this repository before anything lends.
+- **The backend's resync drops a lending written by hand.** `ClusterSyncService` replaces each Airlock whole, every
+  five minutes by default, from what the backend holds. A lending lasts when the backend holds it: the deploy and
+  the airlock's `PUT` taking `lending` are plan P's.
+- **The MCP server takes the `borrower` mark on its airlock pod's word,** as it takes `door`, and applies the pod's
+  one lent file to whichever version the pin names. `docs/security.md` states it among the residual risks: were an
+  MCP server reached directly, the caller lists would no longer be a second lock for the lent tools.
+- **Whoever holds a lending's secret chooses the trace id** on the lending airlock's line, on a pod the
+  NetworkPolicy lets through. That is what joins the two records (design, section 6); what each team sees of the
+  joined trace is plan P's.
+- **`lent.json` takes any non-empty string as a space and as an airlock.** The controller writes ids; the readers do
+  not hold them to the ids' grammar. They reach an audit line, a span tag and a metric label as written.
 
 ## Self-review
 
