@@ -42,7 +42,9 @@ SILENT_DENY = ('{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version"
 TOKEN_IN_THE_FAILURE = "eyJhbGciOiJSUzI1NiJ9.a-persons-token"
 TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 NOT_FOUND = b'{"status":404,"title":"Not Found"}'
-# The Java entry's 503 and 500 (LendingEntryIntegrationTest), byte for byte in its key order
+# The Java entry's 503 and 500 (LendingEntryIntegrationTest) by their members and values; the key order is the Python
+# door's own (door.problem_document), as for every problem document but the 404, which the conformance cases compare
+# in any order
 UNAVAILABLE = b'{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}'
 BROKEN = b'{"title":"Internal Server Error","status":500}'
 # What the lending port's 404 may carry: the HTTP server's own framing, no header of the pod's

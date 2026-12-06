@@ -352,7 +352,9 @@ public record ControllerProperties(
 
   /**
    * @param callsPerMinute the chart's {@code platform.tools.callsPerMinute}: the calls a person may
-   *     make through a version's door in any 60 seconds, which that version's airlock pods share
+   *     make through a version's door in any 60 seconds, which that version's airlock pods share,
+   *     and through its lending entry in the same window, so every chat version's airlock pods are
+   *     told it, door or none
    */
   public record Tools(@DefaultValue("30") int callsPerMinute) {
     public Tools {

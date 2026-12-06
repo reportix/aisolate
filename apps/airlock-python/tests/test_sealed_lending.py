@@ -27,7 +27,9 @@ ROW_VALUE = SALARY["rows"][0]["full_name"]
 EVIDENCE = jsonw.dumps({**SALARY, "rules": ["own-record"]})
 # A value of the arguments sent: sealed, never in clear
 SENT = "إريك"
-# The Java entry's 503 (LendingEntryIntegrationTest), byte for byte in its key order
+# The Java entry's 503 (LendingEntryIntegrationTest) by its members and values; the key order is the Python door's own
+# (door.problem_document), as for every problem document but the 404, which the conformance cases compare in any
+# order
 UNAVAILABLE = b'{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}'
 PEOPLE = {"eric": person("u-eric", "eric@example.com", ["employee"], azp="workforce-chat"),
           "jasmine": person("u-jasmine", "jasmine@example.com", [], azp="workforce-chat")}
