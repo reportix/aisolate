@@ -54,6 +54,9 @@ states, and nothing proves it. A call refused at the entry for its person got an
 refused for its tool or the limit a JSON-RPC error; the refusal's line is the only trace. The other lines have no
 `borrower`, not even `null`. The fields: [Security, A lent call](security.md#a-lent-call).
 
+A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
+looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
+
 ### A borrowed call
 
 An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) is one `exchange`
@@ -84,9 +87,6 @@ borrowing ends with `reason` `deadline`, having read no `borrowed.json`, told no
 for once the time is spent is not sent, and no entry blames a lending airlock that was never asked. The lending
 airlock's own `tool_call` line for the same call, which has the `borrower` field, carries the same `trace_id`
 ([Observability, Traces](observability.md#traces)).
-
-A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
-looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
 
 ### How a line reaches the backend
 

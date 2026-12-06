@@ -252,8 +252,8 @@ sequenceDiagram
 | any other status, error or body | `failed` | `Error: the lending airlock could not answer the call` |
 | a result whose text is JSON `null`, is not JSON or is nested past 500 levels | `failed` | `Error: the tool server returned an unreadable result` |
 
-- **No retry.** A failed call is sent once and never again; a call the model repeats with the same arguments is answered
-  from the first, which its lending airlock received once. A call made with no time left is not sent.
+- **No retry.** The pod never retries a call itself. Only a call that returned evidence is answered from the first when the model
+  repeats it, so its lending airlock receives it once; a repeated failed call is sent again, as a new call among the three. A call made with no time left is not sent.
 - **At the borrowing pod's door.** Nothing: a borrowed tool is never a tool of the pod that borrows it, not at its door,
   not at its MCP server and not in what it lends onward, so no agent and no other airlock reaches another team's tools
   through it.
@@ -1178,8 +1178,9 @@ line already names the version that answered, and a draft's refusal is one more 
   that airlock, for the tools lent to it and no others: the address is the one `borrowed.json` derives from its own
   fields, and a file that names another lends nothing. The lending airlock admits the person by its own roles and
   rules, so the token buys the rows the person may read there and no more.
-- Another team's figures are in the borrowing airlock's answers. They are kept in its conversations, sealed for the
-  person, and whoever is granted an opening on the borrowing side reads them there; the borrowing airlock's handlers
+- Another team's figures are in the borrowing airlock's answers. They are in its audit lines' sealed text (the answer
+  and its grounding), which whoever is granted an opening on the borrowing side reads ([Openings](#openings)), and in
+  the person's conversations, which the person reads back; the borrowing airlock's handlers
   and model see the rows of the person asking, and that code can write them to its pod's log, as any airlock's
   handler can ([Documents, An airlock's lending](documents.md#an-airlocks-lending)). Two departments' rows that are
   harmless apart reach one answer together, and nothing here judges that.

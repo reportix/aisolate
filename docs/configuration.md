@@ -257,7 +257,9 @@ What a lending leaves out is told in the `status.problems` of the lending Airloc
 ([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082
 (above); the borrowing airlock's pod calls it ([The borrowing side](#the-borrowing-side)).
 
-**The borrowing side.** The airlock pod of a chat version that lists a borrowed tool in its `spec.tools`
+### The borrowing side
+
+The airlock pod of a chat version that lists a borrowed tool in its `spec.tools`
 ([Documents, A borrowed tool](documents.md#a-borrowed-tool)) reads `borrowed.json` at each exchange, once, as the
 exchange starts, and keeps nothing of it, of a list or of an answer for the next: a lending made, moved or withdrawn
 holds at the next exchange, and the kubelet's refresh of the Secret (about a minute) is the only delay. A version that

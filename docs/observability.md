@@ -76,24 +76,6 @@ root. Its `traceparent` and `tracestate` are taken when the request proves a bor
 join the borrowing exchange's trace and its audit line's `trace_id` is that trace's; the airlock pod of a borrowing
 airlock sends them ([A borrowing exchange](#a-borrowing-exchange)).
 
-### A borrowing exchange
-
-An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) has two more
-kinds of span. After `admission`, and before the context preparators, one `borrowed tools` span covers the lists of the
-lending airlocks, which are sent all at once: each list carries that span's `traceparent` (and `tracestate`, when there
-is one, never `baggage`), so each lending pod's spans of the list are under it. The version of an airlock that borrows
-nothing, or whose `borrowed.json` lends none of its borrowed tools, has no such span. Then each borrowed call the model
-makes is one `tool <airlock>/<tool>` span (`tool hr-contracts/read_headcount`), under Spring AI's `execute_tool`, as an
-own tool's is, with `aisolate.tool` the same name, `aisolate.rows` and `aisolate.lender`, the lending airlock's id
-(`hr-contracts`); an own tool's span has no `aisolate.lender`. The call sends that span's `traceparent`, so the lending
-pod's `lending` span, its `admission`, its `tool` span and the tool server's spans under them, join the exchange's
-trace, and the `trace_id` of the borrowing exchange's line and of the lending airlock's line for that call are one.
-The span holds no secret, no token, no argument and no row: the lending's secret is in no span.
-
-The trace page of such an exchange, in the AIsolate UI, answers `spans_status` `gone` while the trace holds the spans of
-a second space, as a lending between two spaces makes it: the page reads a trace as one space's ([API, Traces](api.md#get-v1tracestrace_id)).
-What each team sees of a joined trace is a later release's.
-
 A memory's `remember` is optional: in Java a default that does nothing, in Python `@memory` needs `recall` alone
 ([Develop, Conversations](develop.md#conversations)). A memory without one still leaves the same span after the
 answer, and the same `handler_ran stage=memory_remember` line, as one that has it; AIsolate records the exchange in
@@ -112,6 +94,24 @@ the conversation itself, under no span of its own.
   ([Security, Residual risks](security.md#residual-risks)). Every other caller's trace headers are hidden, those of a
   request at the lending port that does not prove a borrower and those of a holder of a secret who asks any other path
   included.
+
+### A borrowing exchange
+
+An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) has two more
+kinds of span. After `admission`, and before the context preparators, one `borrowed tools` span covers the lists of the
+lending airlocks, which are sent all at once: each list carries that span's `traceparent` (and `tracestate`, when there
+is one, never `baggage`), so each lending pod's spans of the list are under it. The version of an airlock that borrows
+nothing, or whose `borrowed.json` lends none of its borrowed tools, has no such span. Then each borrowed call the model
+makes is one `tool <airlock>/<tool>` span (`tool hr-contracts/read_headcount`), under Spring AI's `execute_tool`, as an
+own tool's is, with `aisolate.tool` the same name, `aisolate.rows` and `aisolate.lender`, the lending airlock's id
+(`hr-contracts`); an own tool's span has no `aisolate.lender`. The call sends that span's `traceparent`, so the lending
+pod's `lending` span, its `admission`, its `tool` span and the tool server's spans under them, join the exchange's
+trace, and the `trace_id` of the borrowing exchange's line and of the lending airlock's line for that call are one.
+The span holds no secret, no token, no argument and no row: the lending's secret is in no span.
+
+The trace page of such an exchange, in the AIsolate UI, answers `spans_status` `gone` while the trace holds the spans of
+a second space, as a lending between two spaces makes it: the page reads a trace as one space's ([API, Traces](api.md#get-v1tracestrace_id)).
+What each team sees of a joined trace is a later release's.
 
 ### What a request in OpenAI's format shows
 

@@ -436,7 +436,7 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
 - An airlock borrows tools other airlocks lend it ([Concepts, Borrowing](concepts.md#borrowing)). The model sees one as
   `<airlock>__<tool>`, and every frame, the evidence's `source` and the answer document name it
   `<airlock>/<tool>` (`hr-contracts/read_headcount`); the browser is sent no other field for it, not the lending
-  airlock's version or its data source. A borrowed call's `tool_error` has `error` `failed`, `not_lent` (the tool is no
+  airlock's version (the `evidence` frame names the lending airlock's data source, as it names any evidence's). A borrowed call's `tool_error` has `error` `failed`, `not_lent` (the tool is no
   longer lent to this airlock), `lender_unreachable` (the lending airlock could not be reached) or `limit` (the person
   is past their calls per minute at the lending airlock); `login_refused` and `unreachable` come from a tool server
   alone. A borrowed tool the airlock could not offer the model is told before the model is asked, once the lists of the
