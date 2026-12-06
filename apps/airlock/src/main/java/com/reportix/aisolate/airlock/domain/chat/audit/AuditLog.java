@@ -39,13 +39,17 @@ import tools.jackson.databind.node.ObjectNode;
  * same line to stdout, its buffer and the backend, with no key.
  *
  * <p>The pod's metrics are counted from the same lines, written or dropped, so the two never
- * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's and a gateway's
- * too), {@code aisolate.refusals} by reason, {@code aisolate.tool.calls} by tool and the {@code
- * aisolate.exchange.duration} timer, each by airlock and version; a call the door relayed counts in
- * {@code aisolate.door.calls} alone, by airlock, version, tool and outcome; {@value
- * #GATEWAY_REQUESTS} by airlock, version, the gateway's model id and outcome, from each answer
- * line. Every label comes from a closed set: the served version's names, its tools, its models, the
- * enums. {@code aisolate.audit.dropped} counts the lines not kept.
+ * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's, the lending
+ * entry's and a gateway's too), {@code aisolate.refusals} by reason, {@code aisolate.tool.calls} by
+ * tool and the {@code aisolate.exchange.duration} timer, each by airlock and version; a call the
+ * door relayed counts in {@code aisolate.door.calls} alone, by airlock, version, tool and outcome;
+ * a call the lending entry relayed counts in {@value #LENDING_CALLS} alone, by airlock, version,
+ * borrower (the borrowing airlock's id), tool and outcome, and one it refused once more in {@value
+ * #LENDING_REFUSALS}, by airlock, version, borrower and reason; {@value #GATEWAY_REQUESTS} by
+ * airlock, version, the gateway's model id and outcome, from each answer line. Every label comes
+ * from a closed set: the served version's names, its tools, its models, the airlocks it lends to,
+ * the enums; a refused call's tool is the caller's text, so it labels nothing. {@code
+ * aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
 public class AuditLog {
@@ -60,6 +64,15 @@ public class AuditLog {
 
   /** The calls the door relayed to the version's tools, one per {@code tool_call} line. */
   public static final String DOOR_CALLS = "aisolate.door.calls";
+
+  /**
+   * The calls the lending entry relayed to the version's tools, one per {@code tool_call} line that
+   * names a borrower.
+   */
+  public static final String LENDING_CALLS = "aisolate.lending.calls";
+
+  /** The calls the lending entry refused, one per {@code refusal} line that names a borrower. */
+  public static final String LENDING_REFUSALS = "aisolate.lending.refusals";
 
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
@@ -177,9 +190,9 @@ public class AuditLog {
   }
 
   /**
-   * A call the door relayed: sealed or clear, written or dropped and counted, exactly as {@link
-   * #record(AuditEvent, SealingKey)} writes an exchange's line; counted once in {@code
-   * aisolate.door.calls}. Never throws.
+   * A call the door or the lending entry relayed: sealed or clear, written or dropped and counted,
+   * exactly as {@link #record(AuditEvent, SealingKey)} writes an exchange's line; counted once, in
+   * {@value #DOOR_CALLS}, or in {@value #LENDING_CALLS} when it names a borrower. Never throws.
    */
   public void record(ToolCallLine line, SealingKey key) {
     write(line, line.space(), line.airlock(), key);
@@ -324,6 +337,21 @@ public class AuditLog {
           .counter(
               "aisolate.refusals", "airlock", airlock, "version", version, "reason", event.reason())
           .increment();
+      // Never by the tool the refused call named: that is the caller's text, no closed set
+      if (event.borrower() != null) {
+        meters
+            .counter(
+                LENDING_REFUSALS,
+                "airlock",
+                airlock,
+                "version",
+                version,
+                "borrower",
+                event.borrower().airlock(),
+                "reason",
+                event.reason())
+            .increment();
+      }
       return;
     }
     event
@@ -346,8 +374,30 @@ public class AuditLog {
         .record(Duration.ofMillis(event.durationMs()));
   }
 
-  /** By the version's tool: the door relays no call to a tool the version does not serve. */
+  /**
+   * By the version's tool: neither the door nor the lending entry relays a call to a tool the
+   * version does not serve. A lent call counts in {@value #LENDING_CALLS}, by its borrowing airlock
+   * as well, and never in {@value #DOOR_CALLS}, which counts the door's calls alone.
+   */
   private void count(ToolCallLine line) {
+    String tool = line.tools().getFirst().name();
+    if (line.borrower() != null) {
+      meters
+          .counter(
+              LENDING_CALLS,
+              "airlock",
+              line.airlock(),
+              "version",
+              line.version(),
+              "borrower",
+              line.borrower().airlock(),
+              "tool",
+              tool,
+              "outcome",
+              line.outcome().json())
+          .increment();
+      return;
+    }
     meters
         .counter(
             DOOR_CALLS,
@@ -356,7 +406,7 @@ public class AuditLog {
             "version",
             line.version(),
             "tool",
-            line.tools().getFirst().name(),
+            tool,
             "outcome",
             line.outcome().json())
         .increment();

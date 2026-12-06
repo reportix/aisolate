@@ -84,9 +84,9 @@ def sealing_key(key_id: str, spki: bytes) -> SealingKey:
 
 
 def clear(line: dict) -> dict:
-    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``conversation`` (after ``client`` on a line without
-    one), nothing else changed. ``ValueError`` for a line without ``client``, or one that already has ``text``; its
-    message names the field."""
+    """``AuditSeal.clear``: the line with ``"text": "clear"`` after ``conversation`` (on a line without one, after
+    ``borrower``, else after ``client``), nothing else changed. ``ValueError`` for a line without ``client``, or one
+    that already has ``text``; its message names the field."""
     followed = _text_follows(line)
     marked = {}
     for name, value in line.items():
@@ -157,14 +157,17 @@ def _require_usable(key: SealingKey) -> None:
 
 def _text_follows(line: dict) -> str:
     """The field ``text`` goes after: ``conversation``, which follows ``client``, so the readable names of who asked
-    stay together; ``client`` on a line without one: a line written before the field, or a gateway's, whose lines have
-    no ``conversation``. Without ``client`` there is no place for it, and a line that already has one was marked
+    stay together; on a line without one, ``borrower``, which follows ``client`` too on a call the lending entry
+    relayed; else ``client``: a line written before the field, a door's call, or a gateway's, whose lines have no
+    ``conversation``. Without ``client`` there is no place for it, and a line that already has one was marked
     before."""
     if "client" not in line:
         raise ValueError("the line has no client, which text follows")
     if "text" in line:
         raise ValueError("the line already has a text")
-    return "conversation" if "conversation" in line else "client"
+    if "conversation" in line:
+        return "conversation"
+    return "borrower" if "borrower" in line else "client"
 
 
 def _require_name(line: dict, field: str) -> None:

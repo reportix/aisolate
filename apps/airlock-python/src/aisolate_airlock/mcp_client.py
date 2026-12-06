@@ -1,7 +1,8 @@
 """The airlock's tool server over MCP streamable HTTP (``McpSyncToolClient``): stateless, one JSON-RPC POST
 per call, each carrying the asking user's bearer, the ``_meta`` pin of the admitted airlock and the W3C trace
-of the ``tool <name>`` span; a call relayed from the door carries the door's mark beside the pin. Every transport
-failure becomes one of two fixed sentences: the SDK's errors quote headers and bodies."""
+of the ``tool <name>`` span; a call relayed from the door carries the door's mark beside the pin, and one relayed from
+the lending entry the borrower's mark in its place. Every transport failure becomes one of two fixed sentences: the
+SDK's errors quote headers and bodies."""
 
 from __future__ import annotations
 
@@ -99,11 +100,20 @@ class ToolServer:
             raise ToolCallFailedException(text, meta.get("error"), meta.get("data_source"))
         return text
 
-    async def relay(self, name: str, arguments: dict, bearer: str, pin: dict) -> Relayed:
+    async def relay(self, name: str, arguments: dict, bearer: str, pin: dict,
+                    borrower: str | None = None) -> Relayed:
         """A call from the door to the version's tools, with ``"door": true`` beside the pin, as the caller whose
-        ``bearer`` it is. A tool error is answered, not raised; a transport failure raises
-        :class:`ToolCallFailedException` with one of the two fixed sentences."""
-        result = await self._rpc("tools/call", {"name": name, "arguments": arguments, "_meta": {**pin, "door": True}},
+        ``bearer`` it is; with a ``borrower``, a lent call from the lending entry, ``"borrower": <the borrowing
+        airlock>`` beside the pin and never ``door``: the MCP server reads a call with both marks as admitted by neither.
+        A tool error is answered, not raised; a transport failure raises :class:`ToolCallFailedException` with one of
+        the two fixed sentences.
+
+        ``ValueError``, nothing sent, for a borrower that is no text or is empty, which the MCP server would read as no
+        mark: the call would then be judged by the caller lists."""
+        if borrower is not None and (not isinstance(borrower, str) or not borrower):
+            raise ValueError("a lent call names its borrowing airlock")
+        mark = {"door": True} if borrower is None else {"borrower": borrower}
+        result = await self._rpc("tools/call", {"name": name, "arguments": arguments, "_meta": {**pin, **mark}},
                                  bearer)
         meta = _meta(result)
         is_error = result.get("isError") is True

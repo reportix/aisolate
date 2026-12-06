@@ -13,6 +13,7 @@ import com.reportix.aisolate.config.AuditText;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Metadata;
 import com.reportix.aisolate.config.Names;
@@ -1084,7 +1085,7 @@ class RendererTest {
   }
 
   @Test
-  void givenAToolCallLimitAndReplicas_whenRendered_thenOnlyAnAirlockPodWithToolCallersIsToldBoth()
+  void givenAToolCallLimitAndReplicas_whenRendered_thenEveryChatVersionsAirlockPodIsToldBoth()
       throws IOException {
     // Arrange: hr-assistant names tool callers, founders-finance none; neither the default limit
     // nor one pod, so a value taken from anywhere but the settings shows
@@ -1099,21 +1100,23 @@ class RendererTest {
     List<HasMetadata> closed = limited.render(RELEASE, HR_V1, OWNERS);
 
     // Assert: the install's figure and how many pods share it, as each pod keeps no count with its
-    // siblings; on the airlock pod of a version with a door alone
+    // siblings; on the airlock pod of every chat version, door or none, since each serves the
+    // lending entry, whose limit is the person's
+    List<String> both = List.of("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3");
     assertThat(findToolsEnv(hr, ff, discovery))
         .isEqualTo(
             Map.of(
                 HR_POD + "/airlock",
-                List.of("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3"),
+                both,
                 HR_MCP + "/tools",
                 List.of(),
                 FF_POD + "/airlock",
-                List.of(),
+                both,
                 Renderer.DISCOVERY + "/discovery",
                 List.of()));
     assertThat(findDeployment(hr, HR_POD).getSpec().getReplicas()).isEqualTo(3);
     assertThat(findToolsEnv(closed))
-        .isEqualTo(Map.of(HR_POD + "/airlock", List.of(), HR_MCP + "/tools", List.of()));
+        .isEqualTo(Map.of(HR_POD + "/airlock", both, HR_MCP + "/tools", List.of()));
     // A door's pod writes lines as any airlock pod with an ingest does: it is told the mode too
     assertThat(findEnv(findDeployment(hr, HR_POD), AUDIT_TEXT)).isEqualTo("sealed");
   }
@@ -1129,14 +1132,15 @@ class RendererTest {
     List<HasMetadata> gateway = limited.render(release, GW, OWNERS);
     List<HasMetadata> chat = limited.render(release, HR_V1, OWNERS);
 
-    // Assert: the chat version's pod is told the door's limit, the gateway's nothing of it
+    // Assert: the chat version's pod is told the person's limit, the gateway's nothing of it
     assertThat(findToolsEnv(gateway)).containsEntry(GW_POD + "/airlock", List.of());
     assertThat(findToolsEnv(chat).get(HR_POD + "/airlock"))
         .containsExactly("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3");
   }
 
   @Test
-  void givenAirlockWithoutToolCallers_whenTheLimitAndTheReplicasChange_thenItsPodTemplatesStay() {
+  void
+      givenAirlockWithoutToolCallers_whenTheLimitAndTheReplicasChange_thenItsAirlockPodTemplateChangesByTheTwoFiguresAlone() {
     // Arrange: the airlock Deployments are Recreate, so a template change stops every pod of the
     // version before its replacements start
     Renderer limited = new Renderer(TestSettings.withToolCallLimit(TestSettings.SETTINGS, 12, 3));
@@ -1145,7 +1149,16 @@ class RendererTest {
     List<HasMetadata> before = renderer.render(RELEASE, HR_V1, OWNERS);
     List<HasMetadata> after = limited.render(RELEASE, HR_V1, OWNERS);
 
-    // Assert: a version without a door is scaled, never restarted
+    // Assert: its lending entry limits a person by the install's figures, so a version without a
+    // door restarts too, told the two new figures and nothing else; its MCP server stays
+    assertThat(findToolsEnv(before).get(HR_POD + "/airlock"))
+        .containsExactly("AISOLATE_TOOLS_CALLS_PER_MINUTE=30", "AISOLATE_TOOLS_PODS=1");
+    assertThat(findToolsEnv(after).get(HR_POD + "/airlock"))
+        .containsExactly("AISOLATE_TOOLS_CALLS_PER_MINUTE=12", "AISOLATE_TOOLS_PODS=3");
+    Stream.of(before, after)
+        .flatMap(objects -> of(objects, Deployment.class).stream())
+        .flatMap(d -> d.getSpec().getTemplate().getSpec().getContainers().stream())
+        .forEach(c -> c.getEnv().removeIf(e -> e.getName().startsWith("AISOLATE_TOOLS_")));
     assertThat(of(after, Deployment.class))
         .extracting(d -> d.getSpec().getTemplate())
         .isEqualTo(
@@ -1361,6 +1374,26 @@ class RendererTest {
     assertThat(readFile(lending, "borrowed.json")).isEqualTo("{\"from\":[]}");
     assertThat(lending.getData().keySet())
         .allSatisfy(file -> assertThat(readFile(lending, file)).doesNotContain(SECRET));
+  }
+
+  @Test
+  void givenALending_whenItsLentFileIsRendered_thenTheReaderHoldsTheSameEntries() {
+    // Arrange: hr-contracts' v2 lends workforce-cost two tools in an order that is not their names'
+    LendingView view = lends("read_vacancies", "read_headcount");
+
+    // Act: the file under the name the lending version's pods read it by, read as they read it
+    Secret lending =
+        findSecret(
+            renderer.render(LENDER_RELEASE, LENDER_V2, OWNERS, view), "hr-hr-contracts-v2-lending");
+    Lent lent = Lent.parse(readFile(lending, Lent.FILE));
+
+    // Assert: the controller writes from LendingView.Lent and the pods read Lent; this is what
+    // keeps the two in step
+    Lent.Entry borrower =
+        new Lent.Entry(
+            PLANNING, BORROWER, List.of("read_vacancies", "read_headcount"), SECRET_SHA256);
+    assertThat(lent.to()).containsExactly(borrower);
+    assertThat(lent.holderOf(SECRET)).contains(borrower);
   }
 
   @Test

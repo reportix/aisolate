@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -24,8 +25,11 @@ public final class FakeToolClient implements McpToolClient {
   public record Call(String tool, Map<String, Object> args, String airlock, String revision) {}
 
   /**
-   * One call relayed from the door, as the tool server would see it: the arguments, the pin and the
-   * security context the call was made in, whose token the real client sends as the bearer.
+   * One call relayed from the door or the lending entry, as the tool server would see it: the
+   * arguments, the pin, the borrower's mark and the security context the call was made in, whose
+   * token the real client sends as the bearer.
+   *
+   * @param borrower the borrowing airlock a lent call's mark names; null for a call from the door
    */
   public record Relay(
       String tool,
@@ -33,7 +37,8 @@ public final class FakeToolClient implements McpToolClient {
       String airlock,
       String version,
       String revision,
-      Authentication caller) {}
+      Authentication caller,
+      String borrower) {}
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -46,6 +51,7 @@ public final class FakeToolClient implements McpToolClient {
       new ConcurrentHashMap<>();
   private final List<Call> calls = new CopyOnWriteArrayList<>();
   private final List<Relay> relays = new CopyOnWriteArrayList<>();
+  private final AtomicInteger listings = new AtomicInteger();
   private volatile boolean unreachable;
 
   /**
@@ -84,8 +90,14 @@ public final class FakeToolClient implements McpToolClient {
     return relays;
   }
 
+  /** How many times the MCP server was asked for its tools. */
+  public int listings() {
+    return listings.get();
+  }
+
   @Override
   public List<ToolSpec> listTools(AirlockDefinition airlock) {
+    listings.incrementAndGet();
     callerAuthentications.add(SecurityContextHolder.getContext().getAuthentication());
     if (unreachable) {
       throw new ToolCallFailedException("the tool server could not be reached");
@@ -111,10 +123,29 @@ public final class FakeToolClient implements McpToolClient {
    */
   @Override
   public Relayed relay(String name, Map<String, Object> arguments, AirlockDefinition airlock) {
+    return relayed(name, arguments, airlock, null);
+  }
+
+  /** As {@link #relay}, the borrower's mark recorded with the call. */
+  @Override
+  public Relayed relayLent(
+      String name, Map<String, Object> arguments, AirlockDefinition airlock, String borrower) {
+    return relayed(name, arguments, airlock, borrower);
+  }
+
+  private Relayed relayed(
+      String name, Map<String, Object> arguments, AirlockDefinition airlock, String borrower) {
     Authentication caller = SecurityContextHolder.getContext().getAuthentication();
     callerAuthentications.add(caller);
     relays.add(
-        new Relay(name, arguments, airlock.id(), airlock.version(), airlock.revision(), caller));
+        new Relay(
+            name,
+            arguments,
+            airlock.id(),
+            airlock.version(),
+            airlock.revision(),
+            caller,
+            borrower));
     Function<Map<String, Object>, String> handler = handlers.get(name);
     if (handler == null) {
       return new Relayed("Unknown tool: " + name, true, ToolCallFailedException.FAILED, null);

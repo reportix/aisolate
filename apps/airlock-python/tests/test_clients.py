@@ -119,6 +119,48 @@ async def test_given_error_result_with_meta_when_called_then_its_category_and_da
     assert (failed.value.error, failed.value.data_source) == (error, data_source)
 
 
+def _recording_server(sent: list):
+    """The version's MCP server over a transport: keeps each body it receives, answers each call with a row."""
+
+    def answer(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        result = {"content": [{"type": "text", "text": '{"row_count":1}'}], "isError": False}
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    return httpx2.MockTransport(answer)
+
+
+async def test_given_a_lent_call_when_relayed_then_its_meta_names_the_borrower_and_never_the_door():
+    # Arrange
+    sent = []
+    tools = mcp_client.ToolServer("http://tools:8081/mcp", transport=_recording_server(sent))
+
+    # Act
+    relayed = await tools.relay("read_records", {"entity": "hr"}, "user-jwt", PIN, borrower="workforce-cost")
+
+    # Assert: the pin and the borrowing airlock, the whole of _meta: the MCP server reads a call with both marks as
+    # admitted by neither
+    [body] = sent
+    assert body["params"]["_meta"] == {**PIN, "borrower": "workforce-cost"}
+    assert (relayed.text, relayed.is_error) == ('{"row_count":1}', False)
+
+
+@pytest.mark.parametrize("borrower",
+                         ["", 7, True, b"workforce-cost", ["workforce-cost"], {"airlock": "workforce-cost"}],
+                         ids=["empty", "a number", "a boolean", "bytes", "a list", "an object"])
+async def test_given_a_borrower_that_is_empty_or_no_text_when_a_lent_call_is_relayed_then_refused_and_nothing_sent(
+        borrower):
+    # Arrange: the MCP server reads such a borrower as no mark, so the call would be judged by the caller lists
+    sent = []
+    tools = mcp_client.ToolServer("http://tools:8081/mcp", transport=_recording_server(sent))
+
+    # Act / Assert
+    with pytest.raises(ValueError):
+        await tools.relay("read_records", {}, "user-jwt", PIN, borrower=borrower)
+    assert sent == []
+
+
 async def test_given_ollama_when_asked_then_options_tools_format_and_usage_as_spring_ai_sends_them():
     # Arrange
     sent = []

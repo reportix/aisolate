@@ -1,7 +1,8 @@
 """Fakes around the airlock: a scripted model, a tool server, a token verifier, one airlock, Amazon Bedrock's Converse,
-the egress proxy, the backend's ingest port, its conversation calls and a person's history; the pod with its door open;
-the memory lab, whose airlock keeps conversations; and the opener of a sealed audit line, with the changes after which a
-line must not open."""
+the egress proxy, the backend's ingest port, its conversation calls and a person's history; the pod with its door open,
+and the pod that lends, its entry beside it; the memory lab, whose airlock keeps conversations; the opener of a sealed
+audit line, with the changes after which a line must not open; and what the door's and the lending entry's conformance
+runners share: the issuer, the version's MCP server and what conforms."""
 
 import base64
 import contextlib
@@ -12,6 +13,7 @@ import hashlib
 import io
 import json
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -20,9 +22,10 @@ from typing import NamedTuple
 from urllib.parse import parse_qsl
 
 import httpx2
+import jwt
 from aisolate import Stage
 from aisolate.build import Handler
-from aisolate_runtime.identity import Principal, Unauthorized
+from aisolate_runtime.identity import Principal, TokenVerifier, Unauthorized
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -32,6 +35,7 @@ from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.exchange import AgentLoop, Airlock
+from aisolate_airlock.lending import create_lending_app
 from aisolate_airlock.llm import ModelUnavailable, Reply
 from aisolate_airlock.door import DoorLimit
 from aisolate_airlock.mcp_client import Relayed, ToolCallFailedException, ToolSpec
@@ -88,14 +92,16 @@ LISTED = (ToolSpec("read_my_records", "Read my records", SCHEMA), ToolSpec("othe
 
 class Tools:
     """The version's MCP server as the pod's client meets it: it lists ``listed`` and answers each call and each relay
-    from the door with the next result, a text, a value written as its JSON, a ``Relayed`` as it is, or an exception
-    raised. ``on_relay``, when set, is awaited as each relay arrives, before it is answered."""
+    from the door or the lending entry with the next result, a text, a value written as its JSON, a ``Relayed`` as it
+    is, or an exception raised. ``on_relay``, when set, is awaited as each relay arrives, before it is answered. Each
+    relay's borrower, None for the door's, is kept in ``borrowers``, beside the relay itself."""
 
     def __init__(self, *results, listed=LISTED):
         self.results = list(results)
         self.listed = list(listed)
         self.calls = []
         self.relays = []
+        self.borrowers = []
         self.listings = 0
         self.on_relay = None
 
@@ -110,8 +116,9 @@ class Tools:
             raise result
         return result if isinstance(result, str) else jsonw.dumps(result)
 
-    async def relay(self, name, arguments, bearer, pin):
+    async def relay(self, name, arguments, bearer, pin, borrower=None):
         self.relays.append((name, arguments, bearer, pin))
+        self.borrowers.append(borrower)
         if self.on_relay is not None:
             await self.on_relay()
         result = self.results.pop(0)
@@ -138,12 +145,16 @@ class Verifier:
 def person(sub: str, email: str, roles: list[str], azp: str = "acme-chat") -> str:
     """A person's token as the pod receives it, shaped as a JWT and unsigned: :class:`People` admits it as the pod's
     own check would, and :class:`ConversationBackend` reads its ``sub`` as the backend's check would."""
+    return token_of({"sub": sub, "email": email, "azp": azp, "realm_access": {"roles": roles}})
+
+
+def token_of(claims: dict) -> str:
+    """Any claims as :func:`person` shapes a token: a machine client's, with no e-mail, among them."""
 
     def part(value: dict) -> str:
         return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
 
-    return ".".join([part({"alg": "none"}), part({"sub": sub, "email": email, "azp": azp,
-                                                  "realm_access": {"roles": roles}}), "unsigned"])
+    return ".".join([part({"alg": "none"}), part(claims), "unsigned"])
 
 
 def claims_of(token: str | None) -> dict | None:
@@ -408,6 +419,48 @@ async def door_pod(tools, **pod):
     async with app.router.lifespan_context(app), httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://airlock") as client:
         yield client, out
+
+
+# The pod that lends: hr-contracts' v2 of hr-acme, employee by its own roles, reporter its one machine client, agents
+# its door's tool caller, read_records, aggregate_records and count_records its tools (LendingEntryIntegrationTest's)
+LENDER = Airlock(space="hr-acme", id="hr-contracts", version="v2", revision="7b2280eab4b5", model="granite",
+                 roles=("employee",), callers=("acme-chat",), tools=("read_records", "aggregate_records",
+                                                                     "count_records"),
+                 data_sources=(), system_prompt="", clients=("reporter",), tool_callers=("agents",), testers=None)
+LENDER_DOOR = "/v1/spaces/hr-acme/airlocks/hr-contracts/versions/v2/mcp"
+# Its MCP server lists two of the three, and one the version does not list
+LENT_LISTED = (ToolSpec("aggregate_records", "Totals", SCHEMA), ToolSpec("read_all_records", "Every record", "{}"),
+               ToolSpec("read_records", "Read records", SCHEMA))
+
+
+class Lending(NamedTuple):
+    """A lending pod as a test meets it: its lending port and its own port, each a client, and its stdout."""
+
+    entry: httpx2.AsyncClient
+    pod: httpx2.AsyncClient
+    out: io.StringIO
+
+
+@contextlib.asynccontextmanager
+async def lending_pod(tools, directory, verifier=None, airlock=LENDER, sink=None, keys=None, fail_closed=True,
+                      limit=None, model=None):
+    """The pod that lends, its door's lifespan entered, as uvicorn runs it, and its lending entry beside it, over one
+    door limit (two calls a minute, unless given) and one audit trail; lent.json in ``directory``. Without ``sink`` a
+    pod without an ingest; with one, ``keys`` go with it. ``model`` is asked by nothing either does: by default one with
+    no reply."""
+    out = io.StringIO()
+    audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out, keys=keys,
+                               fail_closed=fail_closed)
+    verifier = verifier or People()
+    settings = Settings("http://aisolate.localhost", "http://idp/realms/acme")
+    limit = limit or DoorLimit(2, 1)
+    pod = create_app(airlock, AgentLoop(model or Model(), tools, [], audit_log), verifier, audit_log, settings,
+                     limit=limit)
+    entry = create_lending_app(airlock, tools, verifier, audit_log, settings, limit, str(directory))
+    async with pod.router.lifespan_context(pod), httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=entry), base_url="http://airlock") as entry_client, \
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=pod), base_url="http://airlock") as pod_client:
+        yield Lending(entry_client, pod_client, out)
 
 
 # The memory lab, whose airlock keeps a person's conversations at the backend (ConversationChatIntegrationTest's)
@@ -818,6 +871,189 @@ def _flipped(text: str, at: int) -> str:
     data = bytearray(base64.b64decode(text, validate=True))
     data[at] ^= 1
     return base64.b64encode(data).decode("ascii")
+
+
+# What the door's and the lending entry's conformance runners share (door/door.json, lending/entry.json): the issuer
+# whose tokens the pod's real check takes, the version's MCP server, and what "conforms" means
+
+CONFORMANCE_JWKS_URI = "http://idp.example/certs"
+VARYING = ("ts", "trace_id", "duration_ms")
+"""A line's fields that differ on every run: the runners do not compare them."""
+
+
+@functools.cache
+def _issuer_key() -> rsa.RSAPrivateKey:
+    """Made once per run, by the first runner that signs."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _jwks(request: httpx2.Request) -> httpx2.Response:
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(_issuer_key().public_key()))
+    return httpx2.Response(200, json={"keys": [{**jwk, "kid": "conformance", "alg": "RS256", "use": "sig"}]})
+
+
+def conformance_verifier(token: dict) -> TokenVerifier:
+    """The pod's real token check for a case file's ``token``, its issuer's JWKS answered in-process."""
+    return TokenVerifier(token["issuer"], CONFORMANCE_JWKS_URI, token["audience"],
+                         http=httpx2.AsyncClient(transport=httpx2.MockTransport(_jwks)))
+
+
+def conformance_bearer(claims: dict, token: dict) -> str:
+    """The case's claims, with the file's issuer and audience and a lifetime, signed by the issuer."""
+    now = int(time.time())
+    return jwt.encode({**claims, "iss": token["issuer"], "aud": token["audience"], "iat": now, "exp": now + 300},
+                      _issuer_key(), algorithm="RS256", headers={"kid": "conformance"})
+
+
+class McpServerStub:
+    """The version's MCP server, no more than a list and a call need: it lists ``tools``, answers each call as
+    ``answers`` says, keeps every call it receives (its name, arguments and ``_meta`` as sent, and its bearer) and
+    counts the lists it was asked for. ``listing_status``, when given, is every list's answer."""
+
+    def __init__(self, tools: list, answers: dict, listing_status: int | None):
+        self.tools = tools
+        self.answers = answers
+        self.listing_status = listing_status
+        self.calls: list[dict] = []
+        self.listings = 0
+        self.transport = httpx2.MockTransport(self._answer)
+
+    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+        authorization = request.headers.get("authorization")
+        # Like the real server: no bearer, no answer
+        if authorization is None:
+            return httpx2.Response(401)
+        sent = json.loads(request.content, parse_float=Decimal)
+        method, params = sent["method"], sent.get("params") or {}
+        if method.startswith("notifications/"):
+            return httpx2.Response(202)
+        if method == "tools/list":
+            self.listings += 1
+            if self.listing_status is not None:
+                return httpx2.Response(self.listing_status)
+            return self._result(sent["id"], {"tools": self.tools})
+        if method == "tools/call":
+            self.calls.append({"name": params.get("name"), "arguments": params.get("arguments"),
+                               "_meta": params.get("_meta"), "authorization": authorization})
+            answer = self.answers.get(params.get("name"))
+            if answer is not None and "status" in answer:
+                return httpx2.Response(answer["status"])
+            return self._result(sent["id"], _result_of(params.get("name"), answer))
+        return httpx2.Response(404)
+
+    @staticmethod
+    def _result(request_id, result: dict) -> httpx2.Response:
+        return httpx2.Response(200, headers={"Content-Type": "application/json"},
+                               content=json.dumps({"jsonrpc": "2.0", "id": request_id, "result": result}).encode())
+
+
+def _result_of(name: str, answer: dict | None) -> dict:
+    """The MCP result of an answer: its text, isError and, when it has one, its _meta."""
+    if answer is None:
+        return {"content": [{"type": "text", "text": f"unknown tool {name}"}], "isError": True}
+    result = {"content": [{"type": "text", "text": answer["text"]}], "isError": answer["isError"]}
+    if answer.get("_meta") is not None:
+        result["_meta"] = answer["_meta"]
+    return result
+
+
+def request_bytes(request: dict) -> bytes:
+    """A case request's bytes: its body as UTF-8, or the bytes its body_base64 holds, padded with spaces to pad_to bytes
+    when given."""
+    if "body_base64" in request:
+        body = base64.b64decode(request["body_base64"])
+    else:
+        body = request.get("body", "").encode("utf-8")
+    return body.ljust(request["pad_to"], b" ") if "pad_to" in request else body
+
+
+def exact(text: str):
+    """JSON with its decimals exact, as the runners compare it."""
+    return json.loads(text, parse_float=Decimal)
+
+
+def same(actual, expected, ordered: bool) -> bool:
+    """Objects with the same keys (in the same order when ``ordered``), numbers as decimals, a boolean never one."""
+    if isinstance(expected, bool) or expected is None or isinstance(expected, str):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(expected, (int, Decimal)):
+        return isinstance(actual, (int, Decimal)) and not isinstance(actual, bool) and Decimal(actual) == expected
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            return False
+        if (list(actual) != list(expected)) if ordered else (set(actual) != set(expected)):
+            return False
+        return all(same(actual[name], expected[name], ordered) for name in expected)
+    if isinstance(expected, list):
+        return (isinstance(actual, list) and len(actual) == len(expected)
+                and all(same(a, e, ordered) for a, e in zip(actual, expected)))
+    raise TypeError(type(expected).__name__)
+
+
+def assert_same(step: str, actual, expected, ordered: bool) -> None:
+    assert same(actual, expected, ordered), f"{step}\n  was:      {actual}\n  expected: {expected}"
+
+
+def assert_document(step: str, request: dict, answer, expect: dict) -> None:
+    """An answer's document, read with :func:`exact`, as ``expect`` pins it: the whole ``body`` in its key order, the
+    ``detail``, the whole ``problem`` in any order, and an MCP answer's ``id``, ``result``, ``tools`` or ``call``."""
+    if "body" in expect:
+        assert_same(f"{step}: body", answer, expect["body"], True)
+    if "detail" in expect:
+        assert answer.get("detail") == expect["detail"], f"{step}: detail"
+    if "problem" in expect:
+        assert_same(f"{step}: problem", answer, expect["problem"], False)
+    if {"result", "tools", "call"} & expect.keys():
+        # An answer of the MCP server's, or the pod's own result, goes back with the request's id
+        assert_same(f"{step}: id", answer["id"], exact(request_bytes(request).decode("utf-8"))["id"], True)
+    if "result" in expect:
+        assert_same(f"{step}: result", answer["result"], expect["result"], False)
+    if "tools" in expect:
+        assert [tool["name"] for tool in answer["result"]["tools"]] == expect["tools"], f"{step}: tools"
+    if "call" in expect:
+        assert_call(step, answer["result"], expect["call"])
+
+
+def assert_call(step: str, result: dict, call: dict) -> None:
+    """A call's result as a case's ``call`` pins it: one text content, byte for byte, isError, its parse as structured
+    content or none, and no ``_meta`` passed on."""
+    assert len(result["content"]) == 1, f"{step}: one content"
+    text = result["content"][0]["text"]
+    assert text == call["text"], f"{step}: the text, byte for byte"
+    assert result["isError"] is call["isError"], f"{step}: isError"
+    structured = "structuredContent" in result and same(result["structuredContent"], exact(text), False)
+    assert structured is call["structured"], f"{step}: structured"
+    assert "_meta" not in result, f"{step}: no _meta passed on"
+
+
+def assert_relayed(step: str, relays: list[dict], expect: dict, bearer: str) -> None:
+    if expect.get("relayed") is None:
+        assert relays == [], f"{step}: nothing relayed"
+        return
+    relayed = expect["relayed"]
+    assert len(relays) == 1, f"{step}: one call relayed"
+    [received] = relays
+    assert received["name"] == relayed["name"], f"{step}: relayed name"
+    assert_same(f"{step}: relayed arguments", received["arguments"], relayed["arguments"], False)
+    assert_same(f"{step}: relayed _meta", received["_meta"], relayed["_meta"], False)
+    # Not in the file, which knows no token: the call goes as the person who made it
+    assert received["authorization"] == f"Bearer {bearer}", f"{step}: bearer"
+
+
+def assert_line(step: str, lines: list[str], expect: dict) -> dict | None:
+    """The one line a request wrote, as ``expect`` pins it but for :data:`VARYING`, which it must hold; answered whole,
+    so a runner can look at those too. None when it pins none, and wrote none."""
+    if expect.get("line") is None:
+        assert lines == [], f"{step}: no line"
+        return None
+    assert len(lines) == 1, f"{step}: one line"
+    line = exact(lines[0])
+    compared = dict(line)
+    for field in VARYING:
+        assert field in compared, f"{step}: {field}"
+        del compared[field]
+    assert_same(f"{step}: line", compared, expect["line"], True)
+    return line
 
 
 __all__ = ["ModelUnavailable", "ToolCallFailedException", "Reply"]

@@ -35,10 +35,12 @@ import org.springframework.stereotype.Service;
  * makes, rule evaluation, SQL compilation and execution on the plugin's data source through its
  * read-only role. A denied user gets zero rows, never an error the model could see. Who may call
  * (its space's roles and its own, through its callers, or its tool callers for a call relayed from
- * its door, and a draft's testers) and which tools an airlock declares come from its policy ({@link
- * PolicySource}); the tools, the entities and the rule sets from the airlock's code ({@link
- * PluginCatalog}); each plugin's data source from this pod's {@link CustomerDataSources}. This
- * server has no connection to AIsolate's database.
+ * its door, or through any client for a call relayed from its lending entry, and a draft's testers)
+ * and which tools an airlock declares come from its policy ({@link PolicySource}); which of them
+ * the version lends to which borrowing airlock from its lent file ({@link LentSource}); the tools,
+ * the entities and the rule sets from the airlock's code ({@link PluginCatalog}); each plugin's
+ * data source from this pod's {@link CustomerDataSources}. This server has no connection to
+ * AIsolate's database.
  *
  * <p>Each call is the span {@code governed query <tool>} of the airlock's trace, each statement a
  * {@code sql <data source>} span under it: names, counts and the outcome, never a row or a
@@ -52,6 +54,7 @@ import org.springframework.stereotype.Service;
 public class GovernedQueryService {
 
   private final PolicySource policies;
+  private final LentSource lent;
   private final CustomerDataSources customerDataSources;
   private final RulesEvaluator evaluator;
   private final SqlCompiler compiler;
@@ -70,6 +73,9 @@ public class GovernedQueryService {
    * @param revision from the call's {@code _meta}; null when the caller named none
    * @param door the call's {@code _meta} marks it relayed from the door to the airlock's tools: the
    *     token's client must be one of the airlock's tool callers, in the place of its callers
+   * @param borrower the borrowing airlock the call's {@code _meta} marks it lent to, relayed from
+   *     the version's lending entry: the lending stands in the place of every caller list, and the
+   *     tool must be one the version lends that airlock; null when the call carries no such mark
    * @param toolName a published tool: {@code tools/list} offers no other
    * @throws IllegalArgumentException the arguments do not fit: a tool error for the model
    * @throws NotAResultException the handler returned no {@link Result}: a generic tool error
@@ -80,6 +86,7 @@ public class GovernedQueryService {
       String version,
       String revision,
       boolean door,
+      String borrower,
       String toolName,
       Map<String, Object> arguments) {
     Observation span =
@@ -93,7 +100,7 @@ public class GovernedQueryService {
     return span.observe(() -> {
       String outcome = "error";
       try {
-        Result result = answer(user, policy, door, toolName, arguments, span);
+        Result result = answer(user, policy, door, borrower, toolName, arguments, span);
         outcome = outcomeOf(result, span);
         return result;
       } catch (IllegalArgumentException invalid) {
@@ -121,13 +128,14 @@ public class GovernedQueryService {
       UserToken user,
       Policy policy,
       boolean door,
+      String borrower,
       String toolName,
       Map<String, Object> arguments,
       Observation span) {
     if (policy == null) {
       return Result.empty("", "");
     }
-    if (!admits(user, policy, door, toolName)) {
+    if (!admits(user, policy, door, borrower, toolName)) {
       return Result.empty("", policy.ruleVersion());
     }
     ToolPlugin plugin = catalog.findTool(toolName).orElseThrow();
@@ -191,14 +199,33 @@ public class GovernedQueryService {
    * of the airlock's, not merely named in the call's {@code _meta}; and when the version is a
    * draft, be one of its testers, so a draft's data is no more open here than its chat is at the
    * airlock pod. A call relayed from the door is admitted as the door admits it, the airlock's tool
-   * callers in the place of its callers: the mark selects which list the client must be in, never
+   * callers in the place of its callers. A call relayed from the version's lending entry is
+   * admitted as the entry admits it, the lending in the place of every caller list, and only for a
+   * tool the version's own lent file, read at this call, lends the airlock its mark names: no other
+   * borrower's lending opens a tool to it. A mark selects which list the client must be in, never
    * whether a role is needed. Roles select who may ask and which rules apply. Gate 3 re-run at the
    * data boundary: whatever airlock a caller names, it gets only the tools that airlock declares.
-   * Both read the token alone, so a caller turned away costs no lookup and no query.
+   * Neither asks a database anything, so a caller turned away costs no lookup and no query; the
+   * lent file is read for a call with the lending's mark alone.
    */
-  private boolean admits(UserToken user, Policy policy, boolean door, String toolName) {
+  private boolean admits(
+      UserToken user, Policy policy, boolean door, String borrower, String toolName) {
     Principal caller = Principal.of(user.claims(), identity.rolesClaim());
     AirlockDocument.Access access = policy.access();
+    // No airlock pod sends both marks: a call that carries both is relayed by neither path
+    if (borrower != null && door) {
+      return false;
+    }
+    if (borrower != null) {
+      return caller
+              .lendingAdmissionFailure(access.roles(), access.clients(), policy.testers())
+              .isEmpty()
+          && policy.tools().contains(toolName)
+          && lent.read()
+              .lentTo(borrower)
+              .filter(entry -> entry.tools().contains(toolName))
+              .isPresent();
+    }
     Optional<Principal.AdmissionFailure> refused =
         door
             ? caller.toolCallerAdmissionFailure(

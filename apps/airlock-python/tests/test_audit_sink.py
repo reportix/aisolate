@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from aisolate_airlock import audit, jsonw, seal
 from aisolate_airlock.audit_keys import AuditKeys, AuditKeyUnavailable
+from aisolate_runtime.config import Borrower
 from conftest import conformance_dir
 from support import AIRLOCK, AuditBackend, open_sealed
 
@@ -785,3 +786,222 @@ def test_given_a_door_refusal_of_a_request_that_is_no_call_when_recorded_then_no
     assert (line["event"], line["outcome"], line["reason"], line["question"]) == ("refusal", "refused", "client", None)
     assert line["tools"] == []
     jsonschema.validate(line, schema)
+
+
+# The airlock workforce-cost of the space planning, as its pod stated v1.
+BORROWER = audit.borrower("planning", "workforce-cost", "v1")
+
+
+def _lent_call() -> dict:
+    """A call lent to another airlock and relayed by the lending entry, which read one row."""
+    tool = audit.tool_entry("read_headcount", {"entity": ARGUMENT}, "hr", 1, "v2.25d47e24e424", ["department-totals"],
+                            FINGERPRINT, "410046b31209", ROWS_HASH, None)
+    return audit.tool_call_line(datetime(2026, 12, 5, 9, 21, 7, 642000, tzinfo=UTC),
+                                "7d4deef3dc15c5233aabbc34c02b1d31", "acme", "hr-contracts", "v2", "25d47e24e424",
+                                "eric@example.com", "workforce-chat", "answered", tool, 388, borrower=BORROWER)
+
+
+def _lending_refusal(borrower: dict | None = BORROWER, tool: str | None = "read_headcount",
+                     reason: str | None = "role") -> dict:
+    """The same lent call by a person the lending airlock does not admit, its arguments sent: from that borrower, of
+    that tool, for that reason."""
+    return audit.lending_refusal(datetime(2026, 12, 5, 9, 24, 51, 118000, tzinfo=UTC),
+                                 "7893fc148c67a1c51ee4abc71fbafe56", "acme", "hr-contracts", "v2", "25d47e24e424",
+                                 "jasmine@example.com", "workforce-chat", borrower, tool, {"entity": ARGUMENT}, reason,
+                                 3)
+
+
+def test_given_a_lent_call_when_recorded_then_counted_by_borrower_and_not_at_the_door():
+    # Arrange
+    pod = _headless()
+    others = (audit.DOOR_CALLS, audit.LENDING_REFUSALS, audit.EXCHANGES, audit.REFUSALS, audit.TOOL_CALLS,
+              audit.DURATION)
+    lent, before = _samples(audit.LENDING_CALLS), _samples(*others)
+
+    # Act
+    pod.log.record(_lent_call())
+
+    # Assert: once, by the borrowing airlock and the lent tool, each label from a closed set; no door call and no
+    # exchange of the lending airlock
+    counted = ("aisolate_lending_calls_total", (("airlock", "hr-contracts"), ("borrower", "workforce-cost"),
+                                                ("outcome", "answered"), ("tool", "read_headcount"), ("version", "v2")))
+    assert _samples(audit.LENDING_CALLS) == lent | {counted: lent.get(counted, 0) + 1}
+    assert _samples(*others) == before
+
+
+def test_given_a_refused_lent_call_when_recorded_then_counted_as_a_refusal_and_by_borrower():
+    # Arrange: a person the lending airlock does not admit, through a borrowing airlock
+    pod = _headless()
+    meters, others = ((audit.EXCHANGES, audit.REFUSALS, audit.LENDING_REFUSALS),
+                      (audit.LENDING_CALLS, audit.DOOR_CALLS, audit.TOOL_CALLS, audit.DURATION))
+    counted, before = _samples(*meters), _samples(*others)
+
+    # Act
+    pod.log.record(_lending_refusal())
+
+    # Assert: as every refusal, and once more by the borrowing airlock; the tool a refused call named is the caller's
+    # text, so it labels nothing
+    moved = [("aisolate_exchanges_total", (("airlock", "hr-contracts"), ("outcome", "refused"), ("version", "v2"))),
+             ("aisolate_refusals_total", (("airlock", "hr-contracts"), ("reason", "role"), ("version", "v2"))),
+             ("aisolate_lending_refusals_total", (("airlock", "hr-contracts"), ("borrower", "workforce-cost"),
+                                                  ("reason", "role"), ("version", "v2")))]
+    assert _samples(*meters) == counted | {meter: counted.get(meter, 0) + 1 for meter in moved}
+    assert _samples(*others) == before
+
+
+# What a lent call's refusal is built from that the schema has no line for: its borrower, its tool, its reason, and
+# what the refusal's message ends with.
+LENT_REFUSALS_THE_SCHEMA_HAS_NO_LINE_FOR = {
+    # It would pass for the door's refusal
+    "no borrower": (None, "read_headcount", "role", "borrower"),
+    "no tool": (BORROWER, None, "role", "tool"),
+    # The entry admits no clients: the reason is the person's, the tool's or the limit's
+    "the reason client": (BORROWER, "read_headcount", "client", "'client'"),
+    "no reason": (BORROWER, "read_headcount", None, "None"),
+    # An exchange's failure, and a reason of no set at all: neither may become a label
+    "an exchange's reason": (BORROWER, "read_headcount", "internal", "'internal'"),
+    "a reason in another case": (BORROWER, "read_headcount", "Role", "'Role'"),
+}
+
+
+@pytest.mark.parametrize("case", LENT_REFUSALS_THE_SCHEMA_HAS_NO_LINE_FOR)
+def test_given_a_lent_calls_refusal_the_schema_has_no_line_for_when_built_then_refused_naming_why(case):
+    # Arrange
+    borrower, tool, reason, named = LENT_REFUSALS_THE_SCHEMA_HAS_NO_LINE_FOR[case]
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        _lending_refusal(borrower, tool, reason)
+
+    # Assert: nothing to write, so no line the schema refuses and no label of an open set
+    assert str(refused.value).endswith(named)
+
+
+@pytest.mark.parametrize("reason", ["role", "tester", "tool", "limit"])
+def test_given_a_reason_a_lent_call_is_refused_for_when_built_then_the_refusal_has_it(reason):
+    # Act
+    line = _lending_refusal(reason=reason)
+
+    # Assert
+    assert line["reason"] == reason
+    assert line["borrower"] == {"space": "planning", "airlock": "workforce-cost", "version": "v1"}
+    assert [tool["name"] for tool in line["tools"]] == ["read_headcount"]
+
+
+# Each a borrower's three names, one of them none, and which.
+BORROWERS_WITHOUT_A_NAME = {
+    "no space": ((None, "workforce-cost", "v1"), "space"),
+    "no airlock": (("planning", None, "v1"), "airlock"),
+    "no version": (("planning", "workforce-cost", None), "version"),
+    # Java's record holds a String: a name of another type is none either
+    "a version that is a number": (("planning", "workforce-cost", 1), "version"),
+}
+
+
+@pytest.mark.parametrize("case", BORROWERS_WITHOUT_A_NAME)
+def test_given_a_borrower_without_one_of_its_names_when_made_then_refused_naming_which(case):
+    # Arrange
+    names, missing = BORROWERS_WITHOUT_A_NAME[case]
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        audit.borrower(*names)
+
+    # Assert: never a null on a stored line, nor a label of the lending counters that is no name
+    assert str(refused.value) == f"a borrower's {missing} is no text"
+
+
+# What a builder may be handed as a borrower that audit.borrower never makes: two other values of the name reach the
+# lending entry, the mark's string and the lending's entry.
+NOT_BORROWERS = {
+    "the mark's string": lambda: "workforce-cost",
+    "the lending's entry": lambda: Borrower("planning", "workforce-cost", ("read_headcount",)),
+    "an empty object": dict,
+    "a null airlock": lambda: {"space": "planning", "airlock": None, "version": "v1"},
+    "its keys in another order": lambda: {"airlock": "workforce-cost", "space": "planning", "version": "v1"},
+    "a key of its own": lambda: {**BORROWER, "tools": ["read_headcount"]},
+    "an airlock that is an object": lambda: {"space": "planning", "airlock": {"id": "workforce-cost"}, "version": "v1"},
+}
+
+# Each builder of a line that names a borrower, given one.
+LENDING_LINES = {
+    "a lent call": lambda given: audit.tool_call_line(
+        datetime(2026, 12, 5, 9, 21, 7, 642000, tzinfo=UTC), "7d4deef3dc15c5233aabbc34c02b1d31", "acme",
+        "hr-contracts", "v2", "25d47e24e424", "eric@example.com", "workforce-chat", "answered",
+        audit.tool_entry("read_headcount", {"entity": ARGUMENT}, "hr", 1, "v2.25d47e24e424", ["department-totals"],
+                         FINGERPRINT, "410046b31209", ROWS_HASH, None), 388, borrower=given),
+    "a lent call's refusal": lambda given: _lending_refusal(given),
+}
+
+
+@pytest.mark.parametrize("line", LENDING_LINES)
+@pytest.mark.parametrize("given", NOT_BORROWERS)
+def test_given_a_borrower_audit_borrower_never_makes_when_a_line_is_built_then_refused_and_nothing_recorded(given,
+                                                                                                         line):
+    # Arrange: Java's record cannot be made of these; a dict can, so the builder checks again what it writes
+    pod = _headless()
+    meters = (audit.LENDING_CALLS, audit.LENDING_REFUSALS, audit.DOOR_CALLS, audit.EXCHANGES, audit.REFUSALS)
+    before, dropped = _samples(*meters), audit.DROPPED._value.get()
+
+    # Act
+    with pytest.raises(ValueError):
+        pod.log.record(LENDING_LINES[line](NOT_BORROWERS[given]()))
+
+    # Assert: refused while built, so no line the schema refuses, no record that raises after it is written, and no
+    # count by a borrower that is none
+    assert pod.out.getvalue() == ""
+    assert _samples(*meters) == before
+    assert audit.DROPPED._value.get() == dropped
+
+
+def _as_the_door_builds_it(example: str) -> dict:
+    """The example's event as the door builds it, to be recorded: its call by the door's line, its refusal by the door's
+    refusal builder."""
+    fields = jsonw.loads(example)
+    ts = datetime.fromisoformat(fields["ts"])
+    [call] = fields["tools"]
+    if fields["event"] == "tool_call":
+        tool = (audit.tool_entry(**call) if call["error"] is None
+                else audit.failed_tool_entry(call["name"], call["data_source"], call["error"]))
+        return audit.tool_call_line(ts, fields["trace_id"], fields["space"], fields["airlock"], fields["version"],
+                                    fields["revision"], fields["user"], fields["client"], fields["outcome"], tool,
+                                    fields["duration_ms"])
+    return audit.door_refusal(ts, fields["trace_id"], fields["space"], fields["airlock"], fields["version"],
+                              fields["revision"], fields["user"], fields["client"], call["name"], call["args"],
+                              fields["reason"], fields["duration_ms"])
+
+
+@pytest.mark.parametrize("example", ["tool-call.json", "tool-call-error.json", "refusal-door.json"])
+def test_given_a_doors_line_without_a_borrower_when_written_then_its_bytes_are_as_before_the_field(example):
+    # Arrange: the example's event as the door builds it, which names no borrower
+    expected = (conformance_dir() / "audit" / example).read_text(encoding="utf-8").strip()
+    line = _as_the_door_builds_it(expected)
+    pod = _headless()
+
+    # Act
+    pod.log.record(line)
+
+    # Assert: the very bytes it had before the field, not even a null in its place
+    assert pod.out.getvalue() == expected + "\n"
+    assert "borrower" not in json.loads(pod.out.getvalue())
+
+
+def _lent_calls_counted() -> float:
+    return audit.LENDING_CALLS.labels(airlock="hr-contracts", version="v2", borrower="workforce-cost",
+                                      tool="read_headcount", outcome="answered")._value.get()
+
+
+def test_given_a_sealing_pod_without_the_key_when_a_lent_call_is_recorded_then_nothing_is_written_and_the_drop_is_counted(
+        tmp_path):
+    # Arrange: the person's key could not be had and the pod does not fail closed
+    pod = _sealing(tmp_path, fail_closed=False)
+    dropped, lent = audit.DROPPED._value.get(), _lent_calls_counted()
+
+    # Act
+    pod.log.record(_lent_call(), None)
+
+    # Assert: never the clear line instead, its readable borrower included; the call still counts
+    assert pod.out.getvalue() == ""
+    assert pod.buffered() == []
+    assert audit.DROPPED._value.get() == dropped + 1
+    assert _lent_calls_counted() == lent + 1

@@ -26,7 +26,8 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code conformance/cases/admission/airlock.json}: gate 2 and gate 5's admission over the
  * validated token's claims, and a draft's testers after it, shared with the Python runtimes; a case
  * marked {@code door} by the door's admission, which takes the airlock's tool callers in the place
- * of its callers.
+ * of its callers, and a case marked {@code lending} by the lending form, which reads no caller
+ * list.
  */
 class AdmissionConformanceTest {
 
@@ -35,12 +36,23 @@ class AdmissionConformanceTest {
 
   private static final JsonNode FILE = read();
 
+  /** Which admission judges a case: each case is exactly one form's. */
+  private enum Form {
+    CHAT,
+    DOOR,
+    LENDING
+  }
+
   static Stream<Arguments> cases() {
-    return casesWhereDoorIs(false);
+    return casesOf(Form.CHAT);
   }
 
   static Stream<Arguments> doorCases() {
-    return casesWhereDoorIs(true);
+    return casesOf(Form.DOOR);
+  }
+
+  static Stream<Arguments> lendingCases() {
+    return casesOf(Form.LENDING);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -80,11 +92,29 @@ class AdmissionConformanceTest {
     assertExpected(admission, failure);
   }
 
-  private static Stream<Arguments> casesWhereDoorIs(boolean door) {
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lendingCases")
+  void
+      givenClaimsAndAirlockLists_whenAdmittedAtTheLendingEntry_thenAdmittedOrRefusedForTheExpectedReason(
+          JsonNode admission) {
+    // Arrange: neither callers nor toolCallers, which the lending form must never read
+    JsonNode airlock = airlockOf(admission);
+    List<String> clients = strings(airlock.path("clients"));
+    Principal principal = principalOf(admission);
+
+    // Act
+    Optional<Principal.AdmissionFailure> failure =
+        principal.lendingAdmissionFailure(rolesOf(airlock), clients, testersOf(admission));
+
+    // Assert
+    assertExpected(admission, failure);
+  }
+
+  private static Stream<Arguments> casesOf(Form form) {
     List<Arguments> cases = new ArrayList<>();
     FILE.path("cases")
         .forEach(c -> {
-          if (isDoor(c) == door) {
+          if (formOf(c) == form) {
             cases.add(arguments(named(c.path("id").asString(), c)));
           }
         });
@@ -92,10 +122,24 @@ class AdmissionConformanceTest {
   }
 
   /**
+   * One form judges a case: one marked both is the file's mistake, told rather than judged by
+   * whichever mark is read first.
+   */
+  private static Form formOf(JsonNode admission) {
+    boolean door = isTrue(admission.path("door"));
+    boolean lending = isTrue(admission.path("lending"));
+    if (door && lending) {
+      throw new IllegalStateException(
+          admission.path("id").asString() + " is marked door and lending");
+    }
+    return door ? Form.DOOR : lending ? Form.LENDING : Form.CHAT;
+  }
+
+  /**
    * The JSON value {@code true} alone, as Python's {@code is True}: never a coerced string or 1.
    */
-  private static boolean isDoor(JsonNode admission) {
-    return admission.path("door").isBoolean() && admission.path("door").booleanValue();
+  private static boolean isTrue(JsonNode mark) {
+    return mark.isBoolean() && mark.booleanValue();
   }
 
   private static JsonNode airlockOf(JsonNode admission) {

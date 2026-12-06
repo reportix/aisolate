@@ -1,7 +1,7 @@
 """The audit trail: one line per exchange and per refusal (``AuditEvent``, ``ExchangeAudit``), and one per call the
-door relays to the version's tools (``ToolCallLine``), on stdout and handed to the backend's ingest through an ordered
-on-disk buffer (``AuditLog``, ``AuditSink``), its text sealed with the asker's key on a pod with an ingest unless the
-install is a development one (``text_mode``); the pod's metrics are counted from the same lines."""
+door or the lending entry relays to the version's tools (``ToolCallLine``), on stdout and handed to the backend's ingest
+through an ordered on-disk buffer (``AuditLog``, ``AuditSink``), its text sealed with the asker's key on a pod with an
+ingest unless the install is a development one (``text_mode``); the pod's metrics are counted from the same lines."""
 
 from __future__ import annotations
 
@@ -77,15 +77,48 @@ CHAT = RequestFormat(None, None)
 """The chat endpoint's: its lines carry neither field."""
 
 
+def borrower(space: str, airlock: str, version: str) -> dict:
+    """``Borrower``: the airlock a lent call came from, as the lending entry's ``tool_call`` and ``refusal`` lines name
+    it in ``borrower``, its three keys in this order. ``space`` and ``airlock`` are the borrowing airlock's, as the
+    lending's entry names them; ``version`` is the version label the borrowing pod stated: the lending secret proves the
+    airlock, never its version. Readable on a sealed line as on a clear one: no part's additional authenticated data
+    names it, so the trail's hash chain, not the seal, keeps it as written. It is the line's field; an entry of an
+    Airlock document's lending (``aisolate_runtime.config.Borrower``) is another thing.
+
+    ``ValueError`` for a name that is None or no ``str``, naming which: the schema has no null in a borrower, and its
+    airlock labels the lending counters, which count a line once it is written, too late to refuse it."""
+    return _checked_borrower({"space": space, "airlock": airlock, "version": version})
+
+
+_BORROWER_NAMES = ("space", "airlock", "version")
+
+
+def _checked_borrower(given) -> dict:
+    """``given`` as :func:`borrower` makes it, a copy of its own for the line: a ``dict`` of exactly ``space``,
+    ``airlock`` and ``version``, in that order, each a ``str``. Java's ``Borrower`` is a type whose constructor checks
+    this; a dict can be made without :func:`borrower`, so each builder checks again what it writes, as :func:`seal.seal`
+    checks a key made without its factory. ``ValueError`` otherwise, naming the name whose value is no text when that is
+    what is wrong."""
+    if not isinstance(given, dict) or tuple(given) != _BORROWER_NAMES:
+        raise ValueError("a borrower is its space, airlock and version, in that order")
+    for name in _BORROWER_NAMES:
+        if not isinstance(given[name], str):
+            raise ValueError(f"a borrower's {name} is no text")
+    return dict(given)
+
+
 def _line(ts, event, trace_id, space, airlock, version, revision, user, client, conversation, question, answer,
-          outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms, *, format=None,
-          caller_system_text=None) -> dict:
-    """In the schema's order, every field always present but ``format`` and ``caller_system_text``, each after
-    ``client`` only when it is set: absent, not null, on a line of the chat endpoint. The two come last, as keywords,
-    so a caller passing the other fields in their order passes them as before. ``conversation`` the id the request
-    named, None for none."""
+          outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms, *, borrower=None,
+          format=None, caller_system_text=None) -> dict:
+    """In the schema's order, every field always present but ``borrower``, ``format`` and ``caller_system_text``, each
+    after ``client`` only when it is set: absent, not null, where it is not, so ``borrower`` on every line but the
+    lending entry's, the other two on a line of the chat endpoint. The three come last, as keywords, so a caller
+    passing the other fields in their order passes them as before. ``conversation`` the id the request named, None for
+    none; ``borrower`` as :func:`borrower` makes it, ``ValueError`` for any other."""
     line = {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
             "version": version, "revision": revision, "user": user, "client": client}
+    if borrower is not None:
+        line["borrower"] = _checked_borrower(borrower)
     if format is not None:
         line["format"] = format
     if caller_system_text is not None:
@@ -115,11 +148,41 @@ def door_refusal(ts, trace_id, space, airlock, version, revision, user, client, 
 
     ``tool`` is None for a request that is no call, whose line then has no tool entry; ``args`` None when it sent
     none."""
-    attempted = [] if tool is None else [{"name": tool, "args": args, "data_source": None, "rows": None,
-                                          "rule_version": None, "rules": None, "obligations_hash": None,
-                                          "sql_hash": None, "rows_hash": None, "error": None}]
+    attempted = [] if tool is None else [_attempted(tool, args)]
     return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, None, None, None,
                  "refused", reason, attempted, [], [], None, None, None, duration_ms)
+
+
+# Why the lending entry refuses a call: the person, a draft's testers, the tool, the limit.
+_LENDING_REASONS = ("role", "tester", "tool", "limit")
+
+
+def lending_refusal(ts, trace_id, space, airlock, version, revision, user, client, borrower, tool, args, reason,
+                    duration_ms) -> dict:
+    """A call the lending entry refused (``AuditEvent.lendingRefusal``): a :func:`door_refusal` that names the
+    airlock it came from, ``borrower`` as :func:`borrower` makes it, readable on the line, and always with its one tool
+    entry, since the entry writes a line for a call alone. ``args`` are the arguments the refused call sent, None when
+    it sent none. ``reason`` is ``role``, ``tester``, ``tool`` or ``limit``: the entry admits no client, so never
+    ``client``.
+
+    ``ValueError`` without a borrower or a tool, for a borrower :func:`borrower` would not make, and for a reason of no
+    other set, None included, naming it: the schema has no such line, and the borrower's airlock and the reason label
+    ``aisolate_lending_refusals``, whose labels are of a closed set."""
+    if borrower is None:
+        raise ValueError("a lent call's refusal names its borrower")
+    if tool is None:
+        raise ValueError("a lent call's refusal names its tool")
+    if reason not in _LENDING_REASONS:
+        raise ValueError(f"a lent call is refused for role, tester, tool or limit, not {reason!r}")
+    return _line(ts, "refusal", trace_id, space, airlock, version, revision, user, client, None, None, None,
+                 "refused", reason, [_attempted(tool, args)], [], [], None, None, None, duration_ms, borrower=borrower)
+
+
+def _attempted(tool: str, args: dict | None) -> dict:
+    """A refused call's entry: its name and the arguments sent, sealed as a question is; the rest None, as no tool
+    server saw it."""
+    return {"name": tool, "args": args, "data_source": None, "rows": None, "rule_version": None, "rules": None,
+            "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": None}
 
 
 def tool_entry(name, args, data_source, rows, rule_version, rules, obligations_hash, sql_hash, rows_hash,
@@ -142,18 +205,26 @@ def failed_tool_entry(name, data_source, error) -> dict:
 _TOOL_CALL_OUTCOMES = ("answered", "error")
 
 
-def tool_call_line(ts, trace_id, space, airlock, version, revision, user, client, outcome, tool: dict,
-                   duration_ms) -> dict:
-    """``ToolCallLine``: a call relayed from the door to the version's tools, ``tool`` its one entry
-    (:func:`tool_entry`). It has no conversation, question, answer, reason, evidence, verifiers, figures, grounding or
-    model, so its text is its call's arguments alone, sealed as an exchange's are, as ``tools[0].args``; ``text``
-    follows ``client``. ``outcome`` is ``answered`` when the tool server returned a result, an empty one included,
-    ``error`` when the call failed: ``ValueError`` for any other, which the schema has no line for."""
+def tool_call_line(ts, trace_id, space, airlock, version, revision, user, client, outcome, tool: dict, duration_ms,
+                   *, borrower: dict | None = None) -> dict:
+    """``ToolCallLine``: a call relayed from the door, or from the lending entry, to the version's tools, ``tool`` its
+    one entry (:func:`tool_entry`). It has no conversation, question, answer, reason, evidence, verifiers, figures,
+    grounding or model, so its text is its call's arguments alone, sealed as an exchange's are, as ``tools[0].args``;
+    ``text`` follows ``borrower`` on a lent call's line, else ``client``. ``outcome`` is ``answered`` when the tool
+    server returned a result, an empty one included, ``error`` when the call failed: ``ValueError`` for any other,
+    which the schema has no line for.
+
+    ``borrower`` is the airlock a call the lending entry relayed came from, as :func:`borrower` makes it, written right
+    after ``client``, ``ValueError`` for any other; None on a line of the door, which then has no such key at all, so
+    its bytes stay those every reader of the trail already takes."""
     if outcome not in _TOOL_CALL_OUTCOMES:
         raise ValueError("a tool call is answered or an error")
-    return {"ts": instant(ts), "event": "tool_call", "trace_id": trace_id, "space": space, "airlock": airlock,
-            "version": version, "revision": revision, "user": user, "client": client, "outcome": outcome,
-            "tools": [tool], "duration_ms": duration_ms}
+    line = {"ts": instant(ts), "event": "tool_call", "trace_id": trace_id, "space": space, "airlock": airlock,
+            "version": version, "revision": revision, "user": user, "client": client}
+    if borrower is not None:
+        line["borrower"] = _checked_borrower(borrower)
+    line.update({"outcome": outcome, "tools": [tool], "duration_ms": duration_ms})
+    return line
 
 
 _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERROR_NO_MODEL_ENDPOINT: "no_model_endpoint"}
@@ -291,6 +362,10 @@ DURATION = Histogram("aisolate_exchange_duration_seconds", "Exchanges from admis
                      ["airlock", "version"], buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 240, 480))
 DOOR_CALLS = Counter("aisolate_door_calls", "Calls the door relayed to the version's tools",
                      ["airlock", "version", "tool", "outcome"])
+LENDING_CALLS = Counter("aisolate_lending_calls", "Calls the lending entry relayed to the version's tools",
+                        ["airlock", "version", "borrower", "tool", "outcome"])
+LENDING_REFUSALS = Counter("aisolate_lending_refusals", "Calls the lending entry refused",
+                           ["airlock", "version", "borrower", "reason"])
 BUFFERED = Gauge("aisolate_audit_buffered_bytes", "Audit lines not yet handed to the backend")
 DROPPED = Counter("aisolate_audit_dropped", "Audit lines dropped")
 
@@ -452,9 +527,13 @@ class AuditLog:
     never from a caller.
 
     The metrics are counted from the line whether it was written or dropped: ``aisolate_exchanges`` by outcome
-    (refusals included, the door's too), ``aisolate_refusals`` by reason, ``aisolate_tool_calls`` by tool and
-    ``aisolate_exchange_duration_seconds``; a call the door relayed counts in ``aisolate_door_calls`` alone, by tool and
-    outcome. ``aisolate_audit_dropped`` counts the lines not kept."""
+    (refusals included, the door's and the lending entry's too), ``aisolate_refusals`` by reason,
+    ``aisolate_tool_calls`` by tool and ``aisolate_exchange_duration_seconds``; a call the door relayed counts in
+    ``aisolate_door_calls`` alone, by tool and outcome; a call the lending entry relayed counts in
+    ``aisolate_lending_calls`` alone, by borrower (the borrowing airlock's id), tool and outcome, and one it refused
+    once more in ``aisolate_lending_refusals``, by borrower and reason. Every label comes from a closed set: the served
+    version's names, its tools, the airlocks it lends to, the enums; a refused call's tool is the caller's text, so it
+    labels nothing. ``aisolate_audit_dropped`` counts the lines not kept."""
 
     def __init__(self, sink: AuditSink, stdout: bool = True, out=None, keys: AuditKeys | None = None,
                  fail_closed: bool = True, text: str = "sealed"):
@@ -544,14 +623,28 @@ class AuditLog:
     @staticmethod
     def _count(line: dict) -> None:
         airlock, version = line["airlock"], line["version"]
+        # The key alone says the call was lent: the builders write no borrower as absent and refuse any audit.borrower
+        # would not make. Labelled by the borrowing airlock alone: the airlocks a version lends to are a closed set, the
+        # version a borrowing pod states is not
+        lent = "borrower" in line
+        lent_to = line["borrower"]["airlock"] if lent else None
         if line["event"] == "tool_call":
-            # By the version's tool: the door relays no call to a tool the version does not serve
-            DOOR_CALLS.labels(airlock=airlock, version=version, tool=line["tools"][0]["name"],
-                              outcome=line["outcome"]).inc()
+            # By the version's tool: neither the door nor the lending entry relays a call to a tool the version does
+            # not serve
+            tool = line["tools"][0]["name"]
+            if lent:
+                LENDING_CALLS.labels(airlock=airlock, version=version, borrower=lent_to, tool=tool,
+                                     outcome=line["outcome"]).inc()
+            else:
+                DOOR_CALLS.labels(airlock=airlock, version=version, tool=tool, outcome=line["outcome"]).inc()
             return
         EXCHANGES.labels(airlock=airlock, version=version, outcome=line["outcome"]).inc()
         if line["event"] == "refusal":
             REFUSALS.labels(airlock=airlock, version=version, reason=line["reason"]).inc()
+            # Never by the tool the refused call named: that is the caller's text, no closed set
+            if lent:
+                LENDING_REFUSALS.labels(airlock=airlock, version=version, borrower=lent_to,
+                                        reason=line["reason"]).inc()
             return
         for tool in line["tools"]:
             TOOL_CALLS.labels(airlock=airlock, version=version, tool=tool["name"]).inc()

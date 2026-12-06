@@ -7,6 +7,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditText;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -112,6 +114,24 @@ class AuditLineTest {
   @MethodSource("linesNotSealed")
   void givenASealingInstallAndALineThatIsNotSealed_whenParsed_thenRefused(String line) {
     // Arrange / Act
+    Throwable thrown = catchThrowable(() -> AuditLine.parse(line, AuditText.SEALED));
+
+    // Assert
+    assertRefused(thrown, "text: sealed is required");
+  }
+
+  @Test
+  void givenALentCallInClear_whenASealingInstallIsAsked_thenRefusedAsAnyClearLine()
+      throws IOException {
+    // Arrange: the lent call as a development install's pod writes it, its text after its
+    // borrower: the conformance example, byte for byte. Such an install takes it, borrower and
+    // all, so only the install's sealing can refuse it
+    String line = SealedLines.clearMarked("tool-call-lent", Map.of());
+    assertThat(line).isEqualTo(Files.readString(conformance("tool-call-lent.json")).strip());
+    assertThat(JSON.readTree(AuditLine.parse(line, AuditText.CLEAR).body()).has("borrower"))
+        .isTrue();
+
+    // Act
     Throwable thrown = catchThrowable(() -> AuditLine.parse(line, AuditText.SEALED));
 
     // Assert

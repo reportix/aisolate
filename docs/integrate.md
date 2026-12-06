@@ -375,9 +375,10 @@ What comes back:
   100 a call, the tool's own cap. An error the tool reports comes back with `isError` true and its sentence; a tool
   server that cannot be reached or refuses the request, with the airlock's own sentence.
 
-A person may make a limited number of calls in a minute: `platform.tools.callsPerMinute`, 30 by default, counted on
-the token's `sub` and shared among the airlock's pods. A call past it gets the JSON-RPC error `-32000`, `Tool call
-limit reached: 30 calls per minute`, and can be retried when the oldest of the minute's calls is a minute old.
+A person may make a limited number of calls in a minute: `platform.tools.callsPerMinute`, 30 by default, counted on the
+token's `sub`, shared among the airlock's pods and with the person's calls to the version through its lending entry, in
+the same window. A call past it gets the JSON-RPC error `-32000`, `Tool call limit reached: 30 calls per minute`, and
+can be retried when the oldest of the minute's calls is a minute old.
 
 The door refuses with an HTTP status or a JSON-RPC error, as [the API](api.md#the-door-to-an-airlocks-tools) lists:
 401 for a token that is not valid, 403 for a person or a client the airlock does not admit, 404 for a version with no

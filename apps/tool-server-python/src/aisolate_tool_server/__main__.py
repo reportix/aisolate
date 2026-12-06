@@ -9,7 +9,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from aisolate_runtime import artifact, config, server, telemetry
+from aisolate_runtime import artifact, config, lent, server, telemetry
 from aisolate_runtime.datasources import Pools
 from aisolate_runtime.identity import DEFAULT_ROLES_CLAIM, TokenVerifier
 from starlette.types import ASGIApp
@@ -48,6 +48,9 @@ def start(env: Mapping[str, str], code_dir: Path = artifact.CODE_DIR,
     queries = GovernedQueries(
         PolicySource.of(configuration), catalog, rule_sets, PoolsDatabase(pools),
         env.get("AISOLATE_ROLES_CLAIM") or DEFAULT_ROLES_CLAIM,
+        # At each marked call, never once here: the kubelet swaps the file under the running pod when a lending is
+        # made, changed or withdrawn
+        lent=lambda: lent.read(env.get("AISOLATE_LENDING_DIR")),
     )
     return create_app(queries, verifier, service_hosts(configuration))
 

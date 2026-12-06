@@ -1,11 +1,13 @@
 # API
 
 Every path sits under `/v1`. On the release host, `/airlocks` and each version's
-`/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by
-the airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the
-AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves
-OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat
-version's pod answers it on the same two paths ([An airlock in OpenAI's format](#an-airlock-in-openais-format)).
+`/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by the
+airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the AIsolate UI
+only. Every response from an airlock pod carries `x-aisolate-revision`, but for the lending port's 404 and the chat
+port's 404 at `/lending/mcp`, which carry no header of the pod's ([Security, The lending entry's
+path](security.md#the-lending-entrys-path)). A gateway version's pod serves OpenAI's chat completions API on two more
+paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat version's pod answers it on the same two paths ([An
+airlock in OpenAI's format](#an-airlock-in-openais-format)).
 
 ## Connect a client
 
@@ -699,8 +701,10 @@ otherwise), at most 65,536 bytes (413).
 - Any other method is 200 with the JSON-RPC error `-32601`, `Method not found: <method>`.
 
 **The limit.** A person (the token's `sub`) may make `platform.tools.callsPerMinute` calls in any 60 seconds, 30 by
-default, through one version's door; its airlock pods share the figure, each admitting `max(1, ⌊figure ÷ pods⌋)`
-([Configuration](configuration.md#the-pods-of-an-airlock)). A call refused for it is not counted.
+default, through one version's door, a window it shares with the person's calls to that version through its lending
+entry ([Security, The lending entry's path](security.md#the-lending-entrys-path)); its airlock pods share the figure,
+each admitting `max(1, ⌊figure ÷ pods⌋)` ([Configuration](configuration.md#the-pods-of-an-airlock)). A call refused for
+it is not counted.
 
 **What the door answers**, in the order it checks:
 
@@ -762,8 +766,8 @@ every page; a failed ask shows nothing.
 ### `GET /v1/audit/events`
 
 The audit lines, newest first (in the order the backend received them), a page at a time. A line's `event` is
-`exchange`, `refusal` or, for a call an agent made at the door to an airlock's tools, `tool_call`: the third event,
-stored, chained and filtered as the others, with no `figures`, tokens or model.
+`exchange`, `refusal` or, for a call relayed at the door to an airlock's tools or at its lending entry, `tool_call`: the
+third event, stored, chained and filtered as the others, with no `figures`, tokens or model.
 
 | Parameter | |
 |---|---|
@@ -1313,10 +1317,11 @@ get 403: the audit pages are theirs.
 
 ### `GET /v1/traces`
 
-Every line of the audit trail, newest first: the exchanges, the refusals and the door's `tool_call` lines, read as
-`GET /v1/audit/events` reads them, a page at a time. Parameters `space`, `airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q`
-(the text is not searched: on a sealing install it is sealed), and a request that sends one gets the unfiltered page. A developer naming
-another space's `space` gets the 403 that names it.
+Every line of the audit trail, newest first: the exchanges, the refusals and the `tool_call` lines of calls relayed at
+the door or the lending entry, read as `GET /v1/audit/events` reads them, a page at a time. Parameters `space`,
+`airlock`, `version`, `from`, `to`, `cursor` and `limit` as there; there is no `q` (the text is not searched: on a
+sealing install it is sealed), and a request that sends one gets the unfiltered page. A developer naming another space's
+`space` gets the 403 that names it.
 
 ```json
 {

@@ -5,13 +5,14 @@ AIsolate keeps itself, and the audit report, an XBRL report built from those lin
 
 ## The audit trail is part of the platform
 
-**The audit record** is one JSON line per exchange, per refused request and per call made at the door to an
-airlock's tools, written by the airlock pod. It says who asked which airlock, what came of it and what it cost; it
-holds provenance, never rows. The text of the
-exchange (the question, the answer, the answer's grounding and each tool call's arguments) is sealed with the public
-key of the person who asked, and AIsolate shows it only within an approved, recorded opening
-([Openings](#openings)); a development install keeps it in clear ([A development install](#a-development-install)). An
-example line and every field: [Security, Audit trail](security.md#audit-trail).
+**The audit record** is one JSON line per exchange, per refused request and per call made at the door to an airlock's
+tools, written by the airlock pod. A call a lending airlock's pod relays for a borrowing airlock's pod, which no airlock
+pod asks for yet, leaves the same lines and names the borrowing airlock. It says who asked which airlock, what came of
+it and what it cost; it holds provenance, never rows. The text of the exchange (the question, the answer, the answer's
+grounding and each tool call's arguments) is sealed with the public key of the person who asked, and AIsolate shows it
+only within an approved, recorded opening ([Openings](#openings)); a development install keeps it in clear ([A
+development install](#a-development-install)). An example line and every field: [Security, Audit
+trail](security.md#audit-trail).
 
 AIsolate keeps these lines in its own database, the backend's, and reads them back in the AIsolate UI (**Audit**)
 and through the API. The conversations an airlock keeps are another table, and removing one removes no line
@@ -27,20 +28,29 @@ A line's `event` says what it records, and each is written by the airlock pod an
 or kept in clear alike on a development install ([A development install](#a-development-install)).
 
 - **`exchange`**: a question put to an airlock, answered or not.
-- **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door,
-  whose request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one
-  call it refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at
-  the chat, or at the door alone `tool` (a call to a tool the version does not list) and `limit` (a call past the
-  calls a person may make in a minute). A gateway's refusal holds no question either ([Gateway lines](#gateway-lines)):
-  for `role`, `client` or `tester` with no call, the two lines are alike.
-- **`tool_call`**: one call an agent made through the door and the airlock relayed to the version's MCP server
-  ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)). Its `outcome` is `answered` when the
-  server returned a result, an empty one included, and `error` when the call failed, its kind in the tool's `error`
-  (`login_refused`, `unreachable` or `failed`). It has no conversation, question, answer, reason, evidence,
-  verifiers, figures, grounding or model: its `tools` holds the one call, an exchange's tool entry, with the data
-  source, the rows, the rule version, the rules that matched, the fingerprint of the restrictions the MCP server
-  applied, the statement's and the rows' hash, and its arguments sealed as an exchange's tool arguments are. The
-  fields: [Security, Audit trail](security.md#audit-trail).
+- **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door, whose
+  request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one call it
+  refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at the chat,
+  or at the door and the lending entry alone `tool` (a call to a tool the version does not list) and `limit` (a call
+  past the calls a person may make in a minute). A gateway's refusal holds no question either ([Gateway
+  lines](#gateway-lines)): for `role`, `client` or `tester` with no call, the two lines are alike. A refusal of the
+  lending entry is the same line with `borrower` (below), whose `reason` is `role`, `tester`, `tool` or `limit`: the
+  person is not admitted, the tool is not lent to the borrowing airlock or not listed, or the person is past the limit.
+- **`tool_call`**: one call the airlock relayed to the version's MCP server, for an agent that made it at the door
+  ([Call an airlock from your workflow](integrate.md#an-agents-own-tools)) or for a borrowing airlock's pod at the
+  lending entry. Its `outcome` is `answered` when the server returned a result, an empty one included, and `error` when
+  the call failed, its kind in the tool's `error` (`login_refused`, `unreachable` or `failed`). It has no conversation,
+  question, answer, reason, evidence, verifiers, figures, grounding or model: its `tools` holds the one call, an
+  exchange's tool entry, with the data source, the rows, the rule version, the rules that matched, the fingerprint of
+  the restrictions the MCP server applied, the statement's and the rows' hash, and its arguments sealed as an exchange's
+  tool arguments are. The fields: [Security, Audit trail](security.md#audit-trail).
+
+A line of the lending entry, a `tool_call` or a `refusal`, has one more field, `borrower`: `{"space", "airlock",
+"version"}`, the borrowing airlock the call came from, written right after `client`, before the sealed line's `text`.
+The space and the airlock are the borrowing airlock's, as the lending names it; the version is the one the borrowing pod
+states, and nothing proves it. A call refused at the entry for its person got an empty result, not a 403, and one
+refused for its tool or the limit a JSON-RPC error; the refusal's line is the only trace. The other lines have no
+`borrower`, not even `null`. The fields: [Security, A lent call](security.md#a-lent-call).
 
 A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
 looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
@@ -471,7 +481,7 @@ What each format holds of a line depends on whether it is sealed. A development 
 | Format | A sealed line | A line in clear (stored before sealing, or a development install's) |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
+| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, a `Borrower` line (`<space>/<airlock>/<version>`, on a lent call's line alone), outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
 Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:

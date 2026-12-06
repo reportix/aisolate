@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -103,6 +104,7 @@ class McpSyncToolClientTest {
                         null,
                         new AirlockProperties.ToolServer(origin),
                         List.of(),
+                        null,
                         null,
                         null,
                         null,
@@ -338,6 +340,47 @@ class McpSyncToolClientTest {
         .isEqualTo(
             JSON.readTree(
                 "{\"airlock\":\"acme-hr\",\"version\":\"v1\",\"revision\":\"7\",\"door\":true}"));
+  }
+
+  @Test
+  void givenALentCall_whenRelayed_thenItsMetaNamesTheBorrowerAndNeverTheDoor() {
+    // Arrange
+    jwtOnThisThread("t1-token");
+
+    // Act
+    McpToolClient.Relayed relayed =
+        client.relayLent(
+            "read_records", Map.of("entity", "hr.compensation"), AIRLOCK, "workforce-cost");
+
+    // Assert: the server admits a call marked as lent by the lending in the place of the callers,
+    // so the borrower's mark travels beside the version's pin, and the door's never with it: a
+    // call with both marks is admitted by neither
+    assertThat(relayed).isEqualTo(new McpToolClient.Relayed("Bearer t1-token", false, null, null));
+    assertThat(authorizationHeaders).containsOnly("Bearer t1-token").hasSize(requests.get());
+    assertThat(metas).hasSize(1);
+    assertThat(JSON.readTree(metas.getFirst()))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"airlock\":\"acme-hr\",\"version\":\"v1\",\"revision\":\"7\","
+                    + "\"borrower\":\"workforce-cost\"}"));
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  void givenNoBorrower_whenALentCallIsRelayed_thenRefusedAndNothingSent(String borrower) {
+    // Arrange: the MCP server reads an empty borrower as no mark, and would judge the call by the
+    // callers
+    jwtOnThisThread("t1-token");
+
+    // Act
+    IllegalArgumentException refused =
+        catchThrowableOfType(
+            IllegalArgumentException.class,
+            () -> client.relayLent("read_records", Map.of(), AIRLOCK, borrower));
+
+    // Assert
+    assertThat(refused).isNotNull();
+    assertThat(requests.get()).isZero();
   }
 
   @Test

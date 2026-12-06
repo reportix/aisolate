@@ -5,10 +5,13 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,8 +19,13 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class PrincipalTest {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static final Map<String, Object> KEYCLOAK_CLAIMS =
       Map.of(
@@ -119,6 +127,52 @@ class PrincipalTest {
     // Assert
     assertThat(listed).isEmpty();
     assertThat(notListed).contains(Principal.AdmissionFailure.TESTER);
+  }
+
+  /**
+   * Every case of {@code conformance/cases/admission/airlock.json}, whichever form judges it there:
+   * the principal, the airlock's roles (its space's then its own), its machine clients and the
+   * case's testers.
+   */
+  static Stream<Arguments> everyAdmissionCase() {
+    JsonNode file =
+        JSON.readTree(
+            Path.of(System.getProperty("aisolate.conformance.dir"), "admission", "airlock.json")
+                .toFile());
+    return file.path("cases")
+        .valueStream()
+        .map(c -> {
+          JsonNode airlock = file.path("airlocks").path(c.path("airlock").asString());
+          Set<String> roles = new LinkedHashSet<>(strings(file.path("space").path("roles")));
+          roles.addAll(strings(airlock.path("roles")));
+          Map<String, Object> claims =
+              JSON.treeToValue(c.path("claims"), new TypeReference<Map<String, Object>>() {});
+          return arguments(
+              named(c.path("id").asString(), Principal.of(claims, Principal.DEFAULT_ROLES_CLAIM)),
+              List.copyOf(roles),
+              strings(airlock.path("clients")),
+              c.has("testers") ? strings(c.path("testers")) : null);
+        });
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("everyAdmissionCase")
+  void givenALendingAdmission_whenItRefuses_thenNeverForTheClient(
+      Principal principal, List<String> roles, List<String> clients, List<String> testers) {
+    // Arrange: every token of the file, those the chat and the door refuse for their calling
+    // client among them (no azp, one no list holds, a tool caller at the chat, a caller at the
+    // door): the lending stands in the place of every caller list, so no client is refused
+
+    // Act
+    Optional<Principal.AdmissionFailure> failure =
+        principal.lendingAdmissionFailure(roles, clients, testers);
+
+    // Assert
+    assertThat(failure).isNotEqualTo(Optional.of(Principal.AdmissionFailure.CLIENT));
+  }
+
+  private static List<String> strings(JsonNode array) {
+    return array.valueStream().map(JsonNode::asString).toList();
   }
 
   private static Principal employeeWithEmail(String email) {

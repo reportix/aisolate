@@ -7,8 +7,20 @@ from aisolate_runtime import admission
 from aisolate_runtime.identity import Principal, Unauthorized, bearer, roles
 
 AIRLOCK = case_file("admission/airlock.json")
-CHAT_CASES = [c for c in AIRLOCK["cases"] if c.get("door") is not True]
-DOOR_CASES = [c for c in AIRLOCK["cases"] if c.get("door") is True]
+
+
+def _form(case: dict[str, Any]) -> str:
+    """Which admission judges the case, by the JSON value true of ``door`` or ``lending`` alone. One marked both is the
+    file's mistake, told rather than judged by whichever mark is read first."""
+    door, lending = case.get("door") is True, case.get("lending") is True
+    if door and lending:
+        raise ValueError(f"{case['id']} is marked door and lending")
+    return "door" if door else "lending" if lending else "chat"
+
+
+CHAT_CASES = [c for c in AIRLOCK["cases"] if _form(c) == "chat"]
+DOOR_CASES = [c for c in AIRLOCK["cases"] if _form(c) == "door"]
+LENDING_CASES = [c for c in AIRLOCK["cases"] if _form(c) == "lending"]
 
 
 def _access(airlock: str) -> tuple[list[str], list[str], list[str], list[str]]:
@@ -43,6 +55,34 @@ def test_given_conformance_claims_when_admitted_at_the_door_then_as_java(case: d
     assert failure is None if case["expect"]["admitted"] else failure == case["expect"]["reason"]
 
 
+@pytest.mark.parametrize("case", LENDING_CASES, ids=[c["id"] for c in LENDING_CASES])
+def test_given_conformance_claims_when_admitted_at_the_lending_entry_then_as_java(case: dict[str, Any]) -> None:
+    # Arrange: neither callers nor toolCallers, which the lending form must never read
+    roles, _, clients, _ = _access(case["airlock"])
+    principal = Principal.of(case["claims"], "realm_access.roles")
+
+    # Act
+    failure = principal.lending_admission_failure(roles, clients, testers=case.get("testers"))
+
+    # Assert
+    assert failure is None if case["expect"]["admitted"] else failure == case["expect"]["reason"]
+
+
+@pytest.mark.parametrize("case", AIRLOCK["cases"], ids=[c["id"] for c in AIRLOCK["cases"]])
+def test_given_a_lending_admission_when_it_refuses_then_never_for_the_client(case: dict[str, Any]) -> None:
+    # Arrange: every token of the file, those the chat and the door refuse for their calling client among them (no
+    # azp, one no list holds, a tool caller at the chat, a caller at the door): the lending stands in the place of
+    # every caller list, so no client is refused
+    roles, _, clients, _ = _access(case["airlock"])
+    principal = Principal.of(case["claims"], "realm_access.roles")
+
+    # Act
+    failure = principal.lending_admission_failure(roles, clients, testers=case.get("testers"))
+
+    # Assert
+    assert failure != "client"
+
+
 _EMPLOYEE = {"sub": "u-2", "email": "eric@example.com", "azp": "acme-chat", "realm_access": {"roles": ["employee"]}}
 
 
@@ -59,9 +99,14 @@ _EMPLOYEE = {"sub": "u-2", "email": "eric@example.com", "azp": "acme-chat", "rea
             "eric@example.com", "agents", ["employee"], ["employee"], ["agents"], (), None),
         lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"]),
         lambda: Principal.of(_EMPLOYEE).tool_caller_admission_failure(["employee"], ["acme-chat"], (), None),
+        lambda: admission.lending_failure("eric@example.com", "workforce-chat", ["employee"], ["employee"]),
+        lambda: admission.lending_failure("eric@example.com", "workforce-chat", ["employee"], ["employee"], (), None),
+        lambda: Principal.of(_EMPLOYEE).lending_admission_failure(["employee"]),
+        lambda: Principal.of(_EMPLOYEE).lending_admission_failure(["employee"], (), None),
     ],
     ids=["failure", "failure-positional", "admits", "principal", "principal-positional", "tool-caller-failure",
-         "tool-caller-failure-positional", "tool-caller-principal", "tool-caller-principal-positional"],
+         "tool-caller-failure-positional", "tool-caller-principal", "tool-caller-principal-positional",
+         "lending-failure", "lending-failure-positional", "lending-principal", "lending-principal-positional"],
 )
 def test_given_testers_left_out_when_admission_asked_then_the_call_fails_at_once(ask: Any) -> None:
     # Arrange: a caller that forgot the list would open every draft, so none may leave it out

@@ -233,6 +233,49 @@ class AuditIntegrationTest {
     assertThat(verification.path("events").asLong()).isEqualTo(3);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"tool-call-lent.json", "refusal-lent.json"})
+  void givenASealedLentCallOrItsRefusal_whenIngested_thenStoredChainedAndAnsweredWithItsBorrower(
+      String example) throws SQLException {
+    // Arrange: a question at the chat, then the lending entry's line of the version it names (v2),
+    // sealed as a pod seals it: one airlock, one chain
+    long asked =
+        JSON.readTree(
+                ingest(
+                        AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1"),
+                        line(space, airlock, "asked"))
+                    .body())
+            .path("id")
+            .asLong();
+    String line = SealedLines.sealedExample(example, Map.of("space", space, "airlock", airlock));
+    JsonNode sent = JSON.readTree(line);
+    String token =
+        AuditIngestToken.of(
+            BackendTestConfig.INGEST_KEY, space, airlock, sent.path("version").asString());
+
+    // Act
+    HttpResponse<String> response = ingest(token, line);
+
+    // Assert: the body is the line as the pod wrote it, its keys sorted, the borrower among them;
+    // it chains to the line before it, and the API answers the borrower in the line's readable part
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    long id = JSON.readTree(response.body()).path("id").asLong();
+    String stored = AS_STORED.writeValueAsString(AS_STORED.readValue(line, LinkedHashMap.class));
+    assertThat(query("SELECT body FROM audit_events WHERE id = " + id)).containsExactly(stored);
+    JsonNode read = event(id);
+    assertThat(read.path("event").path("borrower"))
+        .isEqualTo(sent.path("borrower"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"version\":\"v1\"}"));
+    assertThat(read.path("prev_hash").asString()).isEqualTo(event(asked).path("hash").asString());
+    assertThat(read.path("hash").asString())
+        .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
+    JsonNode verification = verify(space, airlock, auditor());
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+  }
+
   @Test
   void givenTheMigratedTrail_whenItsEventChecksAreRead_thenTheTableAndEveryMonthTakeEveryEvent()
       throws SQLException {
@@ -918,9 +961,10 @@ class AuditIntegrationTest {
   @ParameterizedTest
   @MethodSource("cases")
   void givenSealedLines_whenStored_thenTheTableHoldsNoKnownText(String caseId) throws SQLException {
-    // Arrange
+    // Arrange: the case as a line of the token's version, whichever version it names
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
-    String line = SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock));
+    String line =
+        SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock, "version", "v1"));
 
     // Act
     HttpResponse<String> response = ingest(token, line);
@@ -1050,11 +1094,12 @@ class AuditIntegrationTest {
 
   @Test
   void givenSealedLines_whenExported_thenJsonAsStoredAndNoTextInPdfOrXbrl() throws Exception {
-    // Arrange: every case of the vectors, as one airlock's lines, a gateway's two among them
+    // Arrange: every case of the vectors, as one version's lines, a gateway's two among them
     String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
     List<JsonNode> sent = new ArrayList<>();
     for (String caseId : SealedLines.cases()) {
-      String line = SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock));
+      String line =
+          SealedLines.sealed(caseId, Map.of("space", space, "airlock", airlock, "version", "v1"));
       assertThat(ingest(token, line).statusCode()).isEqualTo(201);
       sent.add(JSON.readTree(line));
     }

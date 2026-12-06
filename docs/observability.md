@@ -67,6 +67,14 @@ is relayed adds one `tool <name>` span, with `aisolate.tool` and `aisolate.rows`
 as for a question. No model, handler or verifier runs, so there is none of their spans. The Monitoring trace tree
 reads a root that starts with `door ` as kind `door`.
 
+A request at the lending entry of the lending airlock's pod, `POST /lending/mcp` ([Security, The lending entry's
+path](security.md#the-lending-entrys-path)), has a root span named `lending <space>/<airlock>` in place of `exchange
+<space>/<airlock>`, tagged `aisolate.borrower` with the borrowing airlock's id, under the pod's HTTP span. A list and the
+handshake have no `admission` span, since they judge no one for a line; a call has one, and, when it is relayed, one
+`tool <name>` span with the tool server's spans under it as for a question. A request the 404 refuses has no `lending`
+root. Its `traceparent` and `tracestate` are taken when the request proves a borrowing pod, so the lent call's spans
+join the borrowing exchange's trace and its audit line's `trace_id` is that trace's; no airlock pod sends them yet.
+
 A memory's `remember` is optional: in Java a default that does nothing, in Python `@memory` needs `recall` alone
 ([Develop, Conversations](develop.md#conversations)). A memory without one still leaves the same span after the
 answer, and the same `handler_ran stage=memory_remember` line, as one that has it; AIsolate records the exchange in
@@ -79,7 +87,12 @@ the conversation itself, under no span of its own.
   `invalid` (arguments the tool refused) or `error`.
 - A caller's own `traceparent`, `tracestate` and `baggage` are ignored at the airlock pod: every exchange starts
   its trace there, so a caller can neither choose the `trace_id` the audit line and the answer carry nor sample
-  an exchange out of the trace store.
+  an exchange out of the trace store. The one exception is a proven borrowing pod at the lending entry, whose
+  `traceparent` and `tracestate` are taken (its `baggage` and the B3 headers stay hidden): the holder of a lending's
+  secret, on a pod the NetworkPolicy lets through, then chooses the `trace_id` of the line the lent call leaves
+  ([Security, Residual risks](security.md#residual-risks)). Every other caller's trace headers are hidden, those of a
+  request at the lending port that does not prove a borrower and those of a holder of a secret who asks any other path
+  included.
 
 ### What a request in OpenAI's format shows
 
@@ -126,8 +139,8 @@ and the answer line side by side, and an answer line stored alone as the answer,
 
 ### What never goes into a span
 
-No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, e-mail, user,
-conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
+No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, lending secret, e-mail,
+user, conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
 provenance, never what they are. Spring Security makes no spans here: its spans list the caller's roles, and
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class (in Python its name, without its module), and no message and no exception event: an exception's message may
@@ -191,8 +204,10 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | Series | Labels | Counts |
 |---|---|---|
 | `aisolate_exchanges_total` | `airlock`, `version`, `outcome` | Requests to a version: `answered`, `dont_know`, `refused` or `error`, as the audit line says |
-| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester`; a gateway's also `on_behalf_of_unlisted`, `on_behalf_of_person`, `on_behalf_of_invalid`, `invalid`, `field`, `unsupported`, `model` and `size` ([Audit, Gateway lines](audit.md#gateway-lines)); at the door, a call refused after admission, `tool` (a tool the version does not list) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
+| `aisolate_refusals_total` | `airlock`, `version`, `reason` | Refusals: with a 403, `role`, `client` or `tester` (at the lending entry `role` and `tester` come with no 403, a call answered with an empty result); a gateway's also `on_behalf_of_unlisted`, `on_behalf_of_person`, `on_behalf_of_invalid`, `invalid`, `field`, `unsupported`, `model` and `size` ([Audit, Gateway lines](audit.md#gateway-lines)); at the door or the lending entry, a call refused after admission, `tool` (a tool the version does not list, at the entry one not lent to the borrowing airlock either) or `limit` (a person past their pod's share of `platform.tools.callsPerMinute`: with several replicas each pod refuses at `max(1, ⌊figure ÷ replicas⌋)`) |
 | `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
+| `aisolate_lending_calls_total` | `airlock`, `version`, `borrower`, `tool`, `outcome` | Calls the lending entry relayed to the version's tools, one per `tool_call` line that names a borrower, by the version's own tool names and the borrowing airlock's id, `outcome` `answered` or `error`. Counted here alone: not in `aisolate_door_calls_total` |
+| `aisolate_lending_refusals_total` | `airlock`, `version`, `borrower`, `reason` | Calls the lending entry refused, one per `refusal` line that names a borrower, `reason` `role`, `tester`, `tool` or `limit`; counted in `aisolate_exchanges_total` and `aisolate_refusals_total` as any refusal is. A request that leaves no line (a list, the handshake, a 404, a 401, a 400, a 413, a `-32601` or `-32603`, a 503) counts in neither lending series |
 | `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |
 | `aisolate_gateway_requests_total` | `airlock`, `version`, `model`, `outcome` | Gateway pods: the requests that reached a model, counted when their answer line is written: `answered`, `upstream_error`, `cut`, `aborted` or `timeout`, as the line says. `model` is the gateway's id of the model, a closed set; the series is counted whether or not the buffer kept the line |

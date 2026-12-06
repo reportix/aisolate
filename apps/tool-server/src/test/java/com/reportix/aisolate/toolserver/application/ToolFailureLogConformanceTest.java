@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import com.reportix.aisolate.config.ConfigurationLoader;
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.config.rules.RuleSet;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
@@ -253,6 +254,7 @@ class ToolFailureLogConformanceTest {
     GovernedQueryService governedQuery =
         new GovernedQueryService(
             policies,
+            () -> Lent.NOTHING,
             new CustomerDataSources(
                 Map.of(FIXTURE.path("data_source").asString(), JdbcClient.create(pool))),
             new RulesEvaluator(),

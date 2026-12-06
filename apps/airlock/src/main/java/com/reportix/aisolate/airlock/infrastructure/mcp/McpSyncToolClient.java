@@ -118,8 +118,28 @@ final class McpSyncToolClient implements McpToolClient, AutoCloseable {
 
   @Override
   public Relayed relay(String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
+    return relayed(toolName, arguments, marked(airlock, "door", true));
+  }
+
+  @Override
+  public Relayed relayLent(
+      String toolName, Map<String, Object> arguments, AirlockDefinition airlock, String borrower) {
+    if (borrower == null || borrower.isEmpty()) {
+      // The tool server would read it as no mark, and judge the call by the callers
+      throw new IllegalArgumentException("a lent call names its borrowing airlock");
+    }
+    return relayed(toolName, arguments, marked(airlock, "borrower", borrower));
+  }
+
+  /** The version's pin and one mark, never both: a call with both is admitted by neither. */
+  private static Map<String, Object> marked(AirlockDefinition airlock, String mark, Object value) {
     Map<String, Object> meta = new HashMap<>(pin(airlock));
-    meta.put("door", true);
+    meta.put(mark, value);
+    return meta;
+  }
+
+  private Relayed relayed(
+      String toolName, Map<String, Object> arguments, Map<String, Object> meta) {
     McpSchema.CallToolResult result = call(toolName, arguments, meta);
     Map<String, Object> resultMeta = metaOf(result);
     boolean isError = Boolean.TRUE.equals(result.isError());

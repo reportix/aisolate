@@ -468,6 +468,52 @@ class AuditSealTest {
     assertThat(names(clear.get("tools").get(0))).isEqualTo(names(asBuilt.get("tools").get(0)));
   }
 
+  static Stream<Arguments> markings() {
+    return Stream.of(
+        arguments(named("cleared", (UnaryOperator<ObjectNode>) AuditSeal::clear), "clear"),
+        arguments(
+            named("sealed", (UnaryOperator<ObjectNode>) line -> AuditSeal.seal(line, key, FRESH)),
+            "sealed"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("markings")
+  void givenALineWithABorrower_whenClearedOrSealed_thenTextFollowsIt(
+      UnaryOperator<ObjectNode> mark, String text) {
+    // Arrange: a lent call's line, which has no conversation
+    ObjectNode line = lentCall();
+
+    // Act
+    ObjectNode marked = mark.apply(line);
+
+    // Assert: the borrowing airlock read beside who asked through it, as it was given
+    List<String> names = names(marked);
+    assertThat(names.subList(names.indexOf("user"), names.indexOf("user") + 4))
+        .containsExactly("user", "client", "borrower", "text");
+    assertThat(marked.get("text").asString()).isEqualTo(text);
+    assertThat(names(marked.get("borrower"))).containsExactly("space", "airlock", "version");
+    assertThat(marked.get("borrower")).isEqualTo(line.get("borrower"));
+  }
+
+  @Test
+  void givenASealedLentCall_whenItsBorrowerIsChanged_thenItsPartsStillOpen() throws Exception {
+    // Arrange: the borrower is readable and in no part's additional authenticated data, as the
+    // schema says, so what keeps it as written is the trail's hash chain, not the seal
+    ObjectNode sealed = AuditSeal.seal(lentCall(), key, FRESH);
+    ((ObjectNode) sealed.get("borrower"))
+        .put("space", "finance")
+        .put("airlock", "budget-view")
+        .put("version", "v3");
+
+    // Act
+    Map<String, String> opened = SealOpener.open(sealed, person.getPrivate().getEncoded());
+
+    // Assert
+    assertThat(opened).containsOnlyKeys("tools[0].args");
+    assertThat(JSON.readTree(opened.get("tools[0].args")))
+        .isEqualTo(JSON.valueToTree(Map.of("entity", ARGUMENT)));
+  }
+
   static Stream<Arguments> notAuditKeys() throws Exception {
     KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
     ec.initialize(256);
@@ -807,6 +853,7 @@ class AuditSealTest {
             null,
             null,
             null,
+            null,
             QUESTION,
             answer,
             answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,
@@ -818,6 +865,37 @@ class AuditSealTest {
             grounding,
             null,
             6114));
+  }
+
+  /**
+   * A call lent to another airlock, as AuditLog builds its line before it says what its text is.
+   */
+  private static ObjectNode lentCall() {
+    return JSON.valueToTree(
+        new ToolCallLine(
+            Instant.parse("2026-12-05T09:21:07.642Z"),
+            "7d4deef3dc15c5233aabbc34c02b1d31",
+            "acme",
+            "hr-contracts",
+            "v2",
+            "25d47e24e424",
+            "eric@example.com",
+            "workforce-chat",
+            new Borrower("planning", "workforce-cost", "v1"),
+            AuditEvent.Outcome.ANSWERED,
+            List.of(
+                new ToolCallLine.Tool(
+                    "read_headcount",
+                    Map.of("entity", ARGUMENT),
+                    "hr",
+                    1,
+                    "v2.25d47e24e424",
+                    List.of("department-totals"),
+                    "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
+                    "410046b31209",
+                    "faa6dcfaaba5f325a7fadfefbd3f7e2b31a324080b633e14195b4b56d06a4924",
+                    null)),
+            388));
   }
 
   /**

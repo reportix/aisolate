@@ -8,15 +8,22 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
 
 /**
  * One line of the audit trail: who asked what of which airlock version, what came of it and what it
- * cost. Written once per exchange and once per refused request, at the chat or at the door to the
- * tools; a call the door relays has a line of its own ({@link ToolCallLine}). It holds provenance,
- * never rows. Every field is described once, in docs/security.md, Audit trail.
+ * cost. Written once per exchange and once per refused request, at the chat, at the door to the
+ * tools or at the lending entry; a call the door or the lending entry relays has a line of its own
+ * ({@link ToolCallLine}). It holds provenance, never rows. Every field is described once, in
+ * docs/security.md, Audit trail.
  *
+ * @param borrower the airlock a call refused at the lending entry came from ({@link
+ *     #lendingRefusal}); null, and then not written at all, on every other line, so its bytes stay
+ *     those every reader of the trail already takes. Readable on a sealed line as on a clear one,
+ *     it is no part of the seal
  * @param format {@code openai} on every line of a request in OpenAI's chat completion format to a
  *     chat version; null, and then not written at all, on a line of the chat endpoint, of the door
  *     to the tools or of a gateway, so its bytes stay those every reader of the trail already
@@ -40,6 +47,7 @@ public record AuditEvent(
     String revision,
     String user,
     String client,
+    @JsonInclude(JsonInclude.Include.NON_NULL) Borrower borrower,
     @JsonInclude(JsonInclude.Include.NON_NULL) String format,
     @JsonInclude(JsonInclude.Include.NON_NULL) String callerSystemText,
     String conversation,
@@ -202,6 +210,7 @@ public record AuditEvent(
         revision,
         user,
         client,
+        null,
         format.format(),
         format.callerSystemText(),
         conversation,
@@ -243,10 +252,92 @@ public record AuditEvent(
       Map<String, Object> args,
       String reason,
       long durationMs) {
-    List<Tool> attempted =
-        tool == null
-            ? List.of()
-            : List.of(new Tool(tool, args, null, null, null, null, null, null, null, null));
+    return refusedCall(
+        ts,
+        traceId,
+        space,
+        airlock,
+        version,
+        revision,
+        user,
+        client,
+        null,
+        tool == null ? List.of() : List.of(attempted(tool, args)),
+        reason,
+        durationMs);
+  }
+
+  /**
+   * A call the lending entry turned away: a {@link #doorRefusal} that names the airlock it came
+   * from, always with its one tool entry, since the entry writes a line for a call alone.
+   *
+   * @param borrower the airlock the call came from, readable on the line
+   * @param tool the tool the refused call named
+   * @param args the arguments the refused call sent; null when it sent none
+   * @param reason {@code role}, {@code tester}, {@code tool} or {@code limit}: the entry refuses no
+   *     client (neither caller list is consulted), so never {@code client}
+   * @throws NullPointerException without a borrower or a tool: the schema has no such line
+   * @throws IllegalArgumentException a reason outside that set, null included: the schema has no
+   *     such line, and the reason labels {@value AuditLog#LENDING_REFUSALS}, whose labels are of a
+   *     closed set
+   */
+  public static AuditEvent lendingRefusal(
+      Instant ts,
+      String traceId,
+      String space,
+      String airlock,
+      String version,
+      String revision,
+      String user,
+      String client,
+      Borrower borrower,
+      String tool,
+      Map<String, Object> args,
+      String reason,
+      long durationMs) {
+    Objects.requireNonNull(borrower, "borrower");
+    Objects.requireNonNull(tool, "tool");
+    if (reason == null || !LENDING_REASONS.contains(reason)) {
+      throw new IllegalArgumentException(
+          "a lent call is refused for role, tester, tool or limit, not " + reason);
+    }
+    return refusedCall(
+        ts,
+        traceId,
+        space,
+        airlock,
+        version,
+        revision,
+        user,
+        client,
+        borrower,
+        List.of(attempted(tool, args)),
+        reason,
+        durationMs);
+  }
+
+  /** Why the lending entry refuses a call: the person, a draft's testers, the tool, the limit. */
+  private static final Set<String> LENDING_REASONS = Set.of("role", "tester", "tool", "limit");
+
+  /** A refused call's entry: its name and the arguments sent, sealed as a question is. */
+  private static Tool attempted(String tool, Map<String, Object> args) {
+    return new Tool(tool, args, null, null, null, null, null, null, null, null);
+  }
+
+  /** A request with no conversation and no message, turned away before anything ran. */
+  private static AuditEvent refusedCall(
+      Instant ts,
+      String traceId,
+      String space,
+      String airlock,
+      String version,
+      String revision,
+      String user,
+      String client,
+      Borrower borrower,
+      List<Tool> attempted,
+      String reason,
+      long durationMs) {
     return new AuditEvent(
         ts,
         Event.REFUSAL,
@@ -257,6 +348,7 @@ public record AuditEvent(
         revision,
         user,
         client,
+        borrower,
         null,
         null,
         null,

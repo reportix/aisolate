@@ -1,5 +1,6 @@
 package com.reportix.aisolate.airlock.domain.chat.audit;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import java.time.Instant;
@@ -10,15 +11,18 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
 
 /**
- * One line of the audit trail for a call relayed from the door to the version's tools: who called
- * which tool of which airlock version, with what, and what came of it. Written once per call the
- * door relays; a request the door turns away is a refusal instead ({@link AuditEvent#doorRefusal}).
- * It holds provenance, never rows.
+ * One line of the audit trail for a call relayed from the door, or from the lending entry, to the
+ * version's tools: who called which tool of which airlock version, with what, and what came of it.
+ * Written once per call relayed; a request turned away is a refusal instead ({@link
+ * AuditEvent#doorRefusal}, {@link AuditEvent#lendingRefusal}). It holds provenance, never rows.
  *
  * <p>It has no conversation, question, answer, reason, evidence, verifiers, figures, grounding or
  * model, so its text is its call's arguments alone, sealed as an exchange's are, as {@code
  * tools[0].args}: {@link AuditSeal} and every reader of a sealed line take it as they are.
  *
+ * @param borrower the airlock a call relayed by the lending entry came from; null, and then not
+ *     written at all, on a line of the door, so its bytes stay those every reader of the trail
+ *     already takes. Readable on a sealed line as on a clear one, it is no part of the seal
  * @param outcome {@code answered} when the tool server returned a result, an empty one included;
  *     {@code error} when the call failed, its kind in the entry's {@code error}
  * @param tools the one call
@@ -34,6 +38,7 @@ public record ToolCallLine(
     String revision,
     String user,
     String client,
+    @JsonInclude(JsonInclude.Include.NON_NULL) Borrower borrower,
     AuditEvent.Outcome outcome,
     List<Tool> tools,
     long durationMs) {

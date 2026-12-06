@@ -12,7 +12,7 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 
 | Directory | What it pins | Java code | Java runner | Python runner |
 |---|---|---|---|---|
-| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
+| `cases/admission/airlock.json` | Gate 2 and gate 5's admission: roles × callers × clients × claims, then a draft's testers; the door's, with the tool callers in the place of the callers; the lending entry's, with the lending in the place of every caller list | `Principal.admissionFailure`, `Principal.toolCallerAdmissionFailure`, `Principal.lendingAdmissionFailure` | `libs/identity` `AdmissionConformanceTest` | `libs/runtime-python/tests/test_admission.py` (the shared `Principal.admission_failure`, `Principal.tool_caller_admission_failure`, `Principal.lending_admission_failure`) and `apps/tool-server-python/tests/conformance/test_admission.py` |
 | `cases/admission/token.json` | Gates 1 and 4: signature, issuer, audience, time | `libs/identity` `SecurityConfig` (Spring Boot resource-server defaults) | `apps/airlock` `TokenConformanceTest`, `apps/tool-server` `TokenConformanceTest`; the backend's check of a person's token: `apps/backend` `UserTokenConformanceTest` | `tests/conformance/test_token.py` in both Python apps |
 | `cases/admission/tool-server.json` | Gate 5 before any query: the `_meta` pin, admission (the door's for a call marked as relayed from it), the tool list; the silent empty result and its metric | `GovernedQueryService.call`, `PolicySource`, `GovernedToolsConfig` | `apps/tool-server` `ToolServerAdmissionConformanceTest` | `apps/tool-server-python/tests/conformance/test_tool_admission.py` |
 | `cases/rules/compensation.json`, `cases/rules/vitals.json` | Rule evaluation, the compiled statement, the result JSON and its rows | `RulesEvaluator`, `ToolArgs`, `SqlCompiler`, `GovernedQueryService.Bound`, `ObligationsHash`, `Result` | `apps/tool-server` `RulesConformanceTest` | `apps/tool-server-python/tests/conformance/test_rules.py` |
@@ -44,6 +44,8 @@ is the reference. A case that fails for one runtime is a divergence to fix, neve
 | `cases/documents/lending.json` | Which airlocks an airlock lends tools to, and which (`spec.lending`), as the loader reads the block, and the loader's refusals of a block it cannot take | `ConfigurationLoader`, `AirlockDocument.Lending`, `Names.SLUG_RULE`, `Names.VERSION_RULE`, `Names.problems` | `libs/config` `LendingConformanceTest` | `libs/runtime-python/tests/conformance/test_lending.py` |
 | `cases/documents/tool-callers.json` | The OAuth clients that may call an airlock's tools (`spec.access.toolCallers`) as every pod reads them, and the loader's refusals of a list it cannot take | `ConfigurationLoader`, `Configuration.accessOf`, `Names.clientProblems` | `libs/config` `ToolCallersConformanceTest` | `libs/runtime-python/tests/conformance/test_tool_callers.py` |
 | `cases/door/door.json` | The door to a version's tools, as an MCP client meets it: the body it refuses before anything else, admission and its line, the methods it serves, the tool and the limit with their lines, the call it relays to the version's MCP server (the pin and the door's mark), what it answers and the `tool_call` line it writes, and a failed first listing | `DoorController`, `DoorRequest`, `DoorCalls`, `DoorLimit`, `DoorConfig`, `McpSyncToolClient.relay` | `apps/airlock` `DoorConformanceTest` | `apps/airlock-python/tests/conformance/test_door.py` |
+| `cases/lending/lent-file.json` | What a chat version lends, as both of its pods read `lent.json`: the file the controller's or nothing, a secret's shape and hash, the one entry that holds it | `Lent.read`, `Lent.parse`, `Lent.holderOf`, `Lent.isSecret`, `Lent.sha256Hex` | `libs/config` `LentFileConformanceTest` | `libs/runtime-python/tests/conformance/test_lent_file.py` (the shared `lent.read`, `Lent.holder_of`) |
+| `cases/lending/entry.json` | The lending entry, as a borrowing airlock's pod meets it: the 404 before the token, the stated version, the door's own body checks, the person by the lending form of gate 2, the tool and the limit with their lines, the call relayed with the borrower's mark, what it answers and the line it writes, a lending withdrawn or made anew between two requests, the trace a proven pod brings | `LendingController`, `LendingGate`, `LendingPort`, `AirlockAdmissionService.admitLentCall`, `DoorCalls`, `DoorConfig.Doors.lent`, `McpSyncToolClient.relayLent` | `apps/airlock` `LendingEntryConformanceTest` | `apps/airlock-python/tests/conformance/test_lending_entry.py` |
 | `cases/openai/request.json` | OpenAI's chat completion request on a chat version: the question, the earlier questions the caller carries, the system text it ignores and the stream it asks for, or the first fault's refusal in OpenAI's error object; the order of the checks | `CompletionRequest.parse`, `CompletionRefusal`, `QuestionRule`, `OpenConversation.carried` | `apps/airlock` `CompletionRequestConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py` |
 | `cases/openai/answer.json` | An airlock's answer in OpenAI's format, byte for byte: the completion and a stream's last chunk, each with the usage and the chat endpoint's answer document, and the stream's content chunk; the error object of each refusal after the body, with its status; the 401 of a request without a usable token; the model list | `Completions`, `CompletionRefusal`, `SecurityConfig.unauthorized` | `apps/airlock` `CompletionsConformanceTest`; the `unauthorized` case `libs/identity` `OpenAiUnauthorizedConformanceTest` | `apps/airlock-python/tests/conformance/test_openai.py`, every case, `unauthorized` with the pod's own 401 (`app.unauthorized`) |
 
@@ -81,8 +83,9 @@ kept true.
 
 Shared inputs: `space.roles`; `airlocks.<id>.{roles, callers, clients, toolCallers}` (`clients` and `toolCallers`
 absent: none). A case: `airlock`, `claims` (the validated token's claims), optionally `testers` (the version asked is
-a draft and these are its testers; absent: it is no draft), optionally `door` (`true`: judged by the door's admission;
-absent: by the chat's), `expect.admitted`, and when refused `expect.reason` (`role` | `client` | `tester`).
+a draft and these are its testers; absent: it is no draft), optionally `door` or `lending` (`true`: judged by the
+door's admission or by the lending form; neither: by the chat's; never both), `expect.admitted`, and when refused
+`expect.reason` (`role` | `client` | `tester`).
 
 The runner computes the allowed roles as the space's roles followed by the airlock's own, without duplicates
 (`Configuration.accessOf`), the callers and clients as the airlock's, the testers as the case's (absent: `null` /
@@ -116,13 +119,33 @@ before it may call. A draft's testers are then checked as at the chat, so a draf
 answers its testers alone: a machine client that is a tool caller is refused `tester`, one that is not `client`. A
 case without `door` never reads `toolCallers`: a tool caller is no caller of the chat
 (`tool-callers-open-no-chat`).
-The Python tool server's runner judges every case through its own `GovernedQueries.call` over the `Policy` it builds
-for the version, a `door` case with `"door": true` beside the pin in `_meta`, the mark its airlock pod adds to a call
-it relays from the door; how the tool server reads that mark is `admission/tool-server.json`'s.
+The Python tool server's runner judges every case of the chat, of the door and of the lending (below) through its own
+`GovernedQueries.call` over the `Policy` it builds for the version: a `door` case with `"door": true` beside the pin in
+`_meta`, the mark its airlock pod adds to a call it relays from the door, and a `lending` case with `"borrower"` beside
+the pin naming a borrowing airlock, the mark the lending version's airlock pod adds to a call it relays from its lending
+entry, over a lent file that lends the tool to that airlock, so that the token alone decides. How the tool server reads
+those marks is `admission/tool-server.json`'s. That runner refuses the file when it collects a case marked both `door`
+and `lending`, as `libs/runtime-python`'s does, rather than judge it by whichever mark it reads first.
 
-The airlock answers a refusal 403 (`application/problem+json`, detail `forbidden`) after
+A case marked `"lending": true` is judged by the lending form instead (`Principal.lendingAdmissionFailure`, Python
+`Principal.lending_admission_failure`): the admission at the lending entry of the version an airlock lends from, and the
+tool server's of a call that version's airlock pod relays from there, marked as lent. The runner passes the roles and
+the clients as above and the case's testers, and neither the airlock's `callers` nor its `toolCallers`: the lending,
+proved by its secret, stands in the place of every caller list. A token without a string `email` whose `azp` is one of
+the clients is admitted, roles not consulted, whether or not it is a tool caller as well
+(`lending-machine-client-listed`, `lending-machine-client-that-is-no-tool-caller`); a caller or a tool caller is no
+machine client, and nor is a client the airlock does not list (`lending-caller-is-no-machine-client`,
+`lending-tool-caller-is-no-machine-client`, `lending-machine-client-not-listed`), `*` among the clients no wildcard. Any
+other token, one without an e-mail among them (`lending-token-without-an-email-holding-a-role`, as `email-not-needed` in
+the other two forms), needs one of its roles listed, else `role`; its `azp` is not looked at, so a client on no list, a
+caller, a tool caller and a token without one are judged alike, and the refusal is never `client`: `libs/identity`
+`PrincipalTest` runs every case of the file through the lending form to hold that. A draft's testers are then checked as
+at the chat.
+
+The airlock's chat and door answer a refusal 403 (`application/problem+json`, detail `forbidden`) after
 writing one `refusal` audit event with that reason; the tool server answers it with the empty result of
-`admission/tool-server.json`.
+`admission/tool-server.json`; the lending entry answers a list it refuses with no tool, and a call it refuses with an
+empty result after one `refusal` audit event.
 
 ## admission/token.json
 
@@ -143,10 +166,12 @@ pods' answer, which that check does not give.
 Shared inputs: `served_revision`, `space.roles`, `policies` (airlock, version, own roles, callers, clients,
 `tool_callers` (absent: none), tools, and `testers` when the version is a draft; two policies of one airlock are two
 versions of it and carry the same roles, callers, clients and tool callers), `published_tools` (tool → the data
-source of the plugin publishing it). A case: `claims`, `meta` (the `_meta` of the `tools/call`: the pin, and for a
-call relayed from the door its mark `door`; `null` for none), `tool`, and `expect`: `admitted: true` (the call goes
-on to the rules), or `admitted: false` with the exact tool result JSON (`result`) and the labels of the one increment
-of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the policy is found only when `airlock`, `version` and
+source of the plugin publishing it), `lent` (the pod's `lent.json`, written as an object). A case: optionally `lent`,
+in the place of the shared one, `claims`, `meta` (the `_meta` of the `tools/call`: the pin, and for a call relayed
+from the door its mark `door`, for one relayed from a lending entry its mark `borrower`; `null` for none), `tool`,
+and `expect`: `admitted: true` (the call goes on to the rules), or `admitted: false` with the exact tool result JSON
+(`result`) and the labels of the one increment of `aisolate.tool.queries` (`metric`, plus `tool`). Pinned: the
+policy is found only when `airlock`, `version` and
 `revision` are all JSON strings and the revision is the served one; a refused call is the empty result
 (`entity` `""`, `rule_version` `""` without a policy, the served one with it, `obligations_hash` `""`), never an
 error; the metric's airlock and version are the served policy's, `none` without one, so a caller cannot invent a
@@ -160,6 +185,34 @@ machine client among the clients and not the tool callers (`door-machine-client-
 The mark is `true` alone (Java `GovernedToolsConfig.readDoor`, Python `is True`): the string `"true"`, the number `1`
 and `false` are no mark, and the call is judged as any other. The mark changes nothing else: the pin, the tool list,
 a draft's testers, the empty result and the metric, whose labels name no mark, are those of any call.
+
+`lent` is what the version this server serves lends, as the reader of `lending/lent-file.json` reads it: one file for
+every policy here, as in a cluster a pod serves one version. A case's own `lent` takes its place, and the runner hands
+the reader the object's text (Java `Lent.parse`, Python `lent.parse`), so a `lent` that is not the controller's lends
+nothing, its intact entry included (`lending-file-not-the-controllers` keeps workforce-cost's entry whole and first, and
+leaves the hash out of the entry after it). A call whose `meta.borrower` names the borrowing airlock, the mark the
+lending version's airlock pod adds to a call it relays from its lending entry, is admitted by the lending form
+(`Principal.lendingAdmissionFailure`, see admission/airlock.json): the policy's roles, its clients and a draft's
+testers, neither its `callers` nor its `tool_callers` read, so a person is admitted through a client on no list
+(`lending-admitted`) and refused through it without the mark (`lending-without-the-mark-is-judged-by-callers`). A
+machine client is one the policy's `clients` name, and no other: a token without an e-mail through a caller or a tool
+caller holds no role and is refused (`lending-caller-is-no-machine-client`, `lending-tool-caller-is-no-machine-client`).
+The tool must be among the policy's `tools` and among those `lent` lends the airlock the mark names, the file read at
+that call: a tool lent and not listed by the version, listed and not lent, lent to another airlock, or a mark naming an
+airlock nothing is lent to is refused, and so is any call when `lent` lends nothing. Each runner counts the reads of
+`lent`: at most one, and none for a call that does not carry the lending's mark alone or whose pin finds no policy, so a
+call without the mark costs no read. The mark is a JSON string that is not empty (Java
+`GovernedToolsConfig.readBorrower`, Python `PolicySource.borrower`): `true`, a number, an object, `""` and `null` are no
+mark, and the call is judged as any other, by its callers, so a call carrying one is refused through a client on no list
+(`lending-mark-true`, `-number`, `-object`, `-empty-string`, `-null`) and admitted through a caller
+(`lending-mark-that-is-no-mark-is-a-question` for `true`, `lending-mark-number-is-a-question`,
+`lending-mark-object-is-a-question`, `lending-mark-empty-string-is-a-question`, `lending-mark-null-is-a-question`).
+White space is a string that is not empty: `" "` is a mark naming an airlock nothing is lent to, so its call is refused
+through a caller all the same, the lending form never falling back to the callers
+(`lending-mark-white-space-is-a-mark`). A call with both marks is admitted by neither form
+(`lending-and-door-marks-together`, through a client that is a tool caller): no airlock pod sends both. The lending
+changes nothing else either: the pin, a draft's testers, the empty result and the metric, whose labels name no mark, are
+those of any call, and an admitted lent call goes on to the rules as a question does.
 
 ## rules/compensation.json, rules/vitals.json
 
@@ -324,18 +377,19 @@ arguments' refusal: answered to the model, not logged.
 
 - `audit-event.schema.json`: every field, its type, the allowed values, and per event and outcome which fields are
   null or empty. A line is of one of three kinds, told apart by `event`, each with an `if`/`then` of its own:
-  `exchange`, one per question; `refusal`, one per request turned away, at the chat or at the door to the tools;
-  `tool_call`, one per call the door relays to the version's tools. `text` says what the line holds of its text
-  (`question`, `answer`, `grounding` and each tool call's `args`): `clear`, the text in place, or `sealed`, the text
-  in `sealed` alone (`sealing.json`). A pod with an ingest writes sealed lines only; a pod without one (headless) has
-  no backend to have a key from and writes clear ones. Every field of the line's kind is always present, but for
-  `format` and `caller_system_text`, which no `required` names: an exchange's or a refusal's line has each only when
-  it is set (`openai.json`), and a line of the chat endpoint, of the door or of a gateway has neither. The keys go in
-  the order of the schema's `properties`, restricted to those the line has: `format` and `caller_system_text` after
-  `client`, `conversation` after them and `text` after `conversation`, or after `client` on a line without one. An
-  exchange's or a refusal's clear line has the properties without `sealed`, its sealed line the properties without
-  `question`, `answer` and `grounding`, with `sealed` last, either without `format` and `caller_system_text` where they
-  are not set.
+  `exchange`, one per question; `refusal`, one per request turned away, at the chat, at the door to the tools or at
+  the lending entry; `tool_call`, one per call the door or the lending entry relays to the version's tools. `text`
+  says what the line holds of its text (`question`, `answer`, `grounding` and each tool call's `args`): `clear`, the
+  text in place, or `sealed`, the text in `sealed` alone (`sealing.json`). A pod with an ingest writes sealed lines
+  only; a pod without one (headless) has no backend to have a key from and writes clear ones. Every field of the
+  line's kind is always present, but for `borrower`, `format` and `caller_system_text`, which no `required` names: a
+  lending entry's lines alone have `borrower`, below; an exchange's or a refusal's line has each of the other two
+  only when it is set (`openai.json`), and a line of the chat endpoint, of the door or of a gateway has neither. The
+  keys go in the order of the schema's `properties`, restricted to those the line has: `borrower`, `format` and
+  `caller_system_text` after `client`, `conversation` after them and `text` after `conversation`, else after
+  `borrower`, else after `client`. An exchange's or a refusal's clear line has the properties without `sealed`, its
+  sealed line the properties without `question`, `answer` and `grounding`, with `sealed` last, either without
+  `borrower`, `format` and `caller_system_text` where they are not set.
 - A `tool_call` line has no `format`, `caller_system_text`, `conversation`, `question`, `answer`, `reason`,
   `evidence`, `verifiers`, `figures`, `grounding` or `model`: clear, its keys are `ts, event, trace_id, space, airlock,
   version, revision, user, client, text, outcome, tools, duration_ms`; sealed, the same with `sealed` last. `tools`
@@ -343,18 +397,29 @@ arguments' refusal: answered to the model, not logged.
   `tools[0].args` and the line has no part of its own. `outcome` is `answered` when the tool server returned a result,
   an empty one included, or `error` when the call failed: the entry's `error` says how, and all but `name`,
   `data_source` and `error` are null, `args` included, as in an exchange.
-- A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else), no
-  `format` or `caller_system_text`, and `tools` `[]`, or the one call it refused (`tools/call`), its `name` and `args`
-  alone, the rest null, so the arguments are sealed as a chat refusal's question is. Its `reason` is one of the
-  chat's, or `tool` (a tool the version does not serve) or `limit` (a call past the calls a person may make in a
-  minute), which refuse a call alone.
+- A refusal at the door has `conversation`, `question` and `answer` null (`question` is null nowhere else but at the
+  lending entry, below), no `format` or `caller_system_text`, and `tools` `[]`, or the one call it refused
+  (`tools/call`), its `name` and `args` alone, the rest null, so the arguments are sealed as a chat refusal's question
+  is. Its `reason` is one of the chat's, or `tool` (a tool the version does not serve) or `limit` (a call past the
+  calls a person may make in a minute), which refuse a call alone.
+- A lending entry's lines name the airlock a lent call came from in `borrower`, right after `client`: an object of
+  exactly `space`, `airlock` and `version`, in this order, `version` the label the borrowing pod stated, which the
+  lending secret does not prove. A lent call's `tool_call` line is a door's with it: clear, its keys are `ts, event,
+  trace_id, space, airlock, version, revision, user, client, borrower, text, outcome, tools, duration_ms`; sealed, the
+  same with `sealed` last. A refused one is a refusal at the door with it, always with the one call it refused, its
+  `reason` `role`, `tester`, `tool` or `limit`, never `client`: `ts, event, trace_id, space, airlock, version,
+  revision, user, client, borrower, conversation, text, question, answer, outcome, reason, tools, evidence, verifiers,
+  figures, grounding, model, duration_ms`, sealed as a refusal at the door is. A line with `borrower` has neither
+  `format` nor `caller_system_text`, an exchange's has no `borrower`, and no other line has it, not even as `null`,
+  so every other line keeps its bytes. It is readable on a sealed line as on a clear one, as `conversation` is: in no
+  part, and named by no part's additional authenticated data.
 - A tool entry's keys are its properties, without `args` on a sealed line. A runner reads the keys a line must have
   from the schema: its `required`, and the `required` of every rule of `allOf` whose `if` the line meets (each such
   `if` pins fields by `const` or `enum`, and names any it needs present in `required`); a tool entry's likewise, from
   `properties.tools.items` and each such rule's `tools.items`. To a line's it adds each key no `required` of the
-  schema names, `format` and `caller_system_text`, where the line has it, so their place is checked too. A runner
-  checks the order of the lines its runtime writes, clear and sealed, not only the schema. `ts` has no fraction when
-  its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
+  schema names, `borrower`, `format` and `caller_system_text`, where the line has it, so their place is checked too.
+  A runner checks the order of the lines its runtime writes, clear and sealed, not only the schema. `ts` has no
+  fraction when its millisecond is 0 (`2026-10-16T21:02:11Z`), as `java.time.Instant` prints it.
 - A tool entry carries `rules` and `obligations_hash`, after `rule_version`, both copied from the tool result: `rules`
   the names of the rules that matched (`[]` when none did), `obligations_hash` the fingerprint of the restrictions the
   tool server applied (`rules/obligations-hash.json`; `""` for a denied call or a result the tool built itself). Both
@@ -382,11 +447,14 @@ arguments' refusal: answered to the model, not logged.
   `refusal-door.json` (the door refusing a call to a tool the version does not serve: `reason` `tool`, `question`
   null, the call with its `args`), `error.json`, `tool-error.json` (a call whose data source refused the login),
   `tool-call.json` (a call the door relayed, which read one row), `tool-call-error.json` (a relayed call whose data
-  source refused the login: `outcome` `error`, `args` null), `openai.json` (in its own section below): one line each,
-  valid against the schema and in wire order. They are clear lines, `"text": "clear"`, as a pod without an ingest
-  writes them. `exchange.json`'s call, `openai.json`'s and `tool-call.json`'s have `rules` and the same fingerprint,
-  the same restrictions applied whichever way the call came; `tool-error.json`'s and `tool-call-error.json`'s failed
-  calls and `refusal-door.json`'s refused one have `null` for both.
+  source refused the login: `outcome` `error`, `args` null), `tool-call-lent.json` (a call `acme/hr-contracts/v2`
+  lends to `planning/workforce-cost`, relayed by the lending entry, which read one row), `refusal-lent.json` (the same
+  call by a person the lending airlock does not admit: `reason` `role`, the call with its `args`), `openai.json` (in
+  its own section below): one line each, valid against the schema and in wire order. They are clear lines, `"text":
+  "clear"`, as a pod without an ingest writes them. `exchange.json`'s call, `openai.json`'s and `tool-call.json`'s
+  have `rules` and the same fingerprint, the same restrictions applied whichever way the call came;
+  `tool-error.json`'s and `tool-call-error.json`'s failed calls and the refused ones of `refusal-door.json` and
+  `refusal-lent.json` have `null` for both.
 - `outcome.json`: a case is `answer` (the concatenated chunks, or `null`) and `failure` (the error code the exchange
   failed with, or `null`); `expect` is `outcome`, `reason` and the `answer` the line carries.
 - `rows-hash.json`: a case is `rows` (as the tool result carries them), `canonical` (the exact text hashed) and
@@ -398,10 +466,14 @@ arguments' refusal: answered to the model, not logged.
 
 The runner for the airlock builds each event through its own audit code (for the examples: the event's fields, on a
 pod without an ingest, a `tool_call` line as the door's line of a relayed call, its failed call by the builder of a
-failed call, and a refusal whose `question` is null by the door's refusal builder; for outcomes: an exchange that
+failed call, its `borrower` when it names one, a refusal that names a `borrower` by the lending entry's refusal
+builder, and any other refusal whose `question` is null by the door's refusal builder; for outcomes: an exchange that
 ends with that answer or failure) and compares the line it writes. It also records each example's event on a pod
 with an ingest, with `sealing.json`'s `key`, and checks the sealed line's keys against the schema as above and its
-readable fields against the example's, which they equal.
+readable fields against the example's, which they equal. Each airlock's runner holds the schema to its rules on
+`borrower`: `exchange.json`, `tool-call-lent.json` and `refusal-lent.json`, valid as they are, are refused once
+changed to an exchange naming a borrower, a lent call's refusal for `client`, without its call or in OpenAI's format,
+or a `borrower` that is `null`, has a key of its own, has no `version` or a `version` that is no label.
 
 The airlock's runner for `gateway-line.schema.json` (`GatewayLineConformanceTest`) records a request line, asserted
 and not, and an answer line for each outcome, on a pod with an ingest. It validates the line the buffer holds against
@@ -451,16 +523,17 @@ The scheme:
 - **The line key is wrapped** with the person's public key: RSA-OAEP with SHA-256, MGF1 with SHA-256 and an empty
   label, which is AWS KMS's `RSAES_OAEP_SHA_256`. The JDK's `OAEPWithSHA-256AndMGF1Padding` uses MGF1 with SHA-1
   unless told otherwise: a key wrapped that way does not open here.
-- **The sealed line** has `"text": "sealed"` after `conversation` (after `client` on a line without one, as a
-  `tool_call` line and a gateway's lines are), no `question`, `answer`, `grounding` or `request`, no `args` in its
-  tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`,
+- **The sealed line** has `"text": "sealed"` after `conversation`, else after `borrower`, else after `client` (as a
+  door's `tool_call` line and a gateway's lines are), no `question`, `answer`, `grounding` or `request`, no `args` in
+  its tool entries, and `sealed` last: `v` (1), `key_id`, `wrapped_key`, `parts`. `parts` is `question`, `answer`,
   `grounding` and `request`, each only when the line has it (a null or absent field has no part: a `tool_call` line and
   a refusal at the door have none of the first three), then `tools`, always there: one entry per tool call in call
   order, `null` where the call's `args` is null, and `[]` on a line without `tools`, as a gateway's lines are. No
   readable field changes. `conversation` is a readable field like `client`, and no part's additional authenticated
   data names it, so the chat lines of this file carry it, `null`, and their parts are those they had before the field
   existed. So are a tool entry's `rules` and `obligations_hash`: each line of this file with tool entries carries them,
-  in `line` and in `expect.line` alike, and every `n` and `c` is what it was before they existed.
+  in `line` and in `expect.line` alike, and every `n` and `c` is what it was before they existed. So is `borrower` on
+  a lending entry's line: its parts open under the additional authenticated data of the same line without it.
 - **The randomness** is asked in this order: the line key (32 bytes), then one nonce (12 bytes) per part the line
   has, in the order `question`, `answer`, `grounding`, `request`, `tools[0].args`, `tools[1].args`, …; a part the line
   does not have asks for none. The wrap takes its own randomness from the runtime's library, so it cannot be given.
@@ -481,6 +554,7 @@ tests hold its `sealing_key` to that.
 | `awkward-text` | The question `a\|b`, a newline, a tab, U+001F and `é 日本 😀 "\`; the arguments of the example above: nested, keys unsorted, a decimal |
 | `tool-call` | The values of `tool-call.json`: a `tool_call` line, so `text` follows `client` and `parts` is `tools` alone, the call's arguments bound as `tools[0].args` |
 | `refusal-door` | The values of `refusal-door.json`: `question` null, so no part of it, and the refused call's arguments a part, `tools[0].args` |
+| `tool-call-lent` | The values of `tool-call-lent.json`: a `tool_call` line with `borrower`, so `text` follows `borrower`, which stays readable, and `parts` is `tools` alone, bound to the same line without `borrower` |
 | `gateway-request` | A gateway's request line (`gateway-line.schema.json`), its identity asserted by a machine client: `request` a chat completion request with a tool, keys unsorted, a decimal and U+1F4C5 in a user message, so `parts` is `request` and `tools: []` |
 | `gateway-answer` | The answer line of the same request, its `ts` later than the request line's: `answer` an assistant message with text and one tool call, whose `arguments` is JSON in a string, so `parts` is `answer` and `tools: []` |
 
@@ -497,7 +571,8 @@ A runner, for each case:
 The expected lines and `wrapped_keys.java` were produced by the Java airlock (`AuditSeal`), on 2026-12-03;
 `wrapped_keys.python` by the Python airlock (`seal.py`), the same day. The `tool-call`, `refusal-door`,
 `gateway-request` and `gateway-answer` cases were added on 2026-12-04, sealed by the Java airlock with the same
-`line_key` and nonces of their own, so both wraps open them.
+`line_key` and nonces of their own, so both wraps open them. The `tool-call-lent` case was added on 2026-12-05 in the
+same way.
 
 The tampers, each applied to `expect.line` of `exchange` with `wrapped_keys.java`, which opens before the change.
 After it, opening the line with `key.private_key` fails. Flipped: the lowest bit of that byte inverted, under the
@@ -1286,6 +1361,175 @@ What is pinned:
   write it (`rules/obligations-hash.json`); the call's text reaches the caller with it, byte for byte.
 - **A failed first listing** (`listing-fails`, `listing-rejected`): the handshake is answered as usual; a list and a
   call get `200 -32603` with the pod's fixed sentence, nothing relayed and no line; each later request lists again.
+
+## lending/lent-file.json
+
+Shared inputs: `secrets`, the two lendings' secrets by borrowing airlock (`workforce-cost`, `budget-view`); `file`,
+the text the controller writes for those two lendings (`Renderer`, from `LendingView.Lent`): compact, sorted by
+airlock, each `secretSha256` its secret's hash. The secrets are no credentials: each is the base64url, without
+padding, of a plain English sentence (`lending conformance secret no. 1`, `… no. 2`), 43 characters as a secret the
+controller makes is. A case: `secret`, the text a request sends (`null`: none); optionally `file`, the text in the
+file's place (`null`: no file; absent: the shared `file`); and `expect.holder`, the `{space, airlock, tools}` of the
+entry that holds the secret's hash, its tools in the file's order, or `null` for none. The runner writes the text as
+`lent.json` into an empty directory, or nothing for `null`, reads the directory (Java `Lent.read`, Python `lent.read`)
+and asks it for the secret's holder (`holderOf`, `holder_of`).
+
+Pinned: the file is the controller's or it lends nothing. It is read only when it is one JSON object whose `to` is an
+array of objects, each with `space` and `airlock` strings that are not empty (the empty string exactly, never blank: one
+space is read, `airlock-blank`), `tools` an array of strings (`[]` lends no tool: `tools-empty`) and `secretSha256` 64
+characters of `0-9a-f`, with no airlock in two entries and no hash in two entries. A member the reader does not know is
+ignored, in an entry or beside `to` (`an-unknown-member`), so a newer controller's file still reads. Any other text
+lends nothing whole, and so does a missing file: the empty text, a text cut short, YAML, a second value after the
+object, the array alone, `to` an object or absent, an entry that is no object, an entry without a hash, with one in
+capitals or of 63 or 65 characters, without tools, with `tools` a string or a tool that is a number, an empty airlock,
+an absent space, a member written twice at any depth (`secretSha256` in an entry, `to` with the entries first or last, a
+member of an object in a member the reader does not know), and, even in a member the reader does not know, a value that
+is no JSON (`NaN`, `Infinity`, `-Infinity`) or a number of more than 1,000 digits, those of its integer, its fraction
+and its exponent counted together and its sign, dot and `e` not (1,000 are read, with a minus sign, a fraction or an
+exponent alike). The Java reader refuses each by Jackson's own grammar, its 1,000-digit limit and
+`STRICT_DUPLICATE_DETECTION`; Python's `json.loads` reads a repeated member, `NaN`, `Infinity` and such a number unless
+told not to, so the Python reader refuses them with hooks of its own. Both lend nothing from bytes that are not UTF-8
+(`LentTest`, `test_lent.py`). Two differences are left, and no case holds them: the Java reader refuses, and the Python
+reader reads, a text nested deeper than Jackson's 500 levels yet within the Python interpreter's own depth (past it the
+Python reader lends nothing either), and a member name of more than 50,000 UTF-16 units. Only the writer of the
+version's Secret can write such a file, and that writer can lend anything with a valid one. No entry of a file that is
+not the controller's is believed, an intact one included.
+So a case that breaks an entry breaks the last one and sends the secret of the first, which it leaves intact: a reader
+that kept the entries before a broken one, or skipped the broken one, would answer it. The cases of one airlock or one
+hash in two entries add a third entry for the same reason.
+
+A secret is 43 characters of `A-Z a-z 0-9 - _` and nothing else, checked before anything is hashed: nothing is
+trimmed (`a-leading-space`, `a-trailing-space`, `a-trailing-line-break`), no padding is taken, a `+` or a `/` of the
+standard alphabet is no character of it, nor is a letter beyond ASCII (written `\u00e9` in the file), and 42 or 44
+characters, the empty text, none, or an entry's hash sent as the secret are no secret. Against the shared file a near
+form answers null whether or not its shape is checked, since no entry holds its hash, so three cases put that hash in
+workforce-cost's entry and send the near form: `44-characters-whose-hash-an-entry-holds`,
+`a-trailing-line-break-whose-hash-an-entry-holds`, and `a-letter-beyond-ascii-whose-ascii-bytes-an-entry-holds`,
+whose entry holds the hash of the same text with `?` in the letter's place, as an encoder that replaces what ASCII
+lacks (Java's `getBytes(US_ASCII)`) would hash it. Only a reader that checks the shape before it hashes answers them
+null. A secret's hash is the SHA-256 of its 43 ASCII bytes, never of the bytes they decode to, compared with every
+entry's hash in constant time (Java `MessageDigest.isEqual`, Python `hmac.compare_digest`), every entry visited whether
+or not one matched; the one entry that holds it is the answer. Neither reader logs the text nor raises, and each reads
+the file at each request, with no cache, so a lending made, changed or withdrawn holds at the next one (`LentTest`,
+`test_lent.py`).
+
+`LendingSecrets.isSecret` and `sha256Hex`, with which the controller tells a secret and hashes it, are `Lent`'s, and the
+controller's `RendererTest` reads the file it renders for a lending with `Lent.parse`: the record the controller
+writes from (`LendingView.Lent`) and the one the pods read (`Lent`) stay in step.
+
+## lending/entry.json
+
+The lending entry of a chat version's pod, `POST /lending/mcp` on its lending port, as a borrowing airlock's pod meets
+it. Shared inputs: `token`, `public_url`, `tool_server` and `limit`, `door/door.json`'s (two calls a minute on one
+pod); `version`, the version the pod serves and lends from, `hr-acme/hr-contracts/v2` (`roles` the space's and the
+airlock's together, `callers` `acme-chat`, `clients` `reporter`, `toolCallers` `agents`, `tools` `read_records`,
+`aggregate_records`, `count_records`); `secrets`, `lending/lent-file.json`'s two secrets by borrowing airlock; and
+`lent`, the text of the pod's `lent.json`: `budget-view` of `finance` is lent `aggregate_records`, `workforce-cost` of
+`planning` is lent `read_records`, `count_records`, which the MCP server does not list, and `read_all_records`, which
+the version does not list, each entry the hash of its secret.
+
+A case: `claims`, signed into the bearer as in `door/door.json`; `secret`, the `AIsolate-Lending` value (absent:
+`workforce-cost`'s; `null`: no header); `borrowing_version`, the `AIsolate-Borrowing-Version` value (absent: `v1`;
+`null`: no header); optionally `lent`, the text in the file's place (`null`: no file), `testers`, which make the
+version a draft, `answers` and `listing.status`, as in `door/door.json`; and `requests`, posted in order within one
+second. A request: `at`, where it goes: `entry` (the default) on the lending port, `door`, the version's door
+(`/v1/spaces/hr-acme/airlocks/hr-contracts/versions/v2/mcp`) on the pod's own port, or `chat-port`, `/lending/mcp` on
+the pod's own port; `path`, another path on the lending port; `lent`, the text written in the file's place before the
+request is sent (`null`: the file removed), as the kubelet swaps a Secret's file under a running pod; `secret` and
+`borrowing_version`, replacing the case's, or `secrets` and `borrowing_versions`, the header given once per item;
+`headers`, `method`, `body` and `pad_to`, as in `door/door.json`. Every request carries `Content-Type:
+application/json`, `Accept: application/json, text/event-stream`, the bearer, the secret and the stated version unless
+told otherwise. A header's value is sent as HTTP/1.1 carries it: white space around it is no part of it (RFC 9110,
+section 5.5), and the value `v1\r\n x` is a line break folded into one field (an obs-fold), which only a raw request
+can send; a runner that is no HTTP server of its own hands the pod each value as its HTTP server would.
+
+`expect` is `door/door.json`'s, with these besides: `body` is also the lending port's 404 document, compared in its key
+order; `only_headers`, when true, says the answer carries no header but those `headers` names and the HTTP server's own
+framing (`Content-Length`, `Date`, `Connection`, `Keep-Alive`, `Transfer-Encoding`): no challenge, no
+`x-aisolate-revision`, nothing of the pod's; `listed`, when false, says the MCP server received no `tools/list` while
+the request ran; `trace_id`, the line's `trace_id`; `trace_id_not`, a trace id the line's is not, which is then 32 hex
+digits of the pod's own. The Java runner serves every case from one pod whose clock it moves a day between cases, as
+`door/door.json`'s does, except a case with `listing` or a request expecting `listed`: the pod's MCP client keeps the
+version's tool list once a listing succeeds, so each such case gets a pod of its own, which has not listed yet. Each
+runner also checks that no model was asked and that each relayed call carried the case's bearer.
+
+What is pinned, in the order the entry checks:
+
+- **The secret, before the token** (`unknown-secret`, `unknown-secret-and-no-token`,
+  `unknown-secret-and-a-bad-token`, `no-secret`, `the-secret-twice`, `the-hash-as-the-secret`,
+  `a-path-beside-the-entry`, `the-lending-path-on-the-chat-port`, `no-lent-file`,
+  `a-file-that-is-not-the-controllers`): a secret no entry holds the hash of, none, the header twice, an entry's hash
+  sent as the secret, the right secret at another path of the lending port, or the entry's path on the pod's own port,
+  is `404`, `Content-Type: application/problem+json`, the body `{"status":404,"title":"Not Found"}` and no header of
+  the pod's, whatever the token, a `GET` included; nothing relayed and no line. So is any request while `lent.json` is
+  missing or not the controller's. The secret with white space around it is the secret
+  (`the-secret-with-white-space-around-it`): served.
+- **The token** (`no-token`, `a-bad-token`): with the right secret, no token or a bearer that is no token is `401`
+  with the chat's challenge naming `public_url`. Then the Spring chain's own (`not-a-post-of-json`): a `GET` or a
+  `DELETE` is `405` with `Allow: POST`, a body that is not `application/json` `415` with `Accept: application/json`.
+- **The stated version** (`no-borrowing-version`, `borrowing-version-no-label`): `AIsolate-Borrowing-Version` given
+  once and a version's label, `[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?`, or `400` with the problem document `{"title":"Bad
+  Request","status":400,"detail":"AIsolate-Borrowing-Version is required: a version's label"}`, for a list and a call,
+  with no line. A capital, 32 characters, a folded line break and the header twice are refused; so is a request
+  without it whose body is over the bound and no JSON: the version is judged before the body is read.
+- **The door's own three** (`the-bodys-faults`), sent by a person the entry would refuse with a line: a body over
+  65,536 bytes (`413`, `door/door.json`'s document), an `MCP-Protocol-Version` the entry does not speak, no JSON, no
+  request object, a call naming a tool outside MCP's grammar, the borrowed form `hr-contracts/read_records` among
+  them: each refused as at the door, before anything else, with no line.
+- **The method** (`other-methods`): a notification is `202`, nothing asked; anything but `initialize`,
+  `tools/list` and `tools/call` is `200 -32601`, no line. The handshake (`borrower-lists`) names the server
+  `hr-acme/hr-contracts`, version `v2`.
+- **The person, by the lending form of gate 2** (`admission/airlock.json`): a role the lending airlock's space or the
+  airlock lists, or a machine client its own `clients` lists, and a draft's testers after those; `callers` and
+  `toolCallers` are never consulted. A person through a client neither list names is served (`a-client-on-no-list`,
+  and `borrower-calls`, through `workforce-chat`); a machine client among the clients is served, its `sub` the line's
+  user (`machine-client-listed`); a machine client that is a tool caller (`machine-client-not-listed`) or a caller
+  (`machine-client-a-caller`) and no client holds no role, and is refused. A list by a person refused gets
+  `tools: []`, the MCP server not asked, no line (`no-role-lists`, `draft-not-a-tester`, and the two machine clients
+  refused, whose clients a caller list names: neither list admits them to a list either). A call by a person refused
+  is answered by the pod itself with the empty result, `isError: false`, the text
+  `{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":"<revision>","rules":[],"sql_hash":"","labels":null,"obligations_hash":"","data_source":null}`
+  and its parse as `structuredContent`, after one `refusal` line, reason `role` or `tester`, naming the tool and the
+  arguments sent, with `borrower`; nothing relayed (`no-role-calls`, `machine-client-not-listed`,
+  `machine-client-a-caller`, `draft-not-a-tester`). The person is judged before the tool: a tool nobody lends gets the
+  same (`no-role-calls-a-tool-nobody-lists`).
+- **The tool** (`tool-lent-to-another-airlock`, `tool-lent-and-not-listed-by-the-version`,
+  `tool-lent-and-not-listed-by-the-server`): the entry serves the tools lent to the borrowing airlock that the version
+  lists and its MCP server lists, in the lending's order (`borrower-lists`: `read_records` alone;
+  `the-other-borrower-lists`: `aggregate_records` alone; `the-lendings-order`: lent `aggregate_records` then
+  `read_records`, listed so, which is not the version's order, then the file rewritten to lend them the other way,
+  listed so, which is not the MCP server's). A tool lent to another airlock, one the version does not
+  list, one the server does not list: left out of the list, and a call is `200 -32602 Unknown tool: <name>`, one
+  sentence for all three, with one `refusal` line, reason `tool`, nothing relayed.
+- **The limit** (`limit`, `limit-shared-with-the-door`, `limit-shared-with-the-door-refused-at-the-door`,
+  `limit-shared-between-borrowers`): the door's own, by the token's `sub`: a person's calls through the door and through
+  every borrower fill one window. Past it, `200 -32000 Tool call limit reached: 2 calls per minute` with one `refusal`
+  line, reason `limit`, the entry's with `borrower`, the door's without. The tool is judged first: a call the entry
+  would never relay takes nothing of the window; a list is never limited.
+- **The relay**: `_meta` is the version's pin and the borrower's mark, `{"airlock", "version", "revision",
+  "borrower": "<the borrowing airlock>"}`, never `door`; the bearer is the caller's. A call's own `_meta`, the door's
+  mark and another borrower's among it, is neither read nor relayed (`a-calls-own-meta`).
+- **The answer and the line**, as at the door (`borrower-calls`, `silent-deny`, `failed-call`, `unreadable-answer`,
+  `tool-server-fails-a-call`): one `tool_call` line per relayed call, its `client` the token's `azp`, its `user` the
+  e-mail or the `sub` of a token without one, and `borrower`, `{space, airlock, version}`, the version the one stated,
+  right after `client`. The MCP server's silent deny is relayed as any result and recorded with `rows` 0.
+- **A failed listing** (`listing-fails`): the handshake is answered; a list and a call get `200 -32603` with the pod's
+  fixed sentence, nothing relayed and no line.
+- **No restart** (`withdrawn-between-requests`, `lent-anew-between-requests`): `lent.json` is read at each request; a
+  lending withdrawn is the 404 at the next request, a lending made anew is served at the next.
+- **The trace** (`a-proven-pods-trace`, `a-trace-at-the-door`): a lent call's `traceparent` is taken, so its line's
+  `trace_id` is that trace's; the same header at the door is not, and the line's trace is the pod's own.
+
+What no case here holds, and where it is held: a full audit buffer, and no audit key on a pod that fails closed,
+refuse a call `503 audit unavailable` before anything is relayed, and leave a list answered (Java
+`LendingEntryIntegrationTest`, `SealedLendingIntegrationTest`); a pod that serves no version, several or a gateway,
+with a lending directory, answers the lending port's 404 at the entry whatever the secret (Java
+`LendingEntryIntegrationTest`); no log line, span or audit line holds the secret or its hash (Java
+`LendingEntryIntegrationTest`); a failure past the checks is a 500 whose log line names its type alone, a lent
+call's failure logged as the lent call from its borrower (Java `LendingEntryIntegrationTest`); a served call counts
+once in `aisolate.lending.calls` and a refusal once in `aisolate.lending.refusals`, and a list, a 404 and a 503 in
+neither (Java `LendingEntryIntegrationTest`); a lent tool the MCP server does not list is logged once per pod, though
+the entry's door is made per request (Java `DoorConfigTest`).
 
 ## openai/request.json
 

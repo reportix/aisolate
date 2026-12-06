@@ -6,7 +6,11 @@ nothing else runs, no model and no handler.
 The pod's route reads, checks and admits each request (``app.py``); what is left goes to the SDK's low-level server
 through its stateless session manager, on the request's own context, so a tool's call runs under the door's span with
 the caller the route admitted. The SDK writes the handshake, the list and a call's envelope; every refusal is the
-door's own, worded as the Java door words it."""
+door's own, worded as the Java door words it.
+
+The lending entry (``lending.py``) builds a door of its own for each request, its tools those lent to the borrowing
+airlock, and names the borrower on the request's ``DoorCaller``: its call is relayed with the borrower's mark and
+recorded with it."""
 
 from __future__ import annotations
 
@@ -179,7 +183,10 @@ class DoorLimit:
 class DoorCaller:
     """Who a request through the door comes from, as admission let it in (``DoorCaller``): the token's person and its
     bearer, the key its lines are sealed with, when the request began, what it calls, and the door's span. The route
-    hands it to the SDK's handlers on the Starlette request's state."""
+    hands it to the SDK's handlers on the Starlette request's state.
+
+    ``borrower`` is the airlock a request at the lending entry came from, as ``audit.borrower`` makes it; None at the
+    door."""
 
     user: Principal
     bearer: str
@@ -189,6 +196,7 @@ class DoorCaller:
     tool: str | None
     arguments: dict | None
     span: Any
+    borrower: dict | None = None
 
     @property
     def asker(self) -> str:
@@ -199,13 +207,20 @@ class DoorCaller:
 class Door:
     """One version's door: its MCP server, the SDK's low-level ``Server`` named ``<space>/<airlock>`` at the version,
     behind a stateless ``StreamableHTTPSessionManager`` writing JSON, whose ``run()`` the pod's lifespan enters; and
-    the tools it serves, those its MCP server lists of the version's, listed at its first admitted request."""
+    the tools it serves, those its MCP server lists of the version's, listed at its first admitted request.
 
-    def __init__(self, airlock, tool_server, audit_log: audit.AuditLog, limit: DoorLimit):
+    With ``tools``, a door for one request at the lending entry, never kept: its tools those of ``tools`` the version
+    lists, in that order, and its ``run()`` entered around that request alone. ``left_out`` holds the tools a door of
+    the pod has said it leaves out, by version and tool, so that the entry's doors, one per request, say it once per
+    pod; a door given none has a set of its own."""
+
+    def __init__(self, airlock, tool_server, audit_log: audit.AuditLog, limit: DoorLimit,
+                 tools: tuple[str, ...] | None = None, left_out: set[str] | None = None):
         self.airlock = airlock
         self.tool_server = tool_server
         self.audit_log = audit_log
         self.limit = limit
+        self.tools = airlock.tools if tools is None else tuple(dict.fromkeys(t for t in tools if t in airlock.tools))
         self.server = Server(f"{airlock.space}/{airlock.id}", version=airlock.version, on_list_tools=self._list_tools,
                              on_call_tool=self._call_tool)
         # The SDK's own span would read a caller's traceparent from _meta and record a failing handler's message
@@ -215,20 +230,25 @@ class Door:
         self._served: frozenset[str] = frozenset()
         self._listing = asyncio.Lock()
         self._key = f"{airlock.space}/{airlock.id}/{airlock.version}"
+        self._left_out = set() if left_out is None else left_out
 
     def run(self):
-        """The session manager's lifetime: entered by the pod's lifespan, as uvicorn runs it."""
+        """The session manager's lifetime: entered by the pod's lifespan, as uvicorn runs it; for a door of one
+        request, around that request."""
         return self.manager.run()
 
     async def add_tools(self, bearer: str) -> str | None:
-        """Lists the version's tools once: those its MCP server lists, in the version's order, each with the name,
-        description and input schema the server gives it. A version's tool the server does not list is left out and
-        logged, and so is one whose name is outside MCP's grammar, which no call could name. Asked at every admitted
-        request until a listing succeeds, as the person who made it.
+        """Lists the door's tools once: those its MCP server lists, in the door's order, each with the name,
+        description and input schema the server gives it. A tool the server does not list is left out and logged, and
+        so is one whose name is outside MCP's grammar, which no call could name. Asked at every admitted request until a
+        listing succeeds, as the person who made it; a door with no tool asks nothing.
 
         None once the tools are listed; else the pod's fixed sentence of why the MCP server could not list them, the
         failure logged by its type alone."""
         if self._tools is not None:
+            return None
+        if not self.tools:
+            self._tools = []
             return None
         async with self._listing:
             if self._tools is not None:
@@ -243,24 +263,39 @@ class Door:
                 rejected = isinstance(unlisted, ToolCallFailedException) and str(unlisted) == REJECTED
                 return REJECTED if rejected else UNREACHABLE
             tools, served = [], set()
-            for name in self.airlock.tools:
+            for name in self.tools:
                 spec = listed.get(name)
                 if not is_tool_name(name):
-                    # Escaped as a JSON string, as the Java pod logs it: a newline in it would start a line of its own
-                    log.warning("%s: tool %s is no MCP tool name, so its door leaves it out", self._key,
-                                jsonw.dumps(name))
+                    if self._first_left_out(name):
+                        # Escaped as a JSON string, as the Java pod logs it: a newline in it would start a line of its
+                        # own
+                        log.warning("%s: tool %s is no MCP tool name, so its door leaves it out", self._key,
+                                    jsonw.dumps(name))
                 elif spec is None:
-                    log.warning("%s: its MCP server does not list tool %s, so its door leaves it out", self._key, name)
+                    if self._first_left_out(name):
+                        log.warning("%s: its MCP server does not list tool %s, so its door leaves it out", self._key,
+                                    name)
                 else:
                     try:
                         tools.append(types.Tool(name=name, description=spec.description,
                                                 input_schema=json.loads(spec.input_schema)))
                         served.add(name)
                     except Exception as refused:  # noqa: BLE001 - a schema the SDK cannot take; the rest stay
-                        log.warning("%s: tool %s is left out of its door: %s", self._key, name, type(refused).__name__)
+                        if self._first_left_out(name):
+                            log.warning("%s: tool %s is left out of its door: %s", self._key, name,
+                                        type(refused).__name__)
             self._served = frozenset(served)
             self._tools = tools
             return None
+
+    def _first_left_out(self, name: str) -> bool:
+        """Whether this is the first time a door of the pod leaves the tool out, for this version: the lending entry's
+        doors are built per request, and a misconfigured lending would otherwise be said at each one."""
+        key = f"{self._key}/{name}"
+        if key in self._left_out:
+            return False
+        self._left_out.add(key)
+        return True
 
     def serves(self, tool: str) -> bool:
         """Whether the door serves this tool: one its version lists and its MCP server listed. Any other is unknown
@@ -276,27 +311,38 @@ class Door:
             # A stateless server has nothing to learn from one: notifications/initialized is taken like any other
             return Response(status_code=202)
         if message.method not in SERVED:
-            return json_rpc(200, message.id, (-32601, f"Method not found: {message.method}"))
+            return method_not_found(message)
+        refused = self.refusal(caller, message, unlisted)
+        return refused if refused is not None else await self.handed_over(caller, message, request)
+
+    def refusal(self, caller: DoorCaller, message: DoorRequest, unlisted: str | None) -> Response | None:
+        """The door's own answer to a request of a method it serves, once :meth:`add_tools` answered ``unlisted``: a
+        list or a call while its tools could not be listed (``-32603``), then for a call its tool (``-32602``, one line)
+        and the person's limit (``-32000``, one line); None for a request it hands over."""
         if unlisted is not None and message.method in LISTING:
-            return json_rpc(200, message.id, (-32603, unlisted))
+            return tools_unlisted(message, unlisted)
         if message.method == TOOLS_CALL:
             if not self.serves(message.tool):
                 self.refuse(caller, "tool")
-                return json_rpc(200, message.id, (-32602, f"Unknown tool: {message.tool}"))
+                return unknown_tool(message)
             # After the tool: a call the door would never relay takes nothing of the limit
             if not self.limit.try_acquire(caller.user.sub):
                 self.refuse(caller, "limit")
-                return json_rpc(200, message.id, (-32000, f"Tool call limit reached: {self.limit.calls_per_minute} "
-                                                          "calls per minute"))
-        return await self._handed_over(caller, message, request)
+                return limit_reached(message, self.limit)
+        return None
 
-    async def _handed_over(self, caller: DoorCaller, message: DoorRequest, request: Request) -> Response:
+    async def handed_over(self, caller: DoorCaller, message: DoorRequest, request: Request,
+                          answer: types.CallToolResult | None = None) -> Response:
         """The SDK's answer, on this request's context. It reads the request the door read, no more: the id, the
         method, an ``initialize``'s offered version, a call's tool. A call's arguments stay the door's own reading,
         which the handler relays: the SDK's parser takes numbers as doubles, refuses a lone surrogate's escape and
         takes NaN, where the door reads as Jackson does. The caller travels on the request's state, which the SDK's
-        request shares."""
+        request shares.
+
+        ``answer``, when given, is a call's result the pod gives itself, in its MCP server's place: the handler
+        answers it and relays nothing, so the SDK writes it as it writes the answer of any call."""
         request.state.door = caller
+        request.state.answer = answer
         wire = _wire(message)
         headers = [(name, value) for name, value in request.scope["headers"]
                    if name not in (b"content-type", b"accept", b"content-length")]
@@ -327,13 +373,15 @@ class Door:
         return types.ListToolsResult(tools=list(self._tools or ()))
 
     async def _call_tool(self, ctx, params) -> types.CallToolResult:
-        return await self.call(ctx.request.state.door)
+        state = ctx.request.state
+        return state.answer if state.answer is not None else await self.call(state.door)
 
     async def call(self, caller: DoorCaller) -> types.CallToolResult:
         """A call to a listed tool, once the door admitted it, checked its tool and counted it (``DoorCalls.call``):
         relayed to the version's MCP server as the caller, recorded in one ``tool_call`` line, and answered with the
-        server's result, a result built afresh, never the server's own. Never raises: the SDK would answer an exception
-        with its message."""
+        server's result, a result built afresh, never the server's own. A caller with a borrower is relayed with the
+        borrower's mark and recorded with its borrower. Never raises: the SDK would answer an exception with its
+        message."""
         a = self.airlock
         with tracing.span(f"tool {caller.tool}", {**tracing.describe(a), "aisolate.tool": caller.tool}) as span:
             result, entry = await self._answer(caller, span)
@@ -341,17 +389,44 @@ class Door:
         tracing.tag(caller.span, "aisolate.outcome", outcome)
         self.audit_log.record(audit.tool_call_line(caller.began, tracing.trace_id(caller.span), a.space, a.id,
                                                    a.version, a.revision, caller.asker, caller.user.azp, outcome,
-                                                   entry, _ms(caller.started)), caller.sealing_key)
+                                                   entry, _ms(caller.started), borrower=caller.borrower),
+                              caller.sealing_key)
         return result
 
     def refuse(self, caller: DoorCaller, reason: str) -> None:
         """A call the door refused after admission, for a tool it does not serve (``tool``) or past the person's limit
-        (``limit``): one ``refusal`` line naming the tool and sealing the arguments as sent. Never raises."""
+        (``limit``): one ``refusal`` line naming the tool and sealing the arguments as sent; at the lending entry also
+        for the person (``role``) or a draft's testers (``tester``), the line naming the borrower. Never raises at the
+        door; at the entry ``ValueError`` for a reason outside those four, which no caller passes: a bug, answered
+        500."""
         a = self.airlock
         tracing.tag(caller.span, "aisolate.outcome", "refused")
-        self.audit_log.record(audit.door_refusal(caller.began, tracing.trace_id(caller.span), a.space, a.id, a.version,
-                                                 a.revision, caller.asker, caller.user.azp, caller.tool,
-                                                 caller.arguments, reason, _ms(caller.started)), caller.sealing_key)
+        trace_id, ms = tracing.trace_id(caller.span), _ms(caller.started)
+        if caller.borrower is None:
+            line = audit.door_refusal(caller.began, trace_id, a.space, a.id, a.version, a.revision, caller.asker,
+                                      caller.user.azp, caller.tool, caller.arguments, reason, ms)
+        else:
+            line = audit.lending_refusal(caller.began, trace_id, a.space, a.id, a.version, a.revision, caller.asker,
+                                         caller.user.azp, caller.borrower, caller.tool, caller.arguments, reason, ms)
+        self.audit_log.record(line, caller.sealing_key)
+
+    def refuse_silently(self, caller: DoorCaller, reason: str) -> types.CallToolResult:
+        """A lent call by a person the lending airlock does not admit (``role``, ``tester``): :meth:`refuse`'s line,
+        as :meth:`refuse` writes it, then the MCP server's own silent deny, which the pod answers itself: an empty
+        result, ``isError`` false, its text :func:`empty_evidence` and that text's parse as structured content. Nothing
+        is relayed."""
+        self.refuse(caller, reason)
+        text = empty_evidence(self.airlock.revision)
+        return types.CallToolResult(content=[types.TextContent(type="text", text=text)],
+                                    structured_content=json.loads(text), is_error=False)
+
+    def _who(self, caller: DoorCaller) -> str:
+        """A call as the pod's log names it: the door's, or a lent one by its borrowing airlock, never its secret. The
+        airlock escaped as a JSON string, as the Java pod logs it: the lent file's reader takes any non-empty string as
+        that id, and a newline in it would start a line of its own."""
+        if caller.borrower is None:
+            return "the door's call"
+        return f"the lent call from {jsonw.dumps(caller.borrower['airlock'])}"
 
     async def _answer(self, caller: DoorCaller, span) -> tuple[types.CallToolResult, dict]:
         """What the caller gets, and the call's entry on its line. What the caller gets is closed: the server's text
@@ -359,14 +434,16 @@ class Door:
         reading raised is never passed on, nor logged beyond its type: the client's failures quote the request, the
         token included, and a parser's quote the rows."""
         tool = caller.tool
+        borrower = None if caller.borrower is None else caller.borrower["airlock"]
         try:
-            relayed = await self.tool_server.relay(tool, caller.arguments, caller.bearer, self.airlock.pin)
+            relayed = await self.tool_server.relay(tool, caller.arguments, caller.bearer, self.airlock.pin,
+                                                   borrower=borrower)
         except ToolCallFailedException as unanswered:
             tracing.failed(span, unanswered)
             # The client's own sentence, one of two; anything else it could carry is not passed on
             return _failed(tool, None, REJECTED if str(unanswered) == REJECTED else UNREACHABLE, "failed")
         except Exception as broken:  # noqa: BLE001 - only the type: it may quote the request
-            log.warning("the door's call to tool %s of %s failed: %s", tool, self._key, type(broken).__name__)
+            log.warning("%s to tool %s of %s failed: %s", self._who(caller), tool, self._key, type(broken).__name__)
             tracing.failed(span, broken)
             return _failed(tool, None, UNREACHABLE, "failed")
         if relayed.is_error:
@@ -379,7 +456,7 @@ class Door:
                                      evidence.rule_version, evidence.rules if evidence.rules is not None else [],
                                      evidence.obligations_hash, evidence.sql_hash, audit.rows_hash(evidence.rows), None)
         except Exception as unreadable:  # noqa: BLE001 - its type alone: a parser's message quotes the rows
-            log.warning("the door's call to tool %s of %s returned no evidence: %s", tool, self._key,
+            log.warning("%s to tool %s of %s returned no evidence: %s", self._who(caller), tool, self._key,
                         type(unreadable).__name__)
             # As the chat records an answer it cannot read: failed, on no data source
             return _failed(tool, None, UNREADABLE, "failed")
@@ -410,12 +487,55 @@ def _ms(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
+def empty_evidence(revision: str) -> str:
+    """The text of the MCP server's silent deny, as the pod answers a lent call by a person the lending airlock does not
+    admit: no entity, no rows, no rule, the version's revision, and no data source, which the airlock pod cannot know,
+    since it never loads a plugin."""
+    return jsonw.dumps({"entity": "", "row_count": 0, "columns": [], "rows": [], "rule_version": revision, "rules": [],
+                        "sql_hash": "", "labels": None, "obligations_hash": "", "data_source": None})
+
+
+async def read(request: Request) -> DoorRequest | Response:
+    """The message of a request, or the answer that refuses it: the body's bound (413), the protocol header (400) and
+    the message itself (400), in that order, each with no line, since nothing of the request is looked at before."""
+    body = await read_at_most(request, MAX_BODY_BYTES)
+    if body is None:
+        return too_large()
+    protocol = request.headers.get("mcp-protocol-version")
+    # A 2026-07-28 client's probe names its era here: refused, it falls back to the handshake
+    if protocol is not None and protocol not in PROTOCOL_VERSIONS:
+        return json_rpc(400, None, (-32600, f"Unsupported protocol version: {protocol}"))
+    try:
+        return DoorRequest.parse(body)
+    except Malformed as malformed:
+        # A request that is no request has no id to answer
+        return json_rpc(malformed.status, None, malformed.error)
+
+
 def json_rpc(status: int, id_, error: tuple[int, str]) -> Response:
     """A JSON-RPC error the door writes itself (``DoorErrors.response``): ``jsonrpc``, ``id`` (null included),
     ``error`` with ``code`` and ``message``, in that order, as the Java pod sends a String: a lone surrogate, which
     UTF-8 cannot hold, is ``?``."""
     body = {"jsonrpc": "2.0", "id": id_, "error": {"code": error[0], "message": error[1]}}
     return Response(jsonw.utf8_text(jsonw.dumps(body)), status, media_type="application/json")
+
+
+def method_not_found(message: DoorRequest) -> Response:
+    return json_rpc(200, message.id, (-32601, f"Method not found: {message.method}"))
+
+
+def tools_unlisted(message: DoorRequest, sentence: str) -> Response:
+    """A list or a call while the MCP server could not list the tools: the pod's fixed sentence of why."""
+    return json_rpc(200, message.id, (-32603, sentence))
+
+
+def unknown_tool(message: DoorRequest) -> Response:
+    """One sentence for every tool the door does not serve, whatever the reason."""
+    return json_rpc(200, message.id, (-32602, f"Unknown tool: {message.tool}"))
+
+
+def limit_reached(message: DoorRequest, limit: DoorLimit) -> Response:
+    return json_rpc(200, message.id, (-32000, f"Tool call limit reached: {limit.calls_per_minute} calls per minute"))
 
 
 def takes(content_type: str | None) -> bool:
@@ -438,9 +558,10 @@ async def read_at_most(request: Request, limit: int) -> bytes | None:
     return bytes(body)
 
 
-def _problem(status: int, detail: str | None = None, headers: dict[str, str] | None = None) -> Response:
-    """The Java pod's problem document for what the door refuses before the body is read: ``title``, ``status`` and,
-    when there is one, ``detail``."""
+def problem_document(status: int, detail: str | None = None, headers: dict[str, str] | None = None) -> Response:
+    """The Java pod's problem document for what the door, or the lending entry, refuses before the body is read, and
+    for the lending entry's 503 and 500, which come after it: ``title``, ``status`` and, when there is one,
+    ``detail``."""
     body: dict[str, Any] = {"title": HTTPStatus(status).phrase, "status": status}
     if detail is not None:
         body["detail"] = detail
@@ -449,12 +570,12 @@ def _problem(status: int, detail: str | None = None, headers: dict[str, str] | N
 
 def method_not_allowed() -> Response:
     """The door is stateless: it opens no stream to a GET and has no session a DELETE could end."""
-    return _problem(405, headers={"Allow": "POST"})
+    return problem_document(405, headers={"Allow": "POST"})
 
 
 def unsupported_media_type() -> Response:
-    return _problem(415, "the body is not application/json", {"Accept": "application/json"})
+    return problem_document(415, "the body is not application/json", {"Accept": "application/json"})
 
 
 def too_large() -> Response:
-    return _problem(413, f"the body is over {MAX_BODY_BYTES} bytes")
+    return problem_document(413, f"the body is over {MAX_BODY_BYTES} bytes")

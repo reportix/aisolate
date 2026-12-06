@@ -32,6 +32,7 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
@@ -520,8 +521,15 @@ class AirlockAdmissionServiceTest {
   }
 
   private static AirlockAdmissionService service(AuditLog auditLog, String... moreDocuments) {
-    AirlockCatalog catalog =
-        new DocumentsAirlockCatalog(Documents.parseWith(moreDocuments), null, null);
+    return service(
+        auditLog, new DocumentsAirlockCatalog(Documents.parseWith(moreDocuments), null, null));
+  }
+
+  private static AirlockAdmissionService service(AirlockCatalog catalog) {
+    return service(new AuditLog(JsonMapper.builder().build(), new SimpleMeterRegistry()), catalog);
+  }
+
+  private static AirlockAdmissionService service(AuditLog auditLog, AirlockCatalog catalog) {
     IdentityProperties properties =
         new IdentityProperties("https://aisolate.example", Principal.DEFAULT_ROLES_CLAIM, null);
     return new AirlockAdmissionService(
@@ -1244,6 +1252,56 @@ class AirlockAdmissionServiceTest {
     assertThat(thrown)
         .isInstanceOf(ForbiddenException.class)
         .hasMessage("hr-acme/tools-desk does not admit client agents");
+  }
+
+  static Stream<Arguments> podsThatLendFromNoVersion() {
+    return Stream.of(
+        // An airlock before its first deploy
+        arguments(
+            named(
+                "none",
+                new DocumentsAirlockCatalog(
+                    Documents.parseWith(TRAVEL_DESK), "travel-desk", null))),
+        arguments(named("several", new DocumentsAirlockCatalog(Documents.parseWith(), null, null))),
+        arguments(
+            named(
+                "two versions of one airlock",
+                new DocumentsAirlockCatalog(Documents.parseWith(TOOLS_DESK), "tools-desk", null))),
+        arguments(
+            named(
+                "a gateway",
+                new DocumentsAirlockCatalog(
+                    Documents.parseWith(HR_ASSISTANT_GATEWAY), "hr-assistant", "gateway"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("podsThatLendFromNoVersion")
+  void givenAPodThatServesNoneSeveralOrAGateway_whenTheLenderIsAsked_thenNone(
+      AirlockCatalog catalog) {
+    // Arrange: a lending is one chat version's, and a gateway runs no tool
+    AirlockAdmissionService admission = service(catalog);
+
+    // Act
+    Optional<AirlockDefinition> lender = admission.lender();
+
+    // Assert
+    assertThat(lender).isEmpty();
+  }
+
+  @Test
+  void givenAPodThatServesOneChatVersion_whenTheLenderIsAsked_thenThatVersion() {
+    // Arrange: the pod a cluster runs, pinned to one version
+    AirlockAdmissionService admission =
+        service(new DocumentsAirlockCatalog(Documents.parseWith(), "hr-assistant", "v1"));
+
+    // Act
+    Optional<AirlockDefinition> lender = admission.lender();
+
+    // Assert
+    assertThat(lender)
+        .get()
+        .extracting(AirlockDefinition::id, AirlockDefinition::version)
+        .containsExactly("hr-assistant", "v1");
   }
 
   /** Where a chat client posts to tools-desk's {@code version}. */

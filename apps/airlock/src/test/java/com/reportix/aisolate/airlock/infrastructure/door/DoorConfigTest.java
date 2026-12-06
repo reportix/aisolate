@@ -5,15 +5,19 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.reportix.aisolate.airlock.domain.airlock.Admitted;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.ToolCallFailedException;
+import com.reportix.aisolate.airlock.domain.door.DoorCaller;
 import com.reportix.aisolate.airlock.domain.door.DoorRequest;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -132,6 +136,112 @@ class DoorConfigTest {
     assertThat(log.getAll()).doesNotContain("read_headcount");
   }
 
+  @Test
+  void givenLentTools_whenADoorIsBuiltForThem_thenItServesThoseTheVersionListsInTheLendingsOrder() {
+    // Arrange: the server lists in an order of its own; of the lent tools, count_records is one the
+    // server does not list and read_all_records one the version does not
+    FakeToolClient toolServer =
+        new FakeToolClient()
+            .tool("read_all_records", args -> FakeToolClient.evidence(2))
+            .tool("read_records", args -> FakeToolClient.evidence(1, "own-record"))
+            .tool("aggregate_records", args -> FakeToolClient.evidence(1));
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr(
+            "7b2280eab4b5",
+            "granite",
+            List.of("read_records", "aggregate_records", "count_records"),
+            TestAirlocks.NO_HANDLERS);
+    DoorConfig.Doors doors = new DoorConfig.Doors(toolServer, null);
+    List<String> lent =
+        List.of("count_records", "read_all_records", "aggregate_records", "read_records");
+
+    // Act
+    DoorConfig.Door door = doors.lent(airlock, lent);
+    door.addTools();
+    String listed = door.answer(caller(airlock), DoorRequest.parse(LIST));
+
+    // Assert: those the version lists and its server lists, as lent; a door for one request,
+    // never kept, so the next request's sees the lending as it is then
+    assertThat(names(listed)).containsExactly("aggregate_records", "read_records");
+    assertThat(door.serves("aggregate_records")).isTrue();
+    assertThat(door.serves("read_records")).isTrue();
+    assertThat(door.serves("count_records")).isFalse();
+    assertThat(door.serves("read_all_records")).isFalse();
+    assertThat(doors.lent(airlock, lent)).isNotSameAs(door);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("noLentTool")
+  void givenNoLentTool_whenItsDoorAddsTools_thenTheMcpServerIsNotAsked(List<String> lent) {
+    // Arrange
+    FakeToolClient toolServer =
+        new FakeToolClient().tool("read_records", args -> FakeToolClient.evidence(1));
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr(
+            "7b2280eab4b5", "granite", List.of("read_records"), TestAirlocks.NO_HANDLERS);
+    DoorConfig.Door door = new DoorConfig.Doors(toolServer, null).lent(airlock, lent);
+
+    // Act
+    String unlisted = door.addTools();
+    String listed = door.answer(caller(airlock), DoorRequest.parse(LIST));
+
+    // Assert: a person the lending does not admit lists nothing, and costs the server nothing
+    assertThat(unlisted).isNull();
+    assertThat(names(listed)).isEmpty();
+    assertThat(door.serves("read_records")).isFalse();
+    assertThat(toolServer.listings()).isZero();
+  }
+
+  @Test
+  void givenALentToolTheMcpServerDoesNotList_whenTwoRequestsAddTheirDoorsTools_thenOneWarning(
+      CapturedOutput log) {
+    // Arrange: count_records is lent and the version lists it; its server does not
+    FakeToolClient toolServer =
+        new FakeToolClient().tool("read_records", args -> FakeToolClient.evidence(1));
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr(
+            "7b2280eab4b5",
+            "granite",
+            List.of("read_records", "count_records"),
+            TestAirlocks.NO_HANDLERS);
+    DoorConfig.Doors doors = new DoorConfig.Doors(toolServer, null);
+    List<String> lent = List.of("read_records", "count_records");
+
+    // Act: the entry builds a door for each request
+    doors.lent(airlock, lent).addTools();
+    doors.lent(airlock, lent).addTools();
+
+    // Assert: the operator is told once per pod, not once per request
+    String warning =
+        "hr-acme/acme-hr/v1: its MCP server does not list tool count_records, so its door leaves"
+            + " it out";
+    assertThat(log.getAll().lines().filter(line -> line.contains(warning))).hasSize(1);
+  }
+
+  @Test
+  void givenAVersionWithNoTools_whenItsDoorAddsTools_thenItListsNothingAndTheMcpServerIsNotAsked() {
+    // Arrange: a server that cannot be reached, which a listing would answer with -32603
+    FakeToolClient toolServer = new FakeToolClient().unreachable();
+    AirlockDefinition airlock =
+        TestAirlocks.acmeHr("7b2280eab4b5", "granite", List.of(), TestAirlocks.NO_HANDLERS);
+    DoorConfig.Door door = new DoorConfig.Doors(toolServer, null).of(airlock);
+
+    // Act
+    String unlisted = door.addTools();
+    String listed = door.answer(caller(airlock), DoorRequest.parse(LIST));
+
+    // Assert: nothing to add, so nothing asked, and an empty list rather than an error
+    assertThat(unlisted).isNull();
+    assertThat(names(listed)).isEmpty();
+    assertThat(toolServer.listings()).isZero();
+  }
+
+  static Stream<Arguments> noLentTool() {
+    return Stream.of(
+        arguments(named("none lent", List.of())),
+        arguments(named("only tools the version does not list", List.of("read_all_records"))));
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("listingFailures")
   void givenAListingThatFails_whenTheDoorAddsItsTools_thenTheClientsSentenceOrUnreachableAlone(
@@ -216,6 +326,23 @@ class DoorConfigTest {
             "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":2}"));
   }
 
+  private static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
+
+  /** Who lists: a list reads nothing of its caller, and leaves no line. */
+  private static DoorCaller caller(AirlockDefinition airlock) {
+    return new DoorCaller(new Admitted(airlock, null), null, Instant.now(), null, null);
+  }
+
+  /** The names a tools/list answer gives, in its order. */
+  private static List<String> names(String answer) {
+    List<String> names = new ArrayList<>();
+    JSON.readTree(answer)
+        .path("result")
+        .path("tools")
+        .forEach(tool -> names.add(tool.path("name").asString()));
+    return names;
+  }
+
   /** A tool server whose every listing fails as given. */
   private static McpToolClient listingThatThrows(RuntimeException failure) {
     return new McpToolClient() {
@@ -233,6 +360,15 @@ class DoorConfigTest {
       @Override
       public Relayed relay(
           String toolName, Map<String, Object> arguments, AirlockDefinition airlock) {
+        throw new UnsupportedOperationException();
+      }
+
+      @Override
+      public Relayed relayLent(
+          String toolName,
+          Map<String, Object> arguments,
+          AirlockDefinition airlock,
+          String borrower) {
         throw new UnsupportedOperationException();
       }
     };

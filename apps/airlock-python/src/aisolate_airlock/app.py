@@ -5,7 +5,8 @@ SSE or one JSON document, the errors in Java's order: token 401, body 400, buffe
 its order: token 401, limit and cursor 400, airlock 404, admission 403, kept 404, id 404, then the backend's answer as
 H6 relays it; the version's two OpenAI paths, a question in OpenAI's chat completion format and the model list, every
 answer in that format, in their order: token 401, version 404, body 400, model 404, then a question's admission (503,
-403); the RFC 9728 document."""
+403); the RFC 9728 document. The lending entry's path is the lending port's alone (``lending.py``): here it is that
+port's 404, before any token is read."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from aisolate import AirlockRef
 from aisolate import Principal as SdkPrincipal
 from aisolate_runtime.identity import Unauthorized, bearer
 from opentelemetry import context, trace
+from opentelemetry.context import Context
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -57,6 +59,9 @@ _OPENAI_PATHS = re.compile(r"/v1/spaces/[^/]+/airlocks/[^/]+/versions/[^/]+/open
 _OPENAI_SERVER_SPAN = "http post " + OPENAI_COMPLETIONS_ROUTE
 MESSAGE_INVALID = "message is blank or too long"
 CONVERSATION_INVALID = "conversation is not 8 to 64 letters, digits, - or _"
+LENDING_ROUTE = "/lending/mcp"
+"""The lending entry, on the lending port alone."""
+_NOT_FOUND = b'{"status":404,"title":"Not Found"}'
 
 # A page's size as the backend reads it: 1 to 100, never with a leading zero; where a page starts, the backend's own
 # opaque text, base64url without its padding. Each the whole value (fullmatch), ASCII alone.
@@ -83,6 +88,13 @@ def problem(status: int, detail: str | None, instance: str) -> Response:
         body["detail"] = detail
     body["instance"] = instance
     return Response(jsonw.dumps(body), status, media_type="application/problem+json")
+
+
+def not_found() -> Response:
+    """The lending port's 404 (``LendingGate.notFound``): the same bytes whatever the cause, so nothing tells a secret
+    no entry holds from a path beside the entry, a pod that lends nothing or the entry's path on another port; its type
+    exactly ``application/problem+json``, and no header of the pod's."""
+    return Response(_NOT_FOUND, 404, media_type="application/problem+json")
 
 
 _OPENAI_UNAUTHORIZED = ('{"error":{"message":"unauthorized","type":"invalid_request_error","param":null,'
@@ -189,11 +201,12 @@ class _Entrance:
     refusal: Callable
 
 
-def _spans(route: str, server_name: str, name: str, p: dict, method: str = "POST"):
-    """A request's spans: a trace of its own, as a caller's traceparent is never read, its root the server's and, under
-    it, the exchange's (``aisolate.trace.exchange``), named for the chat or the door. Answers that span and the end of
-    both, which a status of 500 or more marks failed."""
-    server_span = tracing.tracer.start_span(server_name, context=context.Context(),
+def spans(route: str, server_name: str, name: str, p: dict, method: str = "POST", parent: Context | None = None):
+    """A request's spans: the server's and, under it, the exchange's (``aisolate.trace.exchange``), named for the chat,
+    the door or the lending entry. Their trace is one of their own, as a caller's traceparent is never read, unless
+    ``parent`` is given: the context the lending entry takes from a proven pod's request. Answers the exchange's span
+    and the end of both, which a status of 500 or more marks failed."""
+    server_span = tracing.tracer.start_span(server_name, context=context.Context() if parent is None else parent,
                                             attributes={"http.route": route, "http.request.method": method})
     exchange_span = tracing.tracer.start_span(
         f"{name} {p['spaceId']}/{p['airlockId']}", context=trace.set_span_in_context(server_span),
@@ -209,6 +222,46 @@ def _spans(route: str, server_name: str, name: str, p: dict, method: str = "POST
         server_span.end()
 
     return exchange_span, end
+
+
+async def sealing_key_of(audit_log: audit.AuditLog, airlock: Airlock, subject: str) -> SealingKey | None:
+    """``audit_log.sealing_key`` of the asker, run where it cannot hold up others. A pod that does not seal, and a key
+    it keeps, are answered on the event loop. Only a key it does not keep leaves it, for the key client's own threads: a
+    first key takes the backend about a second to make, and a backend that does not answer holds those alone, never the
+    loop's default executor, which resolves host names for every exchange."""
+    if not audit_log.seals:
+        return None
+    kept = audit_log.kept_sealing_key(subject)
+    if kept is not None:
+        return kept
+    return await asyncio.get_running_loop().run_in_executor(
+        audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
+
+
+async def buffer_then_key(audit_log: audit.AuditLog, airlock: Airlock, user, exchange_span, admission_span,
+                          unavailable: Callable[[], Response],
+                          between: Callable[[], None] | None = None) -> SealingKey | None:
+    """No exchange and no call without its record, the one place it is held: the buffer, then ``between`` (the chat's
+    check of the version, whose 404 writes no line), then, the request described on both spans, the asker's audit key
+    by the token's sub, before any check that writes a line, since a refusal's line is sealed for its asker too.
+
+    ``AuditUnavailableException`` holding ``unavailable()``, the caller's own 503, when the buffer is full or the key
+    cannot be had on a pod that fails closed. Answers the key: None when the pod does not seal, or could not have it and
+    does not fail closed."""
+    if not audit_log.accepting():
+        raise AuditUnavailableException(unavailable())
+    if between is not None:
+        between()
+    for target in (exchange_span, admission_span):
+        for key, value in tracing.describe(airlock).items():
+            tracing.tag(target, key, value)
+    tracing.tag(exchange_span, "aisolate.client", user.azp)
+    tracing.tag(admission_span, "aisolate.admitted", True)
+    try:
+        # The person is the token's sub: an e-mail can change hands, a sub cannot
+        return await sealing_key_of(audit_log, airlock, user.sub)
+    except AuditKeyUnavailable:
+        raise AuditUnavailableException(unavailable()) from None
 
 
 def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.AuditLog, settings: Settings,
@@ -227,19 +280,6 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
             return await verifier.verify(bearer(request.headers.get("authorization")))
         except Unauthorized:
             return None
-
-    async def sealing_key_of(subject: str) -> SealingKey | None:
-        """``audit_log.sealing_key`` of the asker, run where it cannot hold up others. A pod that does not seal, and a
-        key it keeps, are answered on the event loop. Only a key it does not keep leaves it, for the key client's own
-        threads: a first key takes the backend about a second to make, and a backend that does not answer holds those
-        alone, never the loop's default executor, which resolves host names for every exchange."""
-        if not audit_log.seals:
-            return None
-        kept = audit_log.kept_sealing_key(subject)
-        if kept is not None:
-            return kept
-        return await asyncio.get_running_loop().run_in_executor(
-            audit_log.keys.threads, audit_log.sealing_key, airlock.space, airlock.id, airlock.version, subject)
 
     def served(space_id: str, airlock_id: str, version: str, path: str, opens: bool = True) -> None:
         """The version this pod serves under that label, in that space, with the entrance asked for (``opens``), else
@@ -271,21 +311,11 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         Answers the key the exchange's line is sealed with: None when the pod does not seal, or could not have the key
         and does not fail closed."""
         with tracing.span("admission") as span:
-            if not audit_log.accepting():
-                raise AuditUnavailableException(problem(503, "audit unavailable", path))
             began = datetime.now(UTC)
             started = time.monotonic()
-            served(space_id, airlock_id, version, path, entrance.opens)
-            for target in (exchange_span, span):
-                for key, value in tracing.describe(airlock).items():
-                    tracing.tag(target, key, value)
-            tracing.tag(exchange_span, "aisolate.client", user.azp)
-            tracing.tag(span, "aisolate.admitted", True)
-            try:
-                # The person is the token's sub: an e-mail can change hands, a sub cannot
-                sealing_key = await sealing_key_of(user.sub)
-            except AuditKeyUnavailable:
-                raise AuditUnavailableException(problem(503, "audit unavailable", path)) from None
+            sealing_key = await buffer_then_key(
+                audit_log, airlock, user, exchange_span, span, lambda: problem(503, "audit unavailable", path),
+                lambda: served(space_id, airlock_id, version, path, entrance.opens))
             reason = entrance.failure(user)
             if reason is not None:
                 tracing.tag(span, "aisolate.admitted", False)
@@ -342,7 +372,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         p = request.path_params
         token = bearer(request.headers.get("authorization"))
         as_json = request.headers.get("accept", "").strip() == "application/json"
-        exchange_span, end = _spans(CHAT_ROUTE, _SERVER_SPAN, "exchange", p)
+        exchange_span, end = spans(CHAT_ROUTE, _SERVER_SPAN, "exchange", p)
         attached = context.attach(trace.set_span_in_context(exchange_span))
         try:
             try:
@@ -388,20 +418,11 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
             return door.method_not_allowed()
         if not door.takes(request.headers.get("content-type")):
             return door.unsupported_media_type()
-        body = await door.read_at_most(request, door.MAX_BODY_BYTES)
-        if body is None:
-            return door.too_large()
-        protocol = request.headers.get("mcp-protocol-version")
-        # A 2026-07-28 client's probe names its era here: refused, it falls back to the handshake
-        if protocol is not None and protocol not in door.PROTOCOL_VERSIONS:
-            return door.json_rpc(400, None, (-32600, f"Unsupported protocol version: {protocol}"))
-        try:
-            message = door.DoorRequest.parse(body)
-        except door.Malformed as malformed:
-            # A request that is no request has no id to answer
-            return door.json_rpc(malformed.status, None, malformed.error)
+        message = await door.read(request)
+        if isinstance(message, Response):
+            return message
         p = request.path_params
-        door_span, end = _spans(door.DOOR_ROUTE, _DOOR_SERVER_SPAN, "door", p)
+        door_span, end = spans(door.DOOR_ROUTE, _DOOR_SERVER_SPAN, "door", p)
         door_entrance = _Entrance(
             door.DOOR_ROUTE,
             bool(airlock.tool_callers),
@@ -510,7 +531,7 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
             served(p["spaceId"], p["airlockId"], p["version"], path)
         except AirlockNotFoundException:
             return _openai_error(CompletionRefused.not_found())
-        exchange_span, end = _spans(OPENAI_COMPLETIONS_ROUTE, _OPENAI_SERVER_SPAN, "exchange", p)
+        exchange_span, end = spans(OPENAI_COMPLETIONS_ROUTE, _OPENAI_SERVER_SPAN, "exchange", p)
         attached = context.attach(trace.set_span_in_context(exchange_span))
         try:
             # When it arrived and the trace it runs in: the completion's created and its id
@@ -555,8 +576,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
         except AirlockNotFoundException:
             return _openai_error(CompletionRefused.not_found())
         # GET, or HEAD, which Starlette serves here too: named as the request came, as a history request is
-        exchange_span, end = _spans(OPENAI_MODELS_ROUTE, f"http {request.method.lower()} {OPENAI_MODELS_ROUTE}",
-                                    "exchange", p, request.method)
+        exchange_span, end = spans(OPENAI_MODELS_ROUTE, f"http {request.method.lower()} {OPENAI_MODELS_ROUTE}",
+                                   "exchange", p, request.method)
         try:
             admit_to_history(p["spaceId"], p["airlockId"], p["version"], user, request.method, OPENAI_MODELS_ROUTE,
                              path)
@@ -593,7 +614,8 @@ def create_app(airlock: Airlock, agent: AgentLoop, verifier, audit_log: audit.Au
                 Route(OPENAI_MODELS_ROUTE, openai_models, methods=["GET"]),
                 Route("/{path:path}", anything_else, methods=methods)],
         lifespan=lambda app: tools_door.run(),
-        middleware=[Middleware(_RevisionHeader, revision=airlock.revision),
+        middleware=[Middleware(_LendingPathClosed),
+                    Middleware(_RevisionHeader, revision=airlock.revision),
                     # DELETE: the sample chat deletes a person's conversation from its own origin
                     Middleware(CORSMiddleware, allow_origin_regex=_origins(settings.cors_origins),
                                allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
@@ -747,6 +769,19 @@ def _origins(patterns: str) -> str:
     """Spring's origin patterns as one regex: ``*`` matches anything, comma-separated."""
     parts = [p.strip() for p in patterns.split(",") if p.strip()] or ["*"]
     return "^(?:" + "|".join(re.escape(p).replace(r"\*", ".*") for p in parts) + ")$"
+
+
+class _LendingPathClosed:
+    """The lending entry's path on the pod's own port, as the lending port's filter answers it there: its 404, for
+    every method, before any token is read; outside every other middleware, so it carries no header of the pod's."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == LENDING_ROUTE:
+            return await not_found()(scope, receive, send)
+        await self.inner(scope, receive, send)
 
 
 class _RevisionHeader:

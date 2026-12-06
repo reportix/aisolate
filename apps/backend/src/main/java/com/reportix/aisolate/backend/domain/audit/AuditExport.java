@@ -152,6 +152,10 @@ public class AuditExport {
         if (!"exchange".equals(c.event())) pdf.field("Event", c.event());
         // A machine client asks without an e-mail: its client id says who.
         pdf.field("User", c.user() != null ? c.user() : c.client());
+        // A lent call, relayed or refused, came from another airlock: no column holds which, the
+        // line does
+        String borrower = borrower(line);
+        if (borrower != null) pdf.field("Borrower", borrower);
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
           // Opened by the export's opening, or stored before sealing: no column holds its text,
@@ -226,6 +230,20 @@ public class AuditExport {
   /** The value when it is text; null for none. */
   private static String text(JsonNode value) {
     return value.isString() ? value.asString() : null;
+  }
+
+  /**
+   * The airlock a lent call came from, {@code <space>/<airlock>/<version>}; null unless the line's
+   * {@code borrower} is an object whose {@code space}, {@code airlock} and {@code version} are all
+   * text. The ingest stores a readable field as the pod wrote it, unchecked, so any other value
+   * prints nothing, rather than a part of a borrower or a value that would read as one.
+   */
+  private static String borrower(JsonNode line) {
+    JsonNode borrower = line.path("borrower");
+    List<JsonNode> names =
+        List.of(borrower.path("space"), borrower.path("airlock"), borrower.path("version"));
+    if (!borrower.isObject() || !names.stream().allMatch(JsonNode::isString)) return null;
+    return String.join("/", names.stream().map(JsonNode::asString).toList());
   }
 
   /**

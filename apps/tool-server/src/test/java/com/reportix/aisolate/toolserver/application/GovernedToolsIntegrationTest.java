@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.toolserver.ToolServerApplication;
@@ -21,7 +22,11 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +38,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,7 +48,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ContextConfiguration;
@@ -57,7 +67,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>The documents: space hr-acme lists nora; hr-assistant adds eric, admits any client, and reads
  * and aggregates; founders-finance adds no one, admits the Acme chat alone and declares {@code
- * read_records} and {@code export_payslips}; hr-archive reads the data source nothing answers.
+ * read_records} and {@code export_payslips}; hr-archive reads the data source nothing answers. This
+ * server has no lending directory, as a local run; {@link WithALendingDirectory} is one with its
+ * {@code lent.json}, as the controller mounts it into a chat version's MCP server.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -87,11 +99,16 @@ class GovernedToolsIntegrationTest {
   private String eric;
   private String nora;
 
+  /** Nora through a client that none of founders-finance's lists names. */
+  private String noraThroughPartner;
+
   @BeforeAll
   void tokens() {
     mcp = new McpTestClient(port);
     eric = Tokens.forUser("eric", "password");
     nora = Tokens.forUser("nora", "password");
+    noraThroughPartner =
+        Tokens.forUser(Keycloak.usersIssuerUri(), "partner-app", "nora", "password");
   }
 
   @Test
@@ -455,9 +472,135 @@ class GovernedToolsIntegrationTest {
     assertThat(evidence.path("rules")).isEmpty();
   }
 
+  @Test
+  void givenNoLendingDirectory_whenAMarkedCallComes_thenDenied() {
+    // Arrange: Nora through a client on none of founders-finance's lists, her call marked as lent
+    // to workforce-cost, on a server that names no lending directory
+    Map<String, Object> marked = lentTo("workforce-cost");
+
+    // Act
+    JsonNode evidence =
+        mcp.resultJson(mcp.callTool(noraThroughPartner, "read_records", Map.of(), marked));
+
+    // Assert: no file lends nothing, so the mark admits no one: the silent deny
+    assertThat(evidence.path("row_count").asInt()).isZero();
+    assertThat(evidence.path("rules")).isEmpty();
+  }
+
+  /**
+   * The same server with the lending directory the controller mounts into a chat version's MCP
+   * server, {@code lent.json} in it as the controller writes it and the kubelet swaps it.
+   */
+  @Nested
+  @ContextConfiguration(initializers = WithALendingDirectory.Lending.class)
+  class WithALendingDirectory {
+
+    static final Path LENDING = lendingDirectory();
+
+    /** founders-finance's version lends read_records to workforce-cost. */
+    static final String LENT_TO_WORKFORCE_COST =
+        "{\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"tools\":[\"read_records\"],"
+            + "\"secretSha256\":\"da966880baf30464701ba6875687dd774c46a35183c5179db034eca508f22830\"}]}";
+
+    /** The same version's file once workforce-cost's lending is withdrawn: another one is left. */
+    static final String LENT_TO_BUDGET_VIEW =
+        "{\"to\":[{\"space\":\"finance\",\"airlock\":\"budget-view\",\"tools\":[\"read_records\"],"
+            + "\"secretSha256\":\"8c5eea4fac5973c35158bc015f536aa9fafd5fc80cba92799145b678464b73ba\"}]}";
+
+    static final class Lending
+        implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+      @Override
+      public void initialize(ConfigurableApplicationContext context) {
+        TestPropertyValues.of("aisolate.lending.dir=" + LENDING).applyTo(context);
+      }
+    }
+
+    // This context's own, not the enclosing class's
+    @LocalServerPort int lendingPort;
+
+    private McpTestClient lending;
+
+    @BeforeEach
+    void client() {
+      lending = new McpTestClient(lendingPort);
+    }
+
+    @Test
+    void givenALentTool_whenAMarkedCallComes_thenTheRulesApplyAsForAQuestion() {
+      // Arrange: read_records lent to workforce-cost; Nora asks founders-finance through the Acme
+      // chat, its caller, and the same call reaches it lent, through a client on none of its lists
+      lend(LENT_TO_WORKFORCE_COST);
+      Map<String, Object> args = Map.of("limit", 3);
+
+      // Act
+      HttpResponse<String> asked =
+          lending.callTool(nora, "read_records", args, pin("founders-finance"));
+      HttpResponse<String> lent =
+          lending.callTool(noraThroughPartner, "read_records", args, lentTo("workforce-cost"));
+
+      // Assert: the question reads her rows under her rules, and the lent call's result is its,
+      // text for text
+      JsonNode evidence = lending.resultJson(asked);
+      assertThat(evidence.path("row_count").asInt()).isEqualTo(3);
+      assertThat(strings(evidence.path("rules"))).containsExactly("leadership");
+      assertThat(evidence.path("obligations_hash").asString()).isNotEmpty();
+      assertThat(lending.parseBody(lent.body()).path("result"))
+          .isEqualTo(lending.parseBody(asked.body()).path("result"));
+    }
+
+    @Test
+    void
+        givenTheLendingWithdrawn_whenTheFileIsRewritten_thenTheNextMarkedCallIsDeniedWithoutARestart() {
+      // Arrange: read_records lent to workforce-cost, and a marked call answered under it
+      lend(LENT_TO_WORKFORCE_COST);
+      JsonNode before =
+          lending.resultJson(
+              lending.callTool(
+                  noraThroughPartner, "read_records", Map.of(), lentTo("workforce-cost")));
+
+      // Act: the controller writes the version's file again without that lending
+      lend(LENT_TO_BUDGET_VIEW);
+      JsonNode after =
+          lending.resultJson(
+              lending.callTool(
+                  noraThroughPartner, "read_records", Map.of(), lentTo("workforce-cost")));
+
+      // Assert: answered while lent, and the same running server denies the next call silently
+      assertThat(before.path("row_count").asInt()).isEqualTo(5);
+      assertThat(after.path("row_count").asInt()).isZero();
+      assertThat(after.path("rules")).isEmpty();
+    }
+
+    /** {@code lent.json} as the controller writes it into the version's lending Secret. */
+    private static void lend(String file) {
+      try {
+        Files.writeString(LENDING.resolve(Lent.FILE), file);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+
+    private static Path lendingDirectory() {
+      try {
+        return Files.createTempDirectory("aisolate-lending");
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+  }
+
   /** The _meta an airlock pod of this release sends for the airlock's v1. */
   private static Map<String, Object> pin(String airlock) {
     return Map.of("airlock", airlock, "version", "v1", "revision", REVISION);
+  }
+
+  /**
+   * The _meta founders-finance's airlock pod sends for a call it relays from its lending entry: the
+   * pin of its v1 and the borrowing airlock.
+   */
+  private static Map<String, Object> lentTo(String borrower) {
+    return Map.of(
+        "airlock", "founders-finance", "version", "v1", "revision", REVISION, "borrower", borrower);
   }
 
   private static List<String> names(JsonNode tools) {

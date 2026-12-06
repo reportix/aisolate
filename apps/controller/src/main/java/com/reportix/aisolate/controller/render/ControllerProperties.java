@@ -34,7 +34,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param gateway the chart's {@code platform.gateway}, the limits of every gateway's pod; absent:
  *     the defaults
  * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
- *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
+ *     version's door and its lending entry to its tools, at least {@code airlockPods.replicas}; the
+ *     default when absent
  * @param lending the chart's {@code platform.lending}: from how many airlocks a version may borrow
  *     tools; the default when absent
  */
@@ -352,7 +353,9 @@ public record ControllerProperties(
 
   /**
    * @param callsPerMinute the chart's {@code platform.tools.callsPerMinute}: the calls a person may
-   *     make through a version's door in any 60 seconds, which that version's airlock pods share
+   *     make through a version's door in any 60 seconds, which that version's airlock pods share,
+   *     and through its lending entry in the same window, so every chat version's airlock pods are
+   *     told it, door or none
    */
   public record Tools(@DefaultValue("30") int callsPerMinute) {
     public Tools {

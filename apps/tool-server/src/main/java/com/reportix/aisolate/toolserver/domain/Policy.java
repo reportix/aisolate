@@ -6,9 +6,10 @@ import java.util.List;
 /**
  * One airlock version at one revision as the release's documents describe it: who may call (its
  * space's roles and its airlock's own, through its airlock's callers, or through its tool callers
- * for a call relayed from its door; of those, a draft's testers alone) and which tools it declares.
- * The rules and the data sources are not part of it: the rules ship in the version's code, the data
- * sources are this pod's.
+ * for a call relayed from its door, or through any client for a call relayed from its lending
+ * entry; of those, a draft's testers alone) and which tools it declares. The rules and the data
+ * sources are not part of it: the rules ship in the version's code, the data sources are this
+ * pod's; nor is what it lends, which its lent file says at each call ({@link LentSource}).
  *
  * @param version the version's label within its airlock, for example {@code v1}
  * @param access its space's roles and its airlock's own, exact, its callers, its machine clients

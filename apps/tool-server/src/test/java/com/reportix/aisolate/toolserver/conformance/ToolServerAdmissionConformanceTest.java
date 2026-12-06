@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
+import com.reportix.aisolate.config.Lent;
 import com.reportix.aisolate.identity.IdentityProperties;
 import com.reportix.aisolate.identity.Principal;
 import com.reportix.aisolate.sdk.Entity;
@@ -16,6 +17,7 @@ import com.reportix.aisolate.sdk.ToolPlugin;
 import com.reportix.aisolate.toolserver.application.GovernedToolsConfig;
 import com.reportix.aisolate.toolserver.domain.CustomerDataSources;
 import com.reportix.aisolate.toolserver.domain.GovernedQueryService;
+import com.reportix.aisolate.toolserver.domain.LentSource;
 import com.reportix.aisolate.toolserver.domain.PluginCatalog;
 import com.reportix.aisolate.toolserver.domain.PolicySource;
 import com.reportix.aisolate.toolserver.domain.UserToken;
@@ -29,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -39,9 +42,10 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * {@code conformance/cases/admission/tool-server.json}: gate 5 before any lookup or query, through
  * {@code GovernedQueryService.call} with the served policies and plugins publishing the tools, a
- * call from the door judged by the door's admission. The plugins declare no entity and the server
- * has no data source, so a refused call that reached any lookup would fail instead of answering the
- * empty result.
+ * call from the door judged by the door's admission and a lent call by the lending form, against
+ * the file's {@code lent} or the case's own. The plugins declare no entity and the server has no
+ * data source, so a refused call that reached any lookup would fail instead of answering the empty
+ * result.
  */
 class ToolServerAdmissionConformanceTest {
 
@@ -60,9 +64,20 @@ class ToolServerAdmissionConformanceTest {
     List<String> reached = new ArrayList<>();
     PluginCatalog catalog = new PluginCatalog(plugins(reached), List.of());
     SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    // The object's text, so that a lent that is not the controller's is read as such a file would
+    // be
+    String lentFile =
+        JSON.writeValueAsString(testCase.has("lent") ? testCase.path("lent") : FILE.path("lent"));
+    AtomicInteger lentReads = new AtomicInteger();
+    LentSource lent =
+        () -> {
+          lentReads.incrementAndGet();
+          return Lent.parse(lentFile);
+        };
     GovernedQueryService service =
         new GovernedQueryService(
             new PolicySource(configuration()),
+            lent,
             new CustomerDataSources(Map.of()),
             new RulesEvaluator(),
             new SqlCompiler(),
@@ -73,8 +88,9 @@ class ToolServerAdmissionConformanceTest {
     Map<String, Object> claims =
         (Map<String, Object>) ConformanceCases.value(testCase.path("claims"));
     JsonNode meta = testCase.path("meta");
-    // The server's own reading of the mark, so a mistyped one is judged here as the server does.
+    // The server's own reading of the marks, so a mistyped one is judged here as the server does.
     boolean door = GovernedToolsConfig.readDoor((Map<?, ?>) ConformanceCases.value(meta));
+    String borrower = GovernedToolsConfig.readBorrower((Map<?, ?>) ConformanceCases.value(meta));
     String tool = testCase.path("tool").asString();
     JsonNode expect = testCase.path("expect");
 
@@ -86,10 +102,16 @@ class ToolServerAdmissionConformanceTest {
             pin(meta, "version"),
             pin(meta, "revision"),
             door,
+            borrower,
             tool,
             Map.of());
 
-    // Assert
+    // Assert: the file is read at most once, and only for a call that carries the lending's mark
+    // alone once its pin found a policy: any other call costs no read
+    boolean pinned =
+        expect.path("admitted").booleanValue()
+            || !"none".equals(expect.path("metric").path("airlock").asString());
+    assertThat(lentReads.get()).isLessThanOrEqualTo(borrower != null && !door && pinned ? 1 : 0);
     if (expect.path("admitted").booleanValue()) {
       assertThat(reached).containsExactly(tool);
       return;
