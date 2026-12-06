@@ -73,7 +73,26 @@ path](security.md#the-lending-entrys-path)), has a root span named `lending <spa
 handshake have no `admission` span, since they judge no one for a line; a call has one, and, when it is relayed, one
 `tool <name>` span with the tool server's spans under it as for a question. A request the 404 refuses has no `lending`
 root. Its `traceparent` and `tracestate` are taken when the request proves a borrowing pod, so the lent call's spans
-join the borrowing exchange's trace and its audit line's `trace_id` is that trace's; no airlock pod sends them yet.
+join the borrowing exchange's trace and its audit line's `trace_id` is that trace's; the airlock pod of a borrowing
+airlock sends them ([A borrowing exchange](#a-borrowing-exchange)).
+
+### A borrowing exchange
+
+An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) has two more
+kinds of span. After `admission`, and before the context preparators, one `borrowed tools` span covers the lists of the
+lending airlocks, which are sent all at once: each list carries that span's `traceparent` (and `tracestate`, when there
+is one, never `baggage`), so each lending pod's spans of the list are under it. The version of an airlock that borrows
+nothing, or whose `borrowed.json` lends none of its borrowed tools, has no such span. Then each borrowed call the model
+makes is one `tool <airlock>/<tool>` span (`tool hr-contracts/read_headcount`), under Spring AI's `execute_tool`, as an
+own tool's is, with `aisolate.tool` the same name, `aisolate.rows` and `aisolate.lender`, the lending airlock's id
+(`hr-contracts`); an own tool's span has no `aisolate.lender`. The call sends that span's `traceparent`, so the lending
+pod's `lending` span, its `admission`, its `tool` span and the tool server's spans under them, join the exchange's
+trace, and the `trace_id` of the borrowing exchange's line and of the lending airlock's line for that call are one.
+The span holds no secret, no token, no argument and no row: the lending's secret is in no span.
+
+The trace page of such an exchange, in the AIsolate UI, answers `spans_status` `gone` while the trace holds the spans of
+a second space, as a lending between two spaces makes it: the page reads a trace as one space's ([API, Traces](api.md#get-v1tracestrace_id)).
+What each team sees of a joined trace is a later release's.
 
 A memory's `remember` is optional: in Java a default that does nothing, in Python `@memory` needs `recall` alone
 ([Develop, Conversations](develop.md#conversations)). A memory without one still leaves the same span after the
@@ -208,7 +227,9 @@ backend also answers `/readyz` on its API port, which the AIsolate UI probes.
 | `aisolate_door_calls_total` | `airlock`, `version`, `tool`, `outcome` | Calls the door relayed to the version's tools, one per `tool_call` line, by the version's own tool names (a closed set) and `outcome` `answered` or `error`. Counted here alone: not in `aisolate_exchanges_total`, which counts a refusal at the door as any refusal |
 | `aisolate_lending_calls_total` | `airlock`, `version`, `borrower`, `tool`, `outcome` | Calls the lending entry relayed to the version's tools, one per `tool_call` line that names a borrower, by the version's own tool names and the borrowing airlock's id, `outcome` `answered` or `error`. Counted here alone: not in `aisolate_door_calls_total` |
 | `aisolate_lending_refusals_total` | `airlock`, `version`, `borrower`, `reason` | Calls the lending entry refused, one per `refusal` line that names a borrower, `reason` `role`, `tester`, `tool` or `limit`; counted in `aisolate_exchanges_total` and `aisolate_refusals_total` as any refusal is. A request that leaves no line (a list, the handshake, a 404, a 401, a 400, a 413, a `-32601` or `-32603`, a 503) counts in neither lending series |
-| `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made |
+| `aisolate_tool_calls_total` | `airlock`, `version`, `tool` | Tool calls the model made, a borrowed one among them, by its documents' name (`hr-contracts/read_headcount`) |
+| `aisolate_borrowing_calls_total` | `airlock`, `version`, `lender`, `tool`, `outcome` | The borrowed calls an exchange made, one per tool entry of the exchange's line that names a lender, by the lending airlock's id, the documents' name of the tool and `outcome` `answered` or the entry's error word (`failed`, `not_lent`, `lender_unreachable` or `limit`). Counted in `aisolate_tool_calls_total` as well, as any call is |
+| `aisolate_borrowing_unavailable_total` | `airlock`, `version`, `lender`, `tool`, `reason` | The borrowed tools an exchange did not offer, one per entry of its line's `unavailable`, by the airlock its tool's name says lends it, the name and `reason` `not_lent`, `lender_unreachable` or `failed`. Counted nowhere else: such a tool is no call. Every label is of a closed set, the version's own `spec.tools` and these words |
 | `aisolate_exchange_duration_seconds` | `airlock`, `version` | Exchanges from admission to the last event, a histogram (`_bucket`) |
 | `aisolate_gateway_requests_total` | `airlock`, `version`, `model`, `outcome` | Gateway pods: the requests that reached a model, counted when their answer line is written: `answered`, `upstream_error`, `cut`, `aborted` or `timeout`, as the line says. `model` is the gateway's id of the model, a closed set; the series is counted whether or not the buffer kept the line |
 | `gen_ai_client_token_usage_total` | `airlock`, `version`, `gen_ai_token_type`, Spring AI's model labels | Tokens the model calls used, a gateway's included, from the counts its model's server reported (none when it reported none): `input`, `output`, `total`. A Bedrock model's `gen_ai_system` is `bedrock_converse`, in both runtimes |

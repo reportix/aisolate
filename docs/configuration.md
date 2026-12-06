@@ -225,7 +225,8 @@ which it does for every chat version and for no gateway. The Java airlock's prop
 variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port `aisolate.lending.port`, 8082; the
 Python airlock reads the variable and serves the port as a third server of its own. On it `POST /lending/mcp` is the
 lending entry, which a borrowing airlock's pod asks for the tools this version lends it ([Security, The lending entry's
-path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no airlock pod calls it yet. A
+path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and the airlock pod of a borrowing airlock calls it
+([The borrowing side](#the-borrowing-side)). A
 request that is not a proven request to `/lending/mcp` is a 404, as is the lending path on the chat port; a chat version
 that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
 covers](security.md#the-lending-entrys-path)).
@@ -254,7 +255,24 @@ no version's revision (the `status.revision` of the `Space` and of every `Airloc
 change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
 ([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082
-(above); no airlock pod calls it yet.
+(above); the borrowing airlock's pod calls it ([The borrowing side](#the-borrowing-side)).
+
+**The borrowing side.** The airlock pod of a chat version that lists a borrowed tool in its `spec.tools`
+([Documents, A borrowed tool](documents.md#a-borrowed-tool)) reads `borrowed.json` at each exchange, once, as the
+exchange starts, and keeps nothing of it, of a list or of an answer for the next: a lending made, moved or withdrawn
+holds at the next exchange, and the kubelet's refresh of the Secret (about a minute) is the only delay. A version that
+lists no borrowed tool never reads the file. The file is read whole or not at all: it is the controller's, or the pod
+borrows nothing. Among what the reader checks, each entry's `url` must equal, exactly, the address its own `space`,
+`airlock` and `version` give, `http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`. A file that names any other
+address lends nothing, so the person's token goes to the lending pod's address alone. An absent or unreadable file
+lends nothing, and each tool the version borrows is then told to the person as `not_lent`. The exchange lists each
+lending airlock once, all at once, for 3 seconds at most (or the exchange's time left, when that is less), and each
+borrowed call waits 20 seconds at most (or the time left): the same limit as a call to the version's own tool server.
+Neither is a setting; there is no retry. The pod sends the lending's secret in `AIsolate-Lending` to that address and
+to no other, and writes it in no log line, span, exception message, metric or audit line. The chart renders
+nothing more for this: the egress rule and the mount are the controller's ([Lending between
+airlocks](security.md#lending-between-airlocks)). What the exchange does with the answers: [Security, A borrowed
+call](security.md#a-borrowed-call).
 
 ### A gateway pod
 

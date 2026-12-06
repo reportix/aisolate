@@ -85,6 +85,17 @@ follows the same order. Who may ask is not part of it: the airlock's access says
 
 The folders are a convention of the template; AIsolate reads a class's stage from the interface it implements.
 
+## Borrowing
+
+An airlock can use tools another airlock lends it. The lending airlock's team names who may borrow, and which tools, in
+its `Airlock`; the borrowing version lists a borrowed tool in its `spec.tools` as `<airlock>/<tool>`. At each exchange
+the borrowing airlock's pod lists the tools lent to the person who asks, offers each to its model as `<airlock>__<tool>`,
+calls it at the lending airlock's pod with the person's own token, makes the rows an evidence of the exchange, and
+records the lending airlock on its audit line. The lending airlock's own rules decide what the person sees: the rows are
+the person's, never the borrowing airlock's. A borrowed tool it could not offer is told to the person, with its reason.
+What it sends, what it keeps and what it risks: [Security, A borrowed call](security.md#a-borrowed-call). Writing the
+tool: [Documents, A borrowed tool](documents.md#a-borrowed-tool).
+
 ## Roles
 
 | Role | Granted by | Does |

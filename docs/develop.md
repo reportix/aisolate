@@ -127,7 +127,14 @@ Ids are known only at run time: a deploy never checks them.
 AIsolate's grounding writes every figure of the answer in from the
 evidence and flags every number the model typed itself, and every value of a fact column
 ([Verification](verification.md)). A verifier gets the grounded answer and each evidence as JSON text
-(`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); Java project code reads
+(`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an evidence names the
+airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python, `hr-contracts` for a tool
+the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own tool's result and for
+passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the rows are the lending
+airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
+`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed tool's
+result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an own
+tool's. Java project code reads
 it with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
 `{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
 its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
