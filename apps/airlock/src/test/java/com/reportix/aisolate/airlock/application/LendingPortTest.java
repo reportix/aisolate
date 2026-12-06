@@ -136,8 +136,13 @@ class LendingPortTest {
 
   private static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
 
-  /** The methods Spring Security's 401 names in Allow when the connector refuses a TRACE. */
-  private static final String ALLOWED = "HEAD, DELETE, POST, GET, OPTIONS, PUT";
+  /**
+   * The methods Spring Security's 401 names in Allow when the connector refuses a TRACE. Tomcat
+   * lists them from a HashSet (StandardWrapper.getServletMethods), so their order is none the pod
+   * fixes: a Tomcat or JDK bump may change it.
+   */
+  private static final Set<String> ALLOWED =
+      Set.of("HEAD", "DELETE", "POST", "GET", "OPTIONS", "PUT");
 
   /** The logger of the connector's parsing, which quotes a header line it refuses whole. */
   private static final String PARSING_LOGGER = "org.apache.coyote.http11.Http11Processor";
@@ -383,7 +388,10 @@ class LendingPortTest {
         .containsExactly(
             "Bearer"
                 + " resource_metadata=\"http://localhost:8080/.well-known/oauth-protected-resource\"");
-    assertThat(answer.header("Allow")).containsExactly(ALLOWED);
+    assertThat(answer.header("Allow"))
+        .singleElement()
+        .satisfies(
+            allow -> assertThat(allow.split(",\\s*")).containsExactlyInAnyOrderElementsOf(ALLOWED));
     assertThat(answer.body()).isEqualTo("{\"status\":401,\"title\":\"Unauthorized\"}");
     assertThat(audit.lines()).isEmpty();
     assertNoLineHolds(output, SECRET, Lent.sha256Hex(SECRET));
