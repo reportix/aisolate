@@ -98,11 +98,12 @@ public final class LendingGate {
   }
 
   /**
-   * The 404 of Decision 2, written whole: whatever the pod set on the response before is dropped,
-   * so every cause answers the same bytes. Written before Spring Security, as the lending port's
-   * filter writes it, it holds no header of the pod's; within Spring Security's chain, its header
-   * writer would add its own when the response is sent. Written as bytes, so the container adds no
-   * charset to its type.
+   * The lending port's 404, written whole: the one answer for whatever on that port the entry does
+   * not serve, and for {@link #PATH} on any other port. Whatever the pod set on the response before
+   * is dropped, so every cause answers the same bytes. Written before Spring Security, as the
+   * lending port's filter writes it, it holds no header of the pod's; within Spring Security's
+   * chain, its header writer would add its own when the response is sent. Written as bytes, so the
+   * container adds no charset to its type.
    */
   public static void notFound(HttpServletResponse response) throws IOException {
     response.reset();
