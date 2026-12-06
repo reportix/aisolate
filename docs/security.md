@@ -111,9 +111,9 @@ the `tool_call` line.
 An airlock that lends tools of one of its versions ([Documents, An airlock's lending](documents.md#an-airlocks-lending))
 serves them at that version's airlock pod, `POST :8082/lending/mcp`, to the airlock pod of a borrowing airlock. The
 request holds the lending's secret in `AIsolate-Lending`, the version the borrowing pod runs in
-`AIsolate-Borrowing-Version` and the person's own token. The pod that serves it is the lending airlock's; no airlock
-pod makes that request yet. No model, handler, context preparator or verifier runs at the
-entry: the pod admits the request, relays the call to its own MCP server and writes the call's line, as at the door.
+`AIsolate-Borrowing-Version` and the person's own token. The pod that serves it is the lending airlock's; no airlock pod
+makes that request yet. No model, handler, context preparator or verifier runs at the entry: the pod admits the request,
+relays the call to its own MCP server and writes the call's line, as at the door.
 
 ```mermaid
 sequenceDiagram
@@ -742,22 +742,21 @@ of what every airlock's context preparators read, and on an airlock only those w
 
 ## Audit trail
 
-Every chat request leaves one line, written by the airlock pod: one for each exchange that ran, answered or
-not, and one for each request the airlock refused with a 403. A request at the door to an airlock's tools leaves one
-as well: a `tool_call` line for each call it relayed, and a `refusal` line for each it refused after its token was
-valid (a 403, an unlisted tool, a call past the limit). A request at the lending entry of a lending airlock's pod,
-which no airlock pod makes yet, leaves the same lines and says which airlock it came from ([A lent
-call](#a-lent-call)). A line is one JSON object, so it can be searched
-and counted without parsing prose. It records who asked which airlock, what came of it and what it
-cost. It never holds a row, a passage, a token or a prompt: the tools called, the number of rows each returned and a hash
-of them, the evidence ids, the verifiers' verdicts, how many of the answer's figures are sourced. What it does
-hold is the text of the exchange: the question, the answer, the answer's grounding and each tool call's arguments,
+Every chat request leaves one line, written by the airlock pod: one for each exchange that ran, answered or not, and one
+for each request the airlock refused with a 403. A request at the door to an airlock's tools leaves one as well: a
+`tool_call` line for each call it relayed, and a `refusal` line for each it refused after its token was valid (a 403, an
+unlisted tool, a call past the limit). A request at the lending entry of a lending airlock's pod, which no airlock pod
+makes yet, leaves the same lines and says which airlock it came from ([A lent call](#a-lent-call)). A line is one JSON
+object, so it can be searched and counted without parsing prose. It records who asked which airlock, what came of it and
+what it cost. It never holds a row, a passage, a token or a prompt: the tools called, the number of rows each returned
+and a hash of them, the evidence ids, the verifiers' verdicts, how many of the answer's figures are sourced. What it
+does hold is the text of the exchange: the question, the answer, the answer's grounding and each tool call's arguments,
 which would make the trail as sensitive as the conversations themselves. A pod with the backend therefore seals that
 text with the public key of the person who asked, and writes a line that holds none of it in clear ([Sealed
-text](#sealed-text)). A pod without the backend (`headless`) has no key to seal with and writes the text in clear:
-there the trail is as sensitive as the conversations. So is a **development install** (`platform.audit.text: clear`,
-[Audit, A development install](audit.md#a-development-install)), whose pods write the text in clear to the backend
-too: the admin, the auditors and each space's developers read it, and the AIsolate UI says so on every page.
+text](#sealed-text)). A pod without the backend (`headless`) has no key to seal with and writes the text in clear: there
+the trail is as sensitive as the conversations. So is a **development install** (`platform.audit.text: clear`, [Audit, A
+development install](audit.md#a-development-install)), whose pods write the text in clear to the backend too: the admin,
+the auditors and each space's developers read it, and the AIsolate UI says so on every page.
 
 Where it goes: AIsolate keeps it. The airlock pod hands every line to the backend, which stores it in an
 append-only table chained per airlock ([Audit](audit.md)); the AIsolate UI's **Audit** page and the API
@@ -793,7 +792,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
 | `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403, or at the door or the lending entry a refused call) or `error`. A `tool_call` line's is `answered` when the MCP server returned a result, one with no rows included, and `error` when the call failed, its kind in the tool's `error` |
 | `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none); at the door the same three, with the airlock's `toolCallers` in the place of its callers, and two more: `tool` (the call names a tool the version does not list) and `limit` (the person has made their pod's share of `platform.tools.callsPerMinute` in the last minute: the whole figure on one replica, else `max(1, ⌊figure ÷ replicas⌋)` per pod). At the lending entry the reasons are `role`, `tester`, `tool` and `limit`, with the lending airlock's own `access.roles`, `access.clients` and testers, and never `client`. An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
-| `tools` | A `tool_call` line's holds its one call, an exchange's entry as below ([A call at the door](#a-call-at-the-door)); a refusal at the door's or the lending entry's holds none or the one call it refused, with its `name` and `args` alone, the rest `null`. An exchange's: one entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
+| `tools` | A `tool_call` line's holds its one call, an exchange's entry as below ([A call at the door](#a-call-at-the-door)); a refusal at the door's holds none or the one call it refused, a refusal at the lending entry's the one call it refused, with its `name` and `args` alone, the rest `null`. An exchange's: one entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
 | `verifiers` | One entry per verifier of the airlock: `name` and `verdict` (`PASS`, `WARN` or `FAIL`) |
 | `figures` | The answer's figures by provenance, `sourced`, `computed`, `unsourced` and `mismatch`, a table counting once ([Verification](verification.md)): counts, never a value. `null` when nothing was answered |
@@ -859,11 +858,11 @@ one, as at the door.
 `borrower.version` is stated by the borrowing pod in `AIsolate-Borrowing-Version`, and the entry checks only that it is
 a version's label, so it can go readable on a line. Nothing proves it: a pod that holds a lending's secret can state any
 label, and `borrower.space` and `borrower.airlock` are the borrowing airlock's, as the lending names it, which the
-secret proves. A list and the
-handshake leave no line, and neither does a request the entry refuses before the person is known (the 404, the 401, a
-stated version that is no label, a body the door would refuse, the 503 of a call that cannot be recorded, a method the
-entry does not serve). A lent call counts once in `aisolate_lending_calls_total`, not in `aisolate_door_calls_total`,
-and its refusal once more in `aisolate_lending_refusals_total` ([Observability, Metrics](observability.md#metrics)).
+secret proves. A list and the handshake leave no line, and neither does a request the entry refuses before the person is
+known (the 404, the 401, a stated version that is no label, a body the door would refuse, the 503 of a call that cannot
+be recorded, a method the entry does not serve). A lent call counts once in `aisolate_lending_calls_total`, not in
+`aisolate_door_calls_total`, and its refusal once more in `aisolate_lending_refusals_total` ([Observability,
+Metrics](observability.md#metrics)).
 
 ### Sealed text
 
@@ -1044,10 +1043,9 @@ line already names the version that answered, and a draft's refusal is one more 
 
 - Bulk reading through the door. A person's token can take up to 100 rows per call and, by default, 30 calls a minute
   from an airlock that names the client as a tool caller. The rules bound what is visible, the limit bounds the pace,
-  and every call is on record with the hash of its rows. The limit is per person (the token's `sub`) and per version, and
-  the person's calls through the version's lending entry count in the same window, its pods each admitting their
-  share, so a person with several tokens of one `sub` shares one limit, and two
-  versions of an airlock have two.
+  and every call is on record with the hash of its rows. The limit is per person (the token's `sub`) and per version,
+  its pods each admitting their share, so a person with several tokens of one `sub` shares one limit, and two versions
+  of an airlock have two. A person's calls through the version's lending entry count in the same window.
 - What an outside agent says is its own. Through the door an agent gets rows, not an answer: AIsolate grounds nothing
   an agent builds from them, and the rows go on to whatever model that agent uses.
 - A stolen token. Through a tool caller it reads rows as that person until it expires, within the rules of that
@@ -1063,9 +1061,9 @@ line already names the version that answered, and a draft's refusal is one more 
   NetworkPolicy lets through, also chooses the `trace_id` on the lending airlock's line, since a proven pod's trace is
   taken ([Observability, Traces](observability.md#traces)).
 - Lending shows the lending team who uses the borrowing airlock. A lent call's line names the borrowing airlock, the
-  version it states, the person's e-mail and the client, for every call that reaches the lending airlock's tools. Whoever reads the namespace's
-  Secrets reads the lending secrets (`lending.<lender>.<borrower>`); a call still needs a person's token and a pod
-  the NetworkPolicy lets through, and the secret proves the airlock asking, not the person.
+  version it states, the person's e-mail and the client, for every call that reaches the lending airlock's tools.
+  Whoever reads the namespace's Secrets reads the lending secrets (`lending.<lender>.<borrower>`); a call still needs a
+  person's token and a pod the NetworkPolicy lets through, and the secret proves the airlock asking, not the person.
 - Sealing protects the line the pod writes, not the exchange. An airlock's handlers see the question and the answer
   while the exchange runs, and a handler that logs, posts or stores what it sees defeats the seal: the airlock's
   developer answers for that code.

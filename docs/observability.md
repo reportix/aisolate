@@ -139,8 +139,8 @@ and the answer line side by side, and an answer line stored alone as the answer,
 
 ### What never goes into a span
 
-No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, lending secret, e-mail, user,
-conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
+No question, answer, prompt, completion, passage, row, figure's value, SQL statement, token, lending secret, e-mail,
+user, conversation id or role: the audit line names the user and the trace. The `exchange` span counts the answer's figures by
 provenance, never what they are. Spring Security makes no spans here: its spans list the caller's roles, and
 in a small team a role names one person. A span that failed has status ERROR and `error.type`, the exception's
 class (in Python its name, without its module), and no message and no exception event: an exception's message may

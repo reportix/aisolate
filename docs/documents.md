@@ -460,13 +460,12 @@ compiled: [Rules become SQL](security.md#rules-become-sql).
 
 A version's **revision** is twelve hex digits of the SHA-256 of the documents it serves: the `Global`, its `Space`, its
 `Airlock` without its `lending` block, and itself. Both of its pods carry it (`AISOLATE_CONFIG_REVISION`), every
-response carries `x-aisolate-revision` (but for the lending port's 404 and the chat port's at `/lending/mcp`:
-[Security, The lending entry's path](security.md#the-lending-entrys-path)), every MCP call carries `_meta.revision`,
-and every evidence's `rule_version`
-starts with it. A change to a version restarts only that version's pods; a change to an airlock restarts the pods of
-its versions (a change to its `lending` block restarts none), a change to a space those of every version in it, a
-change to a global LLM or data source every version's. The MCP server answers only for the revision it loaded, so an
-exchange that spans a rollout may end in "I don't know".
+response carries `x-aisolate-revision` (but for the lending port's 404 and the chat port's at `/lending/mcp`: [Security,
+The lending entry's path](security.md#the-lending-entrys-path)), every MCP call carries `_meta.revision`, and every
+evidence's `rule_version` starts with it. A change to a version restarts only that version's pods; a change to an
+airlock restarts the pods of its versions (a change to its `lending` block restarts none), a change to a space those of
+every version in it, a change to a global LLM or data source every version's. The MCP server answers only for the
+revision it loaded, so an exchange that spans a rollout may end in "I don't know".
 
 ## Validation
 

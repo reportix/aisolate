@@ -430,19 +430,18 @@ applied again. The migration also lets the audit table take `tool_call` lines.
 The same upgrade gives the controller `platform.tools.callsPerMinute` (default 30), and **the controller refuses to
 start when it is below 1 or below `platform.airlock.replicas`** (`platform.tools.callsPerMinute is at least
 platform.airlock.replicas, 3, not 2`), whether or not any airlock opens a door, so that a version's airlock pods, each
-admitting its share, together never pass the figure ([Configuration](configuration.md#controller)): an install
-that runs more than 30 airlock replicas raises the limit before it upgrades. The chart refuses the same at render.
-Every chat version's airlock pods carry `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS`, a gateway's pods
-neither, and a change of the limit or of `platform.airlock.replicas` restarts them (`Recreate`: the airlock answers
-nothing meanwhile). Naming the first tool callers adds no variable, but it changes the airlock's documents, so the
-pods of
-its versions restart once ([Configuration, The door to the tools](configuration.md#network-and-egress)).
+admitting its share, together never pass the figure ([Configuration](configuration.md#controller)): an install that runs
+more than 30 airlock replicas raises the limit before it upgrades. The chart refuses the same at render. Every chat
+version's airlock pods carry `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS`, a gateway's pods neither, and
+a change of the limit or of `platform.airlock.replicas` restarts them (`Recreate`: the airlock answers nothing
+meanwhile). Naming the first tool callers adds no variable, but it changes the airlock's documents, so the pods of its
+versions restart once ([Configuration, The door to the tools](configuration.md#network-and-egress)).
 
 Apply the CRDs in the same way before the upgrade that brings lending: until the `Airlock` definition lists
 `spec.lending`, the API server drops the block in silence. That upgrade also changes the pod template of every chat
-version (a port, a volume, a mount and three variables: the lending directory and the two limit variables), so each
-chat version's pods restart once, under the same `Recreate`
-strategy ([Configuration, Lending](configuration.md#lending)).
+version (a port, a volume, a mount and the lending directory's variable; a chat version whose airlock names no tool
+callers also gains the two limit variables, which a version with a door already had), so each chat version's pods
+restart once, under the same `Recreate` strategy ([Configuration, Lending](configuration.md#lending)).
 
 **With the chart's Keycloak and its demo cast, chart 0.2.20 adds the demo machine client `reporting`** to the users
 realm, for a gateway's on-behalf-of opt-in, its secret the key `reporting-secret` of Keycloak's Secret. The Secret

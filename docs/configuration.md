@@ -220,15 +220,14 @@ Secret holds two files, always both:
 The MCP server mounts `lent.json` alone, so it holds hashes and no secret. Every chat version of a borrowing airlock
 holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
 
-**The lending entry.** The airlock pod serves the lending port, 8082, whenever the controller names a lending
-directory, which it does for every chat version and for no gateway. The Java airlock's property is
-`aisolate.lending.dir` (the variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port
-`aisolate.lending.port`, 8082; the Python airlock reads the variable and serves the port as a third server of its own.
-On it `POST /lending/mcp` is the lending entry, which a borrowing airlock's pod asks for the tools this version lends it
-([Security, The lending entry's path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no
-airlock pod calls it yet. A request that is not a proven request to `/lending/mcp` is a 404, as is the lending path on
-the chat port; a chat
-version that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
+**The lending entry.** The airlock pod serves the lending port, 8082, whenever the controller names a lending directory,
+which it does for every chat version and for no gateway. The Java airlock's property is `aisolate.lending.dir` (the
+variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port `aisolate.lending.port`, 8082; the
+Python airlock reads the variable and serves the port as a third server of its own. On it `POST /lending/mcp` is the
+lending entry, which a borrowing airlock's pod asks for the tools this version lends it ([Security, The lending entry's
+path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no airlock pod calls it yet. A
+request that is not a proven request to `/lending/mcp` is a 404, as is the lending path on the chat port; a chat version
+that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
 covers](security.md#the-lending-entrys-path)).
 
 Both pods read `lent.json` at each request, and nothing is cached between two: the airlock pod for each request at the
@@ -292,13 +291,12 @@ takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEW
 ### Network and egress
 
 - **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are rendered
-  on the airlock pods of every chat version, since each serves the lending entry, which shares the person's limit
-  with the door, and making or withdrawing a lending restarts no pod; a gateway's pods get neither and are untouched.
-  Those pods (`Recreate`) restart when `platform.tools.callsPerMinute` or the replica count changes. A version whose
-  airlock names no `toolCallers` still serves no door (404): the door is decided by `toolCallers` in its documents, not
-  by the variables.
-  The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP server's
-  NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
+  on the airlock pods of every chat version, since each serves the lending entry, which shares the person's limit with
+  the door, and making or withdrawing a lending restarts no pod; a gateway's pods get neither and are untouched. Those
+  pods (`Recreate`) restart when `platform.tools.callsPerMinute` or the replica count changes. A version whose airlock
+  names no `toolCallers` still serves no door (404): the door is decided by `toolCallers` in its documents, not by the
+  variables. The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP
+  server's NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
   NetworkPolicy.
 - **Lending.** A lending adds an ingress rule to the NetworkPolicy of the lending version's airlock
   pod, from the airlock pods of the borrowing airlock (every version of it, selected by its airlock's id), and an
@@ -339,13 +337,13 @@ checks](release.md#what-the-controller-checks)). The value is read exactly: any 
 `Geo-graphy` included, refuses to bind and the controller does not start. It judges `provider: bedrock` models
 only.
 `tools.callsPerMinute`, the chart's `platform.tools.callsPerMinute` (default 30): the calls one person may make in a
-minute through one version's door to its tools, with their calls to that version through its lending
-entry, one window for both. The airlock pods of a version share it, each admitting its share,
-`max(1, ⌊figure ÷ replicas⌋)`, so the controller refuses to start when it is below 1 or below
-`platform.airlock.replicas` (`platform.tools.callsPerMinute is at least platform.airlock.replicas, 3, not 2`): a
-version's pods together would pass the figure otherwise. The refusal is install-wide, not per airlock: with the
-default of 30, more than 30 airlock replicas stops the controller whether or not any airlock opens a door, and an
-install that needs more replicas raises the limit. The chart refuses it at render too.
+minute through one version's door to its tools, with their calls to that version through its lending entry, one window
+for both. The airlock pods of a version share it, each admitting its share, `max(1, ⌊figure ÷ replicas⌋)`, so the
+controller refuses to start when it is below 1 or below `platform.airlock.replicas` (`platform.tools.callsPerMinute is
+at least platform.airlock.replicas, 3, not 2`): a version's pods together would pass the figure otherwise. The refusal
+is install-wide, not per airlock: with the default of 30, more than 30 airlock replicas stops the controller whether or
+not any airlock opens a door, and an install that needs more replicas raises the limit. The chart refuses it at render
+too.
 `lending.maxAirlocks`, the chart's `platform.lending.maxAirlocks` (default 8, at least 1): the most airlocks one
 version borrows tools from. The tools of the airlocks past it, counted in the order the version's `spec.tools` first
 names them, are left out and told in the version's `status.problems`, and the others stay; a value below 1 refuses to
