@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx2
+from aisolate_runtime.config import BorrowedTool
 from prometheus_client import Counter, Gauge, Histogram
 
 from aisolate_airlock import jsonw, prompts, seal
@@ -90,7 +91,7 @@ def borrower(space: str, airlock: str, version: str) -> dict:
     return _checked_borrower({"space": space, "airlock": airlock, "version": version})
 
 
-_BORROWER_NAMES = ("space", "airlock", "version")
+_VERSION_NAMES = ("space", "airlock", "version")
 
 
 def _checked_borrower(given) -> dict:
@@ -99,22 +100,81 @@ def _checked_borrower(given) -> dict:
     this; a dict can be made without :func:`borrower`, so each builder checks again what it writes, as :func:`seal.seal`
     checks a key made without its factory. ``ValueError`` otherwise, naming the name whose value is no text when that is
     what is wrong."""
-    if not isinstance(given, dict) or tuple(given) != _BORROWER_NAMES:
-        raise ValueError("a borrower is its space, airlock and version, in that order")
-    for name in _BORROWER_NAMES:
+    return _checked_version("borrower", given)
+
+
+def _checked_version(what: str, given) -> dict:
+    """A copy of ``given`` when it is a ``dict`` of exactly ``space``, ``airlock`` and ``version``, in that order, each
+    a ``str``: a borrower's or a lender's. ``ValueError`` otherwise, ``what`` naming which it was to be."""
+    if not isinstance(given, dict) or tuple(given) != _VERSION_NAMES:
+        raise ValueError(f"a {what} is its space, airlock and version, in that order")
+    for name in _VERSION_NAMES:
         if not isinstance(given[name], str):
-            raise ValueError(f"a borrower's {name} is no text")
+            raise ValueError(f"a {what}'s {name} is no text")
     return dict(given)
+
+
+def lender(space: str, airlock: str, version: str) -> dict:
+    """``Lender``: the lending version of a borrowed call, as ``borrowed.json`` names it, its three keys in this order:
+    the lending airlock's space, its id and the label of the version the call went to. An exchange's tool entry names
+    it in ``lender``, right after ``name``, on a borrowed call's entry alone, whether the call answered or failed.
+    Readable on a sealed line as on a clear one: no part's additional authenticated data names it, so the trail's hash
+    chain, not the seal, keeps it as written. The lending entry's own line names the other end of the same call in
+    ``borrower`` (:func:`borrower`).
+
+    ``ValueError`` for a name that is None or no ``str``, naming which: the schema has no null in a lender, and its
+    airlock labels ``aisolate_borrowing_calls``."""
+    return _checked_lender({"space": space, "airlock": airlock, "version": version})
+
+
+def _checked_lender(given) -> dict:
+    """``given`` as :func:`lender` makes it, a copy of its own for the line, checked as :func:`_checked_borrower` checks
+    a borrower: the exchange's events carry it under ``_lender``, a dict made without :func:`lender`, and
+    ``borrowed.json``'s entry, which holds the lending secret and the address beside these three, must never be one."""
+    return _checked_version("lender", given)
+
+
+# Why a borrowed tool is not offered: a list's outcomes, never a call's.
+_UNAVAILABLE_ERRORS = ("not_lent", "lender_unreachable", "failed")
+
+
+def unavailable(name: str, error: str) -> dict:
+    """``Unavailable``: a borrowed tool the exchange did not offer, its documents' name ``<airlock>/<tool>`` and why:
+    ``not_lent``, its lending airlock does not lend it; ``lender_unreachable``, its lending airlock's list did not answer
+    in time, refused the connection or did not resolve; ``failed``, the list answered anything else. An exchange's line
+    lists them in ``unavailable``, in the order of the version's ``spec.tools``. None is a call: none is in ``tools``,
+    none counts among an exchange's calls. Readable on a sealed line as on a clear one, in no part's additional
+    authenticated data.
+
+    ``ValueError`` for a name that is no borrowed one and for a reason outside that set, None included, ending with what
+    it was: the schema has no such entry, and both label ``aisolate_borrowing_unavailable``, whose labels are of a
+    closed set."""
+    if BorrowedTool.parse(name) is None:
+        raise ValueError(f"a tool unavailable to borrow is named <airlock>/<tool>, not {name!r}")
+    if not isinstance(error, str) or error not in _UNAVAILABLE_ERRORS:
+        raise ValueError(f"a borrowed tool is unavailable for not_lent, lender_unreachable or failed, not {error!r}")
+    return {"name": name, "error": error}
+
+
+def _checked_unavailable(given) -> dict:
+    """``given`` as :func:`unavailable` makes it, a copy of its own for the line: a ``dict`` of exactly ``name`` and
+    ``error``, in that order, which :func:`unavailable` takes. ``ValueError`` otherwise."""
+    if not isinstance(given, dict) or tuple(given) != ("name", "error"):
+        raise ValueError("a tool unavailable is its name and why, in that order")
+    return unavailable(given["name"], given["error"])
 
 
 def _line(ts, event, trace_id, space, airlock, version, revision, user, client, conversation, question, answer,
           outcome, reason, tools, evidence, verifiers, figures, grounding, model, duration_ms, *, borrower=None,
-          format=None, caller_system_text=None) -> dict:
-    """In the schema's order, every field always present but ``borrower``, ``format`` and ``caller_system_text``, each
-    after ``client`` only when it is set: absent, not null, where it is not, so ``borrower`` on every line but the
-    lending entry's, the other two on a line of the chat endpoint. The three come last, as keywords, so a caller
-    passing the other fields in their order passes them as before. ``conversation`` the id the request named, None for
-    none; ``borrower`` as :func:`borrower` makes it, ``ValueError`` for any other."""
+          format=None, caller_system_text=None, unavailable=None) -> dict:
+    """In the schema's order, every field always present but ``borrower``, ``format``, ``caller_system_text`` and
+    ``unavailable``: the first three each after ``client``, ``unavailable`` after ``tools``, each only when it is set:
+    absent, not null, where it is not, so ``borrower`` on every line but the lending entry's, the next two on a line of
+    the chat endpoint, ``unavailable`` on every line but an exchange's that did not offer a borrowed tool, an empty list
+    included. The four come last, as keywords, so a caller passing the other fields in their order passes them as
+    before. ``conversation`` the id the request named, None for none; ``borrower`` as :func:`borrower` makes it, each
+    entry of ``unavailable`` as :func:`unavailable` does and each call's ``lender`` as :func:`lender` does,
+    ``ValueError`` for any other."""
     line = {"ts": instant(ts), "event": event, "trace_id": trace_id, "space": space, "airlock": airlock,
             "version": version, "revision": revision, "user": user, "client": client}
     if borrower is not None:
@@ -123,9 +183,16 @@ def _line(ts, event, trace_id, space, airlock, version, revision, user, client, 
         line["format"] = format
     if caller_system_text is not None:
         line["caller_system_text"] = caller_system_text
+    for tool in tools:
+        # Checked, not copied: the entry is the caller's, and the lender in it already in its place
+        if "lender" in tool:
+            _checked_lender(tool["lender"])
     line.update({"conversation": conversation, "question": question, "answer": answer, "outcome": outcome,
-                 "reason": reason, "tools": tools, "evidence": evidence, "verifiers": verifiers, "figures": figures,
-                 "grounding": grounding, "model": model, "duration_ms": duration_ms})
+                 "reason": reason, "tools": tools})
+    if unavailable:
+        line["unavailable"] = [_checked_unavailable(tool) for tool in unavailable]
+    line.update({"evidence": evidence, "verifiers": verifiers, "figures": figures, "grounding": grounding,
+                 "model": model, "duration_ms": duration_ms})
     return line
 
 
@@ -231,7 +298,10 @@ _ERROR_CODES = {prompts.ERROR_MODEL_UNAVAILABLE: "llm_unavailable", prompts.ERRO
 
 
 class ExchangeAudit:
-    """What one exchange's line is made of, gathered from its events and its model calls."""
+    """What one exchange's line is made of, gathered from its events and its model calls. A borrowed call's
+    ``tool_call`` carries its lender under ``_lender``, as :func:`lender` makes it, which the browser never gets; a
+    ``tool_error`` whose ``call_id`` is None is a borrowed tool the exchange did not offer, which goes into
+    ``unavailable`` and never into ``tools``."""
 
     def __init__(self, airlock, user: str | None, client: str | None, conversation: str | None, question: str, *,
                  request_format: RequestFormat = CHAT):
@@ -246,6 +316,8 @@ class ExchangeAudit:
         self.question = question
         self.tools: dict[str, dict] = {}
         self.arguments: dict[str, dict] = {}
+        # The borrowed tools the exchange did not offer, in the order it told of them
+        self.unavailable: list[dict] = []
         self.evidence: list[str] = []
         self.referenced: set[str] = set()
         self.verifiers: list[dict] = []
@@ -262,10 +334,14 @@ class ExchangeAudit:
         kind = event["type"]
         if kind == "tool_call":
             # A failed call has no evidence: its rules and fingerprint stay None, not [] and "", which would say the
-            # tool server applied nothing
-            self.tools[event["id"]] = {"name": event["tool"], "args": None, "data_source": None, "rows": None,
-                                       "rule_version": None, "rules": None, "obligations_hash": None,
-                                       "sql_hash": None, "rows_hash": None, "error": None}
+            # tool server applied nothing. A borrowed call's lender is its own, known before it is made, right after
+            # its name, and kept whatever comes of the call
+            entry = {"name": event["tool"]}
+            if event.get("_lender") is not None:
+                entry["lender"] = _checked_lender(event["_lender"])
+            entry.update({"args": None, "data_source": None, "rows": None, "rule_version": None, "rules": None,
+                          "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": None})
+            self.tools[event["id"]] = entry
             self.arguments[event["id"]] = event["args"]
         elif kind == "evidence":
             self.evidence.append(event["id"])
@@ -275,6 +351,10 @@ class ExchangeAudit:
                             rows=event["row_count"], rule_version=event["rule_version"], rules=event["rules"],
                             obligations_hash=event.get("_obligations_hash"), sql_hash=event["sql_hash"],
                             rows_hash=event.get("_rows_hash"))
+        elif kind == "tool_error" and event["call_id"] is None:
+            # A borrowed tool the exchange did not offer was never called: it has no call id, and no entry of the
+            # calls, which count what the model ran
+            self.unavailable.append(unavailable(event["tool"], event["error"]))
         elif kind == "tool_error":
             tool = self.tools.get(event["call_id"])
             if tool is not None:
@@ -319,7 +399,8 @@ class ExchangeAudit:
                      None if error else self.figures, None if error else self.grounding,
                      {"provider": a.model, "name": self.model_name, "calls": self.model_calls,
                       "input_tokens": self.input_tokens, "output_tokens": self.output_tokens},
-                     duration_ms, format=self.format, caller_system_text=self.caller_system_text)
+                     duration_ms, format=self.format, caller_system_text=self.caller_system_text,
+                     unavailable=self.unavailable)
 
     def _cited(self, said: str | None) -> list[str]:
         named = set(_CITATION.findall(said)) if said is not None else set()
@@ -366,6 +447,10 @@ LENDING_CALLS = Counter("aisolate_lending_calls", "Calls the lending entry relay
                         ["airlock", "version", "borrower", "tool", "outcome"])
 LENDING_REFUSALS = Counter("aisolate_lending_refusals", "Calls the lending entry refused",
                            ["airlock", "version", "borrower", "reason"])
+BORROWING_CALLS = Counter("aisolate_borrowing_calls", "Borrowed calls an exchange made",
+                          ["airlock", "version", "lender", "tool", "outcome"])
+BORROWING_UNAVAILABLE = Counter("aisolate_borrowing_unavailable", "Borrowed tools an exchange did not offer",
+                                ["airlock", "version", "lender", "tool", "reason"])
 BUFFERED = Gauge("aisolate_audit_buffered_bytes", "Audit lines not yet handed to the backend")
 DROPPED = Counter("aisolate_audit_dropped", "Audit lines dropped")
 
@@ -528,12 +613,16 @@ class AuditLog:
 
     The metrics are counted from the line whether it was written or dropped: ``aisolate_exchanges`` by outcome
     (refusals included, the door's and the lending entry's too), ``aisolate_refusals`` by reason,
-    ``aisolate_tool_calls`` by tool and ``aisolate_exchange_duration_seconds``; a call the door relayed counts in
-    ``aisolate_door_calls`` alone, by tool and outcome; a call the lending entry relayed counts in
+    ``aisolate_tool_calls`` by tool and ``aisolate_exchange_duration_seconds``; an exchange's borrowed call counts in
+    ``aisolate_tool_calls`` as any call, and once more in ``aisolate_borrowing_calls``, by lender (the lending airlock's
+    id), tool (its documents' name) and outcome (``answered`` or its error word), and each tool its line reports
+    unavailable in ``aisolate_borrowing_unavailable`` alone, by lender, tool and reason; a call the door relayed counts
+    in ``aisolate_door_calls`` alone, by tool and outcome; a call the lending entry relayed counts in
     ``aisolate_lending_calls`` alone, by borrower (the borrowing airlock's id), tool and outcome, and one it refused
     once more in ``aisolate_lending_refusals``, by borrower and reason. Every label comes from a closed set: the served
-    version's names, its tools, the airlocks it lends to, the enums; a refused call's tool is the caller's text, so it
-    labels nothing. ``aisolate_audit_dropped`` counts the lines not kept."""
+    version's names, its tools (a borrowed one's name among them, and so the airlock it names), the airlocks it lends
+    to, the enums; a refused call's tool is the caller's text, so it labels nothing. ``aisolate_audit_dropped`` counts
+    the lines not kept."""
 
     def __init__(self, sink: AuditSink, stdout: bool = True, out=None, keys: AuditKeys | None = None,
                  fail_closed: bool = True, text: str = "sealed"):
@@ -648,4 +737,16 @@ class AuditLog:
             return
         for tool in line["tools"]:
             TOOL_CALLS.labels(airlock=airlock, version=version, tool=tool["name"]).inc()
+            # By the lending airlock and the tool's documents' name, of the version's own spec.tools; a call that
+            # failed by its error word, of the words a borrowed call fails with
+            if "lender" in tool:
+                BORROWING_CALLS.labels(airlock=airlock, version=version, lender=tool["lender"]["airlock"],
+                                       tool=tool["name"],
+                                       outcome="answered" if tool["error"] is None else tool["error"]).inc()
+        # By the airlock the tool's name says lends it, which borrowed.json need not name, since a tool not lent is one
+        # of these: the name is of the version's spec.tools all the same
+        for tool in line.get("unavailable", []):
+            BORROWING_UNAVAILABLE.labels(airlock=airlock, version=version,
+                                         lender=BorrowedTool.parse(tool["name"]).airlock, tool=tool["name"],
+                                         reason=tool["error"]).inc()
         DURATION.labels(airlock, version).observe(line["duration_ms"] / 1000)

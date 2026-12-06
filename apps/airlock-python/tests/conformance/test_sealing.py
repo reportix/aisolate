@@ -132,15 +132,34 @@ def test_given_a_case_when_its_sealed_line_is_whole_then_it_is_an_audit_line_of_
 def test_given_a_case_when_its_tool_entries_are_read_then_each_has_the_schemas_keys_in_order(case):
     # Arrange: a case must seal the line an airlock writes, every readable field of a call in it
     keys = list(CHAT_LINE["properties"]["tools"]["items"]["properties"])
-    sealed_keys = [key for key in keys if key != "args"]
 
     # Act: a gateway's lines have no tools, so no entry to check
     before = [list(tool) for tool in case["line"].get("tools", [])]
     after = [list(tool) for tool in case["expect"]["line"].get("tools", [])]
 
-    # Assert: rules and obligations_hash among them, readable after sealing as before
-    assert before == [keys] * len(before)
-    assert after == [sealed_keys] * len(before)
+    # Assert: rules and obligations_hash among them, readable after sealing as before, and a borrowed call's lender,
+    # which an own tool's call does not have at all
+    held = [[key for key in keys if key != "lender" or "lender" in entry] for entry in before]
+    assert before == held
+    assert after == [[key for key in entry if key != "args"] for entry in held]
+
+
+def test_given_the_borrowing_exchange_when_its_lender_and_unavailable_are_taken_away_then_its_parts_still_open():
+    # Arrange: both are readable and in no part's additional authenticated data, so what keeps them as written is the
+    # trail's hash chain, not the seal
+    case = _case("exchange-borrowed")
+    sealed = _sealed(case, RUNTIME)
+    assert "unavailable" in sealed and "lender" in sealed["tools"][1]
+    del sealed["unavailable"]
+    for call in sealed["tools"]:
+        call.pop("lender", None)
+
+    # Act
+    opened = open_sealed(sealed, _private_key("key"))
+
+    # Assert: every part the line has, the borrowed call's args among them, and no other
+    assert {part: jsonw.loads(text) for part, text in opened.items()} == _parts(case["line"])
+    assert "tools[1].args" in opened
 
 
 @pytest.mark.parametrize("tamper", TAMPERS)

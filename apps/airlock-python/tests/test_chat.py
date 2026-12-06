@@ -18,10 +18,10 @@ from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOK
                      Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames, harness, lab, lines,
                      open_sealed, person, pod_log, prompt, record_submissions, tool_call)
 
-from aisolate_airlock import audit, conversations, prompts
+from aisolate_airlock import audit, conversations, jsonw, prompts
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
-from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager
+from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager, chat_answer
 from conftest import SPANS, conformance_dir
 
 pytestmark = pytest.mark.anyio
@@ -126,6 +126,52 @@ async def test_given_accept_json_when_asked_then_one_document_with_the_twelve_fi
                                  "data_source": "hr"}]
     assert body["verification"] == {"verified": False, "verdicts": []}
     assert len(body["trace_id"]) == 32
+
+
+# A borrowed call that hit its lender's limit, and a borrowed tool the exchange did not offer: each event as the
+# exchange emits it, its lender the audit line's alone.
+LENT_BY = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}
+BORROWED_EVENTS = [
+    {"id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Engineering"}, "type": "tool_call",
+     "_lender": LENT_BY},
+    {"call_id": "call-2", "tool": "hr-contracts/read_headcount", "error": "limit", "type": "tool_error",
+     "_data_source": None, "_lender": LENT_BY},
+    {"call_id": None, "tool": "budget/read_budget", "error": "not_lent", "type": "tool_error"},
+]
+
+
+async def test_given_a_borrowed_calls_events_when_streamed_then_nothing_of_its_lender_is_written(monkeypatch):
+    # Arrange: an exchange that emits a borrowed call's events, as the exchange will (Task 8's)
+    async def borrowing(self, airlock, message, manager, client, emit, *rest, **named):
+        for event in BORROWED_EVENTS:
+            emit(event)
+
+    monkeypatch.setattr(AgentLoop, "answer_user_message", borrowing)
+    client, _ = harness(Model())
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: the browser has the tool by its documents' name, and nothing else of where it is lent
+    assert frames(response.text) == [
+        ("tool_call", {"id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Engineering"},
+                       "type": "tool_call"}),
+        ("tool_error", {"call_id": "call-2", "tool": "hr-contracts/read_headcount", "error": "limit",
+                        "type": "tool_error"}),
+        ("tool_error", {"call_id": None, "tool": "budget/read_budget", "error": "not_lent", "type": "tool_error"})]
+    assert "hr-acme" not in response.text
+
+
+async def test_given_an_unavailable_tool_when_collected_then_its_tool_error_has_no_call_id():
+    # Arrange: a borrowed tool the exchange did not offer, told before the model was asked
+    events = [BORROWED_EVENTS[2], {"content": "I don't know.", "type": "answer_chunk"}]
+
+    # Act
+    answer = chat_answer(events, "r1", None)
+
+    # Assert: as the stream told it, a null call id written as null, since it was no call
+    assert answer["tool_errors"] == [{"call_id": None, "tool": "budget/read_budget", "error": "not_lent"}]
+    assert jsonw.dumps(answer["tool_errors"][0]) == '{"call_id":null,"tool":"budget/read_budget","error":"not_lent"}'
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer bad"}, {"Authorization": "Basic good"}],

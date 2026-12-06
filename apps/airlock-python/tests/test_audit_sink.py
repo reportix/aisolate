@@ -9,6 +9,7 @@ import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import jsonschema
@@ -1005,3 +1006,299 @@ def test_given_a_sealing_pod_without_the_key_when_a_lent_call_is_recorded_then_n
     assert pod.buffered() == []
     assert audit.DROPPED._value.get() == dropped + 1
     assert _lent_calls_counted() == lent + 1
+
+
+# ── the borrowing side: an exchange's borrowed calls and what it reports unavailable (the twins of AuditLogTest's and
+# ExchangeAuditTest's) ──
+
+BORROWED = "hr-contracts/read_headcount"
+# The version v2 of the airlock hr-contracts of the space hr-acme, which lends.
+LENDER = audit.lender("hr-acme", "hr-contracts", "v2")
+# The airlock workforce-cost of the space planning, which borrows.
+BORROWING = SimpleNamespace(space="planning", id="workforce-cost", version="v1", revision="58ea46666797",
+                            model="ollama")
+
+
+def _borrowing(*events: dict) -> dict:
+    """The line of an exchange of workforce-cost with these events, built by its audit as the pod builds it."""
+    exchange = audit.ExchangeAudit(BORROWING, "eric@example.com", "workforce-chat", None,
+                                   "How many people does Engineering have?")
+    for event in events:
+        exchange.accept(event)
+    exchange.accept({"content": "Engineering has 42 people.", "type": "answer_chunk"})
+    return exchange.to_line(datetime(2026, 12, 6, 10, 42, 17, 381000, tzinfo=UTC), 7412,
+                            "d8d28384dc929754bbc0261b191068f0")
+
+
+def _borrowed_call(call: str = "call-2", lender: dict | None = LENDER) -> dict:
+    """The call of a borrowed tool, as the exchange emits it: its lender the audit line's alone."""
+    return {"id": call, "tool": BORROWED, "args": {"department": "Engineering"}, "type": "tool_call",
+            "_lender": lender}
+
+
+def _evidence(call: str, tool: str, rows: int) -> dict:
+    return {"id": "ev-" + call.removeprefix("call-"), "call_id": call, "tool": tool, "entity": "hr.headcount",
+            "row_count": rows, "columns": [], "rule_version": "v2.25d47e24e424", "rules": ["department-totals"],
+            "sql_hash": "b6b78ec101a3", "data_source": "hr", "type": "evidence", "_obligations_hash": FINGERPRINT,
+            "_rows_hash": ROWS_HASH}
+
+
+def _failed(call: str, error: str) -> dict:
+    """A call that failed: its error names no lender, so the entry can only keep its call's."""
+    return {"call_id": call, "tool": BORROWED, "error": error, "type": "tool_error", "_data_source": None}
+
+
+def _not_offered(tool: str, error: str) -> dict:
+    """A borrowed tool the exchange did not offer, told before the model is asked: no call, so no call id."""
+    return {"call_id": None, "tool": tool, "error": error, "type": "tool_error"}
+
+
+def _own_call() -> list[dict]:
+    return [{"id": "call-1", "tool": "read_cost_rates", "args": {}, "type": "tool_call"},
+            _evidence("call-1", "read_cost_rates", 1)]
+
+
+# What came of a borrowed call: the event that followed it, and the entry's error and rows.
+WHAT_CAME_OF_A_BORROWED_CALL = {
+    "its evidence": (lambda: _evidence("call-2", BORROWED, 4), None, 4),
+    # A call that failed was made all the same, to the lender its call named
+    "a failure": (lambda: _failed("call-2", "failed"), "failed", None),
+    "the lender's limit": (lambda: _failed("call-2", "limit"), "limit", None),
+}
+
+
+@pytest.mark.parametrize("case", WHAT_CAME_OF_A_BORROWED_CALL)
+def test_given_a_borrowed_call_when_its_line_is_built_then_its_entry_names_its_lender_whatever_came_of_it(case):
+    # Arrange
+    came_of_it, error, rows = WHAT_CAME_OF_A_BORROWED_CALL[case]
+
+    # Act
+    line = _borrowing(_borrowed_call(), came_of_it())
+
+    # Assert: right after its name, so the entry's keys are the schema's
+    [tool] = line["tools"]
+    assert list(tool)[:3] == ["name", "lender", "args"]
+    assert (tool["name"], tool["lender"], tool["error"], tool["rows"]) == (BORROWED, LENDER, error, rows)
+    assert "unavailable" not in line
+
+
+def test_given_unavailable_tools_when_the_line_is_built_then_each_is_unavailable_in_its_order_and_none_is_a_call():
+    # Arrange: told before the model was asked, which then called an own tool alone
+    events = [_not_offered("budget/read_budget", "not_lent"), _not_offered(BORROWED, "lender_unreachable"),
+              *_own_call()]
+
+    # Act
+    line = _borrowing(*events)
+
+    # Assert: right after the calls
+    assert line["unavailable"] == [{"name": "budget/read_budget", "error": "not_lent"},
+                                   {"name": BORROWED, "error": "lender_unreachable"}]
+    assert [tool["name"] for tool in line["tools"]] == ["read_cost_rates"]
+    keys = list(line)
+    assert keys[keys.index("tools"):keys.index("tools") + 3] == ["tools", "unavailable", "evidence"]
+
+
+def test_given_an_own_call_when_the_line_is_built_then_it_names_no_lender_and_nothing_unavailable():
+    # Act
+    line = _borrowing(*_own_call())
+
+    # Assert: so its line keeps the bytes it had before either field
+    [tool] = line["tools"]
+    assert "lender" not in tool
+    assert "unavailable" not in line
+
+
+# The outcome a borrowed call counts by: answered, or its error word.
+BORROWED_CALL_OUTCOMES = {
+    "answered": (None, "answered"),
+    # A call that failed was made all the same: it counts by its lender, its error word its outcome
+    "no longer lent": ("not_lent", "not_lent"),
+    "its lender unreachable": ("lender_unreachable", "lender_unreachable"),
+    "past the lender's limit": ("limit", "limit"),
+    "failed": ("failed", "failed"),
+}
+
+
+@pytest.mark.parametrize("case", BORROWED_CALL_OUTCOMES)
+def test_given_an_exchange_with_a_borrowed_call_when_recorded_then_it_counts_by_its_lender(case):
+    # Arrange
+    error, outcome = BORROWED_CALL_OUTCOMES[case]
+    line = _borrowing(_borrowed_call(), _evidence("call-2", BORROWED, 4) if error is None else _failed("call-2", error))
+    pod = _headless()
+    borrowed, calls, unavailable = (_samples(audit.BORROWING_CALLS), _samples(audit.TOOL_CALLS),
+                                    _samples(audit.BORROWING_UNAVAILABLE))
+
+    # Act
+    pod.log.record(line)
+
+    # Assert: once by the lending airlock and the tool's documents' name, each label of a closed set, and once more as
+    # any call is
+    counted = ("aisolate_borrowing_calls_total", (("airlock", "workforce-cost"), ("lender", "hr-contracts"),
+                                                  ("outcome", outcome), ("tool", BORROWED), ("version", "v1")))
+    assert _samples(audit.BORROWING_CALLS) == borrowed | {counted: borrowed.get(counted, 0) + 1}
+    as_a_call = ("aisolate_tool_calls_total", (("airlock", "workforce-cost"), ("tool", BORROWED), ("version", "v1")))
+    assert _samples(audit.TOOL_CALLS) == calls | {as_a_call: calls.get(as_a_call, 0) + 1}
+    assert _samples(audit.BORROWING_UNAVAILABLE) == unavailable
+
+
+@pytest.mark.parametrize("reason", ["not_lent", "lender_unreachable", "failed"])
+def test_given_an_unavailable_tool_when_recorded_then_it_counts_by_its_reason(reason):
+    # Arrange: a borrowed tool the exchange did not offer, and no call
+    line = _borrowing(_not_offered("budget/read_budget", reason))
+    pod = _headless()
+    unavailable, others = _samples(audit.BORROWING_UNAVAILABLE), _samples(audit.TOOL_CALLS, audit.BORROWING_CALLS)
+
+    # Act
+    pod.log.record(line)
+
+    # Assert: by the airlock its name says lends it, never as a call: it was none
+    counted = ("aisolate_borrowing_unavailable_total", (("airlock", "workforce-cost"), ("lender", "budget"),
+                                                        ("reason", reason), ("tool", "budget/read_budget"),
+                                                        ("version", "v1")))
+    assert _samples(audit.BORROWING_UNAVAILABLE) == unavailable | {counted: unavailable.get(counted, 0) + 1}
+    assert _samples(audit.TOOL_CALLS, audit.BORROWING_CALLS) == others
+
+
+def test_given_an_own_call_when_recorded_then_no_borrowing_counter_moves():
+    # Arrange
+    pod = _headless()
+    calls, borrowing = _samples(audit.TOOL_CALLS), _samples(audit.BORROWING_CALLS, audit.BORROWING_UNAVAILABLE)
+
+    # Act
+    pod.log.record(_borrowing(*_own_call()))
+
+    # Assert
+    as_a_call = ("aisolate_tool_calls_total", (("airlock", "workforce-cost"), ("tool", "read_cost_rates"),
+                                               ("version", "v1")))
+    assert _samples(audit.TOOL_CALLS) == calls | {as_a_call: calls.get(as_a_call, 0) + 1}
+    assert _samples(audit.BORROWING_CALLS, audit.BORROWING_UNAVAILABLE) == borrowing
+
+
+@pytest.mark.parametrize("nothing", [None, []], ids=["None", "an empty list"])
+def test_given_nothing_unavailable_when_recorded_then_the_line_has_no_unavailable(nothing):
+    # Arrange
+    line = audit._line(datetime(2026, 12, 6, 10, 42, 17, 381000, tzinfo=UTC), "exchange", None, "planning",
+                       "workforce-cost", "v1", "58ea46666797", "eric@example.com", "workforce-chat", None, QUESTION,
+                       ANSWER, "answered", None, [], [], [], None, None, None, 7412, unavailable=nothing)
+    pod = _headless()
+
+    # Act
+    pod.log.record(line)
+
+    # Assert: not even [] or null, so an exchange that borrowed everything keeps an exchange's bytes
+    assert "unavailable" not in line
+    assert "unavailable" not in json.loads(pod.out.getvalue())
+
+
+# A tool reported unavailable that the schema has no place for: its name and why, and what the refusal's message ends
+# with.
+UNAVAILABLE_TOOLS_THE_SCHEMA_HAS_NO_PLACE_FOR = {
+    "an own tool": ("read_budget", "not_lent", "'read_budget'"),
+    "a name with a second slash": ("budget/read/budget", "not_lent", "'budget/read/budget'"),
+    "no name": (None, "not_lent", "None"),
+    # A call's words: a tool reported unavailable was never called
+    "the limit": ("budget/read_budget", "limit", "'limit'"),
+    "a data source's word": ("budget/read_budget", "unreachable", "'unreachable'"),
+    "no reason": ("budget/read_budget", None, "None"),
+}
+
+
+@pytest.mark.parametrize("case", UNAVAILABLE_TOOLS_THE_SCHEMA_HAS_NO_PLACE_FOR)
+def test_given_an_unavailable_tool_the_schema_has_no_place_for_when_made_then_refused_naming_why(case):
+    # Arrange
+    name, error, named = UNAVAILABLE_TOOLS_THE_SCHEMA_HAS_NO_PLACE_FOR[case]
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        audit.unavailable(name, error)
+
+    # Assert: no line the schema refuses, and no label of an open set
+    assert str(refused.value).endswith(named)
+
+
+@pytest.mark.parametrize("case", UNAVAILABLE_TOOLS_THE_SCHEMA_HAS_NO_PLACE_FOR)
+def test_given_a_tool_error_without_a_call_the_schema_has_no_place_for_when_audited_then_refused(case):
+    # Arrange: what Java's Unavailable refuses when the exchange's audit makes it, its audit refuses here
+    name, error, named = UNAVAILABLE_TOOLS_THE_SCHEMA_HAS_NO_PLACE_FOR[case]
+    exchange = audit.ExchangeAudit(BORROWING, "eric@example.com", "workforce-chat", None, QUESTION)
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        exchange.accept(_not_offered(name, error))
+
+    # Assert
+    assert str(refused.value).endswith(named)
+
+
+# Each a lender's three names, one of them none, and which.
+LENDERS_WITHOUT_A_NAME = {
+    "no space": ((None, "hr-contracts", "v2"), "space"),
+    "no airlock": (("hr-acme", None, "v2"), "airlock"),
+    "no version": (("hr-acme", "hr-contracts", None), "version"),
+    # Java's record holds a String: a name of another type is none either
+    "a version that is a number": (("hr-acme", "hr-contracts", 2), "version"),
+}
+
+
+@pytest.mark.parametrize("case", LENDERS_WITHOUT_A_NAME)
+def test_given_a_lender_without_one_of_its_names_when_made_then_refused_naming_which(case):
+    # Arrange
+    names, missing = LENDERS_WITHOUT_A_NAME[case]
+
+    # Act
+    with pytest.raises(ValueError) as refused:
+        audit.lender(*names)
+
+    # Assert: never a null on a stored line, nor a label of the borrowing counters that is no name
+    assert str(refused.value) == f"a lender's {missing} is no text"
+
+
+# What a call's event may carry as its lender that audit.lender never makes.
+NOT_LENDERS = {
+    "the airlock's id alone": lambda: "hr-contracts",
+    "an empty object": dict,
+    "a null airlock": lambda: {"space": "hr-acme", "airlock": None, "version": "v2"},
+    "its keys in another order": lambda: {"airlock": "hr-contracts", "space": "hr-acme", "version": "v2"},
+    # borrowed.json's entry holds the secret and the address: neither goes on a line
+    "the lending's secret beside it": lambda: {**LENDER, "secret": "the-lending-secret"},
+}
+
+
+@pytest.mark.parametrize("given", NOT_LENDERS)
+def test_given_a_lender_audit_lender_never_makes_when_a_call_is_audited_then_refused(given):
+    # Arrange: Java's record cannot be made of these; a dict can, so the audit checks again what it writes
+    exchange = audit.ExchangeAudit(BORROWING, "eric@example.com", "workforce-chat", None, QUESTION)
+
+    # Act / Assert
+    with pytest.raises(ValueError):
+        exchange.accept(_borrowed_call(lender=NOT_LENDERS[given]()))
+
+
+def _entry(lender) -> dict:
+    """A borrowed call's entry that failed, with this lender."""
+    return {"name": BORROWED, "lender": lender, "args": None, "data_source": None, "rows": None, "rule_version": None,
+            "rules": None, "obligations_hash": None, "sql_hash": None, "rows_hash": None, "error": "failed"}
+
+
+# What a line may be handed that neither audit.unavailable nor audit.lender makes: its calls and what it reports
+# unavailable.
+NOT_BUILT_BY_THE_AUDIT = {
+    "a tool unavailable with a call id": lambda: (
+        [], [{"name": "budget/read_budget", "error": "not_lent", "call_id": "call-3"}]),
+    "a tool unavailable, its keys in another order": lambda: ([], [{"error": "not_lent", "name": "budget/read_budget"}]),
+    "a tool unavailable for the limit": lambda: ([], [{"name": "budget/read_budget", "error": "limit"}]),
+    "a call whose lender has the lending's secret": lambda: ([_entry({**LENDER, "secret": "the-lending-secret"})], None),
+    "a call whose lender is null": lambda: ([_entry(None)], None),
+}
+
+
+@pytest.mark.parametrize("given", NOT_BUILT_BY_THE_AUDIT)
+def test_given_what_the_audit_never_makes_when_a_line_is_built_then_refused(given):
+    # Arrange: Java's records cannot be made of these; a dict can, so the line's builder checks again what it writes
+    tools, unavailable = NOT_BUILT_BY_THE_AUDIT[given]()
+
+    # Act / Assert
+    with pytest.raises(ValueError):
+        audit._line(datetime(2026, 12, 6, 10, 42, 17, 381000, tzinfo=UTC), "exchange", None, "planning",
+                    "workforce-cost", "v1", "58ea46666797", "eric@example.com", "workforce-chat", None, QUESTION,
+                    ANSWER, "answered", None, tools, [], [], None, None, None, 7412, unavailable=unavailable)
