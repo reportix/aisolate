@@ -181,6 +181,11 @@ the rows it was given. What it takes:
   tool caller, which the MCP server admits only on a call marked as the door's: use a client in the airlock's
   `callers`, or add `"door": true` to `_meta` beside the pin, or the call is denied in silence (no rows, another
   hash, which would read as changed data).
+  A line that has a `borrower` is a lent call's: its `client` may be in neither list, and the mark is
+  `"borrower": "<the line's borrower.airlock>"`, a JSON string, in `_meta` beside the pin, in place of `door` and never
+  with it. The MCP server then admits the call by the lending's roles and machine clients, and only while the
+  version's `lent.json` still lends that tool to that airlock: once the lending is withdrawn the call is denied in
+  silence, which reads as changed data and is not.
 - **The MCP server.** Its NetworkPolicy admits only its own airlock pod, so an operator of the namespace reaches it
   with a port-forward: `kubectl port-forward -n <namespace> svc/<space>-<airlock>-<version>-mcp-server 8081`.
 

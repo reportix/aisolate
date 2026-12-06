@@ -111,8 +111,8 @@ the `tool_call` line.
 An airlock that lends tools of one of its versions ([Documents, An airlock's lending](documents.md#an-airlocks-lending))
 serves them at that version's airlock pod, `POST :8082/lending/mcp`, to the airlock pod of a borrowing airlock. The
 request holds the lending's secret in `AIsolate-Lending`, the version the borrowing pod runs in
-`AIsolate-Borrowing-Version` and the person's own token. No airlock pod makes that request yet: the pod that serves it
-is the lending airlock's, and no airlock pod calls it. No model, handler, context preparator or verifier runs at the
+`AIsolate-Borrowing-Version` and the person's own token. The pod that serves it is the lending airlock's; no airlock
+pod makes that request yet. No model, handler, context preparator or verifier runs at the
 entry: the pod admits the request, relays the call to its own MCP server and writes the call's line, as at the door.
 
 ```mermaid
@@ -137,29 +137,30 @@ In this order, each step ending the request where it refuses:
 
 | Step | Checks | A refusal answers | Line |
 |---|---|---|---|
-| 1 | The secret: given in exactly one header field, 43 characters of the base64url alphabet, whose SHA-256 the version's `lent.json` holds in exactly one entry, read for this request; the path `/lending/mcp`; and a pod that lends from one version | 404 `{"status":404,"title":"Not Found"}`, whatever the token, before the token is read | none |
+| 1 | The secret: given in exactly one header field, 43 characters of the base64url alphabet, whose SHA-256 the version's `lent.json` holds in exactly one entry, read for this request; the path `/lending/mcp`; and a pod that lends from one version | 404 `{"status":404,"title":"Not Found"}`, whatever the token, before the token is read (below) | none |
 | 2 | The token (gate 1), then the method and the body's type | 401 with the chat's challenge; 405; 415 | none |
 | 3 | `AIsolate-Borrowing-Version`, given once and a version's label | 400 `AIsolate-Borrowing-Version is required: a version's label` | none |
 | 4 | The body: its bound, the protocol header and the message, as the door reads them | 413, 400, 400 | none |
 | 5 | A notification; a method other than `initialize`, `tools/list` and `tools/call` | 202, nothing asked; `-32601` | none |
-| 6 | The handshake, and a list: the tools lent to this borrower that the version lists and its MCP server lists, in the lending's order; none for a person the lending airlock does not admit, and then the MCP server is not asked. A lent tool the version lists and its MCP server does not, or whose name or schema is not MCP's, is left out and warned about once per pod | answered; `-32603` when the MCP server cannot be listed | none |
+| 6 | The handshake, answered as usual; and a list: the tools lent to this borrower that the version lists and its MCP server lists, in the lending's order; none for a person the lending airlock does not admit, and then the MCP server is not asked. A lent tool the version lists and its MCP server does not, or whose name or schema is not MCP's, is left out and warned about once per pod | answered; `-32603` when the MCP server cannot be listed | none |
 | 7 | For a call, the audit buffer, then the person's audit key, before anyone is judged | 503 `{"title":"Service Unavailable","status":503,"detail":"audit unavailable"}`, nothing relayed | none |
 | 8 | The person, by gate 2's lending form, before the tool | 200 with an empty result (`isError` false, no row), not an error and not a 403; nothing relayed | one `refusal`, `role` or `tester` |
-| 9 | The tool: lent to this borrower and listed by the version and its MCP server | `-32602` `Unknown tool: <name>`, one sentence for all three causes | one `refusal`, `tool` |
-| 10 | The person's limit, the door's own, counted with their calls at the door and through every borrower | `-32000` `Tool call limit reached: <n> calls per minute` | one `refusal`, `limit` |
-| 11 | The relay, with `_meta.borrower`, and the answer | the MCP server's own, a silent deny relayed as any result | one `tool_call` |
+| 9 | For a call, the listing of the lent tools, then the tool: lent to this borrower and listed by the version and its MCP server | `-32603` when the MCP server cannot be listed, no line; `-32602` `Unknown tool: <name>`, one sentence for all three causes | none; one `refusal`, `tool` |
+| 10 | The person's limit, the door's own, shared with their calls at the door and through every borrower | `-32000` `Tool call limit reached: <n> calls per minute` | one `refusal`, `limit` |
+| 11 | The relay, with `_meta.borrower`, and the answer | the MCP server's own, a silent deny relayed as any result; the pod's fixed sentence when the MCP server fails the call or answers what cannot be read, as at the door | one `tool_call` |
 
 **What the 404 covers.** The secret is checked before the token, and a request that does not prove a borrower learns
 nothing: the same 404 answers every method and every path of the lending port that is not a proven request to
-`/lending/mcp`, including what the Java connector refuses before any filter (`TRACE`, a reserved path). It answers too
-for a pod that lends from no single version (none, several or a gateway), and the chat port answers it at the lending
-path, so a lending's secret opens nothing on the port the Ingress reaches. The 404 carries `Content-Type:
-application/problem+json` and the HTTP framing headers, and no header of the pod's, no challenge and no
-`x-aisolate-revision`: the Python pod sends no `server` header on any of its ports, and the Java pod never did. The
-management port, 9464, is no part of this: it answers the path as it answers every unknown path. What the HTTP server
-itself refuses as malformed, a request line or a header it cannot parse, gets the server's own 400 on every port,
-before any secret or token is read. White space around the secret's header value is no part of the value (RFC 9110),
-so a secret sent with a space or a tab around it is the secret; a trailing line break, padding, 42 or 44 characters,
+`/lending/mcp`, including what the Java connector refuses before any filter (`TRACE`, a reserved path). The chat port
+answers it at the lending path, so a lending's secret opens nothing on the port the Ingress reaches. A chat version
+that is not its airlock's lending version holds no hash, so it answers the 404 to everything on its lending port; a
+gateway's pod opens no such port. The 404 carries `Content-Type: application/problem+json` and the HTTP framing
+headers, and no header of the pod's, no challenge and no `x-aisolate-revision`: the Python pod sends no `server` header
+on any of its ports, and the Java pod never did. The management port, 9464, is no part of this: it answers the path as
+it answers every unknown path. What the HTTP server itself refuses as malformed, a request line or a header it cannot
+parse, gets the server's own 400 on every port, before any secret or token is read. White space around the secret's
+header value, a folded line included, is no part of the value (RFC 9110), so a secret sent with a space or a tab
+around it is the secret; a value that holds any character outside the secret's alphabet, padding, 42 or 44 characters,
 the header twice, and the secret's hash sent in its place are no secret. `lent.json` is read at each request, so a
 lending withdrawn is the 404 at the next request and one made anew is served at the next, with no restart.
 
@@ -173,9 +174,9 @@ Python entry also drops its header field from the request, so nothing behind the
 **A person the lending airlock does not admit** is judged before the tool is looked at. A list answers no tools, leaves
 no line and asks the MCP server nothing. A call answers an empty result, the MCP server's own silent deny but for
 `data_source`, which the airlock pod cannot know: it never loads a plugin. It leaves one `refusal` line and relays
-nothing. A call that cannot be recorded, with
-a full audit buffer or no key for the person on a pod that fails closed, is refused with the 503 above before the
-person is judged and before anything is relayed; a list leaves no line, so it is answered all the same.
+nothing. A call that cannot be recorded, with a full audit buffer or no key for the person on a pod that fails closed,
+is refused with the 503 above before the person is judged and before anything is relayed; a list leaves no line, so it
+is answered all the same.
 
 ## The gates
 
@@ -184,7 +185,7 @@ person is judged and before anything is relayed; a list leaves no line, so it is
 | 1 | airlock pod, `SecurityConfig` of `libs/identity` | Issuer, JWKS signature, expiry, `aud = aisolate` | 401 with `WWW-Authenticate: Bearer resource_metadata=…` |
 | 2 | airlock pod, `AirlockAdmissionService` | a token role in the space's `access.roles` or the airlock's own, exact; `azp` in the airlock's `access.callers` (`*` admits any client registered at the identity provider). A token without an `email` whose `azp` is exactly one of the airlock's `access.clients` is admitted instead, the callers not consulted (`*` is no wildcard there). No `email` is needed for a person. Of a draft, the testers are checked after these ([Drafts](#drafts)) | 403 "forbidden"; the audit trail one `refusal` line with `reason` `role` or `client`, and `tester` for a draft |
 | 2, at the door | airlock pod, `AirlockAdmissionService` | The same, with the airlock's `access.toolCallers` in the place of its `callers`. A person needs a role the space or the airlock lists, looked at first, and an `azp` exactly in `toolCallers`: a client in `callers` alone gains no right to the airlock's rows. A token without an `email` whose `azp` is one of the airlock's `access.clients` is admitted only when that `azp` is also in `toolCallers`. Neither list has a wildcard. Of a draft, the testers are checked after these, so a draft's door answers its testers alone | 403 "forbidden"; one `refusal` line with `reason` `role` or `client`, and `tester` for a draft |
-| 2, at the lending entry | airlock pod, `AirlockAdmissionService` | The lending in the place of `callers` and `toolCallers`, which are never consulted: the borrowing airlock stands where they would. A person needs a role the space or the airlock lists, exact; a token without an `email` is admitted by the airlock's own `access.clients` alone, never by `callers` or `toolCallers`. Of a draft, the testers are checked after these, so a pod that held a hash for a draft would answer its testers alone (the controller gives a draft none, so its entry answers 404). A client that is in neither list is no obstacle to a person | A list: `tools: []`, the MCP server not asked, no line. A call: an empty result and one `refusal` line with `reason` `role` or `tester`, nothing relayed |
+| 2, at the lending entry | airlock pod, `AirlockAdmissionService` | The lending in the place of `callers` and `toolCallers`, which are never consulted: the borrowing airlock stands where they would. A machine client (a token without an `email` whose `azp` is exactly one of the airlock's own `access.clients`) is admitted without a role; any other token is admitted by a role the space or the airlock lists, exact, with or without an `email`. `callers` and `toolCallers` are never consulted. Of a draft, the testers are checked after these, so a pod that held a hash for a draft would answer its testers alone (the controller gives a draft none, so its entry answers 404). A person's client may be in neither list | A list: `tools: []`, the MCP server not asked, no line. A call: an empty result and one `refusal` line with `reason` `role` or `tester`, nothing relayed |
 | 3 | airlock pod, `ChatExchange` and `AgentLoopService` | Only the tools the airlock lists become callbacks; any other name resolves to a stub that answers instead of running; arguments must be a JSON object; at most three tool calls per exchange | Call dropped and the model told, or `error` event |
 | 4 | MCP server, `SecurityConfig` | The same token checks as gate 1, independently | 401 |
 | 5 | MCP server, `GovernedQueryService` with `RulesEvaluator` and `SqlCompiler` | The airlock named in `_meta` at the revision the server loaded; the same admission as gate 2 (the space's and the airlock's roles, the airlock's callers and machine clients; the roles also select the rules) and a draft's testers after that admission; the tool list re-checked; the tool's plugin and its data source; rules evaluated for the action; arguments validated against the catalog; obligations compiled into the SQL | Silent: evidence with `row_count 0`, never an error the model could read |
@@ -701,11 +702,11 @@ policy is unchanged: its own airlock pod alone. The lending's secret is a Secret
 `lending.<lender>.<borrower>`, so whoever reads the namespace's Secrets reads the lending secrets.
 
 What answers on 8082 is the lending entry ([The lending entry's path](#the-lending-entrys-path)): the lending airlock's
-pod serves the tools lent to the borrowing airlock there, and no airlock pod calls them yet. A request whose secret no
-entry of the version's `lent.json` holds the hash of is 404 before its token is read, and so is every request that is
-not a proven one to `/lending/mcp`. The chat port serves no lending path: it answers the same 404 there, so a secret
-opens nothing on the port the Ingress reaches. The secret proves which airlock asks, not which person: the person's
-own token is checked after it, and a call still needs a person's token and a pod the NetworkPolicy lets through.
+pod serves the tools lent to the borrowing airlock there, and no airlock pod calls them yet. A request that proves no
+borrower is 404 before its token is read ([What the 404 covers](#the-lending-entrys-path)), and the chat port serves no
+lending path, so a secret opens nothing on the port the Ingress reaches. The secret proves which airlock asks, not which
+person: the person's own token is checked after it, and a call still needs a person's token and a pod the
+NetworkPolicy lets through.
 
 ## Where an airlock's code comes from
 
@@ -744,7 +745,9 @@ of what every airlock's context preparators read, and on an airlock only those w
 Every chat request leaves one line, written by the airlock pod: one for each exchange that ran, answered or
 not, and one for each request the airlock refused with a 403. A request at the door to an airlock's tools leaves one
 as well: a `tool_call` line for each call it relayed, and a `refusal` line for each it refused after its token was
-valid (a 403, an unlisted tool, a call past the limit), and so does a request at the lending entry a lending airlock's pod serves to a borrowing airlock's pod, which says which airlock it came from ([A lent call](#a-lent-call)). A line is one JSON object, so it can be searched
+valid (a 403, an unlisted tool, a call past the limit). A request at the lending entry of a lending airlock's pod,
+which no airlock pod makes yet, leaves the same lines and says which airlock it came from ([A lent
+call](#a-lent-call)). A line is one JSON object, so it can be searched
 and counted without parsing prose. It records who asked which airlock, what came of it and what it
 cost. It never holds a row, a passage, a token or a prompt: the tools called, the number of rows each returned and a hash
 of them, the evidence ids, the verifiers' verdicts, how many of the answer's figures are sourced. What it does
@@ -788,7 +791,7 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `text` | `sealed` on a line a pod with the backend wrote; `clear` on one a headless pod or a development install's pod wrote, whose text is in place. A line stored before sealing existed has no `text`, and the backend reports it as `clear` |
 | `question` | Clear lines only: the message as it was sent. On a sealed line it is not there: it is in `sealed.parts` |
 | `answer` | Clear lines only: what the user was told, "I don't know" included when the airlock replaced the model's answer; `null` unless the model answered. On a sealed line it is in `sealed.parts`, and only when the model answered |
-| `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403, or at the door a refused call) or `error`. A `tool_call` line's is `answered` when the MCP server returned a result, one with no rows included, and `error` when the call failed, its kind in the tool's `error` |
+| `outcome` | `answered`, `dont_know` (the answer is empty or begins with "I don't know"), `refused` (a 403, or at the door or the lending entry a refused call) or `error`. A `tool_call` line's is `answered` when the MCP server returned a result, one with no rows included, and `error` when the call failed, its kind in the tool's `error` |
 | `reason` | A refusal: `role` (the token holds no role the space or the airlock lists, or has no e-mail and its `azp` is none of the airlock's machine clients), `client` (the `azp` is not admitted) or `tester` (the airlock admits the token, and the version is a draft whose testers do not list the token's e-mail, or the token has none); at the door the same three, with the airlock's `toolCallers` in the place of its callers, and two more: `tool` (the call names a tool the version does not list) and `limit` (the person has made their pod's share of `platform.tools.callsPerMinute` in the last minute: the whole figure on one replica, else `max(1, ⌊figure ÷ replicas⌋)` per pod). At the lending entry the reasons are `role`, `tester`, `tool` and `limit`, with the lending airlock's own `access.roles`, `access.clients` and testers, and never `client`. An error: `llm_unavailable` (the model server could not be reached or refused), `no_model_endpoint` (the airlock names a model this install has no provider for), `deadline` (the exchange's time was spent) or `internal`. Otherwise `null` |
 | `tools` | A `tool_call` line's holds its one call, an exchange's entry as below ([A call at the door](#a-call-at-the-door)); a refusal at the door's holds none or the one call it refused, with its `name` and `args` alone, the rest `null`. An exchange's: one entry per tool call the model made: `name`, `args`, `data_source`, `rows`, `rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash` and `error`. `args` are the arguments the call ran with, so the governed query can be re-run ([Verification, Re-running a tool call](verification.md#re-running-a-tool-call)); no masked value is among them. On a sealed line the entry has no `args`: they are in `sealed.parts.tools`. `rows` is `null` when the call failed. `rule_version` and `sql_hash` are the rules applied and the shape of the statement; `rows_hash` is the sha256 of the rows returned: an auditor re-running the governed query at the same revision gets the same hash, or sees that the data changed. `rules` is the names of the rules that matched the call (`[]` when none did), and `obligations_hash` the fingerprint of the restrictions the call applied: the lowercase hex SHA-256 of the canonical JSON of the rule version, the row filter with its bound values, the hidden columns, the masked columns and the minimum group size (`""` when nothing was applied). Two calls with the same fingerprint read under the same restrictions, whatever the rules' names; it differs between two people whose row filter binds their own identity, which is intended. Both are readable on a sealed line, no part of the seal. All five (`rule_version`, `rules`, `obligations_hash`, `sql_hash`, `rows_hash`) are `null` when the call failed, and `obligations_hash` is `null` too when the tool server sent none. `error` is `null` when the call returned evidence, else why it did not: `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed` (anything else); never the tool server's words, a credential or a statement |
 | `evidence` | The evidence ids the answer cites: those its sourced and computed figures, its tables and its quotes rest on, and any `[ev-1]` its text still names; passages and tool results alike; empty when nothing was answered |
@@ -800,7 +803,8 @@ A sealed line, as a pod with the backend writes it (the `wrapped_key` and the gr
 | `sealed` | Sealed lines only, always last: `v` (1), `key_id` (the asker's key, `pk_` and 16 hex digits), `wrapped_key` (the line's key wrapped with it) and `parts`: `question`, `answer` and `grounding` where the line has them, and `tools`, one entry per tool call in the order of `tools`, `null` where the call recorded no arguments, `[]` without a tool call. A part is `{"n": …, "c": …}`, a nonce and a ciphertext, both base64 |
 
 On a sealed line the readable fields stay together at the front, so a SIEM's line shows them first: `conversation`
-follows `client` and `text` follows it, and `sealed` comes last. Which parts are sealed, and how, is in [Sealed
+follows `client` and `text` follows it, and `sealed` comes last; on a lent call's line `borrower` follows `client`, and
+`text` follows `borrower`, or `conversation` on a refusal. Which parts are sealed, and how, is in [Sealed
 text](#sealed-text).
 
 A request with no valid token is answered 401 before the airlock reads it, so it has no line here; the identity
@@ -854,7 +858,7 @@ one, as at the door.
 
 `borrower.version` is stated by the borrowing pod in `AIsolate-Borrowing-Version`, and the entry checks only that it is
 a version's label, so it can go readable on a line. Nothing proves it: a pod that holds a lending's secret can state any
-label, and `borrower.space` and `borrower.airlock` are the lending's own, which the secret proves. A list and the
+label, and `borrower.space` and `borrower.airlock` are the borrowing airlock's, as the lending names it, which the secret proves. A list and the
 handshake leave no line, and neither does a request the entry refuses before the person is known (the 404, the 401, a
 stated version that is no label, a body the door would refuse, the 503 of a call that cannot be recorded, a method the
 entry does not serve). A lent call counts once in `aisolate_lending_calls_total`, not in `aisolate_door_calls_total`,
@@ -1052,8 +1056,10 @@ line already names the version that answered, and a draft's refusal is one more 
   The MCP server takes `borrower` on the word of whoever reaches it, as it takes `door`, and it is reachable from its
   own airlock pod alone (the NetworkPolicy, which `helm test` checks). Were it reached directly, a call carrying the
   mark would be admitted for the lent tools on a role holder's token through any client, since the lending form
-  consults no client list: the client list stops being a second lock for the lent tools. And the pod's one lent file
-  is applied to whichever version the call's pin names.
+  consults no caller list (`callers`, `toolCallers`): that list stops being a second lock for the lent tools. And the
+  pod's one lent file is applied to whichever version the call's pin names. A holder of a lending's secret, on a pod the
+  NetworkPolicy lets through, also chooses the `trace_id` on the lending airlock's line, since a proven pod's trace is
+  taken ([Observability, Traces](observability.md#traces)).
 - Lending shows the lending team who uses the borrowing airlock. A lent call's line names the borrowing airlock, the
   version it states, the person's e-mail and the client, for every call that reaches the lending airlock's tools. Whoever reads the namespace's
   Secrets reads the lending secrets (`lending.<lender>.<borrower>`); a call still needs a person's token and a pod
@@ -1160,7 +1166,8 @@ line already names the version that answered, and a draft's refusal is one more 
 - The MCP server accepts any valid `aisolate` token that reaches its port and does not check `azp` against a
   list of its own. It re-runs the airlock's admission, machine clients included, and the same rules, so the
   yield equals what that user or machine client may see anyway, and its NetworkPolicy admits only its own airlock pod to that port.
-  For a call marked `borrower` it consults no client list at all, as the lending entry does not: a role holder's token is admitted through any client, for the lent tools alone.
+  For a call marked `borrower` it consults no caller list, as the lending entry does not (the marks' bullet above
+  says what follows).
 - Both pods of an airlock receive the user and password of every data source the airlock resolves, and may reach
   each of their hosts. A beaten airlock pod can query the tools' tables as their read-only role, outside the
   rules.

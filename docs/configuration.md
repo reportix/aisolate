@@ -80,7 +80,7 @@ The identity variables above (`AISOLATE_ISSUER_URI`, `AISOLATE_ROLES_CLAIM`, `AI
 | `AISOLATE_LLM_<i>_SECRET_ACCESS_KEY` | unset | That access key's secret, from its Secret's `secretAccessKey`; required for a `bedrock` LLM |
 | `AISOLATE_MODEL_READ_TIMEOUT` | `90s` | A stuck model becomes an `error` event |
 | `AISOLATE_EXCHANGE_MAX_DURATION` | `8m` | The budget of one exchange, checked before each model round and after each tool call |
-| `AISOLATE_TOOLS_CALLS_PER_MINUTE` | `30` | The calls one person (the token's `sub`) may make in any 60 seconds through this version's door to its tools: the install's figure, `platform.tools.callsPerMinute`, which the refusal names. Java binds it as `aisolate.tools.calls-per-minute`. At least 1, or the pod does not start. An empty value is the default in the Python pod and fails the Java pod's start. The controller sets it only on the pods of a version whose airlock names tool callers |
+| `AISOLATE_TOOLS_CALLS_PER_MINUTE` | `30` | The calls one person (the token's `sub`) may make in any 60 seconds through this version's door to its tools, with their calls lent to it through the lending entry, one window for both: the install's figure, `platform.tools.callsPerMinute`, which the refusal names. Java binds it as `aisolate.tools.calls-per-minute`. At least 1, or the pod does not start. An empty value is the default in the Python pod and fails the Java pod's start. The controller sets it on the airlock pods of every chat version, and on no gateway's |
 | `AISOLATE_TOOLS_PODS` | `1` | How many airlock pods of the version share that figure, the Deployment's replicas (`platform.airlock.replicas`): each pod admits `max(1, ⌊calls per minute ÷ pods⌋)` calls per person in any 60 seconds and keeps no state with its siblings, so together they never pass the figure. Java binds it as `aisolate.tools.pods`. At least 1, or the pod does not start; empty as above. Set by the controller on the same pods |
 | `MANAGEMENT_OTLP_TRACING_ENDPOINT` | unset | The trace collector's OTLP/HTTP base URL; the pod appends `/v1/traces`. Unset or blank: no span leaves the pod ([Observability](observability.md#traces)) |
 | `AISOLATE_AUDIT_URL`, `AISOLATE_AUDIT_TOKEN_FILE` | empty | The backend's audit ingest, `http://backend.<namespace>.svc:8085/v1/audit/events`, and the airlock's ingest token the controller mounted, `/var/run/aisolate/audit/token`, read for every send. A pod with a URL, on a sealing install, seals every line with the asker's key and asks the key endpoint beside the ingest for it (a development install's pod asks for none, `AISOLATE_AUDIT_TEXT`): the URL's last path segment replaced by `keys`, `http://backend.<namespace>.svc:8085/v1/audit/keys`, with the same token. Empty URL (headless): the lines go to stdout alone, in clear ([Audit](audit.md)) |
@@ -221,14 +221,14 @@ The MCP server mounts `lent.json` alone, so it holds hashes and no secret. Every
 holds the secret of every lending to its airlock, also when it lists none of that airlock's tools.
 
 **The lending entry.** The airlock pod serves the lending port, 8082, whenever the controller names a lending
-directory, so every chat version's pod does and a gateway's does not. The Java airlock's property is
+directory, which it does for every chat version and for no gateway. The Java airlock's property is
 `aisolate.lending.dir` (the variable `AISOLATE_LENDING_DIR` above; blank opens no lending port) and its port
 `aisolate.lending.port`, 8082; the Python airlock reads the variable and serves the port as a third server of its own.
 On it `POST /lending/mcp` is the lending entry, which a borrowing airlock's pod asks for the tools this version lends it
 ([Security, The lending entry's path](security.md#the-lending-entrys-path)): the lending airlock's pod serves it, and no
-airlock pod calls it yet. Everything else on that port, and the lending path on any other, is the same 404. A pod that
-serves no version, several or a gateway answers the 404 whatever the secret, and so does a pod whose version lends
-nothing.
+airlock pod calls it yet. Every other request on that port is a 404, as is the lending path on the chat port; a chat
+version that is not its airlock's lending version holds no hash and answers 404 to everything on its port ([What the 404
+covers](security.md#the-lending-entrys-path)).
 
 Both pods read `lent.json` at each request, and nothing is cached between two: the airlock pod for each request at the
 entry, the MCP server for each call that carries the lending's mark (`_meta.borrower`), so a lending made, changed or
@@ -253,7 +253,8 @@ Making, changing or withdrawing a lending restarts no pod of either airlock and 
 no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
 change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
-([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082 (above); no airlock pod calls it yet.
+([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082
+(above); no airlock pod calls it yet.
 
 ### A gateway pod
 
@@ -290,8 +291,11 @@ takes the two limits as `AISOLATE_GATEWAY_MAX_REQUEST_BYTES` and `AISOLATE_GATEW
 ### Network and egress
 
 - **The door to the tools.** The two variables `AISOLATE_TOOLS_CALLS_PER_MINUTE` and `AISOLATE_TOOLS_PODS` are rendered
-  on the airlock pods of a version whose airlock names `toolCallers`, and on no other. Those pods (`Recreate`) restart
-  when the limit or the replicas change; the pods of a version without a door are untouched, and serve no door (404).
+  on the airlock pods of every chat version, since each serves the lending entry, which shares the person's limit
+  with the door, and making or withdrawing a lending restarts no pod; a gateway's pods get neither and are untouched.
+  Those pods (`Recreate`) restart when `platform.tools.callsPerMinute` or the replica count changes. A version whose
+  airlock names no `toolCallers` still serves no door (404): the door is decided by `toolCallers` in its documents, not
+  by the variables.
   The door's endpoint is under the path the version's Ingress already routes to its airlock pod, and the MCP server's
   NetworkPolicy keeps its one ingress rule, from its own airlock pod, so the door changes no Ingress and no
   NetworkPolicy.
@@ -334,7 +338,8 @@ checks](release.md#what-the-controller-checks)). The value is read exactly: any 
 `Geo-graphy` included, refuses to bind and the controller does not start. It judges `provider: bedrock` models
 only.
 `tools.callsPerMinute`, the chart's `platform.tools.callsPerMinute` (default 30): the calls one person may make in a
-minute through one version's door to its tools. The airlock pods of a version share it, each admitting its share,
+minute through one version's door to its tools, with their calls lent to that version's airlock through its lending
+entry, one window for both. The airlock pods of a version share it, each admitting its share,
 `max(1, ⌊figure ÷ replicas⌋)`, so the controller refuses to start when it is below 1 or below
 `platform.airlock.replicas` (`platform.tools.callsPerMinute is at least platform.airlock.replicas, 3, not 2`): a
 version's pods together would pass the figure otherwise. The refusal is install-wide, not per airlock: with the

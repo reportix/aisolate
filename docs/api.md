@@ -3,7 +3,8 @@
 Every path sits under `/v1`. On the release host, `/airlocks` and each version's
 `/spaces/{space}/airlocks/{airlock}/versions/{version}/chat` are what an application user's chat sees, served by
 the airlock pods. On the backend's host, `/spaces` is the AIsolate UI's API, served by the backend, with the
-AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`. A gateway version's pod serves
+AIsolate UI only. Every response from an airlock pod carries `x-aisolate-revision`, but for the lending port's 404 and the chat port's 404
+at `/lending/mcp`, which carry no header of the pod's ([Security, The lending entry's path](security.md#the-lending-entrys-path)). A gateway version's pod serves
 OpenAI's chat completions API on two more paths ([The gateway endpoints](#the-gateway-endpoints)), and a chat
 version's pod answers it on the same two paths ([An airlock in OpenAI's format](#an-airlock-in-openais-format)).
 
@@ -699,7 +700,8 @@ otherwise), at most 65,536 bytes (413).
 - Any other method is 200 with the JSON-RPC error `-32601`, `Method not found: <method>`.
 
 **The limit.** A person (the token's `sub`) may make `platform.tools.callsPerMinute` calls in any 60 seconds, 30 by
-default, through one version's door; its airlock pods share the figure, each admitting `max(1, ⌊figure ÷ pods⌋)`
+default, through one version's door, a window it shares with the calls lent to that version's airlock, which count with the door's
+([Security](security.md#the-lending-entrys-path)); its airlock pods share the figure, each admitting `max(1, ⌊figure ÷ pods⌋)`
 ([Configuration](configuration.md#the-pods-of-an-airlock)). A call refused for it is not counted.
 
 **What the door answers**, in the order it checks:
