@@ -5,6 +5,9 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
+import com.reportix.aisolate.backend.infrastructure.lending.LendingProperties;
+import com.reportix.aisolate.config.BorrowedTool;
+import com.reportix.aisolate.config.Borrowing;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -17,16 +20,21 @@ import tools.jackson.databind.json.JsonMapper;
  * What a save of an airlock's lending, or of its lending version, is refused for, beyond the
  * block's own rules ({@code LendingRules}, which the airlock's form holds): what depends on the
  * airlock's versions as stored. Read in the save's transaction, so a deploy that creates a version
- * and lends it in one call is checked against the version it just saved.
+ * and lends it in one call is checked against the version it just saved. And what a save of a
+ * borrowing version is refused for ({@link #borrowing}).
  *
  * <p>The lending airlock's own versions alone are read, never the borrowing airlock: a lending
- * names it, and whether it exists is the controller's to tell, as lending to nobody.
+ * names it, and whether it exists is the controller's to tell, as lending to nobody. Nor does a
+ * borrowing version's check read the airlock it borrows from: what is lent is worked out from the
+ * lending side's rows ({@link LendingState#lentTo}).
  */
 @Service
 @RequiredArgsConstructor
 public class LendingChecks {
 
   private final AirlockVersionRepository versions;
+  private final LendingState lending;
+  private final LendingProperties properties;
   private final JsonMapper json;
 
   /**
@@ -111,5 +119,26 @@ public class LendingChecks {
       }
     }
     return problems;
+  }
+
+  /**
+   * What section 4.3 of the lending design refuses of a version of {@code airlock} that lists
+   * {@code tools}: {@link Borrowing#check}'s sentences, as written, over what each airlock lends
+   * this one now. One sentence for a tool that is not lent, whatever the reason: the lending
+   * airlock is never looked up by the id the version names, so nothing answers differently when it
+   * does not exist.
+   *
+   * @param tools the version's tools as written, its own and borrowed ones
+   * @return one sentence per borrowed tool refused, in the version's order, each starting with
+   *     {@code spec.tools}; empty when every borrowed tool is lent, or none is listed
+   */
+  public List<String> borrowing(Airlock airlock, List<String> tools) {
+    // Most versions borrow nothing: their saves need not read every lending of the install.
+    if (tools.stream().noneMatch(BorrowedTool::isBorrowed)) {
+      return List.of();
+    }
+    return Borrowing.check(
+            tools, lending.lentTo(airlock.spaceId(), airlock.id()), properties.maxAirlocks())
+        .problems();
   }
 }

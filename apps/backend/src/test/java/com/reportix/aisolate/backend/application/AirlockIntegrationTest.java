@@ -78,6 +78,18 @@ class AirlockIntegrationTest {
 
   private static final String LAB_CONTRACTS = LENDING_LAB + "/airlocks/lab-contracts";
 
+  /** Created by the borrowing tests: an airlock of lending-lab whose versions borrow. */
+  private static final String LAB_BORROWER = LENDING_LAB + "/airlocks/lab-borrower";
+
+  /**
+   * A version's save refused for a borrowed tool that is not lent answers this, the tool read as
+   * {@code X}: the whole body, so nothing in it tells one face from another, a time or an id of the
+   * request included.
+   */
+  private static final String NOT_LENT =
+      "{\"detail\":\"invalid form\",\"status\":400,\"title\":\"Bad Request\","
+          + "\"errors\":[\"tools: X is not lent to this airlock\"]}";
+
   /** lab-contracts' v1 as a deploy writes it: both HR tools. */
   private static final String LAB_VERSION =
       """
@@ -1387,6 +1399,123 @@ class AirlockIntegrationTest {
     assertThat(errors(response)).containsExactly(expected);
     assertThat(JSON.readTree(get(jasmine, LAB_CONTRACTS + "/versions/v1").body()))
         .isEqualTo(JSON.readTree(before));
+  }
+
+  @Test
+  @Order(45)
+  void givenANewAirlockWhoseLendingNamesAVersion_whenCreated_thenRefusedAndNoAirlock() {
+    // Arrange: a new airlock has no version yet, so its lending names none of its own
+    lendingLab();
+    String form =
+        "{\"id\":\"lab-newcomer\",\"name\":\"Lab newcomer\",\"callers\":[\"*\"],\"lending\":"
+            + lending("v1", "read_records")
+            + "}";
+
+    // Act
+    HttpResponse<String> response = post(jasmine, LENDING_LAB + "/airlocks", form);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly("lending.version v1 is no version of this airlock");
+    assertThat(get(jasmine, LENDING_LAB + "/airlocks/lab-newcomer").statusCode()).isEqualTo(404);
+  }
+
+  static Stream<Arguments>
+      givenABorrowedToolThatIsNotLent_whenAVersionIsSavedInTheUi_thenOneSentenceForEveryFace() {
+    return Stream.of(
+        arguments(named("no airlock of that id anywhere", "ghost/read_records")),
+        arguments(named("lent to another airlock alone", "lab-lender/aggregate_records")),
+        arguments(
+            named("lent to an airlock of that id in another space", "lab-lender/read_records")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(46)
+  @MethodSource
+  void givenABorrowedToolThatIsNotLent_whenAVersionIsSavedInTheUi_thenOneSentenceForEveryFace(
+      String name) {
+    // Arrange: lab-borrower's v1 lists no tool
+    borrowingLab();
+    String v1 = get(jasmine, LAB_BORROWER + "/versions/v1").body();
+    String tools = ",\"llm\":\"granite\",\"tools\":[\"" + name + "\"]}";
+
+    // Act: a new version, and v1 saved in place
+    HttpResponse<String> created =
+        post(jasmine, LAB_BORROWER + "/versions", "{\"version\":\"v2\"" + tools);
+    HttpResponse<String> saved =
+        put(jasmine, LAB_BORROWER + "/versions/v1", "{\"version\":\"v1\"" + tools);
+
+    // Assert: the form's one sentence, and answers that tell this face from another by the name
+    // alone
+    String sentence = "tools: " + name + " is not lent to this airlock";
+    assertThat(created.statusCode()).as(created.body()).isEqualTo(400);
+    assertThat(errors(created)).containsExactly(sentence);
+    assertThat(created.body().replace(name, "X")).isEqualTo(NOT_LENT);
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(400);
+    assertThat(errors(saved)).containsExactly(sentence);
+    assertThat(saved.body().replace(name, "X")).isEqualTo(NOT_LENT);
+    assertThat(get(jasmine, LAB_BORROWER + "/versions/v2").statusCode()).isEqualTo(404);
+    assertThat(JSON.readTree(get(jasmine, LAB_BORROWER + "/versions/v1").body()))
+        .isEqualTo(JSON.readTree(v1));
+  }
+
+  @Test
+  @Order(47)
+  void givenAGatewayListingABorrowedTool_whenSaved_thenRefusedByTheGatewaysRuleAlone() {
+    // Arrange: a gateway runs no tool, so it borrows none
+    borrowingLab();
+    String gateway =
+        "{\"version\":\"gw\",\"gateway\":{\"models\":[\"granite\"]},"
+            + "\"tools\":[\"ghost/read_records\"]}";
+
+    // Act
+    HttpResponse<String> response = post(jasmine, LAB_BORROWER + "/versions", gateway);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly("tools: a gateway runs no tool; its callers send their own");
+  }
+
+  /**
+   * lending-lab's lab-borrower once, its v1 listing no tool, and lab-lender, whose v1 lends
+   * aggregate_records to lending-lab's lab-other and read_records to an airlock of lab-borrower's
+   * id in another space: nothing lent to lab-borrower.
+   */
+  private void borrowingLab() {
+    lendingLab();
+    if (get(rita, LAB_BORROWER).statusCode() == 200) {
+      return;
+    }
+    HttpResponse<String> airlock =
+        post(
+            jasmine,
+            LENDING_LAB + "/airlocks",
+            "{\"id\":\"lab-borrower\",\"name\":\"Lab borrower\",\"callers\":[\"*\"]}");
+    assertThat(airlock.statusCode()).as(airlock.body()).isEqualTo(201);
+    HttpResponse<String> v1 =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"v1\",\"llm\":\"granite\",\"tools\":[]}");
+    assertThat(v1.statusCode()).as(v1.body()).isEqualTo(201);
+    HttpResponse<String> lender =
+        deployLab(
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: lab-lender}
+            spec:
+              lending:
+                version: v1
+                to:
+                  - {space: lending-lab, airlock: lab-other, tools: [aggregate_records]}
+                  - {space: elsewhere, airlock: lab-borrower, tools: [read_records]}
+            ---
+            """
+                + LAB_VERSION.replace("lab-contracts", "lab-lender"));
+    assertThat(lender.statusCode()).as(lender.body()).isEqualTo(200);
   }
 
   /**

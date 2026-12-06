@@ -45,12 +45,14 @@ import tools.jackson.databind.json.JsonMapper;
  * AIsolate UI or by a deploy: the file's Airlock, when it has one, creates it, or saves each field
  * it writes over the stored one on every deploy, as the UI's form would, with a Secret for each
  * data source whose credentials the file carries. The file and the jar must agree: what the file
- * lists, the code carries; the loader and the version's own checks refuse otherwise, each once. The
- * airlock's lending is held to its versions once the version is saved, so one deploy may create a
- * version and lend it. Everything or nothing: one transaction, the airlock's save included. A
- * gateway takes no code: a deploy onto one is refused before anything is saved. The result says
- * where each Bedrock model the version sees processes its requests, and when its conversation
- * memory handlers will remember nothing because its airlock keeps no conversations.
+ * lists, the code carries; the loader and the version's own checks refuse otherwise, each once. A
+ * tool the version borrows is refused before the version is saved when it is not lent to the
+ * airlock, or the models cannot take its name ({@link LendingChecks#borrowing}). The airlock's
+ * lending is held to its versions once the version is saved, so one deploy may create a version and
+ * lend it. Everything or nothing: one transaction, the airlock's save included. A gateway takes no
+ * code: a deploy onto one is refused before anything is saved. The result says where each Bedrock
+ * model the version sees processes its requests, and when its conversation memory handlers will
+ * remember nothing because its airlock keeps no conversations.
  */
 @Service
 @RequiredArgsConstructor
@@ -172,6 +174,14 @@ public class DeployService {
     GlobalDocument global = globals.document();
     AirlockVersionDocument document =
         DocumentForms.parse(project, contents, global, space, airlock);
+    // Section 4.3, before anything of the version is written: the same sentence whatever the
+    // reason a borrowed tool is not lent, and past the limit the whole version.
+    List<String> borrowing = lendingChecks.borrowing(airlock, document.spec().tools());
+    if (!borrowing.isEmpty()) {
+      throw prefixed(
+          DocumentForms.FILE + ": AirlockVersion " + project.name(),
+          new InvalidFormException(borrowing));
+    }
     VersionFormDTO form = DocumentForms.toForm(document);
     AirlockVersionRepository.Code code = new AirlockVersionRepository.Code(file, contents);
     boolean created = versions.find(airlock.id(), project.version()).isEmpty();

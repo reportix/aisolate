@@ -233,7 +233,8 @@ public class AirlockService {
   /**
    * A new version at revision 1, on its own endpoint, under a name no version of the install has. A
    * name and its LLM are enough for a chat version: no prompt is the default one ({@link
-   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models.
+   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models. A chat version's
+   * borrowed tools are held to what is lent to the airlock ({@link LendingChecks#borrowing}).
    *
    * @param code what a deploy brings; null for none
    * @throws ConflictException the name is taken on the airlock, or would collide
@@ -249,7 +250,9 @@ public class AirlockService {
     Space space = spaces.require(spaceId);
     GlobalDocument global = globals.document();
     List<String> errors =
-        validateVersion(global, space, airlock, form, code == null ? null : code.contents());
+        new ArrayList<>(
+            validateVersion(global, space, airlock, form, code == null ? null : code.contents()));
+    errors.addAll(borrowingProblems(airlock, form));
     if (!errors.isEmpty()) {
       throw new InvalidFormException(errors);
     }
@@ -283,7 +286,9 @@ public class AirlockService {
    * out of the cluster.
    *
    * <p>A save of the airlock's lending version that leaves out a tool its lending lends is refused
-   * ({@link LendingChecks#droppedLentTools}): a tool leaves a borrower by the lending alone.
+   * ({@link LendingChecks#droppedLentTools}): a tool leaves a borrower by the lending alone. So is
+   * a chat version's borrowed tool that is not lent to the airlock ({@link
+   * LendingChecks#borrowing}).
    *
    * @param code what a deploy brings in place of the stored code; null keeps it
    */
@@ -323,6 +328,7 @@ public class AirlockService {
               validateVersion(
                   global, space, airlock, form, code == null ? stored.jar() : code.contents()));
       errors.addAll(lendingChecks.droppedLentTools(airlock, version, form.tools()));
+      errors.addAll(borrowingProblems(airlock, form));
       if (!errors.isEmpty()) {
         throw new InvalidFormException(errors);
       }
@@ -330,6 +336,22 @@ public class AirlockService {
       builtVersions.recheck(spaceId, airlockId, version);
       return buildVersion(saved, airlock, space, global);
     });
+  }
+
+  /**
+   * What section 4.3 of the lending design refuses of a chat version's borrowed tools ({@link
+   * LendingChecks#borrowing}), in the form's words: {@code tools: } where the deploy says {@code
+   * spec.tools }, and nothing else changed. A gateway runs no tool, so it borrows none, and its own
+   * rules refuse every tool it lists. A deploy reaches here having been refused in the file's words
+   * already ({@code DeployService}), so it finds none.
+   */
+  private List<String> borrowingProblems(Airlock airlock, VersionFormDTO form) {
+    if (form.isGateway()) {
+      return List.of();
+    }
+    return lendingChecks.borrowing(airlock, form.tools()).stream()
+        .map(problem -> problem.replaceFirst("^spec\\.tools ", "tools: "))
+        .toList();
   }
 
   /**

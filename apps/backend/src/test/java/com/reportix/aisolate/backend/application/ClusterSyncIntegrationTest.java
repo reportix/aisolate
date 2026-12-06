@@ -508,6 +508,35 @@ class ClusterSyncIntegrationTest {
   }
 
   @Test
+  @Order(10)
+  void givenALendingThatDoesNotHold_whenSavedInTheUi_thenRefusedAndTheClusterAirlockUntouched()
+      throws InterruptedException {
+    // Arrange: the deployed v1 lists read_records and aggregate_records; the form lends another
+    String lending =
+        "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+            + "\"tools\":[\"read_payroll\"]}]}";
+    String lends =
+        form("Never saved.", "")
+            .replace("\"callers\":[\"*\"],", "\"callers\":[\"*\"],\"lending\":" + lending + ",");
+    GenericKubernetesResource before = resource(AIRLOCKS, "cluster-assistant");
+    recordedRequests();
+
+    // Act
+    HttpResponse<String> refused = put(AIRLOCK_PATH, lends);
+    List<String> requests = requestLines();
+
+    // Assert: refused before the save wrote anything to the cluster
+    assertThat(refused.statusCode()).as(refused.body()).isEqualTo(400);
+    assertThat(JSON.readTree(refused.body()).path("errors").valueStream().map(JsonNode::asString))
+        .containsExactly("lending.to[0].tools read_payroll is not a tool of version v1");
+    assertThat(requests)
+        .noneMatch(line ->
+            !line.startsWith("GET ")
+                && line.contains("/apis/aisolate.dev/v1/namespaces/aisolate/airlocks"));
+    assertThat(resource(AIRLOCKS, "cluster-assistant")).isEqualTo(before);
+  }
+
+  @Test
   @Order(11)
   void givenJarAboveTheFormerConfigMapCeiling_whenDeployed_thenStoredAndApplied() {
     // Arrange: the same jar with a 1.2 MB random resource (zeros would deflate away), past 1 MiB

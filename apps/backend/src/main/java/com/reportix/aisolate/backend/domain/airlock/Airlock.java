@@ -107,7 +107,10 @@ public record Airlock(
     return form.conversations();
   }
 
-  /** The tools of one of its versions it lends to other airlocks; null when it lends nothing. */
+  /**
+   * The tools of one of its versions it lends to other airlocks; null when it has no block. A block
+   * with no entry ({@code {version, to: []}}) is not null, and lends nothing all the same.
+   */
   @JsonProperty
   public LendingFormDTO lending() {
     return form.lending();
