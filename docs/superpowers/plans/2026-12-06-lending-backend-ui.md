@@ -171,6 +171,9 @@ confirm at approval**.
    `origin/main`, with no open merge request. Task 15 starts only on a clean, idle clone; otherwise it stops and asks.
 4. **The execution method.**
 
+**Answered on 2026-12-06** by Federico Cavalieri, "all as recommended": Decisions 4, 7, 9 and 15 as written;
+subagent-driven execution; !66 merged (`ce435834`), and this branch rebased onto it.
+
 ## Review Focus
 
 1. **A save from another tab of the airlock** (its models, its data sources, its name). Expected: the stored lending
