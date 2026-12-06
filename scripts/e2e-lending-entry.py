@@ -39,12 +39,12 @@
 # The lendings. They live in spec.lending of the lending Airlocks, a field the install's Airlock resource definition
 # must have: the chart copies its CRDs from a release of this repository, installs them on the first install alone, and
 # an older definition makes the API server drop the field from every write, with a warning on kubectl's standard error
-# and nothing else. So the run first reads the definition (customresourcedefinitions airlocks.aisolate.dev) and, when
-# it has no spec.lending, stops and says what to run: this repository's crds/airlocks.yaml applied as the chart's
-# README updates CRDs, kubectl apply --server-side --force-conflicts -f crds/airlocks.yaml. A user who may not read
-# the definition gets a note, and the read-back below. With --lend the script writes on each lending Airlock (kubectl
-# patch --type merge, over the resourceVersion it read, both made again when the controller wrote the Airlock's status
-# in between) spec.lending: version the lending version, and an entry
+# and nothing else. So the run first reads the definition (customresourcedefinitions airlocks.aisolate.dev) and, when it
+# has no spec.lending, stops and says what to run: this repository's crds/airlocks.yaml applied as the chart's README
+# updates CRDs, kubectl apply --server-side --force-conflicts -f crds/airlocks.yaml. A user who may not read the
+# definition gets a note, and the read-back below. With --lend the script writes on each lending Airlock (kubectl patch
+# --type merge, over the resourceVersion it read; when anything wrote the Airlock in between, the controller's status
+# above all, it is read and patched again, five tries in all) spec.lending: version the lending version, and an entry
 # {space, airlock, tools: [--tool]} for the borrowing airlock, by its space and id, beside those it holds for other
 # airlocks; every patch is read back, and one the API server emptied fails at once. A lending to the borrowing airlock
 # that stood before the run and that the run changes or removes is said, its version and tools, before the first step
@@ -766,7 +766,7 @@ class Run:
         its resource definition lacks, drops the field and says so on kubectl's standard error alone. The patch is
         over the resourceVersion read, and the controller writes the status of every Airlock of a space when a
         lending in it changes: a write between the read and the patch is a conflict, after which both are made
-        again, CONFLICTS times at most."""
+        again, CONFLICTS tries in all."""
         for left in reversed(range(CONFLICTS)):
             patch = build(await self.resource("airlocks", lender.airlock))
             if patch is None:
@@ -776,7 +776,7 @@ class Run:
                                    json.dumps(patch))
                 break
             except Failed as failure:
-                if "(Conflict)" not in str(failure) or not left:
+                if "Error from server (Conflict)" not in str(failure) or not left:
                     raise
                 log(f"Airlock {lender.airlock} was written between the read and the patch: read and patched again")
                 await asyncio.sleep(1)
