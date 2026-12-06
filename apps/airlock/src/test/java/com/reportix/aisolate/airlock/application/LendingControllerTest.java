@@ -62,6 +62,7 @@ class LendingControllerTest {
           V1.access(),
           V1.model(),
           V1.tools(),
+          V1.borrowed(),
           V1.dataSources(),
           V1.systemPrompt(),
           V1.handlers(),

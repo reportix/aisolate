@@ -382,7 +382,8 @@ Content-Type: application/json
   added passages), `name` what it read (the entity; the preparator again for passages), `rows` the rows or
   passages it holds, `data_source` the data source a tool read (`null` for passages).
 - `tool_errors` lists the tool calls that returned no evidence, as the `tool_error` frames below: `call_id`,
-  `tool`, `error`.
+  `tool`, `error`; and, when the airlock borrows tools, each borrowed tool it did not offer the model, with a `call_id`
+  of `null`, as the stream told them, before the calls'.
 - `verification`: `verified` is true when at least one verifier ran and every verdict is `PASS`; without
   verifiers it is false and `verdicts` is empty. Each verdict is `name` (the verifier) and `verdict`, `PASS`,
   `WARN` or `FAIL`.
@@ -432,6 +433,21 @@ data: {"evidence_ids":["ev-1"],"grounded":true,"answer":"Your gross salary is 78
   `login_refused` (its data source refused the login), `unreachable` (it could not be reached) or `failed`
   (anything else), never the tool server's words. When every tool call failed on its data source, the answer is
   "I couldn't reach the data to answer this." rather than "I don't know".
+- An airlock borrows tools other airlocks lend it ([Concepts, Borrowing](concepts.md#borrowing)). The model sees one as
+  `<airlock>__<tool>`, and every frame, the evidence's `source` and the answer document name it
+  `<airlock>/<tool>` (`hr-contracts/read_headcount`); the browser is sent no other field for it, not the lending
+  airlock's version (the `evidence` frame names the lending airlock's data source, as it names any evidence's). A borrowed call's `tool_error` has `error` `failed`, `not_lent` (the tool is no
+  longer lent to this airlock), `lender_unreachable` (the lending airlock could not be reached) or `limit` (the person
+  is past their calls per minute at the lending airlock); `login_refused` and `unreachable` come from a tool server
+  alone. A borrowed tool the airlock could not offer the model is told before the model is asked, once the lists of the
+  lending airlocks have ended and before the first `tool_call`, as a `tool_error` with `call_id` `null` and `error`
+  `not_lent`, `lender_unreachable` or `failed`, one per tool, in the order of the version's `spec.tools`:
+  `{"call_id":null,"tool":"budget/read_budget","error":"lender_unreachable","type":"tool_error"}`. Such a tool is no
+  call: it is none of the three, and a greeting stays a greeting. A person a lending airlock does not admit is offered
+  none of its tools and told nothing of why, so no frame names them. When every call failed because the data could not
+  be reached (`login_refused`, `unreachable`, `lender_unreachable` or `not_lent`), the answer is "I couldn't reach the
+  data to answer this."; a `failed` or a `limit` leaves "I don't know". An exchange with no time left as it starts
+  borrowing ends with the `error` frame below, having told nothing and sent nothing.
 - `evidence` frames never contain rows or text.
 - An `error` frame with a fixed message replaces `answer_chunk` and `done` when the exchange cannot finish:
   "The model is not available right now. Please try again in a moment." when the model server refuses, times
@@ -951,7 +967,9 @@ Whether the version's newest exchange that called a tool could read its data sou
 
 `error` is the category the airlock recorded on the failed call: `login_refused` (the database refused the
 login) or `unreachable` (it could not be reached); any other failure, a call that read its data, or no tool
-call yet is `{"data_error": null}`. The next exchange that reads the data clears it. The AIsolate UI shows it
+call yet is `{"data_error": null}`. It is about the airlock's own data sources: a call to a tool of its own. A call to
+a borrowed tool read the lending airlock's data source, which no setting of this airlock's owner fixes, so an exchange
+whose calls were all borrowed neither names a data error nor clears the one a previous exchange left. The next exchange that reads the data clears it. The AIsolate UI shows it
 on the version's page. All three parameters are required (400).
 
 ### `POST /v1/audit/events`
@@ -1369,7 +1387,9 @@ none is stored; the trace page shows them side by side. A call whose request lin
 /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line in clear (stored before sealing, or a
 development install's) the question, the answer and the arguments, come from it, never from a span ([What never goes
 into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
-holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line; or `unavailable`
+holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line: the exchange of
+an airlock that borrows tools from another space joins the lending pod's spans to its trace, so its trace page is `gone`
+whatever the store holds, until a later release reads such a trace; or `unavailable`
 when the store did not answer. `steps` is `null` unless `held`.
 
 A step is a span: `kind` one of `exchange`, `admission`, `handler`, `verifier`, `embedding`, `model`, `tool`,

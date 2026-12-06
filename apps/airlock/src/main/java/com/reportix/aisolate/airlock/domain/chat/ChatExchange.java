@@ -1,6 +1,9 @@
 package com.reportix.aisolate.airlock.domain.chat;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
+import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
+import com.reportix.aisolate.config.Borrowed;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.plugins.HandlerCandidate;
 import com.reportix.aisolate.sdk.AIsolateManager;
 import com.reportix.aisolate.sdk.Answer;
@@ -14,6 +17,7 @@ import com.reportix.aisolate.sdk.LlmException;
 import com.reportix.aisolate.sdk.Passage;
 import com.reportix.aisolate.sdk.Verdict;
 import io.micrometer.observation.Observation;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -88,6 +92,12 @@ final class ChatExchange implements Exchange {
       "You already called %s with these arguments; its result is repeated below. Answer from it, or"
           + " call a tool with different arguments.";
 
+  /** The longest the lists of an exchange's lending airlocks may take, together. */
+  static final Duration LIST_BUDGET = Duration.ofSeconds(3);
+
+  /** The longest a borrowed call may take: what the own tool server's MCP client is given. */
+  static final Duration CALL_TIMEOUT = Duration.ofSeconds(20);
+
   /** Sent once when the budget of tool calls is spent: what the tools returned, and no more. */
   static final String ANSWER_NOW =
       "No more tools can be called. Answer the question now from the documents above and from"
@@ -103,6 +113,10 @@ final class ChatExchange implements Exchange {
   private final Conversation conversation;
 
   private final McpToolClient toolServer;
+
+  /** The lending entries of the tools other airlocks lend the version. */
+  private final Lenders lenders;
+
   private final JsonMapper jsonMapper;
   private final Consumer<ChatEvent> eventSink;
 
@@ -169,16 +183,18 @@ final class ChatExchange implements Exchange {
   private boolean sealed;
 
   /**
-   * Asks the tool server which tools it serves, keeps the airlock's, runs the context-preparation
-   * stage (the developer's handlers, then the memory recalls) and writes the first messages the
-   * model will see: the preamble and the airlock's prompt as the system message, then the handlers'
-   * context and passages under evidence ids as a user-role {@code <context>} message, then the
-   * question. No identity goes into it from AIsolate: not a token, a subject, an e-mail or a role.
+   * Asks the tool server which tools it serves, keeps the airlock's, offers the tools other
+   * airlocks lend it ({@link #offerBorrowedTools}), runs the context-preparation stage (the
+   * developer's handlers, then the memory recalls) and writes the first messages the model will
+   * see: the preamble and the airlock's prompt as the system message, then the handlers' context
+   * and passages under evidence ids as a user-role {@code <context>} message, then the question. No
+   * identity goes into it from AIsolate: not a token, a subject, an e-mail or a role.
    *
-   * <p>Gate 3 is structural from here on. Only the airlock's own tools become callbacks, and a name
-   * the model invents resolves to {@link UnknownToolCallback}, which answers it rather than running
-   * anything. A tool server that cannot be listed fails the exchange: better no answer than one
-   * without its tools. An airlock without tools asks no server at all: none is rendered for it.
+   * <p>Gate 3 is structural from here on. Only the airlock's own tools and the borrowed tools its
+   * lending airlocks list for the person become callbacks, and a name the model invents resolves to
+   * {@link UnknownToolCallback}, which answers it rather than running anything. A tool server that
+   * cannot be listed fails the exchange: better no answer than one without its tools. An airlock
+   * without tools asks no server at all: none is rendered for it.
    *
    * @return the messages to send
    * @throws ExchangeDeadlineExceededException the budget went while the tools were being listed
@@ -193,6 +209,7 @@ final class ChatExchange implements Exchange {
             declaredArguments.put(toolSpec.name(), declared(toolSpec.inputSchema()));
           });
     }
+    offerBorrowedTools();
     prepareContext(handlers, manager);
     // The model is about to be told the context: whatever comes later would never reach it.
     sealed = true;
@@ -221,6 +238,115 @@ final class ChatExchange implements Exchange {
     }
     messages.add(new UserMessage(userMessage));
     return requireMessagesWithinBudget();
+  }
+
+  // ── borrowed tools: offered after the own ones, each unavailable one told before the model ──
+
+  /**
+   * Offers the model each tool the version borrows that its lending airlock lends it and lists for
+   * the person, after the own tools and in {@code spec.tools} order, and tells the person of each
+   * other one with a {@code tool_error} that has no call id, in the same order, once the lists have
+   * ended and before the handlers run (Decisions 2 and 3).
+   *
+   * <p>borrowed.json is read once, so every tool of the exchange is offered and called from the
+   * same file, and read anew at the next: nothing of it, of a list or of an answer is kept between
+   * exchanges. A tool whose airlock has no entry in it, or whose entry does not name it, is {@code
+   * not_lent} before any list. Each other airlock is listed once, all at the same moment. A tool
+   * its list holds is offered; one it lacks is {@code not_lent}, as is every tool of a list that
+   * answered 404; one of an airlock that did not answer in time is {@code lender_unreachable}; one
+   * of any other answer {@code failed}. A list that holds no tool at all comes of a person its
+   * airlock does not admit, or of a lending that lends nothing: the pod cannot tell the two apart,
+   * so it offers nothing and says nothing of either. A tool a list holds that the version does not
+   * list, or that borrowed.json does not name, is offered under no name.
+   *
+   * <p>A tool told unavailable is no call: it is not among the exchange's tool calls, no tool
+   * failure, and no attempt the nudge counts.
+   *
+   * @throws ExchangeDeadlineExceededException no time is left as the borrowing starts, before
+   *     borrowed.json is read, so nothing is told or sent; or it went before the lists, which are
+   *     then not sent
+   */
+  private void offerBorrowedTools() {
+    // Each once: the own tools are each offered once however often spec.tools names them
+    List<BorrowedTool> borrowedTools = airlock.borrowed().stream().distinct().toList();
+    if (borrowedTools.isEmpty()) {
+      // A version that borrows nothing reads no file and asks no lending airlock
+      return;
+    }
+    if (outOfTime()) {
+      // Before the file is read: what the person is told must not hang on whether a tool needed a
+      // list, which a check at the lists alone would make it do
+      throw new ExchangeDeadlineExceededException();
+    }
+    Borrowed borrowed = lenders.borrowed();
+    Map<BorrowedTool, Borrowed.Entry> lent = new LinkedHashMap<>();
+    for (BorrowedTool tool : borrowedTools) {
+      borrowed
+          .lending(tool.airlock())
+          .filter(entry -> entry.tools().contains(tool.tool()))
+          .ifPresent(entry -> lent.put(tool, entry));
+    }
+    // Only the airlocks of tools it lends: the person's token goes to no other lending entry
+    Map<String, Lenders.Listing> listings = list(lent.values().stream().distinct().toList());
+    for (BorrowedTool tool : borrowedTools) {
+      Borrowed.Entry lending = lent.get(tool);
+      String unavailable =
+          lending == null
+              ? ToolCallFailedException.NOT_LENT
+              : offer(tool, lending, listings.get(tool.airlock()));
+      if (unavailable != null) {
+        eventSink.accept(new ChatEvent.ToolError(null, tool.name(), unavailable, null, null));
+      }
+    }
+  }
+
+  /**
+   * The lists of these lendings, under the {@code borrowed tools} span, whose trace context each
+   * list sends, within the smaller of {@link #LIST_BUDGET} and the time left; none for none.
+   *
+   * @throws ExchangeDeadlineExceededException the time went since the borrowing started: nothing is
+   *     sent, and no tool told unavailable for want of a list never asked
+   */
+  private Map<String, Lenders.Listing> list(List<Borrowed.Entry> lendings) {
+    if (lendings.isEmpty()) {
+      return Map.of();
+    }
+    if (outOfTime()) {
+      throw new ExchangeDeadlineExceededException();
+    }
+    Duration budget = timeLeftUpTo(LIST_BUDGET);
+    return tracing.borrowedTools(airlock, () -> lenders.list(lendings, airlock.version(), budget));
+  }
+
+  /**
+   * Offers the tool if its airlock's list holds it.
+   *
+   * @return null when it is offered, or when the list holds nothing; else why it is not offered
+   */
+  private String offer(BorrowedTool tool, Borrowed.Entry lending, Lenders.Listing listing) {
+    return switch (listing) {
+      case Lenders.Listing.Listed listed -> offerIfListed(tool, lending, listed);
+      case Lenders.Listing.NotLent _ -> ToolCallFailedException.NOT_LENT;
+      case Lenders.Listing.Unreachable _ -> ToolCallFailedException.LENDER_UNREACHABLE;
+      case Lenders.Listing.Failed _ -> ToolCallFailedException.FAILED;
+      // A lending the client gave no listing for is offered nothing: it was not listed as asked
+      case null -> ToolCallFailedException.FAILED;
+    };
+  }
+
+  private String offerIfListed(
+      BorrowedTool tool, Borrowed.Entry lending, Lenders.Listing.Listed listed) {
+    if (listed.tools().isEmpty()) {
+      return null;
+    }
+    for (McpToolClient.ToolSpec spec : listed.tools()) {
+      if (spec.name().equals(tool.tool())) {
+        toolCallbacks.add(new BorrowedToolCallback(spec, tool, lending, this));
+        declaredArguments.put(tool.name(), declared(spec.inputSchema()));
+        return null;
+      }
+    }
+    return ToolCallFailedException.NOT_LENT;
   }
 
   // ── context preparation stage: the handlers enrich this exchange, failures are theirs alone ──
@@ -578,6 +704,58 @@ final class ChatExchange implements Exchange {
    *     running
    */
   String runTool(String toolName, String argumentsJson) {
+    // MCP tools/call, authorised as the current user by the client; _meta names the airlock
+    return run(
+        toolName,
+        toolName,
+        null,
+        argumentsJson,
+        arguments -> toolServer.callTool(toolName, arguments, airlock));
+  }
+
+  /**
+   * Runs one borrowed tool as {@link #runTool} runs an own one, a call among the exchange's calls:
+   * named as the documents name it, {@code <airlock>/<tool>}, in its events, its evidence, its
+   * caption, the audit line and the pod's log, its events carrying its lender for the line. The
+   * lending entry is asked for the tool by the lending version's name for it, as the current user,
+   * within the smaller of {@link #CALL_TIMEOUT} and the time left, and never asked again: its
+   * failure is the call's, as an own tool's is.
+   *
+   * @param lending the entry of borrowed.json the exchange read as it opened
+   * @throws ExchangeDeadlineExceededException the exchange's budget was spent before the call,
+   *     which is then neither told nor made, or went while it was running
+   */
+  String runBorrowed(BorrowedTool tool, Borrowed.Entry lending, String argumentsJson) {
+    // Taken before the call is told: with no time left the client would send nothing and answer
+    // lender_unreachable, and the line would blame a lending airlock that was never asked
+    Duration timeout = timeLeftUpTo(CALL_TIMEOUT);
+    if (timeout.isZero()) {
+      throw new ExchangeDeadlineExceededException();
+    }
+    return run(
+        tool.name(),
+        tool.modelName(),
+        new Lender(lending.space(), lending.airlock(), lending.version()),
+        argumentsJson,
+        arguments -> lenders.call(lending, tool.tool(), arguments, airlock.version(), timeout));
+  }
+
+  /**
+   * One call: its arguments read, a repeat answered from the first, else numbered, told the browser
+   * and made under its span.
+   *
+   * @param toolName as the events, the evidence and the line name it
+   * @param calledAs as the model named it, which a repeat is told of
+   * @param lender the lending version of a borrowed tool; null for an own one
+   * @param call the call itself, which returns the evidence text or throws {@link
+   *     ToolCallFailedException}
+   */
+  private String run(
+      String toolName,
+      String calledAs,
+      Lender lender,
+      String argumentsJson,
+      Function<Map<String, Object>, String> call) {
     Map<String, Object> toolArguments;
     try {
       toolArguments = parseToolArgumentsAsJsonObject(argumentsJson);
@@ -588,11 +766,15 @@ final class ChatExchange implements Exchange {
     }
     String answered = answeredCalls.get(callKey(toolName, toolArguments));
     if (answered != null) {
-      return REPEATED_CALL.formatted(toolName) + "\n\n" + answered;
+      return REPEATED_CALL.formatted(calledAs) + "\n\n" + answered;
     }
     String callId = "call-" + (++toolCallsAttempted);
-    eventSink.accept(new ChatEvent.ToolCall(callId, toolName, toolArguments));
-    return tracing.tool(airlock, toolName, span -> callTool(callId, toolName, toolArguments, span));
+    eventSink.accept(new ChatEvent.ToolCall(callId, toolName, toolArguments, lender));
+    return tracing.tool(
+        airlock,
+        toolName,
+        lender == null ? null : lender.airlock(),
+        span -> callTool(callId, toolName, lender, toolArguments, call, span));
   }
 
   private static String callKey(String toolName, Map<String, Object> toolArguments) {
@@ -601,12 +783,20 @@ final class ChatExchange implements Exchange {
 
   /** The tool call itself, under its span: the rows it returned, or the failure. */
   private String callTool(
-      String callId, String toolName, Map<String, Object> toolArguments, Observation span) {
+      String callId,
+      String toolName,
+      Lender lender,
+      Map<String, Object> toolArguments,
+      Function<Map<String, Object>, String> call,
+      Observation span) {
     long started = System.nanoTime();
     try {
-      // MCP tools/call, authorised as the current user by the client; _meta names the airlock.
-      String evidenceJson = toolServer.callTool(toolName, toolArguments, airlock);
+      String evidenceJson = call.apply(toolArguments);
       ToolEvidence returned = ToolEvidence.read(evidenceJson);
+      if (returned == null) {
+        // The text null reads as no evidence at all: no more readable than text that is no JSON
+        return unreadableResult(callId, toolName, lender);
+      }
       String evidenceId = "ev-" + (browserEvidence.size() + 1);
       ChatEvent.Evidence forBrowser =
           new ChatEvent.Evidence(
@@ -624,7 +814,10 @@ final class ChatExchange implements Exchange {
               RowsHash.of(returned.rows()));
       browserEvidence.add(forBrowser);
       eventSink.accept(forBrowser);
-      retained.put(evidenceId, new Evidence(evidenceId, toolName, evidenceJson));
+      // A verifier learns whose rows a borrowed tool's are; "" for an own tool's
+      retained.put(
+          evidenceId,
+          new Evidence(evidenceId, toolName, evidenceJson, lender == null ? "" : lender.airlock()));
       // The model cites a row by its handle; AIsolate keeps which row that is.
       Map<String, Map<String, Object>> byHandle = new LinkedHashMap<>();
       List<Map<String, Object>> shownRows = new ArrayList<>();
@@ -677,16 +870,23 @@ final class ChatExchange implements Exchange {
       dataFailures += failed.dataUnreadable() ? 1 : 0;
       // A fixed sentence or the argument check's; never a row.
       span.error(failed);
+      // A borrowed call's names no data source: the lending entry answers a failure with its text
       eventSink.accept(
-          new ChatEvent.ToolError(callId, toolName, failed.getError(), failed.getDataSource()));
+          new ChatEvent.ToolError(
+              callId, toolName, failed.getError(), failed.getDataSource(), lender));
       return "Error: " + failed.getMessage();
     } catch (JacksonException unreadable) {
       // Never rethrown: the parser quotes the text it choked on, and that text holds rows.
-      toolFailures++;
-      eventSink.accept(
-          new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null));
-      return "Error: the tool server returned an unreadable result";
+      return unreadableResult(callId, toolName, lender);
     }
+  }
+
+  /** A call whose result is no evidence: failed, and the model told so in a fixed sentence. */
+  private String unreadableResult(String callId, String toolName, Lender lender) {
+    toolFailures++;
+    eventSink.accept(
+        new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null, lender));
+    return "Error: the tool server returned an unreadable result";
   }
 
   /**
@@ -744,6 +944,12 @@ final class ChatExchange implements Exchange {
 
   private boolean outOfTime() {
     return !Instant.now().isBefore(deadline);
+  }
+
+  /** The smaller of {@code most} and the exchange's time left; zero once it is spent. */
+  private Duration timeLeftUpTo(Duration most) {
+    Duration left = Duration.between(Instant.now(), deadline);
+    return left.isNegative() ? Duration.ZERO : left.compareTo(most) < 0 ? left : most;
   }
 
   /** Malformed arguments are an error the model hears about, never a silent unfiltered call. */

@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
 import com.reportix.aisolate.airlock.domain.chat.ChatEvent;
+import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,6 +61,38 @@ class SseStreamTest {
     // Assert
     String written = new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
     assertThat(written).contains("Zoë earns 72 000 €");
+  }
+
+  @Test
+  void givenABorrowedCallsEvents_whenAccepted_thenNothingOfItsLenderIsWritten() throws IOException {
+    // Arrange: the lender rides with the events for the audit line alone
+    SseStream stream = new SseStream(response, jsonMapper).open();
+    Lender lender = new Lender("hr-acme", "hr-contracts", "v2");
+
+    // Act
+    stream.accept(
+        new ChatEvent.ToolCall(
+            "call-2", "hr-contracts/read_headcount", Map.of("department", "Engineering"), lender));
+    stream.accept(
+        new ChatEvent.ToolError("call-2", "hr-contracts/read_headcount", "limit", null, lender));
+    stream.accept(new ChatEvent.ToolError(null, "budget/read_budget", "not_lent", null, null));
+
+    // Assert: the browser has the tool by its documents' name, and nothing else of where it is lent
+    List<String> data =
+        response
+            .getContentAsString()
+            .lines()
+            .filter(line -> line.startsWith("data: "))
+            .map(line -> line.substring("data: ".length()))
+            .toList();
+    assertThat(data)
+        .containsExactly(
+            "{\"id\":\"call-2\",\"tool\":\"hr-contracts/read_headcount\","
+                + "\"args\":{\"department\":\"Engineering\"},\"type\":\"tool_call\"}",
+            "{\"call_id\":\"call-2\",\"tool\":\"hr-contracts/read_headcount\",\"error\":\"limit\","
+                + "\"type\":\"tool_error\"}",
+            "{\"call_id\":null,\"tool\":\"budget/read_budget\",\"error\":\"not_lent\","
+                + "\"type\":\"tool_error\"}");
   }
 
   @Test

@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ public final class McpServerStub {
   private final AtomicInteger listings = new AtomicInteger();
   private volatile Map<String, JsonNode> answers = Map.of();
   private volatile int listingStatus;
+  private volatile Duration listingDelay = Duration.ZERO;
 
   private McpServerStub(HttpServer server, JsonNode tools, JsonMapper json) {
     this.server = server;
@@ -81,8 +83,17 @@ public final class McpServerStub {
    * @param listingStatus the HTTP status every tools/list gets instead of the list; 0: the list
    */
   public void serve(Map<String, JsonNode> answers, int listingStatus) {
+    serve(answers, listingStatus, Duration.ZERO);
+  }
+
+  /**
+   * @param listingStatus the HTTP status every tools/list gets instead of the list; 0: the list
+   * @param listingDelay how long every tools/list waits for its answer, a server slow to list
+   */
+  public void serve(Map<String, JsonNode> answers, int listingStatus, Duration listingDelay) {
     this.answers = Map.copyOf(answers);
     this.listingStatus = listingStatus;
+    this.listingDelay = listingDelay;
   }
 
   /** Every tools/call received, in order. */
@@ -121,6 +132,7 @@ public final class McpServerStub {
                       + "\"serverInfo\":{\"name\":\"stub-mcp-server\",\"version\":\"0.1.0\"}}"));
       case "tools/list" -> {
         listings.incrementAndGet();
+        hold(listingDelay);
         if (listingStatus != 0) {
           status(exchange, listingStatus);
         } else {
@@ -176,6 +188,14 @@ public final class McpServerStub {
     exchange.sendResponseHeaders(200, body.length);
     exchange.getResponseBody().write(body);
     exchange.close();
+  }
+
+  private static void hold(Duration delay) {
+    try {
+      Thread.sleep(delay);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private static void status(HttpExchange exchange, int status) throws IOException {

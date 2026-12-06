@@ -13,7 +13,8 @@ export type AnswerDocument = { answer: string; dont_know: boolean } & Grounding 
       rows: number;
       data_source: string | null;
     }[];
-    tool_errors: { call_id: string; tool: string; error: ToolError }[];
+    /** `call_id` null: a borrowed tool the exchange could not offer. */
+    tool_errors: { call_id: string | null; tool: string; error: ToolError }[];
     verification: { verified: boolean; verdicts: { name: string; verdict: Verdict["status"] }[] };
     revision: string;
     trace_id: string | null;
@@ -84,7 +85,13 @@ function answered(doc: AnswerDocument): Partial<Message> {
     rules: [],
     sql_hash: "",
   }));
+  // A failed call's error has no row to go on, as the document names no call; an unavailable tool
+  // needs none, and the person is to learn of it on reading back as they did in the stream.
+  const unavailable = doc.tool_errors.flatMap((t) =>
+    t.call_id === null ? [{ tool: t.tool, error: t.error }] : [],
+  );
   return {
+    ...(unavailable.length > 0 && { unavailable }),
     // The done event's `grounded` is whether the exchange gathered evidence; the document always
     // carries a provenance, a plain answer's included, so it cannot tell that.
     grounded: evidence.length > 0,

@@ -8,8 +8,9 @@ import org.springframework.ai.tool.definition.ToolDefinition;
  * advertised; running it is the exchange's business, because that is where the evidence and the
  * browser's event stream live.
  *
- * <p>Only tools the airlock owns get one of these, which is what keeps the model to its own
- * toolbox: any other name the model invents resolves to {@link UnknownToolCallback} instead.
+ * <p>Only tools the airlock owns get one of these, and the tools lent to it a {@link
+ * BorrowedToolCallback}, which is what keeps the model to its toolbox: any other name the model
+ * invents resolves to {@link UnknownToolCallback} instead.
  */
 record GovernedToolCallback(McpToolClient.ToolSpec toolSpec, ChatExchange exchange)
     implements ToolCallback {

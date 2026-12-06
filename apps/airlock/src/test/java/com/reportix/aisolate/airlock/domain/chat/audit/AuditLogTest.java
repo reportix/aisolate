@@ -77,6 +77,7 @@ class AuditLogTest {
             List.of(
                 new AuditEvent.Tool(
                     "read_records",
+                    null,
                     Map.of("limit", 10),
                     "hr-documents",
                     1,
@@ -86,6 +87,7 @@ class AuditLogTest {
                     "abc123def456",
                     "9f86d0",
                     null)),
+            null,
             List.of("ev-1"),
             List.of(new AuditEvent.Verifier("FigureVerifier", Verdict.Status.PASS)),
             new AuditEvent.Figures(1, 0, 0, 0),
@@ -421,6 +423,183 @@ class AuditLogTest {
     assertThat(meters.find(AuditLog.LENDING_REFUSALS).counters()).hasSize(1);
     assertThat(meters.find(AuditLog.LENDING_CALLS).counters()).isEmpty();
     assertThat(meters.find(AuditLog.DOOR_CALLS).counters()).isEmpty();
+  }
+
+  static Stream<Arguments> borrowedCallOutcomes() {
+    return Stream.of(
+        arguments(named("answered", null), "answered"),
+        // A call that failed was made all the same: it counts by its lender, its error word its
+        // outcome
+        arguments(named("no longer lent", "not_lent"), "not_lent"),
+        arguments(named("its lender unreachable", "lender_unreachable"), "lender_unreachable"),
+        arguments(named("past the lender's limit", "limit"), "limit"),
+        arguments(named("failed", "failed"), "failed"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("borrowedCallOutcomes")
+  void givenAnExchangeWithABorrowedCall_whenRecorded_thenItCountsByItsLender(
+      String error, String outcome) {
+    // Arrange
+    AuditEvent event = borrowingExchange(List.of(borrowed(error)), null);
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert: once by the lending airlock and the tool's documents' name, each label of a closed
+    // set, and once more as any call is
+    Counter borrowed =
+        meters
+            .get(AuditLog.BORROWING_CALLS)
+            .tags(
+                "airlock",
+                "workforce-cost",
+                "version",
+                "v1",
+                "lender",
+                "hr-contracts",
+                "tool",
+                "hr-contracts/read_headcount",
+                "outcome",
+                outcome)
+            .counter();
+    assertThat(borrowed.count()).isEqualTo(1);
+    assertThat(borrowed.getId().getTags())
+        .extracting(Tag::getKey)
+        .containsExactlyInAnyOrder("airlock", "version", "lender", "tool", "outcome");
+    assertThat(meters.find(AuditLog.BORROWING_CALLS).counters()).hasSize(1);
+    assertThat(
+            meters
+                .get("aisolate.tool.calls")
+                .tags(
+                    "airlock",
+                    "workforce-cost",
+                    "version",
+                    "v1",
+                    "tool",
+                    "hr-contracts/read_headcount")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.BORROWING_UNAVAILABLE).counters()).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"not_lent", "lender_unreachable", "failed"})
+  void givenAnUnavailableTool_whenRecorded_thenItCountsByItsReason(String reason) {
+    // Arrange: a borrowed tool the exchange did not offer, and no call
+    AuditEvent event =
+        borrowingExchange(List.of(), List.of(new Unavailable("budget/read_budget", reason)));
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert: by the airlock its name says lends it, never as a call: it was none
+    Counter unavailable =
+        meters
+            .get(AuditLog.BORROWING_UNAVAILABLE)
+            .tags(
+                "airlock",
+                "workforce-cost",
+                "version",
+                "v1",
+                "lender",
+                "budget",
+                "tool",
+                "budget/read_budget",
+                "reason",
+                reason)
+            .counter();
+    assertThat(unavailable.count()).isEqualTo(1);
+    assertThat(unavailable.getId().getTags())
+        .extracting(Tag::getKey)
+        .containsExactlyInAnyOrder("airlock", "version", "lender", "tool", "reason");
+    assertThat(meters.find(AuditLog.BORROWING_UNAVAILABLE).counters()).hasSize(1);
+    assertThat(meters.find("aisolate.tool.calls").counters()).isEmpty();
+    assertThat(meters.find(AuditLog.BORROWING_CALLS).counters()).isEmpty();
+  }
+
+  @Test
+  void givenAnOwnCall_whenRecorded_thenNoBorrowingCounterMoves() {
+    // Arrange
+    AuditEvent event = exchange();
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert
+    assertThat(
+            meters
+                .get("aisolate.tool.calls")
+                .tags("airlock", "hr", "version", "v1", "tool", "read_records")
+                .counter()
+                .count())
+        .isEqualTo(1);
+    assertThat(meters.find(AuditLog.BORROWING_CALLS).counters()).isEmpty();
+    assertThat(meters.find(AuditLog.BORROWING_UNAVAILABLE).counters()).isEmpty();
+  }
+
+  static Stream<Arguments> nothingUnavailable() {
+    return Stream.of(arguments(named("null", null)), arguments(named("an empty list", List.of())));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("nothingUnavailable")
+  void givenNothingUnavailable_whenRecorded_thenTheLineHasNoUnavailable(List<Unavailable> nothing) {
+    // Arrange
+    AuditEvent event = borrowingExchange(List.of(borrowed(null)), nothing);
+
+    // Act
+    new AuditLog(JSON, meters).record(event, null);
+
+    // Assert: not even [] or null, so an exchange that borrowed everything keeps an exchange's
+    // bytes
+    assertThat(event.unavailable()).isNull();
+    assertThat(audit.events().getFirst().has("unavailable")).isFalse();
+  }
+
+  static Stream<Arguments> unavailableToolsTheSchemaHasNoPlaceFor() {
+    return Stream.of(
+        arguments(named("an own tool", "read_budget"), "not_lent", "read_budget"),
+        arguments(
+            named("a name with a second slash", "budget/read/budget"),
+            "not_lent",
+            "budget/read/budget"),
+        arguments(named("no name", null), "not_lent", "null"),
+        // A call's words: a tool reported unavailable was never called
+        arguments(named("the limit", "budget/read_budget"), "limit", "limit"),
+        arguments(
+            named("a data source's word", "budget/read_budget"), "unreachable", "unreachable"),
+        arguments(named("no reason", "budget/read_budget"), null, "null"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("unavailableToolsTheSchemaHasNoPlaceFor")
+  void givenAnUnavailableToolTheSchemaHasNoPlaceFor_whenMade_thenRefusedNamingWhy(
+      String name, String error, String named) {
+    // Act
+    Throwable thrown = catchThrowable(() -> new Unavailable(name, error));
+
+    // Assert: no line the schema refuses, and no label of an open set
+    assertThat(thrown).isInstanceOf(IllegalArgumentException.class).hasMessageEndingWith(named);
+  }
+
+  static Stream<Arguments> lendersWithoutAName() {
+    return Stream.of(
+        arguments(named("no space", null), "hr-contracts", "v2", "space"),
+        arguments(named("no airlock", "hr-acme"), null, "v2", "airlock"),
+        arguments(named("no version", "hr-acme"), "hr-contracts", null, "version"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("lendersWithoutAName")
+  void givenALenderWithoutOneOfItsNames_whenMade_thenRefusedNamingWhich(
+      String space, String airlock, String version, String missing) {
+    // Act
+    Throwable thrown = catchThrowable(() -> new Lender(space, airlock, version));
+
+    // Assert: never a null on a stored line, nor a null tag value of the borrowing counters
+    assertThat(thrown).isInstanceOf(NullPointerException.class).hasMessage(missing);
   }
 
   static Stream<Arguments> lentRefusalsTheSchemaHasNoLineFor() {
@@ -791,6 +970,7 @@ class AuditLogTest {
                 ran(Map.of("entity", ARGUMENT), RULES, FINGERPRINT),
                 new AuditEvent.Tool(
                     "read_records",
+                    null,
                     null,
                     "hr",
                     null,
@@ -1294,6 +1474,11 @@ class AuditLogTest {
   /** The airlock {@code workforce-cost} of the space {@code planning}, as its pod stated v1. */
   private static final Borrower BORROWER = new Borrower("planning", "workforce-cost", "v1");
 
+  /**
+   * The version v2 of the airlock {@code hr-contracts} of the space {@code hr-acme}, which lends.
+   */
+  private static final Lender LENDER = new Lender("hr-acme", "hr-contracts", "v2");
+
   /** A call lent to another airlock and relayed by the lending entry, which read one row. */
   private static ToolCallLine lentCall() {
     return new ToolCallLine(
@@ -1393,6 +1578,7 @@ class AuditLogTest {
       Map<String, Object> args, List<String> rules, String fingerprint) {
     return new AuditEvent.Tool(
         "read_records",
+        null,
         args,
         "hr",
         1,
@@ -1404,15 +1590,61 @@ class AuditLogTest {
         null);
   }
 
-  /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
   private static AuditEvent exchange(
       String space, RequestFormat format, List<AuditEvent.Tool> tools) {
+    return exchange(space, "hr", format, tools, null);
+  }
+
+  /** An exchange of the airlock {@code workforce-cost}, which borrows. */
+  private static AuditEvent borrowingExchange(
+      List<AuditEvent.Tool> tools, List<Unavailable> unavailable) {
+    return exchange("planning", "workforce-cost", RequestFormat.CHAT, tools, unavailable);
+  }
+
+  /**
+   * A call the airlock {@code hr-contracts} lends, which read four rows, or failed with that error.
+   */
+  private static AuditEvent.Tool borrowed(String error) {
+    return error == null
+        ? new AuditEvent.Tool(
+            "hr-contracts/read_headcount",
+            LENDER,
+            Map.of("entity", ARGUMENT),
+            "hr",
+            4,
+            "v2.25d47e24e424",
+            List.of("department-totals"),
+            "094a23cf1ad953edb9e4e66b758a5871a7fa2c11eedba5fbd18a66f4fbc10e38",
+            "b6b78ec101a3",
+            "7effd156f3720746a60878afaadbf97bdb58f80d0805f3a7948faaa3a3611f19",
+            null)
+        : new AuditEvent.Tool(
+            "hr-contracts/read_headcount",
+            LENDER,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            error);
+  }
+
+  /** An exchange with each of the four texts: question, answer, a tool argument, a quote. */
+  private static AuditEvent exchange(
+      String space,
+      String airlock,
+      RequestFormat format,
+      List<AuditEvent.Tool> tools,
+      List<Unavailable> unavailable) {
     return new AuditEvent(
         Instant.parse("2026-10-16T20:15:30.123Z"),
         AuditEvent.Event.EXCHANGE,
         "4bf92f3577b34da6a3ce929d0e0e4736",
         space,
-        "hr",
+        airlock,
         "v1",
         "7b2280eab4b5",
         "eric@example.com",
@@ -1426,6 +1658,7 @@ class AuditLogTest {
         AuditEvent.Outcome.ANSWERED,
         null,
         tools,
+        unavailable,
         List.of("ev-1", "ev-2"),
         List.of(),
         new AuditEvent.Figures(0, 0, 0, 0),

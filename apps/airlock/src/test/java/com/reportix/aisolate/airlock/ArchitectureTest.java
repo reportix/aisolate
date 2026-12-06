@@ -131,12 +131,13 @@ class ArchitectureTest {
           .belongToAnyOf(SecurityContextHolder.class);
 
   /**
-   * The person's raw token is read in exactly two classes: the MCP client, which forwards it to the
-   * tool server, and the conversation client, which hands it to the backend's open.
+   * The person's raw token is read in exactly three classes: the MCP client, which forwards it to
+   * the tool server, the conversation client, which hands it to the backend's open, and the client
+   * of the lending entries, which sends it to the lending pod's address alone.
    */
   @ArchTest
   static final ArchRule
-      givenCodebase_whenAnalyzed_thenOnlyTheMcpClientAndTheConversationClientReadTheTokenValue =
+      givenCodebase_whenAnalyzed_thenOnlyTheMcpTheConversationAndTheLendingClientsReadTheTokenValue =
           noClasses()
               .that()
               .doNotHaveFullyQualifiedName(
@@ -144,6 +145,9 @@ class ArchitectureTest {
               .and()
               .doNotHaveFullyQualifiedName(
                   "com.reportix.aisolate.airlock.infrastructure.conversation.BackendConversations")
+              .and()
+              .doNotHaveFullyQualifiedName(
+                  "com.reportix.aisolate.airlock.infrastructure.lending.HttpLenders")
               .should()
               .callMethodWhere(
                   target(name("getTokenValue"))

@@ -12,6 +12,7 @@ import {
   plainReason,
   sourceRows,
   ownTitle,
+  unavailableLines,
 } from "../provenance";
 import type { Grounding, Message, ToolError } from "../types";
 import { markAverage } from "./answers.fixture";
@@ -408,6 +409,54 @@ describe("sourceRows", () => {
     expect(rows.map((r) => [r.label, r.detail, r.error])).toEqual([
       ["Compensation where full name contains elena", "", why],
     ]);
+  });
+
+  it.each([
+    ["not_lent", "is not available to this assistant right now"],
+    ["lender_unreachable", "could not be reached through its airlock"],
+    ["limit", "reached the limit of calls you may make in a minute"],
+    ["a_word_this_build_does_not_know", "did not complete"],
+    ["constructor", "did not complete"],
+  ])("givenTheWord_%s_whenRendered_thenItReadsAsDecided_%s", (error, why) => {
+    // Arrange: a borrowed call that failed with the word, and a borrowed tool not offered for it
+    const message: Message = {
+      id: "a1",
+      role: "assistant",
+      content: "I couldn't reach the data to answer this.",
+      evidence: [],
+      status: "done",
+      toolCalls: [
+        {
+          id: "call-1",
+          tool: "hr-contracts/read_headcount",
+          args: {},
+          done: true,
+          error: error as ToolError,
+        },
+      ],
+      unavailable: [{ tool: "budget/read_budget", error: error as ToolError }],
+    };
+
+    // Act
+    const rows = sourceRows(message, []);
+    const lines = unavailableLines(message);
+
+    // Assert
+    expect(rows.map((r) => r.error)).toEqual([why]);
+    expect(lines).toEqual([`budget/read_budget ${why}`]);
+  });
+});
+
+describe("unavailableLines", () => {
+  it("givenNoToolUnavailable_whenListed_thenNoLine", () => {
+    // Arrange
+    const [, message] = markAverage;
+
+    // Act
+    const lines = unavailableLines(message);
+
+    // Assert
+    expect(lines).toEqual([]);
   });
 });
 

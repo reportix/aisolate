@@ -224,16 +224,20 @@ public class AuditRepository {
   }
 
   /**
-   * The newest exchange of this airlock that called a tool, with its body; of one version of it
-   * when {@code version} is given.
+   * The newest exchange of this airlock that called a tool of its own, with its body; of one
+   * version of it when {@code version} is given. A call whose entry names a {@code lender}, of any
+   * value, is a borrowed one, and an exchange of borrowed calls alone read none of the airlock's
+   * data sources, so it is passed over.
    */
   public Optional<Row> latestToolExchange(String space, String airlock, String version) {
     return db.sql(
             "SELECT "
                 + COLUMNS
                 + ", prev_hash, hash, body FROM audit_events WHERE space = ? AND airlock = ? AND"
-                + " (?::text IS NULL OR version = ?) AND event = 'exchange' AND body::jsonb ->"
-                + " 'tools' <> '[]'::jsonb ORDER BY id DESC LIMIT 1")
+                + " (?::text IS NULL OR version = ?) AND event = 'exchange' AND EXISTS (SELECT 1"
+                + " FROM jsonb_array_elements(CASE WHEN jsonb_typeof(body::jsonb -> 'tools') ="
+                + " 'array' THEN body::jsonb -> 'tools' ELSE '[]'::jsonb END) t WHERE t ->"
+                + " 'lender' IS NULL) ORDER BY id DESC LIMIT 1")
         .params(space, airlock, version, version)
         .query(AuditRepository::readRow)
         .optional();

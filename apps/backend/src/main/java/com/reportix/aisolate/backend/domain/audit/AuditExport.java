@@ -154,7 +154,7 @@ public class AuditExport {
         pdf.field("User", c.user() != null ? c.user() : c.client());
         // A lent call, relayed or refused, came from another airlock: no column holds which, the
         // line does
-        String borrower = borrower(line);
+        String borrower = airlock(line.path("borrower"));
         if (borrower != null) pdf.field("Borrower", borrower);
         pdf.field("Outcome", c.reason() == null ? c.outcome() : c.outcome() + ", " + c.reason());
         if (open || !AuditLine.SEALED.equals(c.textMode())) {
@@ -175,6 +175,10 @@ public class AuditExport {
         // The arguments of an opened line alone: a line stored before sealing prints its calls as
         // it always has
         pdf.field("Tools", tools(line, open));
+        // Borrowed tools the exchange could not offer were no call, yet the person was told of
+        // them: no column holds them, the line does. A line without any prints nothing of them
+        String unavailable = unavailable(line);
+        if (unavailable != null) pdf.field("Unavailable", unavailable);
         pdf.field(
             "Tokens",
             c.inputTokens() == null && c.outputTokens() == null
@@ -233,23 +237,25 @@ public class AuditExport {
   }
 
   /**
-   * The airlock a lent call came from, {@code <space>/<airlock>/<version>}; null unless the line's
-   * {@code borrower} is an object whose {@code space}, {@code airlock} and {@code version} are all
-   * text. The ingest stores a readable field as the pod wrote it, unchecked, so any other value
-   * prints nothing, rather than a part of a borrower or a value that would read as one.
+   * The airlock a line's field names, {@code <space>/<airlock>/<version>}: the one a lent call came
+   * from ({@code borrower}), the one that lent a borrowed call ({@code lender}). Null unless the
+   * field is an object whose {@code space}, {@code airlock} and {@code version} are all text. The
+   * ingest stores a readable field as the pod wrote it, unchecked, so any other value prints
+   * nothing, rather than a part of an airlock or a value that would read as one.
    */
-  private static String borrower(JsonNode line) {
-    JsonNode borrower = line.path("borrower");
+  private static String airlock(JsonNode field) {
     List<JsonNode> names =
-        List.of(borrower.path("space"), borrower.path("airlock"), borrower.path("version"));
-    if (!borrower.isObject() || !names.stream().allMatch(JsonNode::isString)) return null;
+        List.of(field.path("space"), field.path("airlock"), field.path("version"));
+    if (!field.isObject() || !names.stream().allMatch(JsonNode::isString)) return null;
     return String.join("/", names.stream().map(JsonNode::asString).toList());
   }
 
   /**
    * "read_records (2 rows), read_my_records (unreachable)"; with the arguments, {@code read_records
    * {"id":3} (2 rows)} for a call that has them. A refusal's call, which neither read a row nor
-   * failed, never ran: {@code (refused)}. Null without a tool call.
+   * failed, never ran: {@code (refused)}. A borrowed call names the airlock that lent it beside its
+   * outcome: {@code hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)}. Null
+   * without a tool call.
    */
   private static String tools(JsonNode line, boolean withArguments) {
     boolean refused = "refusal".equals(line.path("event").asString(""));
@@ -260,17 +266,38 @@ public class AuditExport {
       JsonNode error = tool.path("error");
       // No error named: a call that failed without a kind, or on a refusal's line one never run
       String outcome = error.isString() ? error.asString() : refused ? "refused" : "failed";
+      String lender = airlock(tool.path("lender"));
       calls.add(
           tool.path("name").asString("?")
               // the arguments' JSON as opened, in its order, written as a stored line is
               + (withArguments && !args.isNull() && !args.isMissingNode()
                   ? " " + AuditLine.CANONICAL.writeValueAsString(args)
                   : "")
+              + " ("
               + (rows.isIntegralNumber()
-                  ? " (" + rows.asLong() + (rows.asLong() == 1 ? " row)" : " rows)")
-                  : " (" + outcome + ")"));
+                  ? rows.asLong() + (rows.asLong() == 1 ? " row" : " rows")
+                  : outcome)
+              + (lender == null ? "" : ", lent by " + lender)
+              + ")");
     }
     return calls.isEmpty() ? null : String.join(", ", calls);
+  }
+
+  /**
+   * "budget/read_budget (not_lent)": each borrowed tool the exchange could not offer, and why, as
+   * its line's {@code unavailable} lists them. An entry whose name and reason are not both text is
+   * left out, rather than a part of one printed; null when none is left.
+   */
+  private static String unavailable(JsonNode line) {
+    List<String> tools = new ArrayList<>();
+    for (JsonNode tool : line.path("unavailable")) {
+      JsonNode name = tool.path("name");
+      JsonNode error = tool.path("error");
+      if (name.isString() && error.isString()) {
+        tools.add(name.asString() + " (" + error.asString() + ")");
+      }
+    }
+    return tools.isEmpty() ? null : String.join(", ", tools);
   }
 
   /** A text cursor down A4 pages. */

@@ -46,7 +46,11 @@ public record ChatAnswer(
 
   /**
    * A tool call that returned no evidence: {@code login_refused}, {@code unreachable} or {@code
-   * failed}.
+   * failed}, and for a borrowed call also {@code not_lent}, {@code lender_unreachable} or {@code
+   * limit}; or a borrowed tool the exchange did not offer, as the stream told it.
+   *
+   * @param callId the call's id; null for a borrowed tool the exchange did not offer, which was no
+   *     call
    */
   public record ToolErrorSummary(
       @JsonProperty("call_id") String callId, String tool, String error) {}

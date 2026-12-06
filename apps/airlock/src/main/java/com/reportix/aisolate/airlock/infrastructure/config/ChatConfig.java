@@ -5,10 +5,12 @@ import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.AgentLoopService;
 import com.reportix.aisolate.airlock.domain.chat.ExchangeTracing;
 import com.reportix.aisolate.airlock.domain.chat.HandlerCatalog;
+import com.reportix.aisolate.airlock.domain.chat.Lenders;
 import com.reportix.aisolate.airlock.domain.chat.McpToolClient;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditKeys;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditLog;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditSink;
+import com.reportix.aisolate.airlock.infrastructure.lending.HttpLenders;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.AuditText;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -108,6 +110,16 @@ public class ChatConfig {
     return audit.url() != null && !audit.url().isBlank();
   }
 
+  /**
+   * The lending entries the version borrows from, its borrowed.json read from the lending directory
+   * at each exchange: blank on a pod started by hand, which then borrows nothing. One client for
+   * the pod.
+   */
+  @Bean
+  Lenders lenders(JsonMapper jsonMapper, AirlockProperties properties) {
+    return new HttpLenders(HttpLenders.podClient(), jsonMapper, properties.lending().dir());
+  }
+
   /** No registry (a slice without actuator): no spans, no trace id. */
   @Bean
   ExchangeTracing exchangeTracing(ObjectProvider<ObservationRegistry> observations) {
@@ -178,6 +190,7 @@ public class ChatConfig {
       ObjectProvider<ChatModel> chatModels,
       Llms llms,
       McpToolClient toolServer,
+      Lenders lenders,
       HandlerCatalog handlerCatalog,
       JsonMapper jsonMapper,
       AirlockProperties properties,
@@ -188,6 +201,7 @@ public class ChatConfig {
         chatModels.getIfUnique(() -> main == null ? null : main.chatModel()),
         main == null ? "none" : main.provider(),
         toolServer,
+        lenders,
         handlerCatalog,
         jsonMapper,
         properties.exchange().maxDuration(),

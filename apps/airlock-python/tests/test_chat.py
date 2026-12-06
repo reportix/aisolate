@@ -10,18 +10,23 @@ from datetime import UTC, datetime
 
 import jsonschema
 import pytest
-from aisolate import AirlockRef, Conversation, Stage
+from aisolate import AirlockRef, Conversation, Evidence, Stage, Status, Verdict
 from aisolate import Principal as SdkPrincipal
 from aisolate.build import Handler
+from opentelemetry import trace
 from support import (AIRLOCK, APPENDED, EMPTY, ERIC, GOOD, IN_FORMAT, INGEST_TOKEN, IVY, KEEPER, LEO, OBLIGATIONS_HASH,
-                     OPENED, PATH, RECALL, SALARY, AuditBackend, ConversationRecall, Model, ModelUnavailable, People,
-                     Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames, harness, lab, lines,
-                     open_sealed, person, pod_log, prompt, record_submissions, tool_call)
+                     OPENED, PATH, RECALL, SALARY, WORKFORCE_COST_PATH, AuditBackend, ConversationRecall, FakeLenders,
+                     Model, ModelUnavailable, People, Reply, ToolCallFailedException, Tools, Trickling, Verifier, frames,
+                     harness, lab, lines, open_sealed, person, pod_log, prompt, record_submissions, tool_call,
+                     workforce_cost)
 
-from aisolate_airlock import audit, conversations, prompts
+from aisolate_airlock import audit, conversations, jsonw, mcp_client, prompts
 from aisolate_airlock.audit_keys import AuditKeys
 from aisolate_airlock.conversations import APPENDS, Conversations
-from aisolate_airlock.exchange import MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager
+from aisolate_airlock.exchange import (COULD_NOT_COMPLETE, MAX_TOOL_CALLS_PER_EXCHANGE, AgentLoop, Manager,
+                                       chat_answer)
+from aisolate_airlock.lenders import Listed, ListFailed, NotLent, Unreachable
+from aisolate_airlock.mcp_client import ToolSpec
 from conftest import SPANS, conformance_dir
 
 pytestmark = pytest.mark.anyio
@@ -126,6 +131,52 @@ async def test_given_accept_json_when_asked_then_one_document_with_the_twelve_fi
                                  "data_source": "hr"}]
     assert body["verification"] == {"verified": False, "verdicts": []}
     assert len(body["trace_id"]) == 32
+
+
+# A borrowed call that hit its lender's limit, and a borrowed tool the exchange did not offer: each event as the
+# exchange emits it, its lender the audit line's alone.
+LENT_BY = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}
+BORROWED_EVENTS = [
+    {"id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Engineering"}, "type": "tool_call",
+     "_lender": LENT_BY},
+    {"call_id": "call-2", "tool": "hr-contracts/read_headcount", "error": "limit", "type": "tool_error",
+     "_data_source": None, "_lender": LENT_BY},
+    {"call_id": None, "tool": "budget/read_budget", "error": "not_lent", "type": "tool_error"},
+]
+
+
+async def test_given_a_borrowed_calls_events_when_streamed_then_nothing_of_its_lender_is_written(monkeypatch):
+    # Arrange: an exchange that emits a borrowed call's events, as the exchange will (Task 8's)
+    async def borrowing(self, airlock, message, manager, client, emit, *rest, **named):
+        for event in BORROWED_EVENTS:
+            emit(event)
+
+    monkeypatch.setattr(AgentLoop, "answer_user_message", borrowing)
+    client, _ = harness(Model())
+
+    # Act
+    response = await client.post(PATH, json=ASK, headers=GOOD)
+
+    # Assert: the browser has the tool by its documents' name, and nothing else of where it is lent
+    assert frames(response.text) == [
+        ("tool_call", {"id": "call-2", "tool": "hr-contracts/read_headcount", "args": {"department": "Engineering"},
+                       "type": "tool_call"}),
+        ("tool_error", {"call_id": "call-2", "tool": "hr-contracts/read_headcount", "error": "limit",
+                        "type": "tool_error"}),
+        ("tool_error", {"call_id": None, "tool": "budget/read_budget", "error": "not_lent", "type": "tool_error"})]
+    assert "hr-acme" not in response.text
+
+
+async def test_given_an_unavailable_tool_when_collected_then_its_tool_error_has_no_call_id():
+    # Arrange: a borrowed tool the exchange did not offer, told before the model was asked
+    events = [BORROWED_EVENTS[2], {"content": "I don't know.", "type": "answer_chunk"}]
+
+    # Act
+    answer = chat_answer(events, "r1", None)
+
+    # Assert: as the stream told it, a null call id written as null, since it was no call
+    assert answer["tool_errors"] == [{"call_id": None, "tool": "budget/read_budget", "error": "not_lent"}]
+    assert jsonw.dumps(answer["tool_errors"][0]) == '{"call_id":null,"tool":"budget/read_budget","error":"not_lent"}'
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer bad"}, {"Authorization": "Basic good"}],
@@ -666,11 +717,11 @@ async def test_given_token_without_email_when_refused_then_audit_user_is_sub():
 
 # ── a request in OpenAI's format, as the exchange and admission take it ──
 
-def headless_agent(model, tools) -> tuple[AgentLoop, audit.AuditLog, io.StringIO]:
-    """The exchange of a pod without an ingest, and its stdout."""
+def headless_agent(model, tools, lenders=None, max_duration=480.0) -> tuple[AgentLoop, audit.AuditLog, io.StringIO]:
+    """The exchange of a pod without an ingest, and its stdout; ``lenders`` what it borrows from, none unless given."""
     out = io.StringIO()
     audit_log = audit.AuditLog(audit.AuditSink(None, None, None, 0, True), out=out)
-    return AgentLoop(model, tools, [], audit_log), audit_log, out
+    return AgentLoop(model, tools, [], audit_log, max_duration, lenders=lenders), audit_log, out
 
 
 async def test_given_the_openai_format_when_answered_then_the_line_names_it_and_the_model_is_returned():
@@ -1506,3 +1557,550 @@ async def test_given_another_origin_when_it_preflights_a_delete_then_allowed():
     assert response.status_code in (200, 204)
     assert response.headers["access-control-allow-origin"] == "http://localhost:3000"
     assert "DELETE" in [method.strip() for method in response.headers["access-control-allow-methods"].split(",")]
+
+
+# ── borrowing: the tools other airlocks lend the version (the twins of AgentLoopServiceTest's) ──
+
+# Its own estimate_cost, and three tools two airlocks lend it
+BORROWING = workforce_cost("estimate_cost", "hr-contracts/read_headcount", "hr-contracts/read_salaries",
+                           "budget/read_budget")
+TEAM_SCHEMA = '{"type":"object","properties":{"team":{"type":"string"}}}'
+NO_ARGUMENTS = '{"type":"object","properties":{}}'
+ESTIMATE_COST = (ToolSpec("estimate_cost", "What a workforce costs a year", NO_ARGUMENTS),)
+# The lending version of hr-contracts, as borrowed.json names it
+HR_CONTRACTS_V2 = {"space": "hr-acme", "airlock": "hr-contracts", "version": "v2"}
+# One team's headcount, as hr-contracts' MCP server writes the result of read_headcount
+HEADCOUNT_ROWS = [{"team": "Payroll", "headcount": 12}]
+HEADCOUNT = jsonw.dumps({"entity": "hr.headcount", "row_count": 1, "columns": ["team", "headcount"],
+                         "rows": HEADCOUNT_ROWS, "rule_version": "2", "rules": ["lent-headcount"],
+                         "sql_hash": "9d4e1f0a2b3c", "data_source": "acme_hr",
+                         "labels": {"row_key": None, "subject": "team", "period": None, "units": {},
+                                    "unit_columns": {}, "decimals": {}, "masked": [], "function": None, "facts": []},
+                         "obligations_hash": ""})
+
+
+def citing(text: str, evidence: str, row: str, column: str) -> str:
+    """An answer in the format whose one figure, f1, is that cell."""
+    return json.dumps({"text": text, "figures": [{"id": "f1", "cell": {"evidence": evidence, "row": row,
+                                                                       "column": column}}],
+                       "quotes": [], "dont_know": False})
+
+
+def lend_every_tool(*own_results) -> tuple[Tools, FakeLenders]:
+    """Every tool of BORROWING lent and listed: estimate_cost on its own MCP server, answering ``own_results`` in order,
+    the three borrowed ones by the two airlocks borrowed.json names."""
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: HEADCOUNT)
+               .tool("hr-contracts", "read_salaries", NO_ARGUMENTS, lambda args: jsonw.dumps(SALARY))
+               .tool("budget", "read_budget", NO_ARGUMENTS, lambda args: jsonw.dumps(SALARY)))
+    return Tools(*own_results, listed=ESTIMATE_COST), lenders
+
+
+def unavailable(tool: str, error: str) -> dict:
+    """The tool_error of a borrowed tool not offered, as the exchange emits it: no call, nothing for the line alone."""
+    return {"call_id": None, "tool": tool, "error": error, "type": "tool_error"}
+
+
+def offered(model, n: int = 0) -> list[str]:
+    """The names the model was offered on its nth call; none for a call sent without tools."""
+    return [tool["name"] for tool in model.calls[n]["tools"] or []]
+
+
+async def borrowing_exchange(model, tools, lenders, airlock=BORROWING, message="Headcount?", max_duration=480.0,
+                             events=None) -> tuple[list[dict], dict]:
+    """One exchange run as the pod runs it, the person's token ``good``: every event as the exchange emits it, with
+    what only the line reads, into ``events`` when given; and its line."""
+    events = [] if events is None else events
+    agent, _, out = headless_agent(model, tools, lenders, max_duration)
+    manager = Manager(SdkPrincipal("u-1", "elena@acme.example", frozenset({"employee"})),
+                      AirlockRef(airlock.space, airlock.id, airlock.version, airlock.revision))
+    await agent.answer_user_message(airlock, message, manager, "acme-chat", events.append, "good",
+                                    conversation=conversations.none(None))
+    [line] = lines(out)
+    return events, line
+
+
+class Recorder:
+    """A verifier that keeps the evidence it was handed."""
+
+    def __init__(self):
+        self.seen = []
+
+    def verify(self, answer, evidence, aisolate):
+        self.seen.extend(evidence)
+        return Verdict(Status.PASS, "seen")
+
+
+async def test_given_a_borrowed_tool_offered_when_the_model_calls_it_then_it_is_called_by_its_lending_name_and_grounded():
+    # Arrange: the version borrows read_headcount; hr-contracts' list holds read_payroll too, which neither the version
+    # lists nor borrowed.json names. Asked at the chat endpoint, so the stream is what a browser reads
+    recorder = Recorder()
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount", verifiers=("Recorder",))
+    tools = Tools(listed=ESTIMATE_COST)
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: HEADCOUNT)
+               .tool("hr-contracts", "read_payroll", NO_ARGUMENTS, lambda args: jsonw.dumps(SALARY)))
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]), json.dumps({
+        "text": "Payroll has {f1} people.\n\n{t1}",
+        "figures": [{"id": "f1", "cell": {"evidence": "ev-1", "row": "r1", "column": "headcount"}},
+                    {"id": "t1", "table": {"evidence": "ev-1", "rows": ["r1"], "columns": ["team", "headcount"]}}],
+        "quotes": [], "dont_know": False}))
+    client, out = harness(model, tools, handlers=[Handler("Recorder", Stage.ANSWER_VERIFIER, 1, None, recorder)],
+                          airlock=airlock, lenders=lenders)
+
+    # Act
+    response = await client.post(WORKFORCE_COST_PATH, json={"message": "How many people work in payroll?"},
+                                 headers=GOOD)
+
+    # Assert: offered under the model's name, as hr-contracts' list describes it, after the own tool; read_payroll
+    # under no name
+    first = model.calls[0]["tools"]
+    assert offered(model) == ["estimate_cost", "hr-contracts__read_headcount"]
+    assert (first[1]["description"], first[1]["input_schema"]) == ("read_headcount as hr-contracts lends it",
+                                                                   TEAM_SCHEMA)
+    # one list, given 3 s of the 8 min left; one call by the tool's name at the lending version, with the model's
+    # arguments, the person's token and this version's label, given 20 s
+    assert lenders.lists == [FakeLenders.ListRequest((FakeLenders.HR_CONTRACTS,), "good", "v1", 3.0)]
+    assert lenders.calls == [FakeLenders.Call("hr-contracts", "read_headcount", {"team": "Payroll"}, "good", "v1",
+                                              20.0)]
+    assert tools.calls == []
+    # the stream names it as the documents do; its lender rides with the call for the line alone
+    events = frames(response.text)
+    assert events[0] == ("tool_call", {"id": "call-1", "tool": "hr-contracts/read_headcount",
+                                       "args": {"team": "Payroll"}, "type": "tool_call"})
+    kind, evidence = events[1]
+    assert (kind, evidence["call_id"], evidence["tool"], evidence["row_count"]) == (
+        "evidence", "call-1", "hr-contracts/read_headcount", 1)
+    assert "hr-acme" not in response.text
+    # grounded in the borrowed rows, the table captioned with the documents' name and the arguments the list's
+    # schema declares
+    kind, done = events[-1]
+    assert kind == "done"
+    assert done["answer"].startswith("Payroll has 12 people.")
+    assert (done["figures"][0]["status"], done["figures"][0]["source"]["evidence"]) == ("sourced", "ev-1")
+    assert done["tables"][0]["call"] == {"tool": "hr-contracts/read_headcount", "args": {"team": "Payroll"}}
+    # the verifier knows whose rows they are
+    assert recorder.seen == [Evidence("ev-1", "hr-contracts/read_headcount", HEADCOUNT, "hr-contracts")]
+    # the line's entry names its lender, right after its name, and the rows by their hash
+    [line] = lines(out)
+    jsonschema.validate(line, SCHEMA)
+    assert line["outcome"] == "answered"
+    [entry] = line["tools"]
+    assert (entry["name"], entry["lender"]) == ("hr-contracts/read_headcount", HR_CONTRACTS_V2)
+    assert list(entry)[:2] == ["name", "lender"]
+    assert entry["rows_hash"] == audit.rows_hash(HEADCOUNT_ROWS)
+    assert "unavailable" not in line
+
+
+async def test_given_the_lender_lists_nothing_when_asked_then_the_model_is_not_offered_its_tools_and_nothing_is_said():
+    # Arrange: hr-contracts does not admit the person, or lends nothing: its list is empty. The model asks for one of
+    # its tools all the same
+    tools, lenders = lend_every_tool()
+    lenders.listing("hr-contracts", Listed(()))
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]), "I cannot tell.")
+
+    # Act
+    events, line = await borrowing_exchange(model, tools, lenders)
+
+    # Assert: its tools are offered under no name, and nothing says why: no tool error, nothing on the line; the name
+    # the model asked for anyway runs nothing
+    assert offered(model) == ["estimate_cost", "budget__read_budget"]
+    assert "hr-contracts" not in json.dumps(model.calls[0]["tools"])
+    assert [e for e in events if e["type"] == "tool_error"] == []
+    assert lenders.calls == []
+    assert "Tool not available: hr-contracts__read_headcount" in prompt(model, 1)
+    assert "unavailable" not in line
+    assert line["tools"] == []
+
+
+async def test_given_unavailable_tools_when_asked_then_each_is_a_tool_error_before_the_model_and_on_the_line():
+    # Arrange: budget is silent, staffing has no entry in borrowed.json, hr-contracts' list lacks read_salaries;
+    # read_headcount is lent and listed
+    airlock = workforce_cost("estimate_cost", "budget/read_budget", "staffing/read_vacancies",
+                             "hr-contracts/read_headcount", "hr-contracts/read_salaries")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: HEADCOUNT)
+               .listing("budget", Unreachable()))
+    events, before_the_model = [], []
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]),
+                  citing("Payroll has {f1} people.", "ev-1", "r1", "headcount"),
+                  on_call=lambda: before_the_model or before_the_model.append(list(events)))
+
+    # Act
+    _, line = await borrowing_exchange(model, Tools(listed=ESTIMATE_COST), lenders, airlock=airlock, events=events)
+
+    # Assert: one tool error each, no call id, in spec.tools order, all before the model is asked; staffing, which
+    # borrowed.json does not name, was never listed
+    reported = [unavailable("budget/read_budget", mcp_client.LENDER_UNREACHABLE),
+                unavailable("staffing/read_vacancies", mcp_client.NOT_LENT),
+                unavailable("hr-contracts/read_salaries", mcp_client.NOT_LENT)]
+    assert before_the_model == [reported]
+    assert [e for e in events if e["type"] == "tool_error"] == reported
+    [listed] = lenders.lists
+    assert set(listed.lendings) == {FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET}
+    assert offered(model) == ["estimate_cost", "hr-contracts__read_headcount"]
+    # on the line in unavailable, none in tools, which holds the one call; the answer stands
+    assert line["unavailable"] == [{"name": "budget/read_budget", "error": "lender_unreachable"},
+                                   {"name": "staffing/read_vacancies", "error": "not_lent"},
+                                   {"name": "hr-contracts/read_salaries", "error": "not_lent"}]
+    assert [tool["name"] for tool in line["tools"]] == ["hr-contracts/read_headcount"]
+    assert line["outcome"] == "answered"
+    jsonschema.validate(line, SCHEMA)
+
+
+@pytest.mark.parametrize(("listing", "word"), [
+    (NotLent(), mcp_client.NOT_LENT),
+    (Unreachable(), mcp_client.LENDER_UNREACHABLE),
+    (ListFailed(), mcp_client.FAILED),
+    # No lending entry's answer comes to no listing: a client that gives none breaks Lenders' contract
+    (None, mcp_client.FAILED),
+], ids=["404", "silent", "anything else", "no listing given"])
+async def test_given_a_list_that_ends_without_tools_when_asked_then_each_of_its_tools_is_reported_by_its_word(listing,
+                                                                                                           word):
+    # Arrange
+    tools, lenders = lend_every_tool()
+    lenders.listing("hr-contracts", listing)
+    model = Model("Hello!", "Hello!")
+
+    # Act
+    events, _ = await borrowing_exchange(model, tools, lenders, message="hi")
+
+    # Assert: both of its tools, by the list's word; budget's offered
+    assert [e for e in events if e["type"] == "tool_error"] == [unavailable("hr-contracts/read_headcount", word),
+                                                                unavailable("hr-contracts/read_salaries", word)]
+    assert offered(model) == ["estimate_cost", "budget__read_budget"]
+
+
+async def test_given_a_greeting_while_every_borrowed_tool_is_unavailable_when_answered_then_the_greeting_stands():
+    # Arrange: no borrowed.json at all; the model greets, and greets again when nudged
+    lenders = FakeLenders()
+    model = Model("Hello!", "Hello!")
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools(listed=ESTIMATE_COST), lenders, message="hi")
+
+    # Assert: the greeting as written, never "I don't know": an unavailable tool is no failed call. Nor an attempt:
+    # the nudge still came, as for any greeting with a tool offered
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == ["Hello!"]
+    assert len(model.calls) == 2
+    assert [e for e in events if e["type"] == "tool_error"] == [
+        unavailable("hr-contracts/read_headcount", mcp_client.NOT_LENT),
+        unavailable("hr-contracts/read_salaries", mcp_client.NOT_LENT),
+        unavailable("budget/read_budget", mcp_client.NOT_LENT)]
+    # nothing to list, so nobody was asked
+    assert lenders.lists == []
+    assert (line["outcome"], line["answer"], len(line["unavailable"]), line["tools"]) == ("answered", "Hello!", 3, [])
+
+
+@pytest.mark.parametrize("description", ["", " \t "], ids=["empty", "blank"])
+async def test_given_a_listed_tool_without_a_description_when_offered_then_it_is_described_by_its_documents_name(
+        description):
+    # Arrange: hr-contracts' list gives read_headcount no description, which no tool offered may lack
+    tools, lenders = lend_every_tool()
+    lenders.listing("hr-contracts", Listed((ToolSpec("read_headcount", description, TEAM_SCHEMA),)))
+    model = Model("Hello!", "Hello!")
+
+    # Act
+    events, _ = await borrowing_exchange(model, tools, lenders, message="hi")
+
+    # Assert: offered all the same, and the exchange answered
+    [described] = [t["description"] for t in model.calls[0]["tools"] if t["name"] == "hr-contracts__read_headcount"]
+    assert described == "hr-contracts/read_headcount"
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == ["Hello!"]
+
+
+async def test_given_three_calls_one_borrowed_when_the_model_asks_a_fourth_then_it_is_not_run():
+    # Arrange: read_salaries is not on hr-contracts' list, so it is unavailable and no call; the model makes three
+    # calls, one of them borrowed, then asks for a fourth, borrowed too
+    tools, lenders = lend_every_tool(SALARY, SALARY)
+    lenders.listing("hr-contracts", Listed((ToolSpec("read_headcount", "Headcount by team", TEAM_SCHEMA),)))
+    model = Model(Reply("", [tool_call("estimate_cost", "{}")]),
+                  Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]),
+                  Reply("", [tool_call("estimate_cost", '{"limit":5}')]),
+                  Reply("", [tool_call("budget__read_budget", "{}")]),
+                  citing("Payroll has {f1} people.", "ev-2", "r2", "headcount"))
+
+    # Act
+    _, line = await borrowing_exchange(model, tools, lenders, message="What does payroll cost?")
+
+    # Assert: three calls ran, the borrowed one among them; the fourth never reached budget, and the model answered
+    # from the evidence with no tool to call
+    assert len(tools.calls) == 2
+    assert [call.tool for call in lenders.calls] == ["read_headcount"]
+    assert model.calls[-1]["tools"] is None
+    assert model.calls[-1]["messages"][-1]["content"].startswith(prompts.ANSWER_NOW)
+    assert (len(line["tools"]), len(line["unavailable"])) == (3, 1)
+
+
+async def test_given_the_same_borrowed_call_twice_when_run_then_the_lender_is_called_once():
+    # Arrange: the same call twice, its keys in another order the second time
+    tools, lenders = lend_every_tool()
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll","limit":5}')]),
+                  Reply("", [tool_call("hr-contracts__read_headcount", '{"limit":5,"team":"Payroll"}')]),
+                  citing("Payroll has {f1} people.", "ev-1", "r1", "headcount"))
+
+    # Act
+    _, line = await borrowing_exchange(model, tools, lenders)
+
+    # Assert: the repeat is told by the name the model called, and costs the lender nothing
+    assert len(lenders.calls) == 1
+    assert prompts.REPEATED_CALL % "hr-contracts__read_headcount" in prompt(model, 2)
+    assert len(line["tools"]) == 1
+
+
+async def test_given_every_call_unreachable_when_answered_then_the_data_could_not_be_reached():
+    # Arrange: hr-contracts listed in time, then did not answer the call
+    def silent(args):
+        raise ToolCallFailedException.borrowed(mcp_client.LENDER_UNREACHABLE_SENTENCE, mcp_client.LENDER_UNREACHABLE)
+
+    tools, lenders = lend_every_tool()
+    lenders.tool("hr-contracts", "read_headcount", TEAM_SCHEMA, silent)
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]),
+                  "Payroll has 40 people.")
+
+    # Act
+    events, line = await borrowing_exchange(model, tools, lenders)
+
+    # Assert: the model heard the sentence, the person that the data could not be reached; the failed call keeps its
+    # lender, and names no data source
+    assert "Error: " + mcp_client.LENDER_UNREACHABLE_SENTENCE in prompt(model, 1)
+    assert [e for e in events if e["type"] == "tool_error"] == [
+        {"call_id": "call-1", "tool": "hr-contracts/read_headcount", "error": mcp_client.LENDER_UNREACHABLE,
+         "type": "tool_error", "_data_source": None, "_lender": HR_CONTRACTS_V2}]
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == [prompts.COULD_NOT_REACH_DATA]
+    [entry] = line["tools"]
+    assert (entry["error"], entry["lender"]["airlock"], entry["data_source"]) == (
+        "lender_unreachable", "hr-contracts", None)
+
+
+async def test_given_little_time_left_when_listing_then_the_budget_is_the_time_left():
+    # Arrange: an exchange of 500 ms, less than the 3 s a list may take
+    tools, lenders = lend_every_tool()
+
+    # Act
+    await borrowing_exchange(Model("Hello!", "Hello!"), tools, lenders, message="hi", max_duration=0.5)
+
+    # Assert: the exchange's own limit holds
+    [listed] = lenders.lists
+    assert 0 < listed.budget <= 0.5
+
+
+@pytest.mark.parametrize("lent", [False, True], ids=["no borrowed.json: every tool not_lent with no list to make",
+                                                     "a borrowed.json whose tools need their lists"])
+async def test_given_no_time_left_when_the_borrowing_starts_when_asked_then_it_ends_on_its_deadline_having_told_nothing(
+        lent):
+    # Arrange: an exchange whose budget is spent by the time its borrowed tools would be offered
+    tools, lenders = lend_every_tool() if lent else (Tools(listed=ESTIMATE_COST), FakeLenders())
+    model = Model("Hello!", "Hello!")
+
+    # Act
+    events, line = await borrowing_exchange(model, tools, lenders, message="hi", max_duration=0)
+
+    # Assert: alike whether a list would have been needed or not: borrowed.json not read, nothing told unavailable, no
+    # lending airlock asked, no model asked
+    assert (lenders.reads, lenders.lists) == (0, [])
+    assert events == [COULD_NOT_COMPLETE]
+    assert model.calls == []
+    assert (line["outcome"], line["reason"]) == ("error", "deadline")
+    assert "unavailable" not in line
+
+
+async def test_given_two_exchanges_when_the_file_changes_between_then_the_second_reads_it_and_lists_again():
+    # Arrange: budget's lending is withdrawn between the two
+    tools, lenders = lend_every_tool()
+    model = Model("Hello!", "Hello!", "Hello!", "Hello!")
+
+    # Act
+    first, _ = await borrowing_exchange(model, tools, lenders, message="hi")
+    lenders.lending(FakeLenders.HR_CONTRACTS)
+    second, _ = await borrowing_exchange(model, tools, lenders, message="hi")
+
+    # Assert: read and listed anew; nothing of the first exchange's kept
+    assert lenders.reads == 2
+    assert [listed.lendings for listed in lenders.lists] == [(FakeLenders.HR_CONTRACTS, FakeLenders.BUDGET),
+                                                             (FakeLenders.HR_CONTRACTS,)]
+    assert [e for e in first if e["type"] == "tool_error"] == []
+    assert [e for e in second if e["type"] == "tool_error"] == [unavailable("budget/read_budget",
+                                                                            mcp_client.NOT_LENT)]
+    assert offered(model, 2) == ["estimate_cost", "hr-contracts__read_headcount", "hr-contracts__read_salaries"]
+
+
+async def test_given_the_deadline_passes_before_a_borrowed_call_when_the_model_makes_it_then_no_lender_is_asked_nor_blamed():
+    # Arrange: the lists end in time; the model then takes longer than the exchange has left
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: HEADCOUNT))
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]),
+                  citing("Payroll has {f1} people.", "ev-1", "r1", "headcount"), on_call=lambda: time.sleep(0.5))
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools(listed=ESTIMATE_COST), lenders, airlock=airlock,
+                                            max_duration=0.3)
+
+    # Assert: the exchange ends on its deadline; hr-contracts was listed, never called, and the line holds no call of
+    # it, so nothing counts against it
+    assert (len(lenders.lists), lenders.calls) == (1, [])
+    assert [e for e in events if e["type"] == "tool_call"] == []
+    assert events[-1] == COULD_NOT_COMPLETE
+    assert (line["outcome"], line["reason"], line["tools"]) == ("error", "deadline", [])
+
+
+@pytest.mark.parametrize(("called_as", "tool", "lender"), [
+    ("estimate_cost", "estimate_cost", None),
+    ("hr-contracts__read_headcount", "hr-contracts/read_headcount", HR_CONTRACTS_V2),
+], ids=["own", "borrowed"])
+async def test_given_a_call_whose_result_text_is_null_when_run_then_it_is_an_unreadable_result(called_as, tool, lender):
+    # Arrange: both tools answer the text null, which reads as no evidence at all
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: "null"))
+    model = Model(Reply("", [tool_call(called_as, "{}")]), "Payroll has 40 people.")
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools("null", listed=ESTIMATE_COST), lenders, airlock=airlock)
+
+    # Assert: a failed call, as for text that is no JSON; the exchange goes on and answers
+    assert [e for e in events if e["type"] == "tool_error"] == [
+        {"call_id": "call-1", "tool": tool, "error": "failed", "type": "tool_error", "_data_source": None,
+         **({} if lender is None else {"_lender": lender})}]
+    assert "Error: the tool server returned an unreadable result" in prompt(model, 1)
+    assert [e for e in events if e["type"] == "error"] == []
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == [prompts.I_DONT_KNOW]
+    [entry] = line["tools"]
+    assert (entry["name"], entry["error"]) == (tool, "failed")
+
+
+def nested_headcount(depth: int) -> str:
+    """read_headcount's result nested ``depth`` levels deep, the outermost object counted as Jackson counts it: the
+    result, its rows and its one row, whose headcount is lists within lists."""
+    cell = "[" * (depth - 3) + "]" * (depth - 3)
+    return ('{"entity":"hr.headcount","row_count":1,"columns":["team","headcount"],"rows":[{"team":"Payroll",'
+            f'"headcount":{cell}}}],"rule_version":"2","rules":[],"sql_hash":"9d4e1f0a2b3c","data_source":"acme_hr",'
+            '"labels":null,"obligations_hash":""}')
+
+
+# A call of each kind, as the model names it, and as the events and the line name it
+CALLED = [pytest.param("estimate_cost", "estimate_cost", id="own"),
+          pytest.param("hr-contracts__read_headcount", "hr-contracts/read_headcount", id="borrowed")]
+
+
+@pytest.mark.parametrize("depth", [499, 500], ids=["just under the reader's depth", "at it"])
+@pytest.mark.parametrize(("called_as", "tool"), CALLED)
+async def test_given_a_result_text_nested_up_to_the_readers_depth_when_answered_then_it_is_read_shown_and_recorded(
+        called_as, tool, depth):
+    # Arrange: a text Java's reader takes, whose deepest cell the answer's table cites, so the cell is hashed, shown
+    # to the model, grounded, streamed and written on the line. Asked at the chat endpoint
+    text = nested_headcount(depth)
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: text))
+    model = Model(Reply("", [tool_call(called_as, "{}")]), json.dumps({
+        "text": "{t1}", "figures": [{"id": "t1", "table": {"evidence": "ev-1", "rows": ["r1"],
+                                                           "columns": ["team", "headcount"]}}],
+        "quotes": [], "dont_know": False}))
+    client, out = harness(model, Tools(text, listed=ESTIMATE_COST), airlock=airlock, lenders=lenders)
+
+    # Act
+    response = await client.post(WORKFORCE_COST_PATH, json={"message": "Headcount?"}, headers=GOOD)
+
+    # Assert: read as Java reads it, never the end of the exchange
+    events = frames(response.text)
+    assert [kind for kind, _ in events] == ["tool_call", "evidence", "answer_chunk", "done"]
+    assert events[-1][1]["tables"][0]["status"] == "sourced"
+    assert model.calls[1]["messages"][-1]["content"].startswith('{"evidence_id":"ev-1","row_count":1,"rows":[')
+    [line] = lines(out)
+    assert line["outcome"] == "answered"
+    [entry] = line["tools"]
+    assert (entry["name"], entry["error"]) == (tool, None)
+    assert entry["rows_hash"] == audit.rows_hash(jsonw.read_text(text)["rows"])
+
+
+@pytest.mark.parametrize("depth", [501, 600, 100_000], ids=["one past the reader's depth", "600", "past the parser's"])
+@pytest.mark.parametrize(("called_as", "tool"), CALLED)
+async def test_given_a_result_text_nested_past_the_readers_depth_when_run_then_it_is_an_unreadable_result(called_as,
+                                                                                                        tool, depth):
+    # Arrange: a text Java's reader refuses for its depth, past 500 levels, which a lending airlock of another team
+    # may send as much as the own tool server
+    text = nested_headcount(depth)
+    airlock = workforce_cost("estimate_cost", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: text))
+    model = Model(Reply("", [tool_call(called_as, "{}")]), "Payroll has 40 people.")
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools(text, listed=ESTIMATE_COST), lenders, airlock=airlock)
+
+    # Assert: refused as it is read, before anything of it is emitted, walked or shown: a failed call the model is
+    # told of, as for text that is no JSON, and its entry on the line names the failure, so the lender is blamed and
+    # not the pod that borrows
+    assert [e["type"] for e in events] == ["tool_call", "tool_error", "answer_chunk", "done"]
+    assert [(e["tool"], e["error"]) for e in events if e["type"] == "tool_error"] == [(tool, "failed")]
+    assert "Error: the tool server returned an unreadable result" in prompt(model, 1)
+    assert [e["content"] for e in events if e["type"] == "answer_chunk"] == [prompts.I_DONT_KNOW]
+    assert line["outcome"] == "dont_know"
+    [entry] = line["tools"]
+    assert (entry["name"], entry["error"], entry["rows_hash"]) == (tool, "failed", None)
+
+
+async def test_given_a_version_that_borrows_nothing_when_answered_then_no_lender_is_asked():
+    # Arrange: borrowed.json lends this airlock tools its version does not list
+    _, lenders = lend_every_tool()
+    model = Model(Reply("", [tool_call()]), IN_FORMAT)
+
+    # Act
+    await borrowing_exchange(model, Tools(SALARY), lenders, airlock=AIRLOCK, message=ASK["message"])
+
+    # Assert: not even the file is read; the version's own tools alone are offered
+    assert (lenders.reads, lenders.lists) == (0, [])
+    assert offered(model) == ["read_my_records"]
+
+
+async def test_given_a_borrowed_call_when_traced_then_the_lists_run_in_their_span_and_the_call_in_one_naming_its_lender():
+    # Arrange: the lenders note the span current when asked, whose trace context the real client sends
+    tools, lenders = lend_every_tool()
+    current_when_asked = []
+    lenders.on_ask = lambda: current_when_asked.append(trace.get_current_span().name)
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]),
+                  citing("Payroll has {f1} people.", "ev-1", "r1", "headcount"))
+    client, _ = harness(model, tools, airlock=BORROWING, lenders=lenders)
+    SPANS.clear()
+
+    # Act
+    await client.post(WORKFORCE_COST_PATH, json={"message": "Headcount?"}, headers=GOOD)
+
+    # Assert: each named once it ended
+    assert current_when_asked == ["borrowed tools", "tool hr-contracts/read_headcount"]
+    spans = SPANS.get_finished_spans()
+    root = next(s for s in spans if s.name == "exchange planning/workforce-cost")
+    lists = next(s for s in spans if s.name == "borrowed tools")
+    assert lists.parent.span_id == root.context.span_id
+    assert {key: lists.attributes[key] for key in ("aisolate.space", "aisolate.airlock", "aisolate.version")} == {
+        "aisolate.space": "planning", "aisolate.airlock": "workforce-cost", "aisolate.version": "v1"}
+    call = next(s for s in spans if s.name == "tool hr-contracts/read_headcount")
+    assert {key: call.attributes[key] for key in ("aisolate.tool", "aisolate.lender", "aisolate.rows")} == {
+        "aisolate.tool": "hr-contracts/read_headcount", "aisolate.lender": "hr-contracts", "aisolate.rows": "1"}
+    # no secret in any span, in its name, an attribute or an event
+    secrets = (FakeLenders.HR_CONTRACTS.secret, FakeLenders.BUDGET.secret)
+    for span in spans:
+        said = json.dumps({"name": span.name, "attributes": dict(span.attributes or {}),
+                           "events": [e.name for e in span.events]})
+        assert not any(secret in said for secret in secrets), said
+
+
+async def test_given_an_own_tool_under_a_borrowed_tools_model_name_when_asked_then_the_exchange_fails_closed():
+    # Arrange: the version's own code publishes a tool under the very name the model is offered a borrowed one,
+    # which the controller refuses; the pod holds to it too
+    airlock = workforce_cost("hr-contracts__read_headcount", "hr-contracts/read_headcount")
+    lenders = (FakeLenders().lending(FakeLenders.HR_CONTRACTS)
+               .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, lambda args: HEADCOUNT))
+    own = (ToolSpec("hr-contracts__read_headcount", "Our own headcount", TEAM_SCHEMA),)
+    model = Model(Reply("", [tool_call("hr-contracts__read_headcount", '{"team":"Payroll"}')]), "Payroll has 12.")
+
+    # Act
+    events, line = await borrowing_exchange(model, Tools(SALARY, listed=own), lenders, airlock=airlock)
+
+    # Assert: neither is run under a name that is two tools'; nothing is answered
+    assert model.calls == []
+    assert lenders.calls == []
+    assert events[-1] == COULD_NOT_COMPLETE
+    assert (line["outcome"], line["reason"]) == ("error", "internal")

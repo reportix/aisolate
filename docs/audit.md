@@ -6,8 +6,8 @@ AIsolate keeps itself, and the audit report, an XBRL report built from those lin
 ## The audit trail is part of the platform
 
 **The audit record** is one JSON line per exchange, per refused request and per call made at the door to an airlock's
-tools, written by the airlock pod. A call a lending airlock's pod relays for a borrowing airlock's pod, which no airlock
-pod asks for yet, leaves the same lines and names the borrowing airlock. It says who asked which airlock, what came of
+tools, written by the airlock pod. A call a lending airlock's pod relays for a borrowing airlock's pod leaves the same lines and names the borrowing
+airlock; the borrowing airlock's own exchange line names the lending airlock of each call it made there. It says who asked which airlock, what came of
 it and what it cost; it holds provenance, never rows. The text of the exchange (the question, the answer, the answer's
 grounding and each tool call's arguments) is sealed with the public key of the person who asked, and AIsolate shows it
 only within an approved, recorded opening ([Openings](#openings)); a development install keeps it in clear ([A
@@ -27,7 +27,9 @@ with, and its lines say `"text": "clear"`. A development install keeps its text 
 A line's `event` says what it records, and each is written by the airlock pod and stored, chained and sealed alike,
 or kept in clear alike on a development install ([A development install](#a-development-install)).
 
-- **`exchange`**: a question put to an airlock, answered or not.
+- **`exchange`**: a question put to an airlock, answered or not. When the airlock borrows tools, the line names the
+  lending airlock of each borrowed call and the borrowed tools the exchange could not offer ([A borrowed
+  call](#a-borrowed-call)).
 - **`refusal`**: a request the airlock refused, at the chat or at the door to its tools. A refusal at the door, whose
   request has no question, holds no `question` and no `answer` (both `null`), and either no tool or the one call it
   refused, with its name and its arguments, which are sealed: `reason` is `role`, `client` or `tester` as at the chat,
@@ -54,6 +56,37 @@ refused for its tool or the limit a JSON-RPC error; the refusal's line is the on
 
 A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
 looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
+
+### A borrowed call
+
+An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) is one `exchange`
+line, as any, and a borrowed call is an entry of its `tools`, one per call the model made, named as the documents name
+the tool, `<airlock>/<tool>` (`hr-contracts/read_headcount`). Two things on the line are the borrowing pod's:
+
+- **`lender`**, in the entry of a borrowed call, right after `name`: `{"space", "airlock", "version"}`, the lending
+  version, as the pod's `borrowed.json` names it for that call. An own tool's entry has no `lender`, not even `null`,
+  so its bytes are what they were. A call that failed keeps it: the entry holds the name, the `lender` and the `error`,
+  every other field `null`. The entry's `rows` and `rows_hash` are those of the rows the lending airlock returned, as for any
+  call, and its `data_source` is the lending airlock's; a failed call's is `null`, since the lending airlock answers a
+  failed call with its text alone.
+- **`unavailable`**, right after `tools`, present only when it is not empty: `[{"name", "error"}]`, each borrowed tool
+  the exchange could not offer the model, in the order of the version's `spec.tools`, `name` the documents' name and
+  `error` `not_lent` (`borrowed.json` does not lend the tool, its lending airlock's list does not hold it or answered
+  404), `lender_unreachable` (no answer within the 3 seconds the lists may take, a refused connection, a name that does
+  not resolve) or `failed` (any other answer). A tool the pod told the person of is no call: it is not in `tools`, and
+  it is none of the three calls an exchange may make. A lending airlock that did not admit the person lists no tool,
+  and the pod cannot tell that from a lending that lends nothing, so it leaves nothing on the line and tells the
+  person nothing.
+
+Both are readable on a sealed line, as `borrower` is: in no part of the seal and in no part's additional authenticated
+data. A borrowed call's `args` are sealed as any call's. The `error` of a borrowed call's entry is one of `failed`,
+`not_lent` (the lending airlock answered that the tool is no longer lent, with a 404 or its `-32602`),
+`lender_unreachable` or `limit` (the person's calls per minute at the lending airlock, for a call past it); never
+`login_refused` or `unreachable`, which come from a tool server alone. An exchange with no time left as it starts
+borrowing ends with `reason` `deadline`, having read no `borrowed.json`, told nothing and sent nothing. A borrowed call the model asks
+for once the time is spent is not sent, and no entry blames a lending airlock that was never asked. The lending
+airlock's own `tool_call` line for the same call, which has the `borrower` field, carries the same `trace_id`
+([Observability, Traces](observability.md#traces)).
 
 ### How a line reaches the backend
 
@@ -481,7 +514,7 @@ What each format holds of a line depends on whether it is sealed. A development 
 | Format | A sealed line | A line in clear (stored before sealing, or a development install's) |
 |---|---|---|
 | JSON | The line as stored: the readable fields and `sealed`, no text | The line as stored, the text in place |
-| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, a `Borrower` line (`<space>/<airlock>/<version>`, on a lent call's line alone), outcome, tools, tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
+| PDF | The time, space, airlock and version, an `Event` line when the line is a refusal or a tool call, then the user, a `Borrower` line (`<space>/<airlock>/<version>`, on a lent call's line alone), outcome, tools, an `Unavailable` line (the borrowed tools the exchange could not offer and why, `budget/read_budget (not_lent)`, on a line that has some alone), tokens and duration, and a `Text` field that reads `sealed`; no question and no answer. The call a refusal at the door names reads `(refused)`: it never ran. A borrowed call reads `hr-contracts/read_headcount (4 rows, lent by hr-acme/hr-contracts/v2)`, the lending airlock after the outcome | The question and the answer too, which a request at the door, a call it relayed or one it refused, has neither of |
 | XBRL | The exchange's facts without a Question and an Answer fact | The Question and the Answer facts too |
 
 Within an opening (`opening=<id>`, an approved one of the caller's), the PDF's heading gains an `Opening <id>` line, whether the opening covers any line or not, and a line the opening covers holds its text:

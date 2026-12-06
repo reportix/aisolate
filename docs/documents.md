@@ -274,7 +274,8 @@ credentials, and its NetworkPolicy reaches those models' hosts alone ([Configura
 An airlock lends tools of one of its versions to other airlocks with a `lending` block on its `Airlock`. The airlock
 that lends names each airlock that may borrow, and which tools; a borrowing airlock declares nothing on its own
 `Airlock`. The controller prepares a lending, and the lending airlock's pod serves the lent tools at its lending entry
-([Security, The lending entry's path](security.md#the-lending-entrys-path)); no airlock pod calls one yet.
+([Security, The lending entry's path](security.md#the-lending-entrys-path)); the airlock pod of a borrowing airlock
+calls it ([A borrowed tool](#a-borrowed-tool)).
 
 ```yaml
 apiVersion: aisolate.dev/v1
@@ -396,6 +397,26 @@ is, `Ready` or `Pending`: one team's decision never stops another team's version
 | `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, the name of another tool of this version` | the version lists a tool of its own named `hr-contracts__read_headcount` |
 
 The tool is left out and the others stay.
+
+### How the model sees a borrowed tool
+
+At each exchange the airlock pod of a chat version offers its model the version's own tools first, as its MCP server
+lists them, and then each borrowed tool of `spec.tools` that its lending airlock lends it and lists for the person who
+asks, in the order of `spec.tools`. The model sees a borrowed tool as `<airlock>__<tool>` (`hr-contracts__read_headcount`,
+two underscores), with the description and the input schema its lending airlock lists; a tool listed without a
+description, or with an empty one, is described by its name in the documents' form. Everywhere else the tool is
+`<airlock>/<tool>`: the stream, the evidence, the answer document, the audit line. A borrowed call is one of the three
+an exchange may make, and its rows are an evidence like any: figures cite them, the verifiers judge them, and a
+borrowed call that returns nothing answers "I don't know" as an own tool does.
+
+A borrowed tool the pod cannot offer is told to the person before the model is asked, with its word, and never to the
+model: `not_lent` (the airlock's `borrowed.json` does not lend it, or its lending airlock's list does not hold it),
+`lender_unreachable` (the lending airlock did not answer within 3 seconds, or could not be reached) or `failed`
+(any other answer). A person the lending airlock does not admit is offered none of its tools and told nothing of
+why. It is no call and no failure: a greeting stays a greeting. A borrowed tool goes no further: it is never a tool
+of this version's own, at its door, at its MCP server or in what the version lends onward.
+How it reaches the person: [API, SSE events](api.md#sse-events); what the pod sends and keeps:
+[Security, A borrowed call](security.md#a-borrowed-call).
 
 ## .env
 

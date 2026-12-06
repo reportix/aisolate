@@ -277,6 +277,47 @@ class AuditIntegrationTest {
   }
 
   @Test
+  void
+      givenASealedExchangeWithABorrowedCall_whenIngested_thenItIsStoredWithItsLenderAndUnavailable()
+          throws SQLException {
+    // Arrange: a question at the chat, then a question that borrowed a tool, sealed as a pod seals
+    // it: one airlock, one chain
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    long asked =
+        JSON.readTree(ingest(token, line(space, airlock, "asked")).body()).path("id").asLong();
+    String line =
+        SealedLines.sealed("exchange-borrowed", Map.of("space", space, "airlock", airlock));
+    JsonNode sent = JSON.readTree(line);
+
+    // Act
+    HttpResponse<String> response = ingest(token, line);
+
+    // Assert: the body is the line as the pod wrote it, its keys sorted, the borrowed call's lender
+    // and the unavailable tool among them, readable; it chains to the line before it, and verify
+    // finds the chain intact
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    long id = JSON.readTree(response.body()).path("id").asLong();
+    String stored = AS_STORED.writeValueAsString(AS_STORED.readValue(line, LinkedHashMap.class));
+    assertThat(query("SELECT body FROM audit_events WHERE id = " + id)).containsExactly(stored);
+    JsonNode read = event(id);
+    assertThat(read.path("event").path("tools").path(1).path("lender"))
+        .isEqualTo(sent.path("tools").path(1).path("lender"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+    assertThat(read.path("event").path("tools").path(0).has("lender")).isFalse();
+    assertThat(read.path("event").path("unavailable"))
+        .isEqualTo(sent.path("unavailable"))
+        .isEqualTo(JSON.readTree("[{\"name\":\"budget/read_budget\",\"error\":\"not_lent\"}]"));
+    assertThat(read.path("prev_hash").asString()).isEqualTo(event(asked).path("hash").asString());
+    assertThat(read.path("hash").asString())
+        .isEqualTo(sha256(read.path("prev_hash").asString() + stored));
+    JsonNode verification = verify(space, airlock, auditor());
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+  }
+
+  @Test
   void givenTheMigratedTrail_whenItsEventChecksAreRead_thenTheTableAndEveryMonthTakeEveryEvent()
       throws SQLException {
     // Arrange / Act: the check the baseline named, on the partitioned table and on each month,
@@ -1419,6 +1460,47 @@ class AuditIntegrationTest {
     // Assert: the airlock's newest exchange read its data; v1's newest did not
     assertThat(airlocks.path("data_error").isNull()).isTrue();
     assertThat(v1s.path("data_error").path("error").asString()).isEqualTo("login_refused");
+  }
+
+  static Stream<Arguments> newestExchangesThatBorrowed() {
+    return Stream.of(
+        // It read none of the airlock's own data sources: the error stands until one is read
+        arguments(named("a borrowed call alone", true), "login_refused"),
+        // Its own call read its data: the error is cleared, as by any exchange that read it
+        arguments(named("a borrowed call beside an own call that read its data", false), ""));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("newestExchangesThatBorrowed")
+  void givenAnOlderOwnCallThatCouldNotLogIn_whenTheNewestExchangeBorrowed_thenOnlyAnOwnCallClearsIt(
+      boolean borrowedAlone, String expected) {
+    // Arrange: an older exchange whose own call could not log in, then the newest exchange that
+    // called a tool, one that borrowed
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    ingest(token, failedWith("login_refused", line(space, airlock, "older")));
+    ObjectNode newest =
+        (ObjectNode)
+            JSON.readTree(
+                SealedLines.sealed(
+                    "exchange-borrowed", Map.of("space", space, "airlock", airlock)));
+    if (borrowedAlone) {
+      ((ArrayNode) newest.path("tools")).remove(0);
+      ((ArrayNode) newest.path("sealed").path("parts").path("tools")).remove(0);
+    }
+    assertThat(ingest(token, JSON.writeValueAsString(newest)).statusCode()).isEqualTo(201);
+
+    // Act
+    JsonNode found = get("/v1/audit/data-error?space=" + space + "&airlock=" + airlock, auditor());
+
+    // Assert: the older exchange's data source and its time, not the newest exchange's
+    JsonNode dataError = found.path("data_error");
+    if (expected.isEmpty()) {
+      assertThat(dataError.isNull()).isTrue();
+    } else {
+      assertThat(dataError.path("data_source").asString()).isEqualTo("hr");
+      assertThat(dataError.path("error").asString()).isEqualTo(expected);
+      assertThat(dataError.path("ts").asString()).isEqualTo("2026-10-18T09:11:57.006Z");
+    }
   }
 
   @Test

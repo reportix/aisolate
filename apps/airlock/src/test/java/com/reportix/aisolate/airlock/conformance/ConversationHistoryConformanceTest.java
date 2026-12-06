@@ -381,6 +381,7 @@ class ConversationHistoryConformanceTest {
         "ollama",
         List.of(),
         List.of(),
+        List.of(),
         "You answer questions about contracts.",
         TestAirlocks.NO_HANDLERS,
         c.path("keep").asBoolean(),

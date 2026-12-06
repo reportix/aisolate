@@ -859,6 +859,7 @@ class AuditSealTest {
             answer == null ? AuditEvent.Outcome.ERROR : AuditEvent.Outcome.ANSWERED,
             answer == null ? "llm_unavailable" : null,
             tools,
+            null,
             List.of(),
             List.of(),
             null,
@@ -921,6 +922,7 @@ class AuditSealTest {
   private static AuditEvent.Tool ran(Map<String, Object> args) {
     return new AuditEvent.Tool(
         "read_my_records",
+        null,
         args,
         "hr",
         1,
@@ -934,7 +936,7 @@ class AuditSealTest {
 
   private static AuditEvent.Tool failed() {
     return new AuditEvent.Tool(
-        "read_my_records", null, "hr", null, null, null, null, null, null, "login_refused");
+        "read_my_records", null, null, "hr", null, null, null, null, null, null, "login_refused");
   }
 
   private static List<String> names(JsonNode object) {

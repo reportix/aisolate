@@ -20,6 +20,7 @@ import com.reportix.aisolate.airlock.domain.gateway.CallerChannel;
 import com.reportix.aisolate.airlock.support.AuditCapture;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
 import com.reportix.aisolate.airlock.support.FakeHandlerCatalog;
+import com.reportix.aisolate.airlock.support.FakeLenders;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.ScriptedChatModel;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
@@ -85,6 +86,7 @@ class AirlockCompletionsTest {
               model,
               "ollama",
               new FakeToolClient(),
+              new FakeLenders(),
               new FakeHandlerCatalog(),
               JSON,
               Duration.ofMinutes(8),

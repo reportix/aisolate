@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import javax.crypto.BadPaddingException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -96,17 +97,42 @@ class SealingConformanceTest {
                 .path("items")
                 .path("properties")
                 .propertyNames());
-    List<String> sealedKeys = new ArrayList<>(keys);
-    sealedKeys.remove("args");
 
     // Act
     List<List<String>> before = keysOfEach(line(c).path("tools"));
     List<List<String>> after = keysOfEach(c.path("expect").path("line").path("tools"));
 
-    // Assert: rules and obligations_hash among them, readable after sealing as before
-    assertThat(before).allSatisfy(entry -> assertThat(entry).isEqualTo(keys));
+    // Assert: rules and obligations_hash among them, readable after sealing as before, and a
+    // borrowed call's lender, which an own tool's call does not have at all
+    assertThat(before).allSatisfy(entry -> assertThat(entry).isEqualTo(keysOf(keys, entry)));
     assertThat(after).hasSameSizeAs(before);
-    assertThat(after).allSatisfy(entry -> assertThat(entry).isEqualTo(sealedKeys));
+    for (int call = 0; call < after.size(); call++) {
+      List<String> sealedKeys = keysOf(keys, before.get(call));
+      sealedKeys.remove("args");
+      assertThat(after.get(call)).isEqualTo(sealedKeys);
+    }
+  }
+
+  @Test
+  void givenTheBorrowingExchange_whenItsLenderAndUnavailableAreTakenAway_thenItsPartsStillOpen()
+      throws Exception {
+    // Arrange: both are readable and in no part's additional authenticated data, so what keeps them
+    // as written is the trail's hash chain, not the seal
+    JsonNode vectors = vectors();
+    JsonNode c = caseOf(vectors, "exchange-borrowed");
+    ObjectNode sealed = sealed(vectors, c, RUNTIME);
+    assertThat(sealed.has("unavailable")).isTrue();
+    assertThat(sealed.path("tools").path(1).has("lender")).isTrue();
+    sealed.remove("unavailable");
+    sealed.path("tools").forEach(call -> ((ObjectNode) call).remove("lender"));
+
+    // Act
+    Map<String, String> opened = SealOpener.open(sealed, privateKey(vectors, "key"));
+
+    // Assert: every part the line has, the borrowed call's args among them, and no other
+    Map<String, JsonNode> text = new LinkedHashMap<>();
+    opened.forEach((part, json) -> text.put(part, EXACT.readTree(json)));
+    assertThat(text).isEqualTo(parts(line(c))).containsKey("tools[1].args");
   }
 
   static Stream<Arguments> wraps() {
@@ -246,6 +272,13 @@ class SealingConformanceTest {
 
   private static byte[] base64(JsonNode text) {
     return Base64.getDecoder().decode(text.asString());
+  }
+
+  /** The schema's keys of a tool entry, its lender only where the entry has one. */
+  private static List<String> keysOf(List<String> keys, List<String> entry) {
+    List<String> held = new ArrayList<>(keys);
+    if (!entry.contains("lender")) held.remove("lender");
+    return held;
   }
 
   private static List<List<String>> keysOfEach(JsonNode tools) {

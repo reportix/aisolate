@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import os
 import signal
 import socket
@@ -10,8 +11,10 @@ from pathlib import Path
 import httpx2
 import pytest
 from aisolate import Stage
-from aisolate_runtime import config, lent
+from aisolate_runtime import borrowed, config, lent
+from aisolate_runtime.config import BorrowedTool
 from conftest import read_case
+from support import FakeLenders
 
 from aisolate_airlock import __main__ as pod, lending
 from aisolate_airlock.__main__ import door_limit, main, seconds, size, version_of
@@ -150,6 +153,17 @@ def test_given_a_version_that_borrows_when_mapped_then_its_tools_are_its_own_alo
     assert airlock.tools == ("read_records",)
 
 
+def test_given_a_version_that_borrows_when_mapped_then_it_carries_the_tools_others_lend_it(
+        borrowing: config.Configuration) -> None:
+    # Arrange: hr's v1 lists a tool of its own code and one hr-contracts lends it (conftest)
+
+    # Act
+    airlock = version_of(borrowing, "hr", "v1")
+
+    # Assert: what its exchanges offer once its lending airlock lists it, by the lending airlock and its tool
+    assert airlock.borrowed == (BorrowedTool("hr-contracts", "read_headcount"),)
+
+
 @pytest.mark.parametrize("tool_callers", [(), ("agents", "knime")], ids=["none", "two"])
 def test_given_served_version_when_mapped_then_the_airlock_carries_its_tool_callers(tool_callers):
     # Arrange: knime is one of the airlock's machine clients too; each list is read on its own
@@ -188,16 +202,17 @@ def test_given_tools_settings_no_install_renders_when_read_then_the_start_is_ref
 
 def _started(monkeypatch, documents: Path, **env: str) -> dict:
     """What the pod's start hands its servers, served by nothing: the API's port, the other servers by port, the
-    options it serves them with, and the door limit each ASGI callable was made with. ``documents`` holds hr's v1, a
-    chat version (conftest's ``borrowing``)."""
+    options it serves them with, the door limit each ASGI callable was made with, and the agent the API answers with.
+    ``documents`` holds hr's v1, a chat version (conftest's ``borrowing``)."""
     started: dict = {"limits": []}
 
     def run(api, port, management, others=None, **options):
         started.update(port=port, others=others, options=options)
 
-    def create_app(*args, limit=None, **kwargs):
+    def create_app(airlock, agent, *args, limit=None, **kwargs):
         started["limits"].append(limit)
-        return real_create_app(*args, limit=limit, **kwargs)
+        started["agent"] = agent
+        return real_create_app(airlock, agent, *args, limit=limit, **kwargs)
 
     def create_lending_app(airlock, tool_server, verifier, audit_log, settings, limit, directory):
         started["limits"].append(limit)
@@ -256,11 +271,32 @@ def test_given_no_lending_directory_when_started_then_no_server_but_the_two(borr
     # Act
     started = _started(monkeypatch, tmp_path, **env)
 
-    # Assert: the API and the management port, as before the lending entry
+    # Assert: the API and the management port, as before the lending entry; its exchanges borrow nothing
     assert started["port"] == 8080
     assert not started["others"]
     assert len(started["limits"]) == 1
     assert started["options"] == {"server_header": False}
+    assert started["agent"].lenders.borrowed() == borrowed.NOTHING
+
+
+def test_given_a_lending_directory_when_started_then_its_exchanges_borrow_what_its_borrowed_json_lends(
+        borrowing, tmp_path, monkeypatch):
+    # Arrange: the controller's lending directory, hr-contracts lending hr's v1 read_headcount
+    directory = tmp_path / "lending"
+    directory.mkdir()
+    (directory / borrowed.FILE).write_text(borrowed_json(FakeLenders.HR_CONTRACTS), encoding="utf-8")
+
+    # Act
+    started = _started(monkeypatch, tmp_path, AISOLATE_LENDING_DIR=str(directory))
+
+    # Assert: the file of that directory, read when an exchange asks for it
+    assert started["agent"].lenders.borrowed() == borrowed.Borrowed((FakeLenders.HR_CONTRACTS,))
+
+
+def borrowed_json(*lendings: borrowed.Entry) -> str:
+    """borrowed.json as the controller writes it for these lendings."""
+    return json.dumps({"from": [{"space": e.space, "airlock": e.airlock, "version": e.version, "url": e.url,
+                                 "secret": e.secret, "tools": list(e.tools)} for e in lendings]})
 
 
 # The pod's own start in a process of its own, as its image runs it, its three ports moved to the free ones given:

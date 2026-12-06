@@ -310,8 +310,8 @@ public class AuditService {
   }
 
   /**
-   * A data source the airlock could not read: its id, why ({@code login_refused} or {@code
-   * unreachable}, as the airlock recorded on the failed call) and when.
+   * A data source of the airlock's own it could not read: its id, why ({@code login_refused} or
+   * {@code unreachable}, as the airlock recorded on the failed call) and when.
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record DataError(String dataSource, String error, Instant ts) {}
@@ -322,9 +322,11 @@ public class AuditService {
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   /**
-   * The first data source the airlock's (or, given, the version's) newest exchange that called a
-   * tool could not read; empty when that exchange read its data, so a fixed password clears it with
-   * the next question.
+   * The first data source of its own the airlock's (or, given, the version's) newest exchange that
+   * called a tool of its own could not read; empty when that exchange read its data, so a fixed
+   * password clears it with the next question. A borrowed call is never one, its data source being
+   * the lending airlock's, and an exchange that only borrowed read none of the airlock's: it
+   * neither names nor clears an error.
    */
   public Optional<DataError> dataError(String space, String airlock, String version) {
     Optional<AuditRepository.Row> row =
@@ -337,6 +339,9 @@ public class AuditService {
 
   static Optional<DataError> dataErrorOf(String body, Instant ts) {
     for (JsonNode tool : JSON.readTree(body).path("tools")) {
+      // A borrowed call read another airlock's data source, which no setting of this airlock's
+      // owner fixes; whatever word its entry carries, as the ingest stores the entry unchecked
+      if (tool.has("lender")) continue;
       String error = tool.path("error").asString("");
       if (DATA_ERRORS.contains(error)) {
         JsonNode source = tool.path("data_source");

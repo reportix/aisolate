@@ -187,6 +187,39 @@ class AuditTextOpenerTest {
     assertThat(clear.path("text").asString()).isEqualTo("clear");
   }
 
+  @Test
+  void givenASealedExchangeWithABorrowedCall_whenOpened_thenEachCallsArgumentsAndItsLenderAsStored()
+      throws Exception {
+    // Arrange: an exchange that called a tool of its own, then one lent to it, and could not offer
+    // a third, as the table keeps it
+    JsonNode stored = stored("exchange-borrowed");
+    JsonNode written = line("exchange-borrowed");
+
+    // Act
+    Map<String, JsonNode> parts = AuditTextOpener.open(stored, privateKey("key"));
+    ObjectNode clear = AuditTextOpener.clear(stored, parts);
+
+    // Assert: the borrowed call's arguments are a part, as any call's, at its place on the line;
+    // its lender and the unavailable tool are no part, and the line before sealing names them as
+    // the stored line does, as the pod wrote them
+    assertThat(parts)
+        .containsOnlyKeys("question", "answer", "grounding", "tools[0].args", "tools[1].args")
+        .containsEntry("tools[1].args", written.path("tools").path(1).path("args"));
+    assertThat(clear.path("tools").path(1).path("lender"))
+        .isEqualTo(stored.path("tools").path(1).path("lender"))
+        .isEqualTo(written.path("tools").path(1).path("lender"))
+        .isEqualTo(
+            SealedLines.JSON.readTree(
+                "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+    assertThat(clear.path("tools").path(0).has("lender")).isFalse();
+    assertThat(clear.path("unavailable"))
+        .isEqualTo(stored.path("unavailable"))
+        .isEqualTo(written.path("unavailable"))
+        .isEqualTo(
+            SealedLines.JSON.readTree(
+                "[{\"name\":\"budget/read_budget\",\"error\":\"not_lent\"}]"));
+  }
+
   static Stream<Arguments> forms() {
     List<Arguments> forms = new ArrayList<>();
     for (String id : SealedLines.cases()) {

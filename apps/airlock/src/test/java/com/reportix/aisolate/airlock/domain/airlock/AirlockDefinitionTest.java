@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition.HandlerSelection;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import java.util.List;
@@ -62,6 +63,7 @@ class AirlockDefinitionTest {
     assertThat(airlock.model()).isEqualTo("ollama");
     assertThat(airlock.systemPrompt()).isEqualTo("p");
     assertThat(airlock.tools()).isEmpty();
+    assertThat(airlock.borrowed()).isEmpty();
     assertThat(airlock.dataSources()).isEmpty();
     assertThat(airlock.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
     assertThat(airlock.gateway()).isNull();
@@ -141,6 +143,7 @@ class AirlockDefinitionTest {
     assertThat(gateway.model()).isNull();
     assertThat(gateway.systemPrompt()).isNull();
     assertThat(gateway.tools()).isEmpty();
+    assertThat(gateway.borrowed()).isEmpty();
     assertThat(gateway.dataSources()).isEmpty();
     assertThat(gateway.handlers()).isEqualTo(new HandlerSelection(null, null, null, null));
     assertThat(gateway.keepsConversations()).isFalse();
@@ -223,8 +226,8 @@ class AirlockDefinitionTest {
   }
 
   @Test
-  void givenAVersionThatBorrows_whenMapped_thenItsToolsAreItsOwnAlone() {
-    // Arrange: a tool of its own code, and one hr-contracts lends it
+  void givenAVersionThatBorrows_whenMapped_thenItsOwnToolsApartFromThoseItBorrows() {
+    // Arrange: tools of its own code, and two hr-contracts and budget lend it, in between
     Configuration configuration =
         parse(
             """
@@ -250,8 +253,8 @@ class AirlockDefinitionTest {
               version: v1
               llm: granite
               prompt: p
-              tools: [read_records, hr-contracts/read_headcount]
-              jar: {digest: "sha256:9f2c", tools: [read_records]}
+              tools: [read_records, hr-contracts/read_headcount, estimate_cost, budget/read_budget]
+              jar: {digest: "sha256:9f2c", tools: [read_records, estimate_cost]}
             """);
 
     // Act
@@ -259,8 +262,13 @@ class AirlockDefinitionTest {
         AirlockDefinition.from(
             configuration, configuration.airlockVersions().get("workforce-cost-v1"));
 
-    // Assert: the borrowed name is hr-contracts' tool, never one the pod takes for its own
-    assertThat(airlock.tools()).containsExactly("read_records");
+    // Assert: a borrowed name is the lending airlock's tool, never one the pod takes for its own;
+    // each list in spec.tools order
+    assertThat(airlock.tools()).containsExactly("read_records", "estimate_cost");
+    assertThat(airlock.borrowed())
+        .containsExactly(
+            new BorrowedTool("hr-contracts", "read_headcount"),
+            new BorrowedTool("budget", "read_budget"));
   }
 
   @Test

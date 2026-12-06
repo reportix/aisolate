@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition.HandlerSelection;
 import com.reportix.aisolate.airlock.support.FakeAIsolateManager;
+import com.reportix.aisolate.airlock.support.FakeLenders;
 import com.reportix.aisolate.airlock.support.FakeToolClient;
 import com.reportix.aisolate.airlock.support.TestAirlocks;
 import com.reportix.aisolate.plugins.HandlerCandidate;
@@ -195,6 +196,7 @@ class HandlerChainTest {
             TestAirlocks.acmeHr("1", "ollama", List.of(), TestAirlocks.NO_HANDLERS),
             Conversation.of("9f1c2a7e-6b0d-4c8e-a1f3-5d2e8b7c4a10", earlier),
             new FakeToolClient(),
+            new FakeLenders(),
             JsonMapper.builder().build(),
             event -> {},
             Instant.now().plus(Duration.ofMinutes(1)),

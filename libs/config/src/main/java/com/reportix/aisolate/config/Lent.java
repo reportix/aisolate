@@ -46,8 +46,10 @@ public record Lent(List<Entry> to) {
   private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
 
   // A member written twice is no text the controller writes, and Jackson would believe its last
-  // value. A second value after the object, and nesting past the limit, it refuses by default.
-  private static final JsonMapper JSON =
+  // value. A second value after the object, a number of more than 1,000 digits, NaN, and nesting
+  // past the limit, it refuses by default. Borrowed reads borrowed.json with it too, so that the
+  // controller's two files are read alike.
+  static final JsonMapper JSON =
       JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
 
   public Lent {
@@ -75,16 +77,26 @@ public record Lent(List<Entry> to) {
    * {@link #parse} refuses. Never throws.
    */
   public static Lent read(String dir) {
+    String text = readText(dir, FILE);
+    return text == null ? NOTHING : parse(text);
+  }
+
+  /**
+   * The text of the file of that name in that directory, as both readers of the version's lending
+   * directory read it ({@link #read}, {@link Borrowed#read}); null for a null or blank directory
+   * and for a file that cannot be read. Never throws, never logs.
+   */
+  static String readText(String dir, String name) {
     // A blank directory would resolve the file against the pod's working directory
     if (dir == null || dir.isBlank()) {
-      return NOTHING;
+      return null;
     }
     try {
-      return parse(Files.readString(Path.of(dir, FILE), StandardCharsets.UTF_8));
+      return Files.readString(Path.of(dir, name), StandardCharsets.UTF_8);
     } catch (IOException | InvalidPathException e) {
       // Absent, unreadable or not UTF-8: a file the pod cannot read lends nothing. The exception
-      // is dropped, not logged, so that no part of the file reaches a line.
-      return NOTHING;
+      // is dropped, not logged, so that no part of the file, a secret among it, reaches a line.
+      return null;
     }
   }
 

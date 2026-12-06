@@ -62,7 +62,9 @@ Each figure gets one status:
 | `mismatch` | A reference that does not resolve, or a claim the evidence contradicts |
 
 A reference resolves when the evidence exists in this exchange and is a tool result, the row handle is one of
-its rows, and the column is one of its columns. A mismatch carries a `reason` a reader understands:
+its rows, and the column is one of its columns. A borrowed tool's result is a tool result: its evidence is grounded
+as any, its `evidence` entry names the tool as `<airlock>/<tool>` in its `source`, and a verifier is handed it with
+the lending airlock named ([Develop, Write handlers](develop.md#write-handlers)). A mismatch carries a `reason` a reader understands:
 
 - **No such reference**: "there is no evidence ev-9 in this exchange".
 - **Masked or hidden**: a hidden column never reaches the airlock, so it has no column to cite; a masked one

@@ -51,6 +51,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -179,6 +180,12 @@ class OpeningReadIntegrationTest {
 
   /** The cases whose lines are in jasmine's space on that day. */
   private static final List<String> IN_THE_LAB = List.of("exchange", "failed-call-between-two");
+
+  /** The airlock of the vectors' exchange that borrowed a tool, as {@code <space>/<airlock>}. */
+  private static final String BORROWING = "planning/workforce-cost";
+
+  /** The airlock that lent it the tool, as that exchange's call names it. */
+  private static final String LENDING = "hr-acme/hr-contracts";
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
@@ -586,6 +593,105 @@ class OpeningReadIntegrationTest {
         .allSatisfy(read ->
             assertThat(read.path("event").path("actor").asString())
                 .isEqualTo("jasmine@example.com"));
+  }
+
+  // Openings are unchanged by borrowing: one question that borrowed a tool leaves two lines sealed
+  // for the same person, one in each airlock's chain, and an opening of either airlock reads its
+  // own. Each case ingests its question's lines on a day of its own, which no other opening covers
+  static Stream<Arguments> theTwoSidesOfABorrowedCall() {
+    return Stream.of(
+        arguments(
+            named(
+                "an opening of the borrowing airlock reads its exchange, not the lender's line",
+                BORROWING),
+            "2026-11-03"),
+        arguments(
+            named(
+                "an opening of the lending airlock reads its lent call, not the borrower's"
+                    + " exchange",
+                LENDING),
+            "2026-11-04"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("theTwoSidesOfABorrowedCall")
+  void givenAnOpeningOfTheBorrowingOrTheLendingAirlock_whenItReads_thenItOpensItsOwnLineAlone(
+      String airlock, String day) {
+    // Arrange: the question's two lines under one trace id: the borrowing airlock's exchange, and
+    // the lending airlock's line of the call it relayed two seconds in, the same call; then the
+    // auditor's opening of one of the two airlocks on that day, approved
+    String trace = UUID.randomUUID().toString().replace("-", "");
+    JsonNode exchange = clear("exchange-borrowed");
+    ObjectNode relayed = (ObjectNode) exchange.path("tools").path(1).deepCopy();
+    relayed.remove("lender");
+    relayed.put("name", "read_headcount");
+    Map<String, Long> lineOf = new HashMap<>();
+    lineOf.put(
+        BORROWING,
+        ingested(
+            SealedLines.resealed(
+                "exchange-borrowed", Map.of("ts", day + "T10:42:17.381Z", "trace_id", trace))));
+    lineOf.put(
+        LENDING,
+        ingested(
+            SealedLines.sealedExample(
+                "tool-call-lent.json",
+                Map.of(
+                    "space",
+                    "hr-acme",
+                    "ts",
+                    day + "T10:42:19.204Z",
+                    "trace_id",
+                    trace,
+                    "tools",
+                    List.of(relayed)))));
+    // What each line held before sealing: a call relayed at the lending entry asks no question
+    Map<String, JsonNode> textOf =
+        Map.of(
+            BORROWING,
+            exchange,
+            LENDING,
+            JSON.createObjectNode().set("tools", JSON.valueToTree(List.of(relayed))));
+    long own = lineOf.get(airlock);
+    long other = lineOf.get(airlock.equals(BORROWING) ? LENDING : BORROWING);
+    String[] named = airlock.split("/");
+    long opening = approved(day, day, named[0], named[1]);
+    String onTheDay = EVENTS + "?limit=200&key_id=" + KEY + "&from=" + day + "&to=" + day;
+
+    // Act
+    JsonNode page = backend.get("auditor", onTheDay + "&opening=" + opening);
+    HttpResponse<String> ownRead = readLine("auditor", own, opening);
+    HttpResponse<String> otherRead = readLine("auditor", other, opening);
+
+    // Assert: both lines listed, as the auditor lists every space, and its own line alone opened;
+    // read alone, its own opens to every part it sealed, the other comes back as stored, with no
+    // text; and every read on the record served its own line alone
+    Map<Long, JsonNode> listed = byId(page);
+    assertThat(listed.keySet()).containsExactlyInAnyOrder(own, other);
+    assertThat(opened(listed)).containsExactly(own);
+    assertThat(ownRead.statusCode()).as(ownRead.body()).isEqualTo(200);
+    JsonNode opened = JSON.readTree(ownRead.body()).path("opened");
+    JsonNode text = textOf.get(airlock);
+    assertThat(opened.path("status").asString()).isEqualTo("opened");
+    for (String part : List.of("question", "answer", "grounding")) {
+      assertThat(opened.path(part)).as(part).isEqualTo(text.path(part));
+    }
+    assertThat(opened.path("tools").valueStream().toList())
+        .isEqualTo(text.path("tools").valueStream().map(call -> call.path("args")).toList());
+    assertThat(otherRead.statusCode()).as(otherRead.body()).isEqualTo(200);
+    assertThat(JSON.readTree(otherRead.body()).has("opened")).isFalse();
+    if (airlock.equals(LENDING)) {
+      assertThat(otherRead.body() + page).doesNotContain(exchange.path("question").asString());
+    }
+    List<JsonNode> recorded = events(opening);
+    assertThat(kinds(recorded))
+        .containsExactly("read", "read", "key_unwrapped", "approved", "requested");
+    assertThat(recorded.stream().filter(e -> kindOf(e).equals("read")).map(e -> e.path("event")))
+        .allSatisfy(read -> {
+          assertThat(read.path("lines").asInt()).isEqualTo(1);
+          assertThat(read.path("first_id").asLong()).isEqualTo(own);
+          assertThat(read.path("last_id").asLong()).isEqualTo(own);
+        });
   }
 
   static Stream<Arguments> readsWithoutASub() {

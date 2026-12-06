@@ -59,28 +59,57 @@ describe("reduce", () => {
     expect(next.evidence).toEqual([ev1]);
   });
 
-  it.each(["login_refused", "unreachable", "failed"] as const)(
-    "givenPendingToolCall_whenToolError_%s_thenCallDoneWithThatError",
-    (error) => {
-      // Arrange
-      const msg = reduce(streaming(), {
-        type: "tool_call",
-        id: "call-0",
-        tool: "read_records",
-        args: {},
-      });
-      // Act
-      const next = reduce(msg, {
+  it.each([
+    "login_refused",
+    "unreachable",
+    "failed",
+    "not_lent",
+    "lender_unreachable",
+    "limit",
+  ] as const)("givenPendingToolCall_whenToolError_%s_thenCallDoneWithThatError", (error) => {
+    // Arrange
+    const msg = reduce(streaming(), {
+      type: "tool_call",
+      id: "call-0",
+      tool: "read_records",
+      args: {},
+    });
+    // Act
+    const next = reduce(msg, {
+      type: "tool_error",
+      call_id: "call-0",
+      tool: "read_records",
+      error,
+    });
+    // Assert
+    expect(next.toolCalls[0]).toMatchObject({ done: true, error });
+    expect(next.evidence).toEqual([]);
+  });
+
+  it("givenAToolErrorWithoutACall_whenItArrives_thenItIsKeptAsUnavailable", () => {
+    // Arrange: the borrowed tools the airlock could not offer come first, before any call
+    const frames: StreamEvent[] = [
+      {
         type: "tool_error",
-        call_id: "call-0",
-        tool: "read_records",
-        error,
-      });
-      // Assert
-      expect(next.toolCalls[0]).toMatchObject({ done: true, error });
-      expect(next.evidence).toEqual([]);
-    },
-  );
+        call_id: null,
+        tool: "hr-contracts/read_headcount",
+        error: "lender_unreachable",
+      },
+      { type: "tool_error", call_id: null, tool: "budget/read_budget", error: "not_lent" },
+      { type: "tool_call", id: "call-1", tool: "hr-contracts/read_salaries", args: {} },
+      { type: "tool_error", call_id: "call-1", tool: "hr-contracts/read_salaries", error: "limit" },
+    ];
+    // Act
+    const next = frames.reduce(reduce, streaming());
+    // Assert
+    expect(next.unavailable).toEqual([
+      { tool: "hr-contracts/read_headcount", error: "lender_unreachable" },
+      { tool: "budget/read_budget", error: "not_lent" },
+    ]);
+    expect(next.toolCalls).toEqual([
+      { id: "call-1", tool: "hr-contracts/read_salaries", args: {}, done: true, error: "limit" },
+    ]);
+  });
 
   it("givenStreamingMessage_whenVerification_thenVerdictsKeptOnTheMessage", () => {
     // Arrange

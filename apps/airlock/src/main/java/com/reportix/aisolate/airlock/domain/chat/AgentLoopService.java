@@ -47,12 +47,17 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li><b>The model</b> sees the platform preamble, the airlock's system prompt, the context and
  *       passages the developer's handlers added, the user's message, the schemas of the airlock's
- *       tools and the rows the tool server returned. AIsolate itself adds no token, subject, e-mail
- *       or role.
+ *       tools and of the tools lent to it, and the rows the tool server and the lending airlocks
+ *       returned. AIsolate itself adds no token, subject, e-mail or role.
  *   <li><b>The tool server</b> sees every {@code tools/list} and {@code tools/call}, each carrying
  *       the user's bearer token. The MCP client reads that token from the request's security
  *       context at the call site; nothing in this package carries, names or can read it, and
  *       architecture tests keep both Spring Security and the infrastructure package out of here.
+ *   <li><b>Each lending airlock</b> of a tool the version borrows sees one {@code tools/list} per
+ *       exchange and each call of its tools, carrying the user's bearer token, the lending's secret
+ *       and the version's label; {@link Lenders} reads the token at the call site, as the MCP
+ *       client does. Nothing of the version is sent to a lending airlock that lends none of the
+ *       tools it lists.
  *   <li><b>The browser</b> sees {@link ChatEvent}s as they happen: {@code tool_call}, {@code
  *       evidence} without rows, then {@code answer_chunk}, {@code verification} when a verifier
  *       ran, and {@code done}, or {@code error}. The tool events arrive while the exchange is still
@@ -80,6 +85,10 @@ public class AgentLoopService {
   private final String provider;
 
   private final McpToolClient toolServer;
+
+  /** The lending entries the version borrows from, asked in each exchange that borrows. */
+  private final Lenders lenders;
+
   private final HandlerCatalog handlerCatalog;
   private final JsonMapper jsonMapper;
   private final Duration exchangeMaxDuration;
@@ -295,7 +304,7 @@ public class AgentLoopService {
         listNames(handlers.verifiers()));
     ChatExchange exchange =
         new ChatExchange(
-            airlock, conversation, toolServer, jsonMapper, eventSink, deadline, tracing);
+            airlock, conversation, toolServer, lenders, jsonMapper, eventSink, deadline, tracing);
     try {
       ChatClient chatClient = buildChatClient(chatModel, exchange);
       ChatResponse reply = ask(chatClient, exchange, exchange.open(userMessage, handlers, manager));

@@ -14,13 +14,15 @@ import io.micrometer.tracing.handler.TracingObservationHandler;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.springframework.ai.model.observation.ModelObservationContext;
 
 /**
  * The spans of one exchange, in plain words, so a trace reads the way the exchange ran: {@code
- * exchange <space>/<airlock>}, then {@code admission}, one span per handler, Spring AI's model and
- * tool-call spans, {@code tool <name>} and one span per verifier. Each carries the version as
- * {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
+ * exchange <space>/<airlock>}, then {@code admission}, {@code borrowed tools} when the version
+ * borrows, one span per handler, Spring AI's model and tool-call spans, {@code tool <name>} (a
+ * borrowed one's tagged {@code aisolate.lender}) and one span per verifier. Each carries the
+ * version as {@code aisolate.space}, {@code aisolate.airlock}, {@code aisolate.version} and {@code
  * aisolate.revision}. A request to a gateway is rooted in {@code gateway <space>/<airlock>}
  * instead, which admission and the model calls inside it treat as an exchange's root. A request
  * through the door to a version's tools has the exchange's root, named {@code door
@@ -48,6 +50,7 @@ public final class ExchangeTracing {
   public static final String VERSION = "aisolate.version";
   public static final String REVISION = "aisolate.revision";
   static final String BORROWER = "aisolate.borrower";
+  static final String LENDER = "aisolate.lender";
   static final String OUTCOME = "aisolate.outcome";
   static final String CLIENT = "aisolate.client";
   static final String ADMITTED = "aisolate.admitted";
@@ -237,9 +240,30 @@ public final class ExchangeTracing {
    * inside it carries it on.
    */
   public <T> T tool(AirlockDefinition airlock, String toolName, Function<Observation, T> body) {
+    return tool(airlock, toolName, null, body);
+  }
+
+  /**
+   * The {@code tool <name>} span around one tool call; a borrowed one's is named by the documents'
+   * name, {@code <airlock>/<tool>}, and tagged with its lending airlock, whose entry the call
+   * carries the span on to, so the lending pod's spans join this trace.
+   *
+   * @param lender the lending airlock's id; null for an own tool, whose span names none
+   */
+  public <T> T tool(
+      AirlockDefinition airlock, String toolName, String lender, Function<Observation, T> body) {
     Observation span = start("aisolate.trace.tool", "tool " + toolName, airlock);
     tag(span, TOOL, toolName);
+    tag(span, LENDER, lender);
     return span.observe(() -> body.apply(span));
+  }
+
+  /**
+   * The {@code borrowed tools} span around the lists of an exchange's lending airlocks, sent all at
+   * once: each list carries it on, so each lending pod's spans join this trace under it.
+   */
+  public <T> T borrowedTools(AirlockDefinition airlock, Supplier<T> body) {
+    return start("aisolate.trace.borrowed", "borrowed tools", airlock).observe(body);
   }
 
   /** How many rows a tool call returned, on its span: a count, never a row. */

@@ -137,6 +137,50 @@ describe("Sources response", () => {
     expect(html).not.toMatch(/<p class="[^"]*text-mark[^"]*">Engagement letter · Scope<\/p>/);
   });
 
+  it("givenAnUnavailableTool_whenTheSourcesRender_thenItIsNamedWithItsWords", () => {
+    // Arrange: a greeting, no tool used, two borrowed tools the airlock could not offer
+    const message: Message = {
+      id: "a",
+      role: "assistant",
+      status: "done",
+      content: "Hello!",
+      toolCalls: [],
+      evidence: [],
+      grounded: false,
+      unavailable: [
+        { tool: "hr-contracts/read_headcount", error: "lender_unreachable" },
+        { tool: "budget/read_budget", error: "not_lent" },
+      ],
+    };
+
+    // Act
+    const html = render(message);
+
+    // Assert
+    expect(html).toMatch(
+      /<li[^>]*>hr-contracts\/read_headcount could not be reached through its airlock<\/li><li[^>]*>budget\/read_budget is not available to this assistant right now<\/li>/,
+    );
+    expect(text(html)).not.toContain("Used");
+  });
+
+  it("givenSourcesAndAnUnavailableTool_whenRendered_thenItFollowsThemAndIsNotCountedAmongThem", () => {
+    // Arrange
+    const message: Message = {
+      ...withRows(),
+      unavailable: [{ tool: "budget/read_budget", error: "not_lent" }],
+    };
+
+    // Act
+    const read = text(render(message));
+
+    // Assert: after the last words of the one source, its response's query hash
+    expect(read).toContain("Used 1 tool");
+    expect(
+      read.indexOf("budget/read_budget is not available to this assistant right now"),
+    ).toBeGreaterThan(read.indexOf("sql 9f2c41d0"));
+    expect(read.indexOf("sql 9f2c41d0")).toBeGreaterThan(read.indexOf("Your compensation"));
+  });
+
   it("givenEvidenceOfAnOlderAirlockWithoutRows_whenRendered_thenTheResponseIsItsMetaAsBefore", () => {
     // Arrange
     const message = elena;

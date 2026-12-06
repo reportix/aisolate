@@ -41,14 +41,19 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>The pod's metrics are counted from the same lines, written or dropped, so the two never
  * disagree: {@code aisolate.exchanges} by outcome (refusals included, the door's, the lending
  * entry's and a gateway's too), {@code aisolate.refusals} by reason, {@code aisolate.tool.calls} by
- * tool and the {@code aisolate.exchange.duration} timer, each by airlock and version; a call the
- * door relayed counts in {@code aisolate.door.calls} alone, by airlock, version, tool and outcome;
- * a call the lending entry relayed counts in {@value #LENDING_CALLS} alone, by airlock, version,
- * borrower (the borrowing airlock's id), tool and outcome, and one it refused once more in {@value
- * #LENDING_REFUSALS}, by airlock, version, borrower and reason; {@value #GATEWAY_REQUESTS} by
- * airlock, version, the gateway's model id and outcome, from each answer line. Every label comes
- * from a closed set: the served version's names, its tools, its models, the airlocks it lends to,
- * the enums; a refused call's tool is the caller's text, so it labels nothing. {@code
+ * tool and the {@code aisolate.exchange.duration} timer, each by airlock and version; an exchange's
+ * borrowed call counts in {@code aisolate.tool.calls} as any call, and once more in {@value
+ * #BORROWING_CALLS}, by airlock, version, lender (the lending airlock's id), tool (its documents'
+ * name) and outcome ({@code answered} or its error word), and each tool its line reports
+ * unavailable in {@value #BORROWING_UNAVAILABLE} alone, by airlock, version, lender, tool and
+ * reason; a call the door relayed counts in {@code aisolate.door.calls} alone, by airlock, version,
+ * tool and outcome; a call the lending entry relayed counts in {@value #LENDING_CALLS} alone, by
+ * airlock, version, borrower (the borrowing airlock's id), tool and outcome, and one it refused
+ * once more in {@value #LENDING_REFUSALS}, by airlock, version, borrower and reason; {@value
+ * #GATEWAY_REQUESTS} by airlock, version, the gateway's model id and outcome, from each answer
+ * line. Every label comes from a closed set: the served version's names, its tools (a borrowed
+ * one's name among them, and so the airlock it names), its models, the airlocks it lends to, the
+ * enums; a refused call's tool is the caller's text, so it labels nothing. {@code
  * aisolate.audit.dropped} counts the lines not kept.
  */
 @Slf4j
@@ -73,6 +78,12 @@ public class AuditLog {
 
   /** The calls the lending entry refused, one per {@code refusal} line that names a borrower. */
   public static final String LENDING_REFUSALS = "aisolate.lending.refusals";
+
+  /** The borrowed calls an exchange made, one per tool entry of its line that names a lender. */
+  public static final String BORROWING_CALLS = "aisolate.borrowing.calls";
+
+  /** The borrowed tools an exchange did not offer, one per entry of its line's unavailable. */
+  public static final String BORROWING_UNAVAILABLE = "aisolate.borrowing.unavailable";
 
   private static final Logger TRAIL = LoggerFactory.getLogger(LOGGER);
 
@@ -356,22 +367,69 @@ public class AuditLog {
     }
     event
         .tools()
-        .forEach(tool ->
-            meters
-                .counter(
-                    "aisolate.tool.calls",
-                    "airlock",
-                    airlock,
-                    "version",
-                    version,
-                    "tool",
-                    tool.name())
-                .increment());
+        .forEach(tool -> {
+          meters
+              .counter(
+                  "aisolate.tool.calls",
+                  "airlock",
+                  airlock,
+                  "version",
+                  version,
+                  "tool",
+                  tool.name())
+              .increment();
+          if (tool.lender() != null) countBorrowed(airlock, version, tool);
+        });
+    if (event.unavailable() != null) {
+      event.unavailable().forEach(tool -> countUnavailable(airlock, version, tool));
+    }
     Timer.builder("aisolate.exchange.duration")
         .tags("airlock", airlock, "version", version)
         .publishPercentileHistogram()
         .register(meters)
         .record(Duration.ofMillis(event.durationMs()));
+  }
+
+  /**
+   * By the lending airlock and the tool's documents' name, each of the version's own {@code
+   * spec.tools}; a call that failed by its error word, of the words a borrowed call fails with.
+   */
+  private void countBorrowed(String airlock, String version, AuditEvent.Tool call) {
+    meters
+        .counter(
+            BORROWING_CALLS,
+            "airlock",
+            airlock,
+            "version",
+            version,
+            "lender",
+            call.lender().airlock(),
+            "tool",
+            call.name(),
+            "outcome",
+            call.error() == null ? AuditEvent.Outcome.ANSWERED.json() : call.error())
+        .increment();
+  }
+
+  /**
+   * By the airlock the tool's name says lends it, which {@code borrowed.json} need not name, since
+   * a tool not lent is one of these: the name is of the version's {@code spec.tools} all the same.
+   */
+  private void countUnavailable(String airlock, String version, Unavailable tool) {
+    meters
+        .counter(
+            BORROWING_UNAVAILABLE,
+            "airlock",
+            airlock,
+            "version",
+            version,
+            "lender",
+            tool.lendingAirlock(),
+            "tool",
+            tool.name(),
+            "reason",
+            tool.error())
+        .increment();
   }
 
   /**

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import enum
 import logging
+import re
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar, Protocol, overload
+
+_AIRLOCK_ID = re.compile(r"[a-z]([a-z0-9-]{0,39}[a-z0-9])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,12 +83,26 @@ class Evidence:
     """One evidence of the exchange: passages a handler added or the JSON a tool returned, verbatim.
 
     ``id`` is ``ev-n``; ``source`` is the handler that added the passages, or the tool's name;
-    ``content_json`` is the evidence's JSON text (docs/develop.md, "Write handlers"). Java: ``Evidence``.
+    ``content_json`` is the evidence's JSON text (docs/develop.md, "Write handlers").
+    ``lending_airlock`` is the airlock that lent the tool, ``""`` for an own tool's result and for
+    passages; a borrowed tool's ``source`` is ``<airlock>/<tool>``. Java: ``Evidence``.
     """
 
     id: str
     source: str
     content_json: str
+    lending_airlock: str = ""
+
+    @classmethod
+    def borrowed(cls, id: str, tool: str, content_json: str) -> "Evidence":
+        """A borrowed tool's result, as the airlock pod hands it a verifier; ``tool`` is ``<airlock>/<tool>``."""
+        airlock, slash, name = tool.partition("/")
+        # The SDK depends on nothing, so the airlock id's form is written here, not shared.
+        if not slash or not name or "/" in name or not _AIRLOCK_ID.fullmatch(airlock):
+            raise ValueError(
+                f"a borrowed tool is written <airlock>/<tool>, with the airlock's id in lower case: {tool}"
+            )
+        return cls(id, tool, content_json, airlock)
 
 
 class Status(enum.StrEnum):

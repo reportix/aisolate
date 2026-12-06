@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any, ClassVar
+
+from aisolate_airlock import jsonw
 
 
 @dataclass(frozen=True)
@@ -61,8 +61,10 @@ class ToolEvidence:
 
     @staticmethod
     def parse(text: str) -> ToolEvidence:
-        """Raises ValueError for anything but a JSON object; numbers stay exact decimals."""
-        node = json.loads(text, parse_float=Decimal, parse_constant=_no_constant)
+        """Raises ValueError for anything but a JSON object within the limits of Jackson's reader, which reads it in
+        Java: no deeper than 500 levels above all, since what was read is walked again, and a lending airlock's answer
+        is another team's text. Numbers stay exact decimals."""
+        node = jsonw.read_text(text)
         if not isinstance(node, dict):
             raise ValueError("not a JSON object")
         return ToolEvidence(
@@ -77,8 +79,3 @@ class ToolEvidence:
             labels=Labels.of(node.get("labels")),
             obligations_hash=node.get("obligations_hash"),
         )
-
-
-def _no_constant(name: str) -> Any:
-    # Jackson refuses NaN and Infinity; so do we.
-    raise ValueError(f"not JSON: {name}")

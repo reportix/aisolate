@@ -111,6 +111,46 @@ class AuditClearInstallIntegrationTest {
 
   @Test
   void
+      givenASealedExchangeWithABorrowedCall_whenIngested_thenItIsStoredWithItsLenderAndUnavailable() {
+    // Arrange: a question that borrowed a tool, sealed by a pod before the install was switched to
+    // clear; then the same exchange as this install's pods write it, in clear
+    Map<String, Object> ours = Map.of("space", space, "airlock", airlock);
+    String sealed = SealedLines.sealed("exchange-borrowed", ours);
+    String clear = SealedLines.clearMarked("exchange-borrowed", ours);
+
+    // Act
+    HttpResponse<String> sealedStored = ingest(sealed);
+    HttpResponse<String> clearStored = ingest(clear);
+
+    // Assert: each read with the borrowed call's lender and the unavailable tool as its pod wrote
+    // them, the sealed one without its text and the clear one with it; and the two chained
+    Map<String, HttpResponse<String>> stored = Map.of(sealed, sealedStored, clear, clearStored);
+    stored.forEach((line, response) -> {
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+      JsonNode sent = JSON.readTree(line);
+      JsonNode event =
+          get("/v1/audit/events/" + JSON.readTree(response.body()).path("id").asLong())
+              .path("event");
+      assertThat(event.path("tools").path(1).path("lender"))
+          .isEqualTo(sent.path("tools").path(1).path("lender"))
+          .isEqualTo(
+              JSON.readTree(
+                  "{\"space\":\"hr-acme\",\"airlock\":\"hr-contracts\",\"version\":\"v2\"}"));
+      assertThat(event.path("tools").path(0).has("lender")).isFalse();
+      assertThat(event.path("unavailable"))
+          .isEqualTo(sent.path("unavailable"))
+          .isEqualTo(JSON.readTree("[{\"name\":\"budget/read_budget\",\"error\":\"not_lent\"}]"));
+      assertThat(event.path("question")).isEqualTo(sent.path("question"));
+    });
+    assertThat(JSON.readTree(sealed).has("question")).isFalse();
+    assertThat(JSON.readTree(clear).path("question").isString()).isTrue();
+    JsonNode verification = get("/v1/audit/verify?space=" + space + "&airlock=" + airlock);
+    assertThat(verification.path("status").asString()).isEqualTo("ok");
+    assertThat(verification.path("events").asLong()).isEqualTo(2);
+  }
+
+  @Test
+  void
       givenAClearInstall_whenAGatewaysTwoClearLinesAreIngested_thenStoredClearAndReadWithTheirText() {
     // Arrange: a gateway's request and answer lines as its pod writes them in this install
     Map<String, Object> ours = Map.of("space", space, "airlock", airlock);

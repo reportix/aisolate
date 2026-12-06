@@ -10,6 +10,7 @@ import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.AuditIngestToken;
 import com.reportix.aisolate.config.AuditText;
+import com.reportix.aisolate.config.Borrowed;
 import com.reportix.aisolate.config.Configuration;
 import com.reportix.aisolate.config.ConfigurationLoader;
 import com.reportix.aisolate.config.DiscoveredAirlock;
@@ -1394,6 +1395,38 @@ class RendererTest {
             PLANNING, BORROWER, List.of("read_vacancies", "read_headcount"), SECRET_SHA256);
     assertThat(lent.to()).containsExactly(borrower);
     assertThat(lent.holderOf(SECRET)).contains(borrower);
+  }
+
+  @Test
+  void givenABorrowing_whenItsBorrowedFileIsRendered_thenTheReaderHoldsTheSameEntries() {
+    // Arrange: workforce-cost borrows two tools of hr-contracts' v2, in an order that is not their
+    // names'
+    LendingView view = borrows("v2", "read_vacancies", "read_headcount");
+
+    // Act: the file under the name the borrowing version's airlock pod reads it by, read as it
+    // reads it
+    Secret lending =
+        findSecret(
+            renderer.render(BORROWER_RELEASE, BORROWER_V1, OWNERS, view),
+            "planning-workforce-cost-v1-lending");
+    Borrowed borrowed = Borrowed.parse(readFile(lending, Borrowed.FILE));
+
+    // Assert: the controller writes from LendingView.Borrowed and the pod reads Borrowed, which
+    // takes no url but the lending version's Service on its lending port; this is what keeps the
+    // two in step
+    Borrowed.Entry lender =
+        new Borrowed.Entry(
+            HR,
+            LENDER,
+            "v2",
+            "http://"
+                + Renderer.airlockPodName(HR, LENDER, "v2")
+                + ":"
+                + Renderer.LENDING_PORT
+                + "/lending/mcp",
+            SECRET,
+            List.of("read_vacancies", "read_headcount"));
+    assertThat(borrowed.lendings()).containsExactly(lender);
   }
 
   @Test

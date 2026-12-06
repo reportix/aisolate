@@ -16,7 +16,7 @@ SCHEMA = json.loads((AUDIT / "audit-event.schema.json").read_text(encoding="utf-
 # One line of each kind and shape: a pod without an ingest writes them, as each shows.
 EXAMPLES = ["exchange.json", "refusal.json", "refusal-tester.json", "refusal-door.json", "error.json",
             "tool-error.json", "tool-call.json", "tool-call-error.json", "tool-call-lent.json", "refusal-lent.json",
-            "openai.json"]
+            "openai.json", "exchange-borrowed.json"]
 OUTCOMES = read_case("audit", "outcome.json")["cases"]
 ROWS = read_case("audit", "rows-hash.json")["cases"]
 STRIPS = read_case("audit", "grounding-strip.json")["cases"]
@@ -31,8 +31,8 @@ def _event(example: str) -> dict:
     :func:`audit.tool_call_line`, its failed call by :func:`audit.failed_tool_entry`, its borrower by
     :func:`audit.borrower` when it names one; a refusal that names a borrower, the lending entry's, by
     :func:`audit.lending_refusal`, and any other refusal without a question, the door's, by :func:`audit.door_refusal`;
-    any other of the line's fields, those of a request's format by their keywords, which a line has only when they are
-    set."""
+    any other of the line's fields, those of a request's format and what an exchange reports unavailable by their
+    keywords, which a line has only when they are set."""
     fields = jsonw.loads((AUDIT / example).read_text(encoding="utf-8").strip())
     del fields["text"]
     ts = datetime.fromisoformat(fields.pop("ts"))
@@ -42,8 +42,8 @@ def _event(example: str) -> dict:
         return _lending_refusal(ts, fields)
     if fields["event"] == "refusal" and fields["question"] is None:
         return _door_refusal(ts, fields)
-    request_format = {name: fields.pop(name) for name in ("format", "caller_system_text") if name in fields}
-    return audit._line(ts, *fields.values(), **request_format)
+    when_set = {name: fields.pop(name) for name in ("format", "caller_system_text", "unavailable") if name in fields}
+    return audit._line(ts, *fields.values(), **when_set)
 
 
 def _tool_call(ts: datetime, line: dict) -> dict:
@@ -98,12 +98,16 @@ def _without(names, *left: str) -> list[str]:
     return [name for name in names if name not in left]
 
 
-def _held(line: dict) -> set[str]:
-    """The keys the line holds: those the schema requires of its kind and text, and each key no part of the schema ever
-    requires (borrower, format and caller_system_text) where the line has it, since a line has those only when they
-    are set."""
-    ever_required = set(SCHEMA["required"]).union(*(rule["then"].get("required", []) for rule in SCHEMA["allOf"]))
-    return _required(line) | {name for name in SCHEMA["properties"] if name in line and name not in ever_required}
+def _held(line: dict, at: tuple[str, ...] = (), node: dict | None = None) -> set[str]:
+    """The keys the line (``at`` empty, ``node`` the line) or one of its tool entries (:data:`TOOL`, ``node`` the
+    entry) holds: those the schema requires of it, and each key no part of the schema ever requires of it (a line's
+    borrower, format, caller_system_text and unavailable, an entry's lender) where it has it, since it has those only
+    when they are set."""
+    node = line if node is None else node
+    ever_required = set(_at(SCHEMA, at).get("required", [])).union(
+        *(_at(rule["then"], at).get("required", []) for rule in SCHEMA["allOf"]))
+    return _required(line, at) | {name for name in _at(SCHEMA, at)["properties"]
+                                  if name in node and name not in ever_required}
 
 
 def _required(line: dict, at: tuple[str, ...] = ()) -> set[str]:
@@ -162,7 +166,7 @@ def test_given_example_line_when_written_by_the_airlock_then_same_bytes_and_vali
     assert line["text"] == "clear"
     assert list(line) == _in_order(SCHEMA["properties"], _held(line))
     tool = _at(SCHEMA, TOOL)
-    assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
+    assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=EXAMPLES)
@@ -180,12 +184,16 @@ def test_given_example_line_when_written_sealed_then_the_schemas_sealed_keys_in_
     jsonschema.validate(line, SCHEMA)
     assert line["text"] == "sealed"
     assert list(line) == _in_order(SCHEMA["properties"], _held(line))
-    # and the example's readable fields as they are, no more: borrower, format and caller_system_text where it has them
+    # and the example's readable fields as they are, no more: borrower, format, caller_system_text and unavailable where
+    # it has them
     clear = json.loads((AUDIT / example).read_text(encoding="utf-8"))
     assert {name: line[name] for name in _without(line, "text", "tools", "sealed")} == {
         name: clear[name] for name in _without(clear, "text", "question", "answer", "grounding", "tools")}
+    # and each call's entry as the example has it but for its args, a borrowed call's lender among them: sealing takes
+    # the args alone
+    assert line["tools"] == [{name: value for name, value in call.items() if name != "args"} for call in clear["tools"]]
     tool = _at(SCHEMA, TOOL)
-    assert all(list(entry) == _in_order(tool["properties"], _required(line, TOOL)) for entry in line["tools"])
+    assert all(list(entry) == _in_order(tool["properties"], _held(line, TOOL, entry)) for entry in line["tools"])
     assert not any("args" in entry for entry in line["tools"])
     sealed = SCHEMA["properties"]["sealed"]
     assert list(line["sealed"]) == list(sealed["properties"])
@@ -210,8 +218,17 @@ def _lent_borrower() -> dict:
     return json.loads((AUDIT / "tool-call-lent.json").read_text(encoding="utf-8"))["borrower"]
 
 
+def _borrowing() -> dict:
+    return json.loads((AUDIT / "exchange-borrowed.json").read_text(encoding="utf-8"))
+
+
+def _lender_of(line: dict) -> dict:
+    """The borrowed call's lender, its second call's."""
+    return line["tools"][1]["lender"]
+
+
 # Each an example the schema takes as it is, and what changes it.
-BORROWERS_THE_SCHEMA_FORBIDS = {
+LENDING_FIELDS_THE_SCHEMA_FORBIDS = {
     "an exchange naming a borrower": ("exchange.json", lambda line: line.update(borrower=_lent_borrower())),
     "a lent call refused for its client": ("refusal-lent.json", lambda line: line.update(reason="client")),
     "a lent call's refusal without the call": ("refusal-lent.json", lambda line: line.update(tools=[])),
@@ -222,13 +239,39 @@ BORROWERS_THE_SCHEMA_FORBIDS = {
     "a borrower without its version": ("tool-call-lent.json", lambda line: line["borrower"].pop("version")),
     "a borrower whose version is no label": ("tool-call-lent.json",
                                              lambda line: line["borrower"].update(version="V1")),
+    # An exchange alone offers the model borrowed tools, so no other line names a lender or what was unavailable
+    "a refusal with what was unavailable": ("refusal.json",
+                                            lambda line: line.update(unavailable=_borrowing()["unavailable"])),
+    "a tool_call line with what was unavailable": ("tool-call.json",
+                                                   lambda line: line.update(unavailable=_borrowing()["unavailable"])),
+    "a tool_call line whose call has a lender": ("tool-call.json",
+                                                 lambda line: line["tools"][0].update(lender=_lender_of(_borrowing()))),
+    "a refusal at the door whose call has a lender": (
+        "refusal-door.json", lambda line: line["tools"][0].update(lender=_lender_of(_borrowing()))),
+    "a lender written as null": ("exchange-borrowed.json", lambda line: line["tools"][1].update(lender=None)),
+    "a lender with the lending's secret": ("exchange-borrowed.json",
+                                           lambda line: _lender_of(line).update(secret="the-lending-secret")),
+    "a lender without its version": ("exchange-borrowed.json", lambda line: _lender_of(line).pop("version")),
+    "a lender whose version is no label": ("exchange-borrowed.json",
+                                           lambda line: _lender_of(line).update(version="V2")),
+    # A tool reported unavailable is none of the exchange's calls: its words are the lists'
+    "a tool unavailable for the limit": ("exchange-borrowed.json",
+                                         lambda line: line["unavailable"][0].update(error="limit")),
+    "a tool unavailable with a call id": ("exchange-borrowed.json",
+                                          lambda line: line["unavailable"][0].update(call_id="call-3")),
+    "an own tool unavailable": ("exchange-borrowed.json",
+                                lambda line: line["unavailable"][0].update(name="read_budget")),
+    "a tool unavailable whose name has a second slash": (
+        "exchange-borrowed.json", lambda line: line["unavailable"][0].update(name="budget/read/budget")),
+    "nothing unavailable written as []": ("exchange-borrowed.json", lambda line: line.update(unavailable=[])),
+    "nothing unavailable written as null": ("exchange-borrowed.json", lambda line: line.update(unavailable=None)),
 }
 
 
-@pytest.mark.parametrize("case", BORROWERS_THE_SCHEMA_FORBIDS)
-def test_given_a_line_whose_borrower_the_schema_forbids_when_validated_then_refused(case):
+@pytest.mark.parametrize("case", LENDING_FIELDS_THE_SCHEMA_FORBIDS)
+def test_given_a_line_whose_lending_fields_the_schema_forbids_when_validated_then_refused(case):
     # Arrange: the example is valid as it is, so only the change can be what is refused
-    example, change = BORROWERS_THE_SCHEMA_FORBIDS[case]
+    example, change = LENDING_FIELDS_THE_SCHEMA_FORBIDS[case]
     line = json.loads((AUDIT / example).read_text(encoding="utf-8"))
     jsonschema.validate(line, SCHEMA)
     change(line)
@@ -238,14 +281,17 @@ def test_given_a_line_whose_borrower_the_schema_forbids_when_validated_then_refu
         jsonschema.validate(line, SCHEMA)
 
 
-def _events_of(tools: list[dict]) -> list[dict]:
-    """The events an exchange emits for an example's calls: each call, then its evidence or, for a failed one, its
-    error; what the line alone keeps of a call travels under a key the browser never gets."""
-    events = []
-    for n, tool in enumerate(tools, 1):
+def _events_of(line: dict) -> list[dict]:
+    """The events an exchange emits for an example's line: a tool error without a call for each tool it reports
+    unavailable, told before the model is asked; then each call, then its evidence or, for a failed one, its error.
+    What the line alone keeps of a call, a borrowed one's lender among it, travels under a key the browser never
+    gets."""
+    events = [{"call_id": None, "tool": tool["name"], "error": tool["error"], "type": "tool_error"}
+              for tool in line.get("unavailable", [])]
+    for n, tool in enumerate(line["tools"], 1):
         call = f"call-{n}"
         events.append({"id": call, "tool": tool["name"], "args": tool["args"] or {"entity": "hr.compensation"},
-                       "type": "tool_call"})
+                       "type": "tool_call", **({"_lender": tool["lender"]} if "lender" in tool else {})})
         if tool["error"] is None:
             events.append({"id": f"ev-{n}", "call_id": call, "tool": tool["name"], "entity": "hr.compensation",
                            "row_count": tool["rows"], "columns": [], "rule_version": tool["rule_version"],
@@ -258,21 +304,25 @@ def _events_of(tools: list[dict]) -> list[dict]:
     return events
 
 
-@pytest.mark.parametrize("example", ["exchange.json", "tool-error.json"])
-def test_given_example_calls_when_their_events_are_audited_then_the_examples_tool_entries_byte_for_byte(example):
+@pytest.mark.parametrize("example", ["exchange.json", "tool-error.json", "exchange-borrowed.json"])
+def test_given_example_calls_when_their_events_are_audited_then_the_examples_tool_entries_and_unavailable_byte_for_byte(
+        example):
     # Arrange: the entries are the exchange audit's own, built from the events as the pod builds them, where the
     # examples' lines above are written with the example's own entries
-    expected = jsonw.loads((AUDIT / example).read_text(encoding="utf-8"))["tools"]
+    expected = jsonw.loads((AUDIT / example).read_text(encoding="utf-8"))
     exchange = audit.ExchangeAudit(AIRLOCK, "eric@example.com", "acme-chat", None, "What is my gross salary?")
 
     # Act
     for event in _events_of(expected):
         exchange.accept(event)
-    tools = exchange.to_line(datetime.now().astimezone(), 5, None)["tools"]
+    line = exchange.to_line(datetime.now().astimezone(), 5, None)
 
-    # Assert: byte for byte, so the keys in the schema's order, rules and obligations_hash among them; a failed call's
-    # arguments are not recorded
-    assert jsonw.dumps(tools) == jsonw.dumps(expected)
+    # Assert: byte for byte, so the keys in the schema's order, rules and obligations_hash among them, and a borrowed
+    # call's lender right after its name; a failed call's arguments are not recorded; unavailable only where the example
+    # has it
+    assert jsonw.dumps(line["tools"]) == jsonw.dumps(expected["tools"])
+    assert ("unavailable" in line) == ("unavailable" in expected)
+    assert jsonw.dumps(line.get("unavailable")) == jsonw.dumps(expected.get("unavailable"))
 
 
 @pytest.mark.parametrize("case", OUTCOMES, ids=[c["id"] for c in OUTCOMES])
