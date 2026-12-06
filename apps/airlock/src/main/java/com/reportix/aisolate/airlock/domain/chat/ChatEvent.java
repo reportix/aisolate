@@ -45,8 +45,10 @@ public sealed interface ChatEvent {
    *
    * @param callId the call's id; null for a borrowed tool the exchange did not offer
    * @param dataSource the data source the tool server named, for the audit line alone
-   * @param lender the lending version of a borrowed call that failed, for the audit line alone, as
-   *     its {@link ToolCall}'s; null for an own tool and for a tool the exchange did not offer
+   * @param lender the lending version of a borrowed call that failed, as its {@link ToolCall}'s;
+   *     null for an own tool and for a tool the exchange did not offer. Never written to the
+   *     browser. The audit line does not read it: a failed call's entry keeps the lender its {@link
+   *     ToolCall} named
    */
   record ToolError(
       @JsonProperty("call_id") String callId,

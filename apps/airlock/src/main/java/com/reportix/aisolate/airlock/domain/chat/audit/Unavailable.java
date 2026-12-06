@@ -38,7 +38,7 @@ public record Unavailable(String name, String error) {
   }
 
   /** The id of the airlock the name says lends the tool: before its one {@code /}. */
-  String lender() {
+  String lendingAirlock() {
     return BorrowedTool.parse(name).airlock();
   }
 }

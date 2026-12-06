@@ -32,15 +32,16 @@ class ExchangeAuditTest {
   static Stream<Arguments> whatCameOfABorrowedCall() {
     return Stream.of(
         arguments(named("its evidence", evidence("call-2", BORROWED, 4)), null, 4),
-        // A call that failed was made all the same, to that lender
+        // A call that failed was made all the same, to the lender its call named: the entry keeps
+        // that one, so an error that names none does not take it away
         arguments(
-            named("a failure", new ChatEvent.ToolError("call-2", BORROWED, "failed", null, LENDER)),
+            named("a failure", new ChatEvent.ToolError("call-2", BORROWED, "failed", null, null)),
             "failed",
             null),
         arguments(
             named(
                 "the lender's limit",
-                new ChatEvent.ToolError("call-2", BORROWED, "limit", null, LENDER)),
+                new ChatEvent.ToolError("call-2", BORROWED, "limit", null, null)),
             "limit",
             null));
   }

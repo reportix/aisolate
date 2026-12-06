@@ -424,7 +424,7 @@ public class AuditLog {
             "version",
             version,
             "lender",
-            tool.lender(),
+            tool.lendingAirlock(),
             "tool",
             tool.name(),
             "reason",
