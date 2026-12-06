@@ -28,16 +28,18 @@ import jwt
 from aisolate import Stage
 from aisolate.build import Handler
 from aisolate_runtime import borrowed
+from aisolate_runtime.config import BorrowedTool
 from aisolate_runtime.identity import Principal, TokenVerifier, Unauthorized
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from aisolate_airlock import audit, jsonw, seal
+from aisolate_airlock import audit, jsonw, mcp_client, seal
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.exchange import AgentLoop, Airlock
+from aisolate_airlock.lenders import Lenders, Listed
 from aisolate_airlock.lending import create_lending_app
 from aisolate_airlock.llm import ModelUnavailable, Reply
 from aisolate_airlock.door import DoorLimit
@@ -386,14 +388,14 @@ class Trickling:
 
 
 def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AIRLOCK, max_duration=480.0, keys=None,
-            fail_closed=True, conversations=None, audit_log=None):
+            fail_closed=True, conversations=None, audit_log=None, lenders=None):
     """The airlock over ASGI and its stdout. Without ``sink`` a pod without an ingest; with one, ``keys`` go with it.
     ``audit_log``, a trail made as the pod's start makes it, takes the place of all three; its ``out`` is the stdout
-    returned."""
+    returned. ``lenders`` are the lending entries its exchanges borrow from: none unless given."""
     if audit_log is None:
         audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=io.StringIO(), keys=keys,
                                    fail_closed=fail_closed)
-    agent = AgentLoop(model, tools or Tools(), list(handlers), audit_log, max_duration)
+    agent = AgentLoop(model, tools or Tools(), list(handlers), audit_log, max_duration, lenders=lenders)
     app = create_app(airlock, agent, verifier or Verifier(), audit_log,
                      Settings("http://aisolate.localhost", "http://idp/realms/acme"), conversations=conversations)
     client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://airlock")
@@ -401,14 +403,15 @@ def harness(model, tools=None, verifier=None, handlers=(), sink=None, airlock=AI
 
 
 def door_app(tools, verifier=None, model=None, sink=None, airlock=DOOR_AIRLOCK, keys=None, fail_closed=True,
-             limit=None, handlers=()):
+             limit=None, handlers=(), lenders=None):
     """The airlock's ASGI callable, its lifespan not yet entered, and its stdout. Without ``sink`` a pod without an
     ingest; with one, ``keys`` go with it. ``model`` is asked by nothing the door does: by default one with no reply,
-    which a question would find empty."""
+    which a question would find empty. ``lenders`` are what its exchanges borrow from, which nothing the door does
+    asks: none unless given."""
     out = io.StringIO()
     audit_log = audit.AuditLog(sink or audit.AuditSink(None, None, None, 0, True), out=out, keys=keys,
                                fail_closed=fail_closed)
-    agent = AgentLoop(model or Model(), tools, list(handlers), audit_log)
+    agent = AgentLoop(model or Model(), tools, list(handlers), audit_log, lenders=lenders)
     app = create_app(airlock, agent, verifier or Verifier(azp="agents"), audit_log,
                      Settings("http://aisolate.localhost", "http://idp/realms/acme"), limit=limit or DoorLimit(30, 1))
     return app, out
@@ -437,11 +440,14 @@ LENT_LISTED = (ToolSpec("aggregate_records", "Totals", SCHEMA), ToolSpec("read_a
 
 
 class Lending(NamedTuple):
-    """A lending pod as a test meets it: its lending port and its own port, each a client, and its stdout."""
+    """A lending pod as a test meets it: its lending port and its own port, each a client, and its stdout; and the
+    transport to its lending port, which a borrowing pod's :class:`~aisolate_airlock.lenders.Lenders` is given to
+    reach it at the address its borrowed.json names."""
 
     entry: httpx2.AsyncClient
     pod: httpx2.AsyncClient
     out: io.StringIO
+    entry_transport: httpx2.ASGITransport
 
 
 @contextlib.asynccontextmanager
@@ -460,10 +466,11 @@ async def lending_pod(tools, directory, verifier=None, airlock=LENDER, sink=None
     pod = create_app(airlock, AgentLoop(model or Model(), tools, [], audit_log), verifier, audit_log, settings,
                      limit=limit)
     entry = create_lending_app(airlock, tools, verifier, audit_log, settings, limit, str(directory))
+    entry_transport = httpx2.ASGITransport(app=entry)
     async with pod.router.lifespan_context(pod), httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=entry), base_url="http://airlock") as entry_client, \
+            transport=entry_transport, base_url="http://airlock") as entry_client, \
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=pod), base_url="http://airlock") as pod_client:
-        yield Lending(entry_client, pod_client, out)
+        yield Lending(entry_client, pod_client, out, entry_transport)
 
 
 # The lending entries a borrowing pod asks (Java's LendingEntryStub), for test_lenders and the borrowing cases' runner
@@ -648,6 +655,139 @@ def _json_rpc_text(request_id, member: str, value: str) -> str:
 def _json_rpc_answer(request_id, member: str, value: str) -> httpx2.Response:
     return httpx2.Response(200, headers={"Content-Type": "application/json"},
                            content=_json_rpc_text(request_id, member, value).encode())
+
+
+# The pod that borrows: planning/workforce-cost/v1, its own estimate_cost and the tools other airlocks lend it
+# (AgentLoopServiceTest's TestAirlocks.workforceCost), and what stands in for the lending entries it asks
+
+WORKFORCE_COST_PATH = "/v1/spaces/planning/airlocks/workforce-cost/versions/v1/chat"
+
+
+def workforce_cost(*tools: str, **fields) -> Airlock:
+    """planning/workforce-cost/v1 listing ``tools`` as its ``spec.tools``: those with a ``/`` borrowed, the others its
+    own, as ``version_of`` maps them; employee by its roles, acme-chat its caller, as :class:`Verifier`'s person is."""
+    return Airlock(space="planning", id="workforce-cost", version="v1", revision="3f1c0a9e2b7d", model="ollama",
+                   roles=("employee",), callers=("acme-chat",),
+                   tools=tuple(t for t in tools if not BorrowedTool.is_borrowed(t)),
+                   borrowed=tuple(b for b in map(BorrowedTool.parse, tools) if b is not None), data_sources=(),
+                   system_prompt="You estimate what a workforce costs.", testers=None, **fields)
+
+
+def _lending(space: str, airlock: str, version: str, number: str, tools: tuple[str, ...]) -> borrowed.Entry:
+    """A lending as the controller writes it: its url the address of its fields, its secret the base64url of
+    ``borrowing conformance secret <number>``, which says it is none."""
+    secret = base64.urlsafe_b64encode(f"borrowing conformance secret {number}".encode()).rstrip(b"=").decode()
+    return borrowed.Entry(space, airlock, version, borrowed.address(space, airlock, version), secret, tools)
+
+
+class FakeLenders:
+    """Stands in for the lending entries a version borrows from (Java's ``FakeLenders``): borrowed.json as a test sets
+    it, each lending airlock's list and each lent tool's answer, every read, list and call recorded. It lends nothing
+    until a test says so, as a pod with no borrowed.json."""
+
+    HR_CONTRACTS = _lending("hr-acme", "hr-contracts", "v2", "#01", ("read_headcount", "read_salaries"))
+    """hr-acme/hr-contracts/v2, lending ``read_headcount`` and ``read_salaries``."""
+    BUDGET = _lending("finance", "budget", "v3", "#02", ("read_budget",))
+    """finance/budget/v3, lending ``read_budget``."""
+
+    class ListRequest(NamedTuple):
+        """One ``tools/list`` as the lending entries would receive it: the lendings asked together."""
+
+        lendings: tuple[borrowed.Entry, ...]
+        bearer: str
+        borrowing_version: str
+        budget: float
+
+    class Call(NamedTuple):
+        """One ``tools/call`` as its lending entry would receive it."""
+
+        lending_airlock: str
+        tool: str
+        arguments: dict
+        bearer: str
+        borrowing_version: str
+        timeout: float
+
+    def __init__(self):
+        self._borrowed = borrowed.NOTHING
+        self._listings: dict = {}
+        self._tools: dict[str, list[ToolSpec]] = {}
+        self._answers: dict = {}
+        self.reads = 0
+        self.lists: list[FakeLenders.ListRequest] = []
+        self.calls: list[FakeLenders.Call] = []
+        # Run at the start of every list and call, where the real client reads the current span
+        self.on_ask = None
+
+    def lending(self, *lendings: borrowed.Entry) -> "FakeLenders":
+        """borrowed.json from now on: these lendings, in this order."""
+        self._borrowed = borrowed.Borrowed(tuple(lendings))
+        return self
+
+    def tool(self, airlock: str, tool: str, input_schema: str, answer) -> "FakeLenders":
+        """A tool the airlock's list holds, described as lent, and the text its call answers; an answer that raises
+        :class:`ToolCallFailedException` is the call's failure. A tool given again keeps its place on the list."""
+        spec = ToolSpec(tool, f"{tool} as {airlock} lends it", input_schema)
+        listed = self._tools.setdefault(airlock, [])
+        at = next((i for i, given in enumerate(listed) if given.name == tool), None)
+        if at is None:
+            listed.append(spec)
+        else:
+            listed[at] = spec
+        self._answers[f"{airlock}/{tool}"] = answer
+        return self
+
+    def listing(self, airlock: str, listing) -> "FakeLenders":
+        """What the airlock's list comes to from now on, whatever tools it was given; None: the client gives no listing
+        for it, a breach of ``Lenders`` no lending entry's answer can produce."""
+        self._listings[airlock] = listing
+        return self
+
+    def borrowed(self) -> borrowed.Borrowed:
+        self.reads += 1
+        return self._borrowed
+
+    async def list(self, lendings, bearer, borrowing_version, budget):
+        self._asked()
+        self.lists.append(FakeLenders.ListRequest(tuple(lendings), bearer, borrowing_version, budget))
+        listed = {}
+        for lending in lendings:
+            listing = self._listings.get(lending.airlock, Listed(tuple(self._tools.get(lending.airlock, ()))))
+            if listing is not None:
+                listed[lending.airlock] = listing
+        return listed
+
+    async def call(self, lending, tool, arguments, bearer, borrowing_version, timeout):
+        """A tool the test gave no answer is one the entry no longer lends, as its -32602 says."""
+        self._asked()
+        self.calls.append(FakeLenders.Call(lending.airlock, tool, arguments, bearer, borrowing_version, timeout))
+        answer = self._answers.get(f"{lending.airlock}/{tool}")
+        if answer is None:
+            raise ToolCallFailedException.borrowed(mcp_client.NO_LONGER_LENT, mcp_client.NOT_LENT)
+        return answer(arguments)
+
+    def _asked(self) -> None:
+        if self.on_ask is not None:
+            self.on_ask()
+
+
+class CappedLenders(Lenders):
+    """The pod's own client of the lending entries, every read of borrowed.json counted and each call given the
+    smaller of what the exchange gives it and ``most_per_call`` seconds, None for no cap (Java's ``CappedLenders``): a
+    runner's, never a setting of the pod."""
+
+    def __init__(self, directory, transport=None, most_per_call: float | None = None):
+        super().__init__(directory, transport)
+        self.most_per_call = most_per_call
+        self.reads = 0
+
+    def borrowed(self):
+        self.reads += 1
+        return super().borrowed()
+
+    async def call(self, lending, tool, arguments, bearer, borrowing_version, timeout):
+        capped = timeout if self.most_per_call is None else min(timeout, self.most_per_call)
+        return await super().call(lending, tool, arguments, bearer, borrowing_version, capped)
 
 
 # The memory lab, whose airlock keeps a person's conversations at the backend (ConversationChatIntegrationTest's)

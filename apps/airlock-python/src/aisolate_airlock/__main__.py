@@ -21,6 +21,7 @@ from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
 from aisolate_airlock.conversations import Conversations
 from aisolate_airlock.door import DoorLimit
 from aisolate_airlock.exchange import AgentLoop, Airlock, resolve_handlers
+from aisolate_airlock.lenders import Lenders
 from aisolate_airlock import llm
 from aisolate_airlock.mcp_client import ToolServer
 
@@ -59,10 +60,12 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
         # The gateway's endpoint is built once, in the Java airlock; mapped here it would be a chat version without a
         # model, and the start would fail without saying why
         raise ValueError("AISOLATE_VERSION names a gateway, which runs on the Java airlock's image")
-    # Its own tools alone: a borrowed name is the lending airlock's tool, never one this pod serves
+    # Its own tools alone: a borrowed name is the lending airlock's tool, never one this pod serves, which its
+    # exchanges offer apart, once its lending airlock lists it
     return Airlock(space=v.space, id=v.airlock, version=v.label, revision=configuration.revision,
                    model=v.main_llm.provider, roles=tuple(v.access.roles), callers=tuple(v.access.callers),
-                   tools=v.own_tools, data_sources=tuple(d.id for d in v.data_sources), system_prompt=v.prompt,
+                   tools=v.own_tools, borrowed=v.borrowed_tools, data_sources=tuple(d.id for d in v.data_sources),
+                   system_prompt=v.prompt,
                    context_preparators=tuple(v.handlers[Stage.CONTEXT_PREPARATOR]),
                    memories=tuple(v.handlers[Stage.CONVERSATION_MEMORY]),
                    verifiers=tuple(v.handlers[Stage.ANSWER_VERIFIER]), description=v.description or "",
@@ -119,15 +122,17 @@ def main(env=os.environ) -> None:
     except Exception as failed:  # noqa: BLE001 - no partial configuration is ever served
         log.error("the airlock cannot start: %s", failed)
         sys.exit(1)
+    # The controller names a lending directory for every chat version, which holds what it lends and what it borrows;
+    # a pod started by hand has none, and borrows nothing
+    directory = env.get("AISOLATE_LENDING_DIR") or ""
     agent = AgentLoop(llms[main_llm], ToolServer(env.get("AISOLATE_TOOL_SERVER_URL") or "http://localhost:8081/mcp"),
-                      handlers, audit_log, seconds(env.get("AISOLATE_EXCHANGE_MAX_DURATION") or "8m"))
+                      handlers, audit_log, seconds(env.get("AISOLATE_EXCHANGE_MAX_DURATION") or "8m"),
+                      lenders=Lenders(directory))
     settings = Settings(env.get("AISOLATE_PUBLIC_URL") or "http://localhost:8080", env.get("AISOLATE_ISSUER_URI") or "",
                         env.get("AISOLATE_CORS_ALLOWED_ORIGINS") or "*")
     app = create_app(airlock, agent, verifier, audit_log, settings, pools=pools, llms=llms,
                      conversations=conversations, limit=limit)
-    # The controller names a lending directory for every chat version: the lending port and its entry, with the
-    # door's own limit, so a person's calls through both fill one window
-    directory = env.get("AISOLATE_LENDING_DIR") or ""
+    # The lending port and its entry, with the door's own limit, so a person's calls through both fill one window
     others = ({lending.LENDING_PORT: lending.create_lending_app(airlock, agent.tool_server, verifier, audit_log,
                                                                 settings, limit, directory)}
               if directory.strip() else None)

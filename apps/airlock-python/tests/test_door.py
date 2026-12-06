@@ -14,14 +14,15 @@ import mcp_types
 import pytest
 from aisolate import Stage
 from aisolate.build import Handler
+from aisolate_runtime.config import BorrowedTool
 from aisolate_runtime.identity import Principal
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from opentelemetry import trace
 from starlette.requests import Request
-from support import (AIRLOCK, DOOR_AIRLOCK, DOOR_PATH, SALARY, SCHEMA, AuditBackend, Model, People, Reply, Tools,
-                     door_app, door_pod, lines, person)
+from support import (AIRLOCK, DOOR_AIRLOCK, DOOR_PATH, SALARY, SCHEMA, AuditBackend, FakeLenders, Model, People, Reply,
+                     Tools, door_app, door_pod, lines, person)
 
 from aisolate_airlock import audit, door, jsonw
 from aisolate_airlock.__main__ import version_of
@@ -729,6 +730,24 @@ async def test_given_a_version_that_borrows_when_its_door_is_called_then_the_bor
     assert (line["event"], line["outcome"], line["reason"], [t["name"] for t in line["tools"]]) == (
         "refusal", "refused", "tool", [borrowed.model_name])
     assert borrowed.name not in caplog.text
+
+
+async def test_given_a_version_that_borrows_when_its_door_is_listed_then_no_borrowed_tool_is_there(borrowing):
+    # Arrange: hr's v1 lists hr-contracts/read_headcount (conftest), which borrowed.json lends it
+    airlock = version_of(borrowing, "hr", "v1")
+    lenders = FakeLenders().lending(FakeLenders.HR_CONTRACTS).tool("hr-contracts", "read_headcount", "{}",
+                                                                    lambda args: EVIDENCE)
+    tools = Tools(listed=(ToolSpec("read_records", "Read records", READ_SCHEMA),))
+    async with door_pod(tools, verifier=People(), airlock=airlock, lenders=lenders) as (client, _):
+
+        # Act
+        listing = await _post(client, LIST)
+
+    # Assert: its own tools alone, under no name of the borrowed one; no lending airlock was asked, nor borrowed.json
+    # read
+    assert airlock.borrowed == (BorrowedTool("hr-contracts", "read_headcount"),)
+    assert [t["name"] for t in listing.json()["result"]["tools"]] == ["read_records"]
+    assert (lenders.reads, lenders.lists, lenders.calls) == (0, [], [])
 
 
 async def test_given_the_door_breaks_unexpectedly_when_a_tool_caller_calls_then_500_and_the_failure_s_type_alone(

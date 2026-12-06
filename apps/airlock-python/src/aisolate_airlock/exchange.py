@@ -16,22 +16,30 @@ from datetime import UTC, datetime
 import anyio
 from aisolate import AirlockRef, Answer, Conversation, Evidence, LlmError, Passage, Principal, Status, Verdict
 from aisolate.build import Handler
+from aisolate_runtime import borrowed as borrowed_file
+from aisolate_runtime.borrowed import Entry
+from aisolate_runtime.config import BorrowedTool
 from aisolate_runtime.telemetry import without_messages
 from opentelemetry import trace
 
-from aisolate_airlock import answer_format, audit, jsonw, prompts, tracing
+from aisolate_airlock import answer_format, audit, jsonw, mcp_client, prompts, tracing
 from aisolate_airlock.answer_format import java_strip
 from aisolate_airlock.conversations import OpenConversation
 from aisolate_airlock.evidence import ToolEvidence
 from aisolate_airlock.grounding import Call, GroundedAnswer, Grounding, Passages, Rows
 from aisolate_airlock.grounding import number as grounding_number
+from aisolate_airlock.lenders import Listed, NotLent, Unreachable
 from aisolate_airlock.llm import ModelUnavailable
-from aisolate_airlock.mcp_client import ToolCallFailedException
+from aisolate_airlock.mcp_client import ToolCallFailedException, ToolSpec
 from aisolate_airlock.seal import SealingKey
 
 log = logging.getLogger("aisolate_airlock.exchange")
 
 MAX_TOOL_CALLS_PER_EXCHANGE = 3
+# The longest the lists of an exchange's lending airlocks may take, together, in seconds
+LIST_BUDGET = 3.0
+# The longest a borrowed call may take, in seconds: what the own tool server's client is given
+CALL_TIMEOUT = 20.0
 _CONTEXT_TAG = re.compile(r"<\s*/?\s*context\s*>", re.IGNORECASE | re.ASCII)
 
 COULD_NOT_COMPLETE = {"message": prompts.ERROR_COULD_NOT_COMPLETE, "type": "error"}
@@ -64,6 +72,8 @@ class Airlock:
     """Whether its airlock keeps each person's conversations: off unless its document says so."""
     tool_callers: tuple[str, ...] = ()
     """The OAuth clients, by their exact ``azp``, that may call its tools through its door: none, no door."""
+    borrowed: tuple[BorrowedTool, ...] = ()
+    """The tools other airlocks lend it, in its ``spec.tools`` order: never among ``tools``, never at its door."""
     testers: tuple[str, ...] | None = field(kw_only=True)
     """A draft's testers by e-mail, none for a draft nobody can ask; None for a version that is no draft.
     Named at every construction: a default would read a forgotten list as no draft, open to everyone its
@@ -202,16 +212,24 @@ class ChatExchange:
     """The SDK's ``Exchange`` for the handlers, and everything AIsolate does around the model."""
 
     def __init__(self, airlock: Airlock, tool_server, model, emit: Callable[[dict], None], deadline: float,
-                 bearer: str, audit_: audit.ExchangeAudit, conversation: Conversation):
+                 bearer: str, audit_: audit.ExchangeAudit, conversation: Conversation, lenders=None):
+        """``lenders`` are the lending entries of the tools other airlocks lend the version
+        (:class:`~aisolate_airlock.lenders.Lenders`); None lends nothing and reads no file."""
         self.airlock = airlock
         self._conversation = conversation
         self.tool_server = tool_server
+        self.lenders = lenders
         self.model = model
         self.emit = emit
         self.deadline = deadline
         self.bearer = bearer
         self.audit = audit_
         self.offered: list = []
+        # Each borrowed tool offered, by the name the model is offered it under: the entry of borrowed.json the
+        # exchange read as it opened, whose url and secret its call uses
+        self.borrowed: dict[str, tuple[BorrowedTool, Entry]] = {}
+        # An own tool offered under a borrowed one's name, which the controller refuses to deploy
+        self.two_under_one_name = False
         self.declared: dict[str, set[str]] = {}
         self.messages: list[dict] = []
         self.browser_evidence: list[dict] = []
@@ -279,12 +297,18 @@ class ChatExchange:
     # ── the messages the model is sent ──
 
     async def open(self, message: str, handlers, manager) -> list[dict]:
+        """Asks the tool server which tools it serves and keeps the airlock's, offers the tools other airlocks lend it
+        (:meth:`_offer_borrowed_tools`), runs the handlers and writes the first messages the model will see.
+
+        Gate 3 is structural from here on: only the airlock's own tools and the borrowed tools its lending airlocks
+        list for the person are offered, and a name the model invents is answered, never run (:meth:`ask`)."""
         self._question = message
         if self.airlock.tools:
             for spec in await self.tool_server.list_tools(self.bearer, self.airlock.pin):
                 if spec.name in self.airlock.tools:
                     self.offered.append(spec)
                     self.declared[spec.name] = _declared(spec.input_schema)
+        await self._offer_borrowed_tools()
         preparators, memories, _ = handlers
         for handler in preparators:
             await self._run_handler(handler, "context_prep", tracing.PRE_LLM,
@@ -306,6 +330,94 @@ class ChatExchange:
                                   "content": "<context>" + _CONTEXT_TAG.sub("[context]", context) + "\n</context>"})
         self.messages.append({"role": "user", "content": message})
         return self._within_budget()
+
+    # ── borrowed tools: offered after the own ones, each unavailable one told before the model ──
+
+    async def _offer_borrowed_tools(self) -> None:
+        """Offers the model each tool the version borrows that its lending airlock lends it and lists for the person,
+        after the own tools and in ``spec.tools`` order, and tells the person of each other one with a ``tool_error``
+        that has no call id, in the same order, once the lists have ended and before the handlers run (Decisions 2 and
+        3).
+
+        borrowed.json is read once, so every tool of the exchange is offered and called from the same file, and read
+        anew at the next: nothing of it, of a list or of an answer is kept between exchanges. A tool whose airlock has
+        no entry in it, or whose entry does not name it, is ``not_lent`` before any list. Each other airlock is listed
+        once, all at the same moment. A tool its list holds is offered; one it lacks is ``not_lent``, as is every tool
+        of a list that answered 404; one of an airlock that did not answer in time is ``lender_unreachable``; one of
+        any other answer ``failed``. A list that holds no tool at all comes of a person its airlock does not admit, or
+        of a lending that lends nothing: the pod cannot tell the two apart, so it offers nothing and says nothing of
+        either. A tool a list holds that the version does not list, or that borrowed.json does not name, is offered
+        under no name.
+
+        A tool told unavailable is no call: it is not among the exchange's tool calls, no tool failure, and no attempt
+        the nudge counts.
+
+        :class:`DeadlineExceeded` when no time is left as the borrowing starts, before borrowed.json is read, so
+        nothing is told or sent; or when it went before the lists, which are then not sent."""
+        # Each once: the own tools are each offered once however often spec.tools names them
+        borrowed_tools = list(dict.fromkeys(self.airlock.borrowed))
+        if not borrowed_tools:
+            # A version that borrows nothing reads no file and asks no lending airlock
+            return
+        if self._out_of_time():
+            # Before the file is read: what the person is told must not hang on whether a tool needed a list, which a
+            # check at the lists alone would make it do
+            raise DeadlineExceeded()
+        lendings = self.lenders.borrowed() if self.lenders is not None else borrowed_file.NOTHING
+        lent: dict[BorrowedTool, Entry] = {}
+        for tool in borrowed_tools:
+            lending = lendings.lending(tool.airlock)
+            if lending is not None and tool.tool in lending.tools:
+                lent[tool] = lending
+        # Only the airlocks of tools it lends, in spec.tools order: the person's token goes to no other lending entry
+        listings = await self._list(list(dict.fromkeys(lent.values())))
+        for tool in borrowed_tools:
+            lending = lent.get(tool)
+            reason = (mcp_client.NOT_LENT if lending is None
+                      else self._offer(tool, lending, listings.get(tool.airlock)))
+            if reason is not None:
+                self.emit({"call_id": None, "tool": tool.name, "error": reason, "type": "tool_error"})
+
+    async def _list(self, lendings: list[Entry]) -> dict:
+        """The lists of these lendings, under the ``borrowed tools`` span, whose trace context each list sends, within
+        the smaller of :data:`LIST_BUDGET` and the time left; none for none.
+
+        :class:`DeadlineExceeded` when the time went since the borrowing started: nothing is sent, and no tool told
+        unavailable for want of a list never asked."""
+        if not lendings:
+            return {}
+        if self._out_of_time():
+            raise DeadlineExceeded()
+        budget = self._time_left_up_to(LIST_BUDGET)
+        with tracing.span("borrowed tools", tracing.describe(self.airlock)):
+            return await self.lenders.list(lendings, self.bearer, self.airlock.version, budget)
+
+    def _offer(self, tool: BorrowedTool, lending: Entry, listing) -> str | None:
+        """Offers the tool if its airlock's list holds it: None when it is offered, or when the list holds nothing;
+        else why it is not offered."""
+        if isinstance(listing, Listed):
+            return self._offer_if_listed(tool, lending, listing.tools)
+        if isinstance(listing, NotLent):
+            return mcp_client.NOT_LENT
+        if isinstance(listing, Unreachable):
+            return mcp_client.LENDER_UNREACHABLE
+        # A failed list, or a lending the client gave no listing for, which was not listed as asked
+        return mcp_client.FAILED
+
+    def _offer_if_listed(self, tool: BorrowedTool, lending: Entry, listed: tuple[ToolSpec, ...]) -> str | None:
+        if not listed:
+            return None
+        for spec in listed:
+            if spec.name == tool.tool:
+                # No tool is offered without a description: one the list left out, or left blank, is its documents'
+                # name
+                described = spec.description if spec.description and java_strip(spec.description) else tool.name
+                self.two_under_one_name |= any(offered.name == tool.model_name for offered in self.offered)
+                self.offered.append(ToolSpec(tool.model_name, described, spec.input_schema))
+                self.borrowed[tool.model_name] = (tool, lending)
+                self.declared[tool.name] = _declared(spec.input_schema)
+                return None
+        return mcp_client.NOT_LENT
 
     async def _run_handler(self, handler: Handler, stage: str, phase: str, call) -> None:
         with tracing.span(_span_name(handler), {**tracing.describe(self.airlock), "aisolate.handler": handler.name,
@@ -351,6 +463,10 @@ class ChatExchange:
         offered = [{"name": s.name, "description": s.description, "input_schema": s.input_schema}
                    for s in self.offered] if with_tools else []
         names = {s.name for s in self.offered} if with_tools else set()
+        borrowed = self.borrowed if with_tools else {}
+        if self.two_under_one_name:
+            # Which of the two a call ran would hang on the order of a lookup: the exchange fails closed instead
+            raise RuntimeError("an own tool and a borrowed one are offered under one name")
         rounds = list(messages)
         calls = 0
         while True:
@@ -364,7 +480,10 @@ class ChatExchange:
                     return reply.text, True
                 function = call.get("function") or {}
                 name = function.get("name") or ""
-                if name in names:
+                if name in borrowed:
+                    tool, lending = borrowed[name]
+                    result = await self.run_borrowed(tool, lending, function.get("arguments"))
+                elif name in names:
                     result = await self.run_tool(name, function.get("arguments"))
                 else:
                     # Gate 3: a name the airlock does not own is answered, never run.
@@ -373,6 +492,35 @@ class ChatExchange:
                 rounds.append({"role": "tool", "content": result, "tool_name": name})
 
     async def run_tool(self, name: str, arguments) -> str:
+        """Runs one of the airlock's own tools: MCP ``tools/call``, authorised as the current user, ``_meta`` naming the
+        airlock."""
+        return await self._run(name, name, None, arguments,
+                               lambda args: self.tool_server.call_tool(name, args, self.bearer, self.airlock.pin))
+
+    async def run_borrowed(self, tool: BorrowedTool, lending: Entry, arguments) -> str:
+        """Runs one borrowed tool as :meth:`run_tool` runs an own one, a call among the exchange's calls: named as the
+        documents name it, ``<airlock>/<tool>``, in its events, its evidence, its caption, the audit line and the pod's
+        log, its events carrying its lender for the line. The lending entry is asked for the tool by the lending
+        version's name for it, as the current user, within the smaller of :data:`CALL_TIMEOUT` and the time left, and
+        never asked again: its failure is the call's, as an own tool's is.
+
+        ``lending`` is the entry of borrowed.json the exchange read as it opened. :class:`DeadlineExceeded` when the
+        exchange's budget was spent before the call, which is then neither told nor made, or went while it ran."""
+        # Taken before the call is told: with no time left the client would send nothing and answer lender_unreachable,
+        # and the line would blame a lending airlock that was never asked
+        timeout = self._time_left_up_to(CALL_TIMEOUT)
+        if timeout <= 0:
+            raise DeadlineExceeded()
+        return await self._run(
+            tool.name, tool.model_name, audit.lender(lending.space, lending.airlock, lending.version), arguments,
+            lambda args: self.lenders.call(lending, tool.tool, args, self.bearer, self.airlock.version, timeout))
+
+    async def _run(self, name: str, called_as: str, lender: dict | None, arguments, call) -> str:
+        """One call: its arguments read, a repeat answered from the first, else numbered, told the browser and made
+        under its span; the text the model gets to see. ``name`` is the tool as the events, the evidence and the line
+        name it, ``called_as`` as the model named it, which a repeat is told of; ``lender`` the lending version of a
+        borrowed tool, None for an own one; ``call`` the call itself, awaited with the arguments, which returns the
+        evidence text or raises :class:`ToolCallFailedException`."""
         try:
             args = _arguments(arguments)
         except ValueError:
@@ -382,28 +530,34 @@ class ChatExchange:
         key = name + json.dumps(args, sort_keys=True)
         if key in self.answered_calls:
             # A small model asks again for what it already has: answered from the first call, never run twice.
-            return prompts.REPEATED_CALL % name + "\n\n" + self.answered_calls[key]
+            return prompts.REPEATED_CALL % called_as + "\n\n" + self.answered_calls[key]
         self.tool_calls_attempted += 1
         call_id = f"call-{self.tool_calls_attempted}"
-        self.emit({"id": call_id, "tool": name, "args": args, "type": "tool_call"})
-        with tracing.span(f"tool {name}", {**tracing.describe(self.airlock), "aisolate.tool": name}) as span:
+        # The lender rides with the events for the line alone: the browser is sent no key that starts with _
+        lent = {} if lender is None else {"_lender": lender}
+        self.emit({"id": call_id, "tool": name, "args": args, "type": "tool_call", **lent})
+        with tracing.span(f"tool {name}", {**tracing.describe(self.airlock), "aisolate.tool": name,
+                                           "aisolate.lender": None if lender is None else lender["airlock"]}) as span:
             started = time.monotonic()
             try:
-                text = await self.tool_server.call_tool(name, args, self.bearer, self.airlock.pin)
+                text = await call(args)
             except ToolCallFailedException as failed:
                 self.tool_failures += 1
                 self.data_failures += failed.data_unreadable
                 tracing.failed(span, failed)
+                # A borrowed call's error names no data source: the lending entry answers a failure with its text alone
                 self.emit({"call_id": call_id, "tool": name, "error": failed.error, "type": "tool_error",
-                           "_data_source": failed.data_source})
+                           "_data_source": failed.data_source, **lent})
                 return f"Error: {failed}"
             try:
                 returned = ToolEvidence.parse(text)
-            except ValueError:
-                # Never quoted: the parser's message holds the text it choked on, and that holds rows.
+            except (ValueError, RecursionError):
+                # Never quoted: the parser's message holds the text it choked on, and that holds rows. The text null
+                # reads as no evidence at all, no more readable than text that is no JSON or nested past the reader's
+                # depth, which a lending airlock's answer may be as much as the own tool server's
                 self.tool_failures += 1
-                self.emit({"call_id": call_id, "tool": name, "error": "failed", "type": "tool_error",
-                           "_data_source": None})
+                self.emit({"call_id": call_id, "tool": name, "error": mcp_client.FAILED, "type": "tool_error",
+                           "_data_source": None, **lent})
                 return "Error: the tool server returned an unreadable result"
             evidence_id = f"ev-{len(self.browser_evidence) + 1}"
             for_browser = {"id": evidence_id, "call_id": call_id, "tool": name, "entity": returned.entity,
@@ -414,7 +568,8 @@ class ChatExchange:
                            "_obligations_hash": returned.obligations_hash, "_rows_hash": audit.rows_hash(returned.rows)}
             self.browser_evidence.append(for_browser)
             self.emit(for_browser)
-            self.retained[evidence_id] = Evidence(evidence_id, name, text)
+            # A verifier learns whose rows a borrowed tool's are; "" for an own tool's
+            self.retained[evidence_id] = Evidence(evidence_id, name, text, "" if lender is None else lender["airlock"])
             by_handle, shown_rows = {}, []
             for row in returned.rows:
                 self.row_handles += 1
@@ -527,6 +682,10 @@ class ChatExchange:
     def _out_of_time(self) -> bool:
         return time.monotonic() >= self.deadline
 
+    def _time_left_up_to(self, most: float) -> float:
+        """The smaller of ``most`` and the exchange's time left, in seconds; zero once it is spent."""
+        return max(0.0, min(most, self.deadline - time.monotonic()))
+
 
 def _arguments(arguments) -> dict:
     if isinstance(arguments, dict):
@@ -572,15 +731,18 @@ def _ms(started: float) -> int:
 
 
 class AgentLoop:
-    """``AgentLoopService``: which model answers, the push towards the tools, the budget, the audit line."""
+    """``AgentLoopService``: which model answers, the push towards the tools, the budget, the audit line. ``lenders``
+    are the lending entries of the tools other airlocks lend the version (:class:`~aisolate_airlock.lenders.Lenders`);
+    None lends nothing and reads no file."""
 
     def __init__(self, model, tool_server, handlers: list[Handler], audit_log: audit.AuditLog,
-                 max_duration: float = 480.0):
+                 max_duration: float = 480.0, lenders=None):
         self.model = model
         self.tool_server = tool_server
         self.handlers = handlers
         self.audit_log = audit_log
         self.max_duration = max_duration
+        self.lenders = lenders
 
     async def answer_user_message(self, airlock: Airlock, message: str, manager, client: str | None,
                                   emit: Callable[[dict], None], bearer: str, exchange_span=None,
@@ -661,7 +823,7 @@ class AgentLoop:
         log.info("handlers_resolved airlock=%s/%s context_prep=%s memory=%s verifier=%s", airlock.space,
                  airlock.id, *(_java_list(h.name for h in stage) for stage in handlers))
         exchange = ChatExchange(airlock, self.tool_server, self.model, emit, deadline, bearer, exchange_audit,
-                                conversation)
+                                conversation, self.lenders)
         try:
             reply, ran_out = await exchange.ask(await exchange.open(message, handlers, manager))
             if exchange.answered_without_tools():
