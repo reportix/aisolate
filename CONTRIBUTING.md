@@ -107,6 +107,22 @@ demo cast matches no row of the template's database either: the person must be a
 `eric@example.com` with the role `employee`. On the compose stack, `agents` exists and the pair is the defaults with
 `E2E_CALLER_CLIENT_ID=acme-chat`. Lint it with `uvx ruff@0.17.6 check scripts/e2e-door.py`.
 
+`scripts/e2e-lending-entry.py` (`uv run scripts/e2e-lending-entry.py`) drives the lending entry
+([Lending](docs/configuration.md#lending)) on an install from where a borrowing airlock's pod meets it, since the
+lending port answers those pods alone: it sends a small MCP client on standard input to `kubectl exec -i` in an airlock
+pod of a borrowing version with Python code, where the client reads each lending's address and secret from the pod's
+`borrowed.json`. For a Java and a Python lending version, the client lists exactly the tools lent and calls one that
+reads the person's rows, which leaves one sealed `tool_call` line naming the borrower; the same request with the
+secret's last character changed is the lending port's 404, with no header of the pod's and no line; an outsider lists
+no tools and is answered with an empty result and a `refusal` line, reason `role`; a tool the version lists and does
+not lend is refused with a `refusal` line, reason `tool`; and `helm test` finds both MCP servers unreachable but from
+their own airlock pods, and both lending ports from a pod that borrows nothing. `--lend` writes the two lendings on the
+lending `Airlock`s for the run and `--withdraw` removes them at its end; on an install with the backend, whose resync
+drops a lending written by hand within five minutes, the run writes a dropped lending again. It needs an install with
+the chart that seals and `kubectl exec` into its namespace, but no model, and CI does not run it; its header names its
+options, the person, the outsider and the auditor it signs in as, and what it leaves behind. No token, and no lending's
+secret, is on a command line or in its output. Lint it with `uvx ruff@0.17.6 check scripts/e2e-lending-entry.py`.
+
 The gateway has two opt-in proofs of its own, neither run in CI:
 
 - `GatewayLiveTest` runs an in-process gateway pod against real models, with OpenAI's Java client and the sealed lines
