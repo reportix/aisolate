@@ -428,14 +428,6 @@ public final class Renderer {
     boolean runsMcpServer() {
       return version.hasCode() && !version.ownTools().isEmpty();
     }
-
-    /**
-     * A door to the version's tools: its airlock names tool callers, as its pods read them, and it
-     * is no gateway, which runs no tool.
-     */
-    boolean opensDoor() {
-      return !gateway() && !served.accessOf(airlock.name()).toolCallers().isEmpty();
-    }
   }
 
   private HasMetadata buildConfigMap(Target t) {
@@ -552,12 +544,10 @@ public final class Renderer {
     env.addAll(code.env());
     if (!t.gateway()) {
       env.add(buildEnv("AISOLATE_LENDING_DIR", LENDING_DIR));
+      env.addAll(buildToolCallLimitEnv());
     }
     if (t.runsMcpServer()) {
       env.add(buildEnv("AISOLATE_TOOL_SERVER_URL", "http://" + t.mcpServer() + ":8081/mcp"));
-    }
-    if (t.opensDoor()) {
-      env.addAll(buildDoorEnv());
     }
     env.add(buildEnv("AISOLATE_PUBLIC_URL", settings.ingress().publicUrl()));
     env.add(buildEnv("AISOLATE_CORS_ALLOWED_ORIGINS", settings.corsAllowedOrigins()));
@@ -1136,14 +1126,15 @@ public final class Renderer {
    * the version's pods together never pass the install's figure: the controller refuses a limit
    * below the replicas, where each pod's one call would add up to more.
    *
-   * <p>Only the airlock pods of a version whose airlock names tool callers get them: a pod without
-   * tool callers serves no door (404) and needs neither. The airlock Deployments are {@code
-   * Recreate}, so a template change stops every pod of a version before its replacements start;
-   * kept out of the other templates, a new limit restarts no version without a door, and new
-   * replicas only scale it. An airlock gaining or losing tool callers restarts its pods anyway, as
-   * its documents' revision changes.
+   * <p>The airlock pod of every chat version gets them, door or none: each serves the lending
+   * entry, whose limit is the person's, one window with their calls through the door. Rendered for
+   * the versions that lend alone, they would change the pod template, and so restart the pods, each
+   * time a lending is made or withdrawn. They open no door: a pod opens one from its airlock's tool
+   * callers alone. A gateway serves neither the door nor the entry and gets neither. The price: the
+   * airlock Deployments are {@code Recreate}, so a new limit or a new replica count now restarts
+   * every chat version's airlock pods, where before only the versions with a door restarted.
    */
-  private List<EnvVar> buildDoorEnv() {
+  private List<EnvVar> buildToolCallLimitEnv() {
     return List.of(
         buildEnv(
             "AISOLATE_TOOLS_CALLS_PER_MINUTE", String.valueOf(settings.tools().callsPerMinute())),
