@@ -4,12 +4,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import httpx2
 import pytest
 from aisolate import Stage
-from aisolate_runtime import config
+from aisolate_runtime import config, lent
 from conftest import read_case
 
-from aisolate_airlock.__main__ import door_limit, seconds, size, version_of
+from aisolate_airlock import __main__ as pod, lending
+from aisolate_airlock.__main__ import door_limit, main, seconds, size, version_of
 from aisolate_airlock.exchange import Airlock
 
 
@@ -179,3 +181,78 @@ def test_given_tools_settings_no_install_renders_when_read_then_the_start_is_ref
     # Arrange, Act, Assert: main makes the error its one log line and exits 1
     with pytest.raises(ValueError):
         door_limit(env)
+
+
+def _started(monkeypatch, documents: Path, **env: str) -> dict:
+    """What the pod's start hands its servers, served by nothing: the API's port, the other servers by port, and the
+    door limit each ASGI callable was made with. ``documents`` holds hr's v1, a chat version (conftest's
+    ``borrowing``)."""
+    started: dict = {"limits": []}
+
+    def run(api, port, management, others=None):
+        started.update(port=port, others=others)
+
+    def create_app(*args, limit=None, **kwargs):
+        started["limits"].append(limit)
+        return real_create_app(*args, limit=limit, **kwargs)
+
+    def create_lending_app(airlock, tool_server, verifier, audit_log, settings, limit, directory):
+        started["limits"].append(limit)
+        return real_create_lending_app(airlock, tool_server, verifier, audit_log, settings, limit, directory)
+
+    real_create_app, real_create_lending_app = pod.create_app, lending.create_lending_app
+    monkeypatch.setattr(pod.server, "run", run)
+    monkeypatch.setattr(pod, "create_app", create_app)
+    monkeypatch.setattr(lending, "create_lending_app", create_lending_app)
+    # The test run's own tracer provider and metric exposition stay as they are
+    monkeypatch.setattr(pod.telemetry, "setup", lambda name: None)
+    monkeypatch.setattr(pod.prometheus_client, "disable_created_metrics", lambda: None)
+    # Read from the process's environment, as the Java pod reads Spring's
+    monkeypatch.setenv("AISOLATE_ISSUER_URI", "http://idp/realms/acme")
+    main({"AISOLATE_CONFIG_DIR": str(documents), "AISOLATE_AIRLOCK": "hr", "AISOLATE_VERSION": "v1",
+          "AISOLATE_LLM": "granite", "AISOLATE_LLM_0_ID": "granite", "AISOLATE_LLM_0_PROVIDER": "ollama",
+          "AISOLATE_LLM_0_URL": "http://ollama:11434", "AISOLATE_LLM_0_MODEL": "granite4.1:8b", **env})
+    return started
+
+
+@pytest.mark.anyio
+async def test_given_a_lending_directory_when_started_then_the_entry_is_served_on_8082(borrowing, tmp_path,
+                                                                                      monkeypatch):
+    # Arrange: the version lends to workforce-cost, whose secret is the case file's
+    case = read_case("lending", "lent-file.json")
+    directory = tmp_path / "lending"
+    directory.mkdir()
+    (directory / lent.FILE).write_text(case["file"], encoding="utf-8")
+    secret = case["secrets"]["workforce-cost"]
+
+    # Act
+    started = _started(monkeypatch, tmp_path, AISOLATE_LENDING_DIR=str(directory))
+
+    # Assert: a third server on 8082, the entry of that directory's lendings, answering as the entry: the challenge
+    # to a proven request without a token, its 404 to an unknown secret; one limit for the door and the entry
+    assert (started["port"], sorted(started["others"])) == (8080, [8082])
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=started["others"][8082]),
+                                  base_url="http://airlock") as entry:
+        proven = await entry.post("/lending/mcp", headers={"AIsolate-Lending": secret})
+        unknown = await entry.post("/lending/mcp", headers={"AIsolate-Lending": secret[:-1] + "x"})
+    assert proven.status_code == 401
+    assert proven.headers["www-authenticate"] == (
+        'Bearer resource_metadata="http://localhost:8080/.well-known/oauth-protected-resource"')
+    assert (unknown.status_code, unknown.content) == (404, b'{"status":404,"title":"Not Found"}')
+    [door, entry_limit] = started["limits"]
+    assert door is entry_limit is not None
+
+
+@pytest.mark.parametrize("directory", [None, "", "   "], ids=["unset", "empty", "blank"])
+def test_given_no_lending_directory_when_started_then_no_server_but_the_two(borrowing, tmp_path, monkeypatch,
+                                                                           directory):
+    # Arrange
+    env = {} if directory is None else {"AISOLATE_LENDING_DIR": directory}
+
+    # Act
+    started = _started(monkeypatch, tmp_path, **env)
+
+    # Assert: the API and the management port, as before the lending entry
+    assert started["port"] == 8080
+    assert not started["others"]
+    assert len(started["limits"]) == 1

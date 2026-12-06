@@ -1,6 +1,12 @@
 import hashlib
+import signal
+import socket
 import stat
+import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -301,6 +307,122 @@ def test_given_rendered_code_env_when_located_then_fetched_into_fresh_dir(tmp_pa
     # Assert
     assert located == (tmp_path / "fetched", env["AISOLATE_CODE_DIGEST"])
     assert sorted(p.name for p in (tmp_path / "fetched").iterdir()) == ["aisolate-code.zip"]
+
+
+# A pod of server.run's in a process of its own, which takes SIGTERM as a pod does: its API on argv[1], with a lifespan,
+# another server on argv[2] that answers the kinds of scope it was given, the management port on argv[3]
+_POD = """
+import sys
+from aisolate_runtime import server, telemetry
+
+seen = []
+
+async def answer(send, body):
+    await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+    await send({"type": "http.response.body", "body": body})
+
+async def api(scope, receive, send):
+    if scope["type"] == "lifespan":
+        while (await receive())["type"] != "lifespan.shutdown":
+            await send({"type": "lifespan.startup.complete"})
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    await answer(send, b"api")
+
+async def other(scope, receive, send):
+    seen.append(scope["type"])
+    await answer(send, ",".join(seen).encode())
+
+server.MANAGEMENT_PORT = int(sys.argv[3])
+server.run(api, int(sys.argv[1]), telemetry.management_app(lambda: True), {int(sys.argv[2]): other})
+"""
+
+
+def _free_ports(count: int) -> list[int]:
+    sockets = [socket.socket() for _ in range(count)]
+    try:
+        for s in sockets:
+            s.bind(("127.0.0.1", 0))
+        return [s.getsockname()[1] for s in sockets]
+    finally:
+        for s in sockets:
+            s.close()
+
+
+def _get(port: int, path: str = "/") -> tuple[int, str] | None:
+    """The answer at that port, None when nothing listens there."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as answered:
+        return answered.code, ""
+    except OSError:
+        return None
+
+
+def _header_names(port: int) -> set[str]:
+    """The names of the headers a GET at that port is answered with, lowercase."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
+        return {name.lower() for name in response.headers}
+
+
+def _until_served(port: int, seconds: float = 30.0) -> tuple[int, str] | None:
+    deadline = time.monotonic() + seconds
+    while (answer := _get(port)) is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return answer
+
+
+def test_given_another_server_when_run_then_it_is_served_and_stopped_with_the_rest() -> None:
+    # Arrange
+    api, other, management = _free_ports(3)
+    pod = subprocess.Popen([sys.executable, "-c", _POD, str(api), str(other), str(management)],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        served = _until_served(other)
+        answers = (_get(api), _get(management, "/actuator/health/liveness"))
+        headers = _header_names(other)
+
+        # Act
+        pod.send_signal(signal.SIGTERM)
+        code = pod.wait(timeout=30)
+    finally:
+        pod.kill()
+        pod.wait()
+
+    # Assert: the other server answered beside the API and the management port, with no lifespan of its own, and with
+    # what it wrote and the framing alone, no server header; one SIGTERM stopped all three
+    assert served == (200, "http")
+    assert answers == ((200, "api"), (200, '{"status":"UP"}'))
+    assert headers <= {"content-type", "content-length", "transfer-encoding", "date", "connection"}
+    assert code == 0
+    assert [_get(port) for port in (api, other, management)] == [None, None, None]
+
+
+def test_given_another_servers_port_taken_when_run_then_the_pod_stops() -> None:
+    # Arrange: something else listens on the other server's port
+    api, other, management = _free_ports(3)
+    taken = socket.socket()
+    taken.bind(("0.0.0.0", other))
+    taken.listen()
+    pod = subprocess.Popen([sys.executable, "-c", _POD, str(api), str(other), str(management)],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+
+        # Act
+        output = pod.communicate(timeout=30)[0].decode()
+        code = pod.returncode
+    except subprocess.TimeoutExpired:
+        output, code = "", None
+    finally:
+        pod.kill()
+        pod.wait()
+        taken.close()
+
+    # Assert: never half a pod, its API up without the other server: stopped for that port, by itself
+    assert code not in (None, 0)
+    assert f"('0.0.0.0', {other})" in output and "address already in use" in output.lower()
+    assert [_get(port) for port in (api, management)] == [None, None]
 
 
 def test_given_zip_inflating_beyond_free_space_when_extracted_then_refused(

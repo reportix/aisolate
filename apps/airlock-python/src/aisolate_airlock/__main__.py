@@ -1,5 +1,6 @@
 """The airlock pod: read what the controller rendered (docs/configuration.md, "Airlock pod"), load the version and its code,
-serve 8080 and the management port 9464. Any problem at start is one log line and exit 1."""
+serve 8080 and the management port 9464, and the lending port 8082 when the controller names a lending directory. Any
+problem at start is one log line and exit 1."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from aisolate import Stage
 from aisolate_runtime import artifact, config, datasources, server, telemetry
 from aisolate_runtime.identity import TokenVerifier
 
-from aisolate_airlock import audit
+from aisolate_airlock import audit, lending
 from aisolate_airlock.app import Settings, create_app
 from aisolate_airlock.audit_keys import AuditKeys, keys_url_of
 from aisolate_airlock.conversations import Conversations
@@ -120,13 +121,18 @@ def main(env=os.environ) -> None:
         sys.exit(1)
     agent = AgentLoop(llms[main_llm], ToolServer(env.get("AISOLATE_TOOL_SERVER_URL") or "http://localhost:8081/mcp"),
                       handlers, audit_log, seconds(env.get("AISOLATE_EXCHANGE_MAX_DURATION") or "8m"))
-    app = create_app(airlock, agent, verifier, audit_log,
-                     Settings(env.get("AISOLATE_PUBLIC_URL") or "http://localhost:8080",
-                              env.get("AISOLATE_ISSUER_URI") or "",
-                              env.get("AISOLATE_CORS_ALLOWED_ORIGINS") or "*"),
-                     pools=pools, llms=llms, conversations=conversations, limit=limit)
+    settings = Settings(env.get("AISOLATE_PUBLIC_URL") or "http://localhost:8080", env.get("AISOLATE_ISSUER_URI") or "",
+                        env.get("AISOLATE_CORS_ALLOWED_ORIGINS") or "*")
+    app = create_app(airlock, agent, verifier, audit_log, settings, pools=pools, llms=llms,
+                     conversations=conversations, limit=limit)
+    # The controller names a lending directory for every chat version: the lending port and its entry, with the
+    # door's own limit, so a person's calls through both fill one window
+    directory = env.get("AISOLATE_LENDING_DIR") or ""
+    others = ({lending.LENDING_PORT: lending.create_lending_app(airlock, agent.tool_server, verifier, audit_log,
+                                                                settings, limit, directory)}
+              if directory.strip() else None)
     try:
-        server.run(app, 8080, telemetry.management_app(lambda: True))
+        server.run(app, 8080, telemetry.management_app(lambda: True), others)
     finally:
         audit_log.sink.close()
         if audit_log.keys is not None:

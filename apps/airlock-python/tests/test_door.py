@@ -611,6 +611,45 @@ async def test_given_version_tools_the_door_cannot_serve_when_it_lists_then_each
     assert not [line for line in caplog.text.splitlines() if line.startswith('{"event"')]
 
 
+@pytest.mark.parametrize(("body", "event"), [
+    pytest.param(CALL, "tool_call", id="a call served"),
+    pytest.param(_call("other"), "refusal", id="a call refused for its tool"),
+])
+async def test_given_a_request_at_the_door_when_its_line_is_written_then_it_has_no_borrower(body, event):
+    # Arrange
+    tools = Tools(EVIDENCE)
+    async with door_pod(tools, verifier=People()) as (client, out):
+
+        # Act
+        await _post(client, body)
+
+    # Assert: no key at all, never a null, so a door's line keeps the bytes it had before the lending entry; and the
+    # door's mark on what it relayed
+    [line] = lines(out)
+    assert line["event"] == event
+    assert "borrower" not in line
+    assert tools.borrowers == ([None] if event == "tool_call" else [])
+
+
+async def test_given_a_version_with_no_tools_when_its_door_lists_then_nothing_and_the_mcp_server_is_not_asked():
+    # Arrange: its MCP server cannot be reached, which a listing would answer -32603
+    class Unreachable(Tools):
+        async def list_tools(self, bearer, pin):
+            self.listings += 1
+            raise ToolCallFailedException("the tool server could not be reached")
+
+    tools = Unreachable()
+    async with door_pod(tools, verifier=People(), airlock=dataclasses.replace(DOOR_AIRLOCK, tools=())) as (client, out):
+
+        # Act
+        response = await _post(client, LIST)
+
+    # Assert: a door with no tool has nothing to ask for
+    assert response.json()["result"]["tools"] == []
+    assert tools.listings == 0
+    assert out.getvalue() == ""
+
+
 async def test_given_a_version_that_borrows_when_its_door_is_called_then_the_borrowed_tool_is_absent_and_no_call_naming_it_is_served(
         borrowing, caplog):
     # Arrange: the airlock version_of maps from the documents (conftest). Its MCP server lists the borrowed tool too,
