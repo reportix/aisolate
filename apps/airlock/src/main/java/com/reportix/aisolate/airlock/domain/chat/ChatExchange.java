@@ -715,17 +715,22 @@ final class ChatExchange implements Exchange {
    * failure is the call's, as an own tool's is.
    *
    * @param lending the entry of borrowed.json the exchange read as it opened
-   * @throws ExchangeDeadlineExceededException the exchange's budget went while it was running
+   * @throws ExchangeDeadlineExceededException the exchange's budget was spent before the call,
+   *     which is then neither told nor made, or went while it was running
    */
   String runBorrowed(BorrowedTool tool, Borrowed.Entry lending, String argumentsJson) {
+    // Taken before the call is told: with no time left the client would send nothing and answer
+    // lender_unreachable, and the line would blame a lending airlock that was never asked
+    Duration timeout = timeLeftUpTo(CALL_TIMEOUT);
+    if (timeout.isZero()) {
+      throw new ExchangeDeadlineExceededException();
+    }
     return run(
         tool.name(),
         tool.modelName(),
         new Lender(lending.space(), lending.airlock(), lending.version()),
         argumentsJson,
-        arguments ->
-            lenders.call(
-                lending, tool.tool(), arguments, airlock.version(), timeLeftUpTo(CALL_TIMEOUT)));
+        arguments -> lenders.call(lending, tool.tool(), arguments, airlock.version(), timeout));
   }
 
   /**
@@ -781,6 +786,10 @@ final class ChatExchange implements Exchange {
     try {
       String evidenceJson = call.apply(toolArguments);
       ToolEvidence returned = ToolEvidence.read(evidenceJson);
+      if (returned == null) {
+        // The text null reads as no evidence at all: no more readable than text that is no JSON
+        return unreadableResult(callId, toolName, lender);
+      }
       String evidenceId = "ev-" + (browserEvidence.size() + 1);
       ChatEvent.Evidence forBrowser =
           new ChatEvent.Evidence(
@@ -861,11 +870,16 @@ final class ChatExchange implements Exchange {
       return "Error: " + failed.getMessage();
     } catch (JacksonException unreadable) {
       // Never rethrown: the parser quotes the text it choked on, and that text holds rows.
-      toolFailures++;
-      eventSink.accept(
-          new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null, lender));
-      return "Error: the tool server returned an unreadable result";
+      return unreadableResult(callId, toolName, lender);
     }
+  }
+
+  /** A call whose result is no evidence: failed, and the model told so in a fixed sentence. */
+  private String unreadableResult(String callId, String toolName, Lender lender) {
+    toolFailures++;
+    eventSink.accept(
+        new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null, lender));
+    return "Error: the tool server returned an unreadable result";
   }
 
   /**

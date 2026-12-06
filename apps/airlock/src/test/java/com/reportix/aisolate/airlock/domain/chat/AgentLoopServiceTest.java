@@ -2822,6 +2822,79 @@ class AgentLoopServiceTest {
   }
 
   @Test
+  void
+      givenTheDeadlinePassesBeforeABorrowedCall_whenTheModelMakesIt_thenNoLenderIsAskedNorBlamed() {
+    // Arrange: the lists end in time; the model then takes longer than the exchange has left
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "hr-contracts/read_headcount");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> FakeToolClient.evidence(1));
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> headcount());
+    model
+        .onCall(() -> sleep(500))
+        .toolCall("hr-contracts__read_headcount", "{\"team\":\"Payroll\"}")
+        .answerCiting("Payroll has {f1} people.", "ev-1", "r1", "headcount");
+
+    // Act
+    service(Duration.ofMillis(300))
+        .answerUserMessage(
+            airlock, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: the exchange ends on its deadline; hr-contracts was listed, never called, and the
+    // line holds no call of it, so nothing counts against it
+    assertThat(lenders.lists()).hasSize(1);
+    assertThat(lenders.calls()).isEmpty();
+    assertThat(events).noneMatch(ChatEvent.ToolCall.class::isInstance);
+    assertThat(events.getLast()).isEqualTo(ChatEvent.Error.COULD_NOT_COMPLETE);
+    JsonNode line = audit.events().getFirst();
+    assertThat(line.path("outcome").asString()).isEqualTo("error");
+    assertThat(line.path("reason").asString()).isEqualTo("deadline");
+    assertThat(line.path("tools")).isEmpty();
+  }
+
+  static Stream<Arguments> callsWhoseResultIsNull() {
+    return Stream.of(
+        arguments(named("own", "estimate_cost"), "estimate_cost", null),
+        arguments(
+            named("borrowed", "hr-contracts__read_headcount"),
+            "hr-contracts/read_headcount",
+            HR_CONTRACTS_V2));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("callsWhoseResultIsNull")
+  void givenACallWhoseResultTextIsNull_whenRun_thenItIsAnUnreadableResult(
+      String calledAs, String tool, Lender lender) {
+    // Arrange: both tools answer the text null, which reads as no evidence at all
+    AirlockDefinition airlock =
+        TestAirlocks.workforceCost("estimate_cost", "hr-contracts/read_headcount");
+    tools.tool("estimate_cost", NO_ARGUMENTS, args -> "null");
+    lenders
+        .lending(FakeLenders.HR_CONTRACTS)
+        .tool("hr-contracts", "read_headcount", TEAM_SCHEMA, args -> "null");
+    model.toolCall(calledAs, "{}").answer("Payroll has 40 people.");
+
+    // Act
+    service()
+        .answerUserMessage(
+            airlock, "Headcount?", MANAGER, CLIENT, null, NO_CONVERSATION, events::add);
+
+    // Assert: a failed call, as for text that is no JSON; the exchange goes on and answers
+    assertThat(events)
+        .filteredOn(ChatEvent.ToolError.class::isInstance)
+        .containsExactly(
+            new ChatEvent.ToolError("call-1", tool, ToolCallFailedException.FAILED, null, lender));
+    assertThat(promptText(model.prompts().get(1)))
+        .contains("Error: the tool server returned an unreadable result");
+    assertThat(events).noneMatch(ChatEvent.Error.class::isInstance);
+    assertThat(answerText()).isEqualTo(ChatExchange.I_DONT_KNOW);
+    JsonNode entry = audit.events().getFirst().path("tools").get(0);
+    assertThat(entry.path("name").asString()).isEqualTo(tool);
+    assertThat(entry.path("error").asString()).isEqualTo("failed");
+  }
+
+  @Test
   void givenAVersionThatBorrowsNothing_whenAnswered_thenNoLenderIsAsked() {
     // Arrange: borrowed.json lends this airlock tools its version does not list
     lendEveryTool();
