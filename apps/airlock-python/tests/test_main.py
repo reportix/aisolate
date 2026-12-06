@@ -270,13 +270,13 @@ import sys
 from aisolate_runtime import server
 from aisolate_airlock import __main__ as pod
 
-api, lending_port, management = (int(port) for port in sys.argv[1:4])
+api_port, lending_port, management_port = (int(port) for port in sys.argv[1:4])
 serve = server.run
 
-def on_free_ports(app, port, management_app, others=None, **options):
-    serve(app, api, management_app, {lending_port: entry for entry in (others or {}).values()}, **options)
+def on_free_ports(api, port, management, others=None, **options):
+    serve(api, api_port, management, {lending_port: entry for entry in (others or {}).values()}, **options)
 
-server.MANAGEMENT_PORT = management
+server.MANAGEMENT_PORT = management_port
 server.run = on_free_ports
 pod.main()
 """
@@ -296,9 +296,24 @@ def _raw(port: int, request: bytes) -> tuple[int, dict[str, str], bytes]:
     return int(status.split(" ")[1]), headers, body
 
 
-def _until_listening(port: int, seconds: float = 60.0) -> bool:
+def _free_ports(count: int) -> list[int]:
+    """Ports nothing listens on, each a different one: every socket stays bound until all are, so the system cannot
+    hand one port out twice."""
+    sockets = [socket.socket() for _ in range(count)]
+    try:
+        for s in sockets:
+            s.bind(("127.0.0.1", 0))
+        return [s.getsockname()[1] for s in sockets]
+    finally:
+        for s in sockets:
+            s.close()
+
+
+def _until_listening(port: int, process: subprocess.Popen, seconds: float = 60.0) -> bool:
+    """Whether something listens on the port within ``seconds``: False as soon as the process has exited, so a pod
+    that dies at its start fails the test at once, not after a minute per port."""
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and process.poll() is None:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
             return True
@@ -318,11 +333,7 @@ def test_given_the_pod_started_when_the_lending_path_is_asked_on_either_port_the
             "AISOLATE_LLM": "granite", "AISOLATE_LLM_0_ID": "granite", "AISOLATE_LLM_0_PROVIDER": "ollama",
             "AISOLATE_LLM_0_URL": "http://ollama:11434", "AISOLATE_LLM_0_MODEL": "granite4.1:8b",
             "AISOLATE_ISSUER_URI": "http://idp/realms/acme", "AISOLATE_LENDING_DIR": str(directory)}
-    ports = []
-    for _ in range(3):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            ports.append(s.getsockname()[1])
+    ports = _free_ports(3)
     api, lending_port, management = ports
     started = subprocess.Popen([sys.executable, "-c", _STARTED_POD, *map(str, ports)], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -333,7 +344,9 @@ def test_given_the_pod_started_when_the_lending_path_is_asked_on_either_port_the
                 b"Content-Length: 0\r\n\r\n")
 
     try:
-        assert _until_listening(lending_port) and _until_listening(api), "the pod did not start"
+        if not (_until_listening(lending_port, started) and _until_listening(api, started)):
+            started.kill()
+            pytest.fail(f"the pod did not start; its output:\n{started.communicate()[0].decode(errors='replace')}")
 
         # Act: the lending path on the chat port with the right secret; the lending port with a secret no entry holds,
         # 'lending conformance secret no. 3'
@@ -341,7 +354,13 @@ def test_given_the_pod_started_when_the_lending_path_is_asked_on_either_port_the
                    _raw(lending_port, asked("bGVuZGluZyBjb25mb3JtYW5jZSBzZWNyZXQgbm8uIDM"))]
     finally:
         started.send_signal(signal.SIGTERM)
-        started.wait(timeout=30)
+        try:
+            started.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            # Never left running: killed, and the test fails on the SIGTERM it did not obey
+            started.kill()
+            started.wait()
+            raise
 
     # Assert: the lending port's 404 on both, its type, its length and the server's framing alone, no server header
     for status, headers, body in answers:
