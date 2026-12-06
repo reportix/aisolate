@@ -345,8 +345,9 @@ class Lendings:
                 return time.monotonic() - started
             for lender, borrower, tool in standing:
                 if not lends(await self.kube.resource("airlocks", lender.airlock), lender, borrower, tool):
-                    raise Dropped(f"Airlock {lender.airlock} lost the lending while the run waited for the pods to read "
-                                  "it: the backend's resync (AISOLATE_CLUSTER_RESYNC) wrote it whole again; run again")
+                    raise Dropped(f"Airlock {lender.airlock} lost the lending while the run waited for the pods to "
+                                  "read it: the backend's resync (AISOLATE_CLUSTER_RESYNC) wrote it whole again; run "
+                                  "again")
             if time.monotonic() - started > REFRESH:
                 raise Failed(failure(left))
             await asyncio.sleep(every)

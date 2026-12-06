@@ -36,25 +36,25 @@
 # and, from the cluster, the versions' pods, their logs and the lending Airlocks' lending and problems, and exits 1.
 # The last line says what the run leaves behind.
 #
-# The lendings. Each lending version lends its --tool to both borrowing airlocks: spec.lending of its Airlock,
-# {version, to: [{space, airlock, tools: [tool]}]}, which the install's Airlock resource definition must have (the
-# chart installs its CRDs on its first install alone; the run checks the definition first, as scripts/e2e-lending-entry.py
-# does, and says what to apply). The writing, the read-back and the waiting are scripts/lending_e2e.py's. What the run
-# waits for is the controller's: the lending Secret of each version, <space>-<airlock>-<version>-lending, read through
-# kubectl and never printed, whose borrowed.json, a borrowing version's, names each lending with its version, its
-# address and a secret, and whose lent.json, a lending version's, names each borrowing airlock with the SHA-256 of that
-# same secret. A lending stands once both Secrets agree; the pods read them from files the kubelet refreshes at its
-# own pace, each pod every 60 to 90 seconds, so the run then waits 90 seconds more (KUBELET), and checks the Secrets
-# did not change meanwhile. A withdrawal is waited for alike, both Secrets naming the other side no more. On an install
-# with the backend, the backend writes each Airlock whole at each resync (AISOLATE_CLUSTER_RESYNC, five minutes by
-# default), which drops a lending written by hand, and the controller closes its network path at once, the files
-# following within a minute: a borrowing pod then reports the lending airlock unreachable, then its tool not lent. So
-# every ask that needs the lendings standing (steps 1, 4 and 8) is made between two readings of the four lendings and
-# Secrets: when they differ, a resync came in between, and with --lend the lendings are written again, waited for and
-# the ask made again, three tries at most; a lending found dropped before an ask is written again first, which the
-# step's line says. Without --lend that step fails, naming the resync. Start a run right after a resync: the first
-# five minutes go undisturbed. A lending to a borrowing airlock that stood before the run and that the run changes or
-# removes is said before the first step and in the last line, so that it can be put back.
+# The lendings. Each lending version lends its --tool to both borrowing airlocks: spec.lending of its Airlock, {version,
+# to: [{space, airlock, tools: [tool]}]}, which the install's Airlock resource definition must have (the chart installs
+# its CRDs on its first install alone; the run checks the definition first, as scripts/e2e-lending-entry.py does, and
+# says what to apply). The writing, the read-back and the waiting are scripts/lending_e2e.py's. What the run waits for
+# is the controller's: the lending Secret of each version, <space>-<airlock>-<version>-lending, read through kubectl and
+# never printed, whose borrowed.json, a borrowing version's, names each lending with its version, its address and a
+# secret, and whose lent.json, a lending version's, names each borrowing airlock with the SHA-256 of that same secret. A
+# lending stands once both Secrets agree; the pods read them from files the kubelet refreshes at its own pace, each pod
+# every 60 to 90 seconds, so the run then waits 90 seconds more (KUBELET), and checks the Secrets did not change
+# meanwhile. A withdrawal is waited for alike, both Secrets naming the other side no more. On an install with the
+# backend, the backend writes each Airlock whole at each resync (AISOLATE_CLUSTER_RESYNC, five minutes by default),
+# which drops a lending written by hand, and the controller closes its network path at once, the files following within
+# a minute: a borrowing pod then reports the lending airlock unreachable, then its tool not lent. So every ask that
+# needs the lendings standing (steps 1, 4 and 8) is made between two readings of the four lendings and Secrets: when
+# they differ, a resync came in between, and with --lend the lendings are written again, waited for and the ask made
+# again, three tries at most; a lending found dropped before an ask is written again first, which the step's line says.
+# Without --lend that step fails, naming the resync. Start a run right after a resync: the first five minutes go
+# undisturbed. A lending to a borrowing airlock that stood before the run and that the run changes or removes is said
+# before the first step and in the last line, so that it can be put back.
 #
 # The audit endpoint is read as the auditor, filtered by the airlock, by the run's start (the lines' ts) and, where it
 # says, by the user or the trace; an ask's exchange line is the one of that user at that version whose ts follows the
@@ -128,11 +128,11 @@
 # e-mail is a row of the company-hr template's database, such as eric@example.com (Eric Lindholm) with the role
 # employee, and an outsider with a realm role that the borrowing airlocks' space lists and no lending airlock does.
 #
-# Preconditions: uv (which brings Python 3.13 and the two pinned packages), kubectl with get on the namespace's Airlocks,
-# AirlockVersions, Secrets, pods and EndpointSlices, delete of its pods and, for --lend and --withdraw, patch of its
-# Airlocks; an Airlock resource definition with spec.lending; the four versions running, each with a model that calls
-# tools; and a person, an outsider, the clients and an auditor as above. A version's pod makes a person's audit key at
-# their first sealed line when they have none: a 503 "audit unavailable" there is a step's FAIL, not retried.
+# Preconditions: uv (which brings Python 3.13 and the two pinned packages), kubectl with get on the namespace's
+# Airlocks, AirlockVersions, Secrets, pods and EndpointSlices, delete of its pods and, for --lend and --withdraw, patch
+# of its Airlocks; an Airlock resource definition with spec.lending; the four versions running, each with a model that
+# calls tools; and a person, an outsider, the clients and an auditor as above. A version's pod makes a person's audit
+# key at their first sealed line when they have none: a 503 "audit unavailable" there is a step's FAIL, not retried.
 # Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
 # Checked with uvx ruff@0.17.6 check scripts/.
 import argparse
@@ -469,7 +469,8 @@ class Run:
             lent = json.loads(base64.b64decode(data.get("lent.json") or "e30="))
         except (ValueError, TypeError):
             # Its content is never shown: it holds the secrets
-            raise Failed(f"the lending Secret {v.lending_secret} holds no readable borrowed.json and lent.json") from None
+            raise Failed(f"the lending Secret {v.lending_secret} holds no readable borrowed.json and "
+                         "lent.json") from None
         named: dict = {"borrowed": {}, "lent": {}}
         for entry in borrowed.get("from") or [] if isinstance(borrowed, dict) else []:
             if isinstance(entry, dict) and isinstance(entry.get("secret"), str):
@@ -563,9 +564,10 @@ class Run:
         dropped = await self.standing(lenders)
         if not dropped:
             return ""
-        lost = (f"{', '.join(l.airlock for l in dropped)} no longer lend to {' and '.join(b.airlock for b in self.borrowers)}: "
-                "on an install with the backend, its resync writes each Airlock whole and drops a lending written by "
-                "hand (AISOLATE_CLUSTER_RESYNC, five minutes by default)")
+        names = " and ".join(b.airlock for b in self.borrowers)
+        lost = (f"{', '.join(l.airlock for l in dropped)} no longer lend to {names}: on an install with the backend, "
+                "its resync writes each Airlock whole and drops a lending written by hand (AISOLATE_CLUSTER_RESYNC, "
+                "five minutes by default)")
         if not self.args.lend:
             raise Failed(f"{lost}; rerun with --lend")
         log(f"{lost}: written again")
@@ -575,7 +577,8 @@ class Run:
     async def snapshot(self) -> tuple:
         """The lenders whose lending is gone from their Airlock, and the four lending Secrets."""
         found = tuple(l.airlock for l in await self.standing(self.lenders)), await self.view()
-        log(f"the lendings read (Airlocks and Secrets): {'dropped from ' + ', '.join(found[0]) if found[0] else 'standing'}")
+        said = f"dropped from {', '.join(found[0])}" if found[0] else "standing"
+        log(f"the lendings read (Airlocks and Secrets): {said}")
         return found
 
     async def lent(self, ask):
@@ -619,7 +622,8 @@ class Run:
                 tables = [t.get("id") for t in done.get("tables") or [] if ev["id"] in cited({"tables": [t]})]
                 return (f"ask {n}: tool_call {call.get('id')} {l.borrowed} {json.dumps(p.args, ensure_ascii=False)}, "
                         f"evidence {ev['id']} of {l.borrowed} ({rows} rows, {ev.get('entity')}), the done frame's "
-                        f"{', '.join(figures + tables)} sourced from it: {json.dumps(done.get('answer'), ensure_ascii=False)}"
+                        f"{', '.join(figures + tables)} sourced from it: "
+                        f"{json.dumps(done.get('answer'), ensure_ascii=False)}"
                         + (f"; asks before: {' | '.join(tries)}" if tries else "") + again)
             why = ("no tool_call named it" if not calls else "no evidence frame of the call named it"
                    if not any(c.get("id") in evidence for c in calls) else "the answer cited no figure or table of it")
@@ -722,8 +726,8 @@ class Run:
         if tools[0].get("rows_hash") != p.rows_hash:
             raise Failed(f"the door call's line has rows_hash {tools[0].get('rows_hash')!r}, the borrowed call's "
                          f"{p.rows_hash}")
-        return (f"tools/call {l.tool} {json.dumps(p.args, ensure_ascii=False)} through {self.tool_caller}: {rows} rows; "
-                f"line {found[0]['id']}, no borrower, rows_hash {p.rows_hash[:12]}…, the borrowed call's")
+        return (f"tools/call {l.tool} {json.dumps(p.args, ensure_ascii=False)} through {self.tool_caller}: {rows} "
+                f"rows; line {found[0]['id']}, no borrower, rows_hash {p.rows_hash[:12]}…, the borrowed call's")
 
     # Step 4
     async def outsider_kept_out(self, b: Version, l: Version) -> str:
@@ -875,7 +879,8 @@ class Run:
             self.view, lambda view: [s for l in self.lenders for s in self.unwithdrawn(view, l)], every=2,
             failure=lambda left: f"after {REFRESH} s the lending Secrets still name {left}")
         return (f"the entries for {' and '.join(b.airlock for b in self.borrowers)} removed from "
-                f"{removed or 'no Airlock (none held one)'} and read back; the Secrets name no lending after {took:.0f} s")
+                f"{removed or 'no Airlock (none held one)'} and read back; the Secrets name no lending after "
+                f"{took:.0f} s")
 
     # The pods' own reasons for a failure are in their logs, not in what they answered: a FAIL shows them, with the
     # lending Airlocks' blocks and problems, which say why a lending does not hold.

@@ -54,13 +54,14 @@
 # written, so the controller makes its secret anew. Then the run waits, up to two minutes, until borrowed.json names the
 # lending from its version at its address, and up to two more until each lending pod knows that secret: its entry
 # answers it with 401 when sent no token, the token being judged after the secret. The kubelet refreshes each pod's
-# Secret files in its own time, about a minute, and the lending version's MCP server, which reads lent.json from a
-# mount of its own and admits a lent call again by it, may read it after the airlock pod: so the run then waits until
-# the kubelet's 90 seconds since the write have passed (scripts/lending_e2e.py, KUBELET). Without --lend both lendings must stand already, each lending --tool.
-# --withdraw removes the borrowing airlock's entry from both Airlocks at the end, whatever wrote it (the whole block
-# when no other entry remains), reads them back, and waits until borrowed.json names neither; a run that fails withdraws
-# too, without the wait. The writing, the read-back and the waiting are scripts/lending_e2e.py's, which
-# scripts/e2e-borrowing.py shares; what the run waits for, the borrowing pod's borrowed.json, is this script's. On an install with the backend, the backend writes each Airlock whole at each resync
+# Secret files in its own time, about a minute, and the lending version's MCP server, which reads lent.json from a mount
+# of its own and admits a lent call again by it, may read it after the airlock pod: so the run then waits until the
+# kubelet's 90 seconds since the write have passed (scripts/lending_e2e.py, KUBELET). Without --lend both lendings must
+# stand already, each lending --tool. --withdraw removes the borrowing airlock's entry from both Airlocks at the end,
+# whatever wrote it (the whole block when no other entry remains), reads them back, and waits until borrowed.json names
+# neither; a run that fails withdraws too, without the wait. The writing, the read-back and the waiting are
+# scripts/lending_e2e.py's, which scripts/e2e-borrowing.py shares; what the run waits for, the borrowing pod's
+# borrowed.json, is this script's. On an install with the backend, the backend writes each Airlock whole at each resync
 # (AISOLATE_CLUSTER_RESYNC, five minutes by default), which drops a lending written by hand: so each step that sends a
 # request reads the lending Airlock first, and with --lend writes a dropped lending again and waits as above, which the
 # step's line says; without --lend that step fails, naming the resync.
