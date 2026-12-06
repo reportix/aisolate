@@ -36,15 +36,27 @@
 # it, and answers with every token and secret it held replaced; neither it nor this script prints borrowed.json, and
 # a FAIL prints its output with any token, and anything of a secret's form, replaced.
 #
-# The lendings. With --lend the script writes on each lending Airlock (kubectl patch --type merge, over the
-# resourceVersion it read) spec.lending: version the lending version, and an entry {space, airlock, tools: [--tool]}
-# for the borrowing airlock beside those it holds for other airlocks. It then waits, up to two minutes, until the
-# borrowing pod's borrowed.json names both lendings, and up to two more until each lending pod knows its secret: its
-# entry answers the secret with 401 when sent no token, the token being judged after the secret. The kubelet refreshes
-# each pod's Secret files in its own time, about a minute. Without --lend both lendings must stand already, each lending
-# --tool. --withdraw removes the borrowing airlock's entry from both Airlocks at the end, whatever wrote it (the whole
-# block when no other entry remains), and waits until borrowed.json names neither; a run that fails withdraws too,
-# without the wait. On an install with the backend, the backend writes each Airlock whole at each resync
+# The lendings. They live in spec.lending of the lending Airlocks, a field the install's Airlock resource definition
+# must have: the chart copies its CRDs from a release of this repository, installs them on the first install alone, and
+# an older definition makes the API server drop the field from every write, with a warning on kubectl's standard error
+# and nothing else. So the run first reads the definition (customresourcedefinitions airlocks.aisolate.dev) and, when
+# it has no spec.lending, stops and says what to run: this repository's crds/airlocks.yaml applied as the chart's
+# README updates CRDs, kubectl apply --server-side --force-conflicts -f crds/airlocks.yaml. A user who may not read
+# the definition gets a note, and the read-back below. With --lend the script writes on each lending Airlock (kubectl
+# patch --type merge, over the resourceVersion it read) spec.lending: version the lending version, and an entry
+# {space, airlock, tools: [--tool]} for the borrowing airlock, by its space and id, beside those it holds for other
+# airlocks; every patch is read back, and one the API server emptied fails at once. A lending to the borrowing airlock
+# that stood before the run and that the run changes or removes is said, its version and tools, before the first step
+# and in the last line, so that it can be put back. What the pods read is then compared with what the borrowing pod read
+# before the write, never taken at first sight: a lending its borrowed.json named then (the one replaced, or one the
+# backend's resync dropped and the kubelet had yet to take out) is first seen gone, and only then is the lending
+# written, so the controller makes its secret anew. Then the run waits, up to two minutes, until borrowed.json names the
+# lending from its version at its address, and up to two more until each lending pod knows that secret: its entry
+# answers it with 401 when sent no token, the token being judged after the secret. The kubelet refreshes each pod's
+# Secret files in its own time, about a minute. Without --lend both lendings must stand already, each lending --tool.
+# --withdraw removes the borrowing airlock's entry from both Airlocks at the end, whatever wrote it (the whole block
+# when no other entry remains), reads them back, and waits until borrowed.json names neither; a run that fails withdraws
+# too, without the wait. On an install with the backend, the backend writes each Airlock whole at each resync
 # (AISOLATE_CLUSTER_RESYNC, five minutes by default), which drops a lending written by hand: so each step that sends a
 # request reads the lending Airlock first, and with --lend writes a dropped lending again and waits as above, which the
 # step's line says; without --lend that step fails, naming the resync.
@@ -53,7 +65,9 @@
 # lines' ts), so a line of an earlier run never counts; each count is taken once the list has stopped growing, not at
 # first sight: up to 60 s for the line awaited, then 5 s for one too many, as the door's run waits. "No line" is counted
 # too: step 4 counts the lending airlock's lines before its request and again after three times what step 3's line took
-# to arrive, at least 10 s and at most 60 s, by when a line the 404 had written would be there. Steps 5 and 6 find the
+# to arrive, at least 10 s and at most 60 s, by when a line the 404 had written would be there; right after its 404 it
+# sends the right secret with no token, which must still get 401 (and writes no line): a lending gone in between would
+# give the changed secret its 404 as well. Steps 5 and 6 find the
 # airlock's lines grown by exactly the one refusal, so the outsider's list left none. The start is this machine's clock
 # and ts the pods': the window assumes the two agree within a few seconds, as on a kind cluster on this machine; against
 # a remote cluster, check its nodes' clocks first. The lines are sealed, so the install must seal (platform.audit.text:
@@ -120,9 +134,10 @@
 # eric@example.com (Eric Lindholm), with the role employee, and an outsider with no role, such as jasmine@example.com.
 #
 # Preconditions: uv (which brings Python 3.13 and the pinned httpx2), helm and kubectl with exec into the namespace's
-# pods (and, for --lend and --withdraw, patch of its Airlocks), the three versions running, and a person, an outsider,
-# a client and an auditor as above. A lending pod makes a person's audit key at their first sealed line when they have
-# none: a 503 "audit unavailable" there is a step's FAIL, not retried.
+# pods (and, for --lend and --withdraw, patch of its Airlocks), an Airlock resource definition with spec.lending (see
+# The lendings), the three versions running, and a person, an outsider, a client and an auditor as above. A lending pod
+# makes a person's audit key at their first sealed line when they have none: a 503 "audit unavailable" there is a
+# step's FAIL, not retried.
 # Exit status: 0 when every step passes, 1 at the first FAIL, 2 for a usage or precondition error.
 # Checked with uvx ruff@0.17.6 check scripts/e2e-lending-entry.py.
 import argparse
@@ -139,6 +154,7 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx2
 
@@ -158,10 +174,14 @@ NOT_FOUND = '{"status":404,"title":"Not Found"}'
 FRAMING = {"content-type", "content-length", "date", "connection", "keep-alive", "transfer-encoding"}
 # The pod's own empty result for a person the lending airlock does not admit (entry.json, no-role-calls): its
 # rule_version is the lending version's revision
-SILENT =('{{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":{},"rules":[],"sql_hash":"",'
+SILENT = ('{{"entity":"","row_count":0,"columns":[],"rows":[],"rule_version":{},"rules":[],"sql_hash":"",'
           '"labels":null,"obligations_hash":"","data_source":null}}')
 # How long the kubelet may take to refresh a pod's Secret files, and then some
 REFRESH = 120
+# The Airlock resource definition, as this repository's crds/airlocks.yaml names it, which holds spec.lending; the
+# chart's copy is a release's, and an install keeps the one it was first installed with
+CRD = "airlocks.aisolate.dev"
+CRD_FILE = Path(__file__).resolve().parent.parent / "crds" / "airlocks.yaml"
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
 # A lending's secret is 43 characters of the base64url alphabet; no name of the cluster's has a capital in it
 SECRET_FORM = re.compile(r"(?<![A-Za-z0-9_-])(?=[a-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
@@ -236,7 +256,9 @@ def log(message: str) -> None:
 
 
 def short(value, limit: int = 400) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    """The value as text, cut to the limit once its tokens and secrets are replaced: cut first, a part of one would
+    survive the cut and no longer be recognised."""
+    text = scrub(value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False))
     return text if len(text) <= limit else text[:limit] + "…"
 
 
@@ -269,10 +291,33 @@ def lending_of(airlock: dict) -> dict:
 
 def entry_for(airlock: dict, borrower: Version) -> dict | None:
     """The lending Airlock's entry for the borrowing airlock, in its space; None when it has none."""
-    for entry in lending_of(airlock).get("to") or []:
-        if isinstance(entry, dict) and (entry.get("space"), entry.get("airlock")) == (borrower.space, borrower.airlock):
-            return entry
-    return None
+    return next((entry for entry in lending_of(airlock).get("to") or [] if is_borrower(entry, borrower)), None)
+
+
+def lends_exactly(airlock: dict, lender: Version, borrower: Version, tool: str) -> bool:
+    """The Airlock holds the very lending --lend writes: nothing to write."""
+    entry = entry_for(airlock, borrower)
+    return lending_of(airlock).get("version") == lender.name and entry is not None and entry.get("tools") == [tool]
+
+
+def described_lending(airlock: dict, borrower: Version) -> str:
+    """What a lending Airlock lends the borrowing airlock, its version and tools: all it says of a lending."""
+    entry = entry_for(airlock, borrower) or {}
+    return (f"Airlock {airlock['metadata']['name']} lent {', '.join(map(str, entry.get('tools') or [])) or 'no tool'} "
+            f"to {borrower.space}/{borrower.airlock} from version {lending_of(airlock).get('version')}")
+
+
+def crd_lends(crd: dict) -> bool:
+    """Whether every served version of the Airlock resource definition keeps spec.lending: the API server drops a
+    field its schema lacks, unless the schema keeps unknown fields."""
+    served = [v for v in (crd.get("spec") or {}).get("versions") or [] if isinstance(v, dict) and v.get("served")]
+
+    def keeps(version: dict) -> bool:
+        spec = ((((version.get("schema") or {}).get("openAPIV3Schema") or {}).get("properties") or {}).get("spec")
+                or {})
+        return "lending" in (spec.get("properties") or {}) or spec.get("x-kubernetes-preserve-unknown-fields") is True
+
+    return bool(served) and all(keeps(v) for v in served)
 
 
 def lends(airlock: dict, lender: Version, borrower: Version, tool: str) -> bool:
@@ -281,11 +326,22 @@ def lends(airlock: dict, lender: Version, borrower: Version, tool: str) -> bool:
             and tool in (entry.get("tools") or []))
 
 
+def is_borrower(entry, borrower: Version) -> bool:
+    """An entry is the borrowing airlock's by its space and its id, as the controller reads it."""
+    return isinstance(entry, dict) and (entry.get("space"), entry.get("airlock")) == (borrower.space, borrower.airlock)
+
+
 def lending_patch(airlock: dict, lender: Version, borrower: Version, tool: str) -> dict:
     """The merge patch that lends the tool to the borrowing airlock from the lending version, the entries for other
     airlocks kept. Over the resourceVersion read: a change written since is a conflict, not lost."""
     lending = lending_of(airlock)
-    others = [e for e in lending.get("to") or [] if not (isinstance(e, dict) and e.get("airlock") == borrower.airlock)]
+    others = [e for e in lending.get("to") or [] if not is_borrower(e, borrower)]
+    namesake = [e.get("space") for e in others if isinstance(e, dict) and e.get("airlock") == borrower.airlock]
+    if namesake:
+        # One entry per airlock id, whatever its space: a second would make the loader refuse the whole block
+        raise Precondition(f"Airlock {lender.airlock} lends to an airlock {borrower.airlock} of space {namesake[0]}, "
+                           f"not {borrower.space}: --lend would write a second entry for that id, which the loader "
+                           "refuses; remove that entry first")
     if others and lending.get("version") not in (None, lender.name):
         raise Precondition(f"Airlock {lender.airlock} lends from version {lending.get('version')} to "
                            f"{[e.get('airlock') for e in others if isinstance(e, dict)]}: --lend would lend those from "
@@ -300,7 +356,7 @@ def withdrawal_patch(airlock: dict, borrower: Version) -> dict | None:
     Airlock has no such entry."""
     lending = lending_of(airlock)
     to = lending.get("to") or []
-    rest = [e for e in to if not (isinstance(e, dict) and e.get("airlock") == borrower.airlock)]
+    rest = [e for e in to if not is_borrower(e, borrower)]
     if len(rest) == len(to):
         return None
     return {"metadata": {"resourceVersion": airlock["metadata"]["resourceVersion"]},
@@ -439,17 +495,20 @@ async def in_pod(job: dict, transport=None) -> str:
                 "texts": [getattr(block, "text", None) for block in result.content],
                 "structured": result.structured_content, "meta": result.meta}
 
+    def hide(text: str) -> str:
+        for value in hidden:
+            text = text.replace(value, "<hidden>")
+        return text
+
     try:
         outcome = {"ok": True, **await work()}
     # Whatever stopped the job is its answer, with its trace: the script reads it as the step's FAIL, its secrets
-    # replaced below, where a trace the interpreter printed would hold them as they are.
+    # replaced, where a trace the interpreter printed would hold them as they are. Replaced before the trace is cut:
+    # a value the cut split would no longer be found.
     except Exception as failure:  # noqa: BLE001
-        outcome = {"ok": False, "error": f"{type(failure).__name__}: {failure}",
-                   "trace": traceback.format_exc()[-4000:]}
-    text = json.dumps(outcome, ensure_ascii=False, default=str)
-    for value in hidden:
-        text = text.replace(value, "<hidden>")
-    return text
+        outcome = {"ok": False, "error": hide(f"{type(failure).__name__}: {failure}"),
+                   "trace": hide(traceback.format_exc())[-4000:]}
+    return hide(json.dumps(outcome, ensure_ascii=False, default=str))
 
 
 CLIENT = inspect.getsource(in_pod)
@@ -475,6 +534,12 @@ class Run:
     users: dict = field(default_factory=dict)
     packages: dict = field(default_factory=dict)
     probes_lending: bool = True
+    # Whether the install's Airlock resource definition keeps spec.lending; None when this user cannot read it
+    crd_lends: bool | None = None
+    # Per lending airlock, the lending to the borrowing airlock that stood before the run and that it changes or removes
+    replaced: dict = field(default_factory=dict)
+    # Said before the first step
+    notes: list = field(default_factory=list)
 
     # Fresh for each use: a token lives minutes, and the run may last longer.
     async def token(self, http: httpx2.AsyncClient, who: str) -> str:
@@ -513,14 +578,46 @@ class Run:
     async def kubectl(self, *words: str) -> str:
         command = self.kubectl_command(*words)
         log("$ " + " ".join(command))
-        done = await asyncio.to_thread(subprocess.run, command, check=False, capture_output=True, text=True,
-                                       timeout=120)
+        try:
+            done = await asyncio.to_thread(subprocess.run, command, check=False, capture_output=True, text=True,
+                                           timeout=120)
+        except subprocess.TimeoutExpired:
+            raise Failed(f"kubectl {' '.join(words[:3])}… gave no answer in 120 s") from None
         if done.returncode != 0:
             raise Failed(f"kubectl {' '.join(words[:3])}… exited {done.returncode}: {short(done.stderr.strip(), 600)}")
+        # A warning comes on standard error with exit 0: an unknown field the API server dropped, for one
+        if done.stderr.strip():
+            log(f"kubectl {' '.join(words[:3])}… said: {short(done.stderr.strip(), 600)}")
         return done.stdout
 
+    async def kube_json(self, *words: str) -> dict:
+        text = await self.kubectl(*words)
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise Failed(f"kubectl {' '.join(words[:3])}… answered no JSON: {short(text, 300)}") from None
+
     async def resource(self, kind: str, name: str = "") -> dict:
-        return json.loads(await self.kubectl("get", f"{kind}.aisolate.dev", *([name] if name else []), "-o", "json"))
+        return await self.kube_json("get", f"{kind}.aisolate.dev", *([name] if name else []), "-o", "json")
+
+    def fate(self, changed: bool, done: bool) -> str:
+        """What the run does, or did, to a lending to the borrowing airlock that stood before it: --lend replaces one
+        that differs from its own, --withdraw removes it."""
+        tool = self.args.tool
+        what = ([("--lend replaced it with " if done else "--lend replaces it with ") + f"{tool} alone"] if changed
+                else []) + ([("--withdraw removed it" if done else "--withdraw removes it at the end")]
+                            if self.args.withdraw else [])
+        return " and ".join(what)
+
+    def crd_advice(self, lead: str = "has no spec.lending") -> str:
+        """What to run when the install's Airlock resource definition has no spec.lending, and why; ``lead`` says how
+        sure the run is that it has none."""
+        context = f" --context {self.args.kube_context}" if self.args.kube_context else ""
+        return (f"the install's Airlock resource definition ({CRD}) {lead}: a chart whose CRDs predate the field "
+                "installs one without it, which helm upgrade never updates, and the API server then drops spec.lending "
+                "from every write, so no lending can be written or held. Apply this repository's, as the chart's "
+                f"README says CRDs are updated, then run again: kubectl{context} apply --server-side --force-conflicts "
+                f"-f {CRD_FILE}")
 
     async def client_in_pod(self, job: dict) -> dict:
         """The client's answer to one job, run in the borrowing pod; the token, when the job has one, in the line
@@ -530,8 +627,11 @@ class Run:
             f"{short({k: v for k, v in job.items() if k != 'token'}, 600)}"
             + (", a token" if job.get("token") else ""))
         sent = json.dumps({"source": CLIENT, "job": job}) + "\n"
-        done = await asyncio.to_thread(subprocess.run, command, input=sent, check=False, capture_output=True,
-                                       text=True, timeout=180)
+        try:
+            done = await asyncio.to_thread(subprocess.run, command, input=sent, check=False, capture_output=True,
+                                           text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise Failed(f"the client in {self.pod} gave no answer in 180 s") from None
         lines = done.stdout.strip().splitlines()
         try:
             outcome = json.loads(lines[-1]) if lines else None
@@ -656,75 +756,125 @@ class Run:
         if not self.args.lend:
             raise Failed(f"{lost}; rerun with --lend")
         log(f"{lost}: written again")
-        await self.write_lending(lender, airlock)
-        await self.wait_lent([lender])
-        return " (lent again first: the backend's resync had dropped the lending)"
+        return f" (lent again first, {await self.write_lendings([lender])})"
 
-    async def write_lending(self, lender: Version, airlock: dict) -> None:
-        try:
-            patch = lending_patch(airlock, lender, self.borrower, self.args.tool)
-        except Precondition as refused:
-            raise Failed(str(refused)) from None
+    async def patch(self, lender: Version, patch: dict, holds, wanted: str) -> dict:
+        """One merge patch of a lending Airlock, then the Airlock read back: the API server takes a write that holds a
+        field its resource definition lacks, drops the field and says so on kubectl's standard error alone."""
         await self.kubectl("patch", "airlocks.aisolate.dev", lender.airlock, "--type", "merge", "-p", json.dumps(patch))
+        airlock = await self.resource("airlocks", lender.airlock)
+        if not holds(airlock):
+            cause = (self.crd_advice("most likely has no spec.lending, as kubectl's warning above may say")
+                     if self.crd_lends is not True else "something else wrote the Airlock meanwhile")
+            raise Failed(f"kubectl took the patch of Airlock {lender.airlock}, but read back its spec.lending is "
+                         f"{lending_of(airlock) or None}, not {wanted}: {cause}")
+        return airlock
 
-    async def wait_lent(self, lenders: list[Version]) -> str:
-        """Up to two minutes until borrowed.json names each lending, then up to two more until each entry knows the
-        secret borrowed.json holds."""
-        started, deadline = time.monotonic(), time.monotonic() + REFRESH
+    def named(self, probe: dict) -> dict:
+        """The lendings the borrowing pod's borrowed.json names, by lending space and airlock."""
+        return {(e.get("space"), e.get("airlock")): e for e in probe["entries"]}
+
+    async def wait_for(self, lenders: list[Version], pending, failure, standing: bool = False) -> float:
+        """Probes the borrowing pod every five seconds, up to REFRESH seconds, until ``pending`` finds nothing left in
+        what it reads; ``failure`` says what was left at the deadline. ``standing``: each lending Airlock must still
+        hold the lending meanwhile, which the backend's resync may drop again. The seconds it took."""
+        started = time.monotonic()
         while True:
-            probe = await self.probe(lenders)
-            named = {(e.get("space"), e.get("airlock")): e for e in probe["entries"]}
-            missing = [v.path for v in lenders if (named.get((v.space, v.airlock)) or {}).get("version") != v.name]
-            if not missing:
-                break
-            if time.monotonic() > deadline:
-                raise Failed(f"after {REFRESH} s the borrowing pod's borrowed.json names {sorted(named)}, no lending "
-                             f"of {missing}: the lending Airlock's problems below say why")
+            left = pending(await self.probe(lenders))
+            if not left:
+                return time.monotonic() - started
+            for v in lenders if standing else []:
+                if not lends(await self.resource("airlocks", v.airlock), v, self.borrower, self.args.tool):
+                    raise Failed(f"Airlock {v.airlock} lost the lending while the run waited for the pods to read it: "
+                                 "the backend's resync (AISOLATE_CLUSTER_RESYNC) wrote it whole again; run again")
+            if time.monotonic() - started > REFRESH:
+                raise Failed(failure(left))
             await asyncio.sleep(5)
-        named_at, deadline = time.monotonic(), time.monotonic() + REFRESH
-        while True:
-            statuses = probe["statuses"]
-            pending = {v.path: statuses.get(f"{v.space}/{v.airlock}") for v in lenders
-                       if statuses.get(f"{v.space}/{v.airlock}") != 401}
-            if not pending:
-                return (f"borrowed.json named {'both lendings' if len(lenders) > 1 else 'the lending'} after "
-                        f"{named_at - started:.0f} s, and each entry answered the secret with 401 when sent no token "
-                        f"after {time.monotonic() - started:.0f} s")
-            if time.monotonic() > deadline:
-                raise Failed(f"after {REFRESH} s more, the entry answers the secret borrowed.json holds, sent with no "
-                             f"token, with {pending}, not 401: the lending pod's lent.json does not hold its hash")
-            await asyncio.sleep(5)
-            probe = await self.probe(lenders)
+
+    async def write_lendings(self, lenders: list[Version]) -> str:
+        """Lends --tool to the borrowing airlock from each lending version, then waits until both pods read that
+        lending. What the pods read is compared with what the borrowing pod read before the first write, never taken
+        at first sight: a lending its borrowed.json named then (the one the run replaces, or the one the backend's
+        resync dropped while the kubelet had yet to refresh the file) is first seen gone, and only then is the lending
+        written, so the controller makes its secret anew and the entry the wait finds next holds that secret, which
+        the lending pod must then know. A lending the Airlock holds already as the run would write it is waited for
+        as it stands. Says what it did, for the step's line."""
+        b, tool = self.borrower, self.args.tool
+        before = self.named(await self.probe(lenders))
+        writing, done = [], []
+        for lender in lenders:
+            airlock = await self.resource("airlocks", lender.airlock)
+            if lends_exactly(airlock, lender, b, tool):
+                done.append(f"{lender.airlock} lent so already")
+                continue
+            writing.append(lender)
+            if entry_for(airlock, b) is not None:
+                if self.replaced.get(lender.airlock, ("", False))[1] is False:
+                    self.replaced[lender.airlock] = (described_lending(airlock, b), True)
+                await self.patch(lender, withdrawal_patch(airlock, b), lambda a: entry_for(a, b) is None,
+                                 f"without an entry for {b.airlock}")
+        stale = [v for v in writing if (v.space, v.airlock) in before]
+        if stale:
+            took = await self.wait_for(
+                stale, lambda probe: [v.path for v in stale if (v.space, v.airlock) in self.named(probe)],
+                lambda left: f"after {REFRESH} s the borrowing pod's borrowed.json still names the lending of {left} "
+                             "it named before the write")
+            done.append(f"the lending of {', '.join(v.airlock for v in stale)} borrowed.json named before seen gone "
+                        f"after {took:.0f} s")
+        for lender in writing:
+            try:
+                patch = lending_patch(await self.resource("airlocks", lender.airlock), lender, b, tool)
+            except Precondition as refused:
+                raise Failed(str(refused)) from None
+            await self.patch(lender, patch, lambda a, v=lender: lends_exactly(a, v, b, tool),
+                             f"lending {tool} to {b.space}/{b.airlock} from {lender.name}")
+            done.append(f"{lender.airlock} written and read back")
+
+        def unnamed(probe: dict) -> list[str]:
+            named = self.named(probe)
+            return [v.path for v in lenders
+                    if ((named.get((v.space, v.airlock)) or {}).get("version"),
+                        (named.get((v.space, v.airlock)) or {}).get("url")) != (v.name, v.url)]
+
+        def unknown(probe: dict) -> dict:
+            return {v.path: probe["statuses"].get(f"{v.space}/{v.airlock}") for v in lenders
+                    if probe["statuses"].get(f"{v.space}/{v.airlock}") != 401}
+
+        named_after = await self.wait_for(
+            lenders, unnamed, standing=True,
+            failure=lambda left: f"after {REFRESH} s the borrowing pod's borrowed.json names no lending of {left} from "
+                                 "its version at its address: the lending Airlock's problems below say why")
+        known_after = await self.wait_for(
+            lenders, unknown, standing=True,
+            failure=lambda left: f"after {REFRESH} s more, the entry answers the secret borrowed.json holds, sent with "
+                                 f"no token, with {left}, not 401: the lending pod's lent.json does not hold its hash")
+        return (f"{'; '.join(done)}; borrowed.json named {'both lendings' if len(lenders) > 1 else 'the lending'} "
+                f"after {named_after:.0f} s more, and each entry answered its secret with 401 when sent no token after "
+                f"{known_after:.0f} s more")
 
     async def lend(self) -> str:
-        for lender in self.lenders:
-            await self.write_lending(lender, await self.resource("airlocks", lender.airlock))
         return (f"the spec.lending of {' and of '.join(v.airlock for v in self.lenders)} each lends {self.args.tool} "
-                f"to {self.borrower.space}/{self.borrower.airlock}; {await self.wait_lent(self.lenders)}")
+                f"to {self.borrower.space}/{self.borrower.airlock}: {await self.write_lendings(self.lenders)}")
 
     async def remove_lendings(self) -> list[str]:
         removed = []
         for lender in self.lenders:
-            patch = withdrawal_patch(await self.resource("airlocks", lender.airlock), self.borrower)
+            airlock = await self.resource("airlocks", lender.airlock)
+            patch = withdrawal_patch(airlock, self.borrower)
             if patch is not None:
-                await self.kubectl("patch", "airlocks.aisolate.dev", lender.airlock, "--type", "merge", "-p",
-                                   json.dumps(patch))
+                await self.patch(lender, patch, lambda a: entry_for(a, self.borrower) is None,
+                                 f"without an entry for {self.borrower.airlock}")
                 removed.append(lender.airlock)
         return removed
 
     async def withdraw(self) -> str:
         removed = await self.remove_lendings()
-        started, deadline = time.monotonic(), time.monotonic() + REFRESH
-        while True:
-            named = {(e.get("space"), e.get("airlock")) for e in (await self.probe(self.lenders))["entries"]}
-            left = [v.path for v in self.lenders if (v.space, v.airlock) in named]
-            if not left:
-                break
-            if time.monotonic() > deadline:
-                raise Failed(f"after {REFRESH} s the borrowing pod's borrowed.json still names the lending of {left}")
-            await asyncio.sleep(5)
-        return (f"the entry for {self.borrower.airlock} removed from {removed or 'neither Airlock (none held one)'}; "
-                f"borrowed.json names neither lending after {time.monotonic() - started:.0f} s")
+        took = await self.wait_for(
+            self.lenders,
+            lambda probe: [v.path for v in self.lenders if (v.space, v.airlock) in self.named(probe)],
+            lambda left: f"after {REFRESH} s the borrowing pod's borrowed.json still names the lending of {left}")
+        return (f"the entry for {self.borrower.airlock} removed from {removed or 'neither Airlock (none held one)'} "
+                f"and read back; borrowed.json names neither lending after {took:.0f} s")
 
     async def lists(self, lender: Version) -> str:
         again = await self.still_lent(lender)
@@ -739,8 +889,11 @@ class Run:
             raise Failed(f"the entry names itself {outcome['server']}, not {lender.space}/{lender.airlock} "
                          f"{lender.name}")
         if outcome["tools"] != lender.lent:
+            # A person the lending airlock does not admit lists no tools, and is told nothing more
+            hint = (f": {self.person} may hold no role the lending airlock or its space lists (E2E_PERSON_*, see the "
+                    "header), and a person the entry does not admit lists no tools" if outcome["tools"] == [] else "")
             raise Failed(f"the entry lists {outcome['tools']}; the tools lent to {self.borrower.airlock} that the "
-                         f"version lists, in the lending's order, are {lender.lent}")
+                         f"version lists, in the lending's order, are {lender.lent}{hint}")
         return (f"from {self.pod}: borrowed.json's url {lender.url} and a secret of 43 characters; protocol "
                 f"{outcome['protocol']}, the requests {', '.join(outcome['requests'])}; the tools {outcome['tools']}, "
                 f"those lent in the lending's order{again}")
@@ -809,6 +962,12 @@ class Run:
         pods = [name for name in names if name not in FRAMING]
         if pods:
             raise Failed(f"the 404 carries {pods}, a header of the pod's: the headers {names}")
+        # The control: the right secret, at once and with no token, is still proven (401, judged after the secret, and
+        # no line). A lending gone in between would answer the changed secret's 404 as well, which then proves nothing.
+        control = (await self.probe([lender]))["statuses"].get(f"{lender.space}/{lender.airlock}")
+        if control != 401:
+            raise Failed(f"the right secret, sent right after with no token, answered {control}, not 401: the lending "
+                         "did not stand when the changed secret got its 404, which then proves nothing")
         # Long enough for a line to arrive: three times what step 3's took, at least the door's settling and then some
         wait = min(60.0, max(10.0, 3 * lender.arrival))
         await asyncio.sleep(wait)
@@ -817,8 +976,8 @@ class Run:
         if after != before:
             raise Failed(f"the lending airlock's lines since {self.start} went from {before} to {after}")
         return (f"404, Content-Type application/problem+json, the body {NOT_FOUND}, the headers {names}: no challenge, "
-                f"no x-aisolate-revision; the lines of {lender.airlock} since the start, {before} before and still "
-                f"{after} {wait:.0f} s after{again}")
+                f"no x-aisolate-revision; the right secret right after, with no token: 401; the lines of "
+                f"{lender.airlock} since the start, {before} before and still {after} {wait:.0f} s after{again}")
 
     async def outsider_refused(self, lender: Version) -> str:
         again = await self.still_lent(lender)
@@ -1016,10 +1175,19 @@ async def prepare(args: argparse.Namespace) -> Run:
 
 
 async def cluster(run: Run) -> None:
-    """What the run reads of the cluster before its first step: the three versions, the lendings, the pods, the
-    release's test values, and the client run once in the borrowing pod."""
+    """What the run reads of the cluster before its first step: the Airlock resource definition, the three versions,
+    the lendings, the pods, the release's test values, and the client run once in the borrowing pod."""
     args, borrower, lenders = run.args, run.borrower, run.lenders
-    versions = (await run.resource("airlockversions"))["items"]
+    # A definition without spec.lending drops the field from every write, so no lending is written or held: said here,
+    # before a patch kubectl would take and an API server would empty. A user who may not read it gets the read-back.
+    try:
+        run.crd_lends = crd_lends(await run.kube_json("get", "customresourcedefinitions", CRD, "-o", "json"))
+    except Failed as unread:
+        run.notes.append(f"the Airlock resource definition ({CRD}) could not be read, {unread}; each patch is read "
+                         "back instead")
+    if run.crd_lends is False:
+        raise Precondition(run.crd_advice())
+    versions = (await run.resource("airlockversions")).get("items") or []
     documents = {v.runtime: the_version(versions, v) for v in (borrower, *lenders)}
     for v in (borrower, *lenders):
         airlock = await run.resource("airlocks", v.airlock)
@@ -1041,14 +1209,21 @@ async def cluster(run: Run) -> None:
         v.tools = own_tools(documents[v.runtime])
         if args.tool not in v.tools:
             raise Precondition(f"{v.path} lists the tools {v.tools}, without {args.tool}")
+        # A lending to the borrowing airlock that the run will change or remove: said before the first step and in
+        # the last line, what it lent and from which version, so that it can be put back
+        changed = args.lend and not lends_exactly(airlock, v, borrower, args.tool)
+        if entry_for(airlock, borrower) is not None and (changed or args.withdraw):
+            run.replaced[v.airlock] = (described_lending(airlock, borrower), changed)
         if args.lend:
             lending_patch(airlock, v, borrower, args.tool)  # refuses what --lend must not overwrite
             lent = [args.tool]
         elif lends(airlock, v, borrower, args.tool):
             lent = list(entry_for(airlock, borrower).get("tools") or [])
         else:
+            unread = (f"; or {run.crd_advice('could not be read and may have no spec.lending')}"
+                      if run.crd_lends is None else "")
             raise Precondition(f"Airlock {v.airlock} does not lend {args.tool} to {borrower.space}/{borrower.airlock} "
-                               f"from {v.name} (its spec.lending: {lending_of(airlock) or None}): pass --lend")
+                               f"from {v.name} (its spec.lending: {lending_of(airlock) or None}): pass --lend{unread}")
         # What the entry lists: the tools lent that the version lists, in the lending's order
         v.lent = [t for t in lent if t in v.tools]
         v.unlent = next((t for t in v.tools if t not in lent), "")
@@ -1058,7 +1233,7 @@ async def cluster(run: Run) -> None:
 
     # The pods: one of the borrowing version to run the client in, one of each lending version to answer it
     for v in (borrower, *lenders):
-        pods = json.loads(await run.kubectl("get", "pods", "-l", v.selector, "-o", "json"))["items"]
+        pods = (await run.kube_json("get", "pods", "-l", v.selector, "-o", "json")).get("items") or []
         ready = [p["metadata"]["name"] for p in pods
                  if (p.get("status") or {}).get("phase") == "Running" and not p["metadata"].get("deletionTimestamp")
                  and all(c.get("ready") for c in (p.get("status") or {}).get("containerStatuses") or [{}])]
@@ -1068,12 +1243,20 @@ async def cluster(run: Run) -> None:
             run.pod = ready[0]
 
     # helm test probes the Services the release's values name: without them, it would report them skipped and pass.
-    done = await asyncio.to_thread(subprocess.run, ["helm", "get", "values", args.release, "-n", args.namespace, "-a",
-                                                    "-o", "json", *run.kube("--kube-context")],
-                                   check=False, capture_output=True, text=True)
+    try:
+        done = await asyncio.to_thread(subprocess.run, ["helm", "get", "values", args.release, "-n", args.namespace,
+                                                        "-a", "-o", "json", *run.kube("--kube-context")],
+                                       check=False, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Precondition(f"helm get values {args.release} -n {args.namespace} gave no answer in 120 s") from None
     if done.returncode != 0:
-        raise Precondition(f"helm get values {args.release} -n {args.namespace}: {done.stderr.strip()}")
-    run.probes_lending = helm_values(json.loads(done.stdout) or {}, lenders, args.release)
+        raise Precondition(f"helm get values {args.release} -n {args.namespace}: {short(done.stderr.strip(), 600)}")
+    try:
+        values = json.loads(done.stdout)
+    except ValueError:
+        raise Precondition(f"helm get values {args.release} -n {args.namespace} answered no JSON: "
+                           f"{short(done.stdout, 300)}") from None
+    run.probes_lending = helm_values(values if isinstance(values, dict) else {}, lenders, args.release)
 
     # The client, once, with no token: the pod runs it and reads borrowed.json
     try:
@@ -1128,6 +1311,10 @@ async def main() -> None:
     print(f"the lending entry end to end from {run.pod}, an airlock pod of {b.path} (mcp {run.packages.get('mcp')}, "
           f"httpx2 {run.packages.get('httpx2')}): {run.person} with a role at both lending airlocks and {run.outsider} "
           f"with none, through {run.client}; the audit as {run.auditor} since {run.start}")
+    for note in run.notes:
+        print(scrub(f"note: {note}"))
+    for lent, changed in run.replaced.values():
+        print(f"note: before the run, {lent}; {run.fate(changed, done=False)}")
     try:
         if args.lend:
             await step(run, f"lend: {' and '.join(v.path for v in run.lenders)} lend {args.tool} to {b.space}/"
@@ -1146,8 +1333,10 @@ async def main() -> None:
                             "reason role", lambda v=v: run.outsider_refused(v), v)
             await step(run, f"{at} 6. {v.unlent}, listed and not lent: -32602, one refusal line, reason tool",
                        lambda v=v: run.tool_refused(v), v)
-        await step(run, "7. helm test: both MCP servers unreachable but from their own airlock pods, both lending "
-                        "ports but from a borrowing airlock's", run.helm_test)
+        ports = ("both lending ports but from a borrowing airlock's" if run.probes_lending
+                 else "the lending ports not probed, the chart having no test.lendingServices")
+        await step(run, f"7. helm test: both MCP servers unreachable but from their own airlock pods, {ports}",
+                   run.helm_test)
         if args.withdraw:
             await step(run, f"withdraw: neither lends to {b.space}/{b.airlock}; borrowed.json names neither",
                        run.withdraw)
@@ -1164,16 +1353,20 @@ async def main() -> None:
             print(f"left behind: the lendings to {b.airlock} --lend wrote on the Airlocks of "
                   f"{' and '.join(v.airlock for v in run.lenders)}, until a run with --withdraw or the backend's next "
                   "resync")
+        for lent, _ in run.replaced.values():
+            print(f"before the run, {lent}: the run may have changed or removed it, to be put back by hand")
         sys.exit(1)
     lendings = {(True, True): "the two lendings written for the run and withdrawn",
                 (True, False): "the two lendings still on the Airlocks, until a run with --withdraw or the backend's "
                                "next resync",
                 (False, True): "the two lendings withdrawn",
                 (False, False): "the lendings as they were"}[(args.lend, args.withdraw)]
+    before = "".join(f"; before the run, {lent}, and {run.fate(changed, done=True)}, to be put back by hand"
+                     for lent, changed in run.replaced.values())
     print(f"PASS the lending entry end to end ({time.monotonic() - began:.0f}s); left behind: per lending version one "
           "tool_call line and two refusal lines (reasons role and tool), and one call against the person's limit at "
           f"that version's door for a minute; the person's and the outsider's audit keys when they had none; "
-          f"{lendings}")
+          f"{lendings}{before}")
 
 
 if __name__ == "__main__":

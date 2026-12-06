@@ -113,15 +113,24 @@ lending port answers those pods alone: it sends a small MCP client on standard i
 pod of a borrowing version with Python code, where the client reads each lending's address and secret from the pod's
 `borrowed.json`. For a Java and a Python lending version, the client lists exactly the tools lent and calls one that
 reads the person's rows, which leaves one sealed `tool_call` line naming the borrower; the same request with the
-secret's last character changed is the lending port's 404, with no header of the pod's and no line; an outsider lists
-no tools and is answered with an empty result and a `refusal` line, reason `role`; a tool the version lists and does
-not lend is refused with a `refusal` line, reason `tool`; and `helm test` finds both MCP servers unreachable but from
-their own airlock pods, and both lending ports from a pod that borrows nothing. `--lend` writes the two lendings on the
-lending `Airlock`s for the run and `--withdraw` removes them at its end; on an install with the backend, whose resync
-drops a lending written by hand within five minutes, the run writes a dropped lending again. It needs an install with
-the chart that seals and `kubectl exec` into its namespace, but no model, and CI does not run it; its header names its
-options, the person, the outsider and the auditor it signs in as, and what it leaves behind. No token, and no lending's
-secret, is on a command line or in its output. Lint it with `uvx ruff@0.17.6 check scripts/e2e-lending-entry.py`.
+secret's last character changed is the lending port's 404, with no header of the pod's and no line, while the right
+secret is still proven; an outsider lists no tools and is answered with an empty result and a `refusal` line, reason
+`role`; a tool the version lists and does not lend is refused with a `refusal` line, reason `tool`; and `helm test`
+finds both MCP servers unreachable but from their own airlock pods and, when the release's chart has
+`test.lendingServices`, both lending ports from a pod that borrows nothing (on an older chart the run says that half
+was not checked). `--lend` writes the two lendings on the lending `Airlock`s for the run, reading each back, and
+`--withdraw` removes them at its end; a lending to the borrowing airlock that stood before the run and that it changes
+or removes is named, so that it can be put back; on an install with the backend, whose resync drops a lending written
+by hand within five minutes, the run writes a dropped lending again. It needs an install with the chart that seals and
+`kubectl exec` into its namespace, but no model, and CI does not run it; its header names its options, the person, the
+outsider and the auditor it signs in as, and what it leaves behind. The install's `Airlock` resource definition must
+have `spec.lending`: the chart installs its CRDs on the first install alone, and one that predates the field drops it
+from every write, which the run checks first and refuses; apply this repository's with `kubectl apply --server-side
+--force-conflicts -f crds/airlocks.yaml`. The chart's demo users realm has `aisolate-chat`, the default client, but its
+demo cast matches no row of the template's database: the person must be a user whose e-mail is one, such as
+`eric@example.com` with the role `employee`, and the outsider a user with no role, such as `jasmine@example.com`. No
+token, and no lending's secret, is on a command line or in its output. Lint it with
+`uvx ruff@0.17.6 check scripts/e2e-lending-entry.py`.
 
 The gateway has two opt-in proofs of its own, neither run in CI:
 
