@@ -144,6 +144,32 @@ describe("messagesFrom", () => {
     expect(answer.grounded).toBe(false);
   });
 
+  it("givenTheHistorysToolErrors_whenOneHasNoCall_thenItIsUnavailable", () => {
+    // Arrange: one borrowed tool not offered, and one borrowed call that failed
+    const told: AnswerDocument = {
+      ...salary,
+      tool_errors: [
+        { call_id: null, tool: "budget/read_budget", error: "not_lent" },
+        { call_id: "call-1", tool: "hr-contracts/read_headcount", error: "lender_unreachable" },
+        { call_id: null, tool: "hr-contracts/read_salaries", error: "lender_unreachable" },
+      ],
+    };
+    // Act
+    const [, answer] = messagesFrom([{ ...READ.exchanges[0], answer: told }], ID);
+    // Assert
+    expect(answer.unavailable).toEqual([
+      { tool: "budget/read_budget", error: "not_lent" },
+      { tool: "hr-contracts/read_salaries", error: "lender_unreachable" },
+    ]);
+  });
+
+  it("givenAKeptAnswerWithoutToolErrors_whenRead_thenNothingIsUnavailable", () => {
+    // Act
+    const [, answer] = messagesFrom(READ.exchanges, ID);
+    // Assert
+    expect(answer).not.toHaveProperty("unavailable");
+  });
+
   it("givenAnAnswerThatWasNotKept_whenRead_thenTheQuestionAndThatItWasNotKept", () => {
     // Act
     const [, , question, answer] = messagesFrom(READ.exchanges, ID);

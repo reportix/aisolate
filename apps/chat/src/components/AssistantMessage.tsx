@@ -17,6 +17,7 @@ import {
   rehypeMarks,
   sourceRows,
   tableCard,
+  unavailableLines,
 } from "@/lib/provenance";
 import { checkLine, OUTCOMES } from "@/lib/trail";
 import { FigureMark, markOf, QuoteMark, SourceMark } from "./FigureMark";
@@ -155,7 +156,11 @@ export function AssistantMessage({
           {care.text.slice(care.text.indexOf(". ") + 1)}
         </p>
       )}
-      <Sources rows={rows} trail={care && !care.ok ? trail : undefined} />
+      <Sources
+        rows={rows}
+        unavailable={unavailableLines(m)}
+        trail={care && !care.ok ? trail : undefined}
+      />
       {care?.ok && (
         // The figures' provenance, a quiet line at the answer's end.
         <p className="mt-3 text-xs text-ink-tertiary">

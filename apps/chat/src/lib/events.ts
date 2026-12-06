@@ -32,6 +32,13 @@ export function reduce(m: Message, e: StreamEvent): Message {
       return { ...m, status: "streaming", toolCalls, evidence: [...m.evidence, evidence] };
     }
     case "tool_error":
+      // One that names no call is a borrowed tool the airlock could not offer: no row of a call
+      // would show it, and the person is to learn of it all the same.
+      if (!m.toolCalls.some((t) => t.id === e.call_id))
+        return {
+          ...m,
+          unavailable: [...(m.unavailable ?? []), { tool: e.tool, error: e.error }],
+        };
       return {
         ...m,
         toolCalls: m.toolCalls.map((t) =>

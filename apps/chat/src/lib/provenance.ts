@@ -266,14 +266,25 @@ export function citedCells(
 }
 
 /**
- * Why a call failed, in words, about whatever it talked to (a tool need not read data); a category
- * this build does not know reads as `failed`.
+ * Why a call failed, or a borrowed tool was not offered, in words, about whatever it talked to (a
+ * tool need not read data); a category this build does not know reads as `failed`.
  */
 const TOOL_ERRORS: Record<ToolError, string> = {
   login_refused: "the login was refused",
   unreachable: "could not be reached",
   failed: "did not complete",
+  not_lent: "is not available to this assistant right now",
+  lender_unreachable: "could not be reached through its airlock",
+  limit: "reached the limit of calls you may make in a minute",
 };
+
+// Own keys alone: a word such as "constructor" would otherwise read as what the object inherits.
+const errorWords = (error: string): string =>
+  Object.hasOwn(TOOL_ERRORS, error) ? TOOL_ERRORS[error as ToolError] : TOOL_ERRORS.failed;
+
+/** The borrowed tools the exchange could not offer, each "<tool> <words>", in the order told. */
+export const unavailableLines = (m: Message): string[] =>
+  (m.unavailable ?? []).map((u) => `${u.tool} ${errorWords(u.error)}`);
 
 /**
  * The answer's sources, numbered: the evidence it cites in reading order, then what else the
@@ -376,7 +387,7 @@ export function sourceRows(m: Message, cited: string[], userName?: string): Sour
         detail: c.error || running ? "" : "did not finish",
         call: { tool: c.tool, args: c.args },
         running,
-        error: c.error ? (TOOL_ERRORS[c.error] ?? TOOL_ERRORS.failed) : undefined,
+        error: c.error ? errorWords(c.error) : undefined,
       };
     });
   return [...evidenceRows, ...pending];

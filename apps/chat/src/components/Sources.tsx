@@ -7,10 +7,37 @@ import { PendingDot } from "./PendingDot";
 /**
  * Under the answer, the tools it used, folded under their count: one row per source in plain words,
  * numbered like the markers in the text, then the calls still running or that failed. A row opens
- * on the request the model sent and what came back, as the audit trail has them.
+ * on the request the model sent and what came back, as the audit trail has them. After them, the
+ * borrowed tools the exchange could not offer, one line each.
  */
-export function Sources({ rows, trail }: { rows: SourceRow[]; trail?: ReactNode }) {
-  if (rows.length === 0) return null;
+export function Sources({
+  rows,
+  unavailable = [],
+  trail,
+}: {
+  rows: SourceRow[];
+  unavailable?: string[];
+  trail?: ReactNode;
+}) {
+  if (rows.length === 0 && unavailable.length === 0) return null;
+  return (
+    <>
+      {rows.length > 0 && <Used rows={rows} trail={trail} />}
+      {unavailable.length > 0 && (
+        // Not folded with the tools used: none of them was, and the person is to learn that a
+        // source was unavailable without opening anything, even under a greeting.
+        <ul aria-label="Tools unavailable" className="mt-3 grid gap-1 text-xs text-ink-tertiary">
+          {unavailable.map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** The tools used, folded under their count. */
+function Used({ rows, trail }: { rows: SourceRow[]; trail?: ReactNode }) {
   return (
     <details aria-label="Tools used" className="group/sources mt-5">
       <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-xs font-medium text-ink-tertiary hover:text-ink-secondary [&::-webkit-details-marker]:hidden">

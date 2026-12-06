@@ -1,5 +1,12 @@
-/** Why a tool call could not read its data, as the airlock tells it: never the cause itself. */
-export type ToolError = "login_refused" | "unreachable" | "failed";
+/**
+ * Why a tool call could not read its data, or a borrowed tool was not offered, as the airlock tells
+ * it: never the cause itself. The last three are told of a borrowed tool alone.
+ */
+export type ToolError =
+  "login_refused" | "unreachable" | "failed" | "not_lent" | "lender_unreachable" | "limit";
+
+/** A borrowed tool the exchange could not offer: the documents' name ("budget/read_budget") and why. */
+export type Unavailable = { tool: string; error: ToolError };
 
 export type ToolCallInfo = {
   id: string;
@@ -131,7 +138,8 @@ export type Verdict = { handler: string; status: "PASS" | "WARN" | "FAIL"; note?
 export type StreamEvent =
   | { type: "tool_call"; id: string; tool: string; args: Record<string, unknown> }
   | ({ type: "evidence" } & Evidence)
-  | { type: "tool_error"; call_id: string; tool: string; error: ToolError }
+  // `call_id` null: a borrowed tool the airlock could not offer, told before any call.
+  | { type: "tool_error"; call_id: string | null; tool: string; error: ToolError }
   | { type: "answer_chunk"; content: string }
   | { type: "verification"; verdicts: Verdict[] }
   | ({ type: "done"; evidence_ids: string[]; grounded: boolean } & Partial<Grounding>)
@@ -149,4 +157,6 @@ export type Message = {
   grounded?: boolean;
   verdicts?: Verdict[];
   error?: string;
+  /** The borrowed tools the exchange could not offer, in the order the airlock told them. */
+  unavailable?: Unavailable[];
 } & Partial<Grounding>;
