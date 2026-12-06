@@ -155,6 +155,7 @@ import httpx2
 import lending_e2e
 from lending_e2e import (
     HIDDEN,
+    KUBELET,
     LOG,
     REFRESH,
     Dropped,
@@ -181,9 +182,6 @@ RUNTIME_PATH = re.compile(r"^(java|python)=([a-z0-9-]+)/([a-z0-9-]+)/([a-z0-9-]+
 PAIR = re.compile(r"^([a-z0-9-]+)=(.+)$", re.DOTALL)
 KEY_ID = re.compile(r"^pk_[0-9a-f]{16}$")
 HASH = re.compile(r"^[0-9a-f]{64}$")
-# The kubelet resyncs each pod every 60 to 90 seconds (its sync period, jittered by half) and refreshes its Secret files
-# then: whatever a lending Secret held this long ago, the pods read now
-KUBELET = 90
 # Asks of step 1 and tries of step 8; asks of the outsider in step 4
 ASKS = 3
 OUTSIDER_ASKS = 3

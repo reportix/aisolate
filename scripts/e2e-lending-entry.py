@@ -54,7 +54,9 @@
 # written, so the controller makes its secret anew. Then the run waits, up to two minutes, until borrowed.json names the
 # lending from its version at its address, and up to two more until each lending pod knows that secret: its entry
 # answers it with 401 when sent no token, the token being judged after the secret. The kubelet refreshes each pod's
-# Secret files in its own time, about a minute. Without --lend both lendings must stand already, each lending --tool.
+# Secret files in its own time, about a minute, and the lending version's MCP server, which reads lent.json from a
+# mount of its own and admits a lent call again by it, may read it after the airlock pod: so the run then waits until
+# the kubelet's 90 seconds since the write have passed (scripts/lending_e2e.py, KUBELET). Without --lend both lendings must stand already, each lending --tool.
 # --withdraw removes the borrowing airlock's entry from both Airlocks at the end, whatever wrote it (the whole block
 # when no other entry remains), reads them back, and waits until borrowed.json names neither; a run that fails withdraws
 # too, without the wait. The writing, the read-back and the waiting are scripts/lending_e2e.py's, which
@@ -161,6 +163,7 @@ import httpx2
 import lending_e2e
 from lending_e2e import (
     HIDDEN,
+    KUBELET,
     LOG,
     REFRESH,
     Failed,
@@ -641,6 +644,7 @@ class Run:
         for lender in writing:
             await self.lendings.lend(lender, [b], tool)
             done.append(f"{lender.airlock} written and read back")
+        written = time.monotonic()
 
         def unnamed(probe: dict) -> list[str]:
             named = self.named(probe)
@@ -660,9 +664,20 @@ class Run:
             lenders, unknown, standing=True,
             failure=lambda left: f"after {REFRESH} s more, the entry answers the secret borrowed.json holds, sent with "
                                  f"no token, with {left}, not 401: the lending pod's lent.json does not hold its hash")
+        # The lending version's MCP server admits a lent call again by lent.json, read from a mount of its own that the
+        # kubelet refreshes at its own pace: the airlock pod's 401 does not prove it, the kubelet's time since the
+        # write does
+        settled = max(0.0, KUBELET - (time.monotonic() - written)) if writing else 0.0
+        if settled:
+            await asyncio.sleep(settled)
+            for v in lenders:
+                if not lends(await self.resource("airlocks", v.airlock), v, b, tool):
+                    raise Failed(f"Airlock {v.airlock} lost the lending while the run waited for the pods to read it: "
+                                 "the backend's resync (AISOLATE_CLUSTER_RESYNC) wrote it whole again; run again")
         return (f"{'; '.join(done)}; borrowed.json named {'both lendings' if len(lenders) > 1 else 'the lending'} "
                 f"after {named_after:.0f} s more, and each entry answered its secret with 401 when sent no token after "
-                f"{known_after:.0f} s more")
+                f"{known_after:.0f} s more" + (f", then {settled:.0f} s for the MCP servers' copy of lent.json"
+                                                 if settled else ""))
 
     async def lend(self) -> str:
         return (f"the spec.lending of {' and of '.join(v.airlock for v in self.lenders)} each lends {self.args.tool} "

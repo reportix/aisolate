@@ -27,6 +27,10 @@ from pathlib import Path
 
 # How long the kubelet may take to refresh a pod's Secret files, and then some
 REFRESH = 120
+# The kubelet resyncs each pod every 60 to 90 seconds (its sync period, jittered by half) and refreshes its Secret files
+# then: whatever a lending Secret held this long ago, every pod mounting it reads now, a lending version's MCP server
+# (which reads lent.json from a mount of its own) as well as its airlock pod
+KUBELET = 90
 # How many times a patch of an Airlock is tried when something wrote the Airlock since it was read
 CONFLICTS = 5
 # The Airlock resource definition, as this repository's crds/airlocks.yaml names it, which holds spec.lending; the
