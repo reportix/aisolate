@@ -1462,6 +1462,47 @@ class AuditIntegrationTest {
     assertThat(v1s.path("data_error").path("error").asString()).isEqualTo("login_refused");
   }
 
+  static Stream<Arguments> newestExchangesThatBorrowed() {
+    return Stream.of(
+        // It read none of the airlock's own data sources: the error stands until one is read
+        arguments(named("a borrowed call alone", true), "login_refused"),
+        // Its own call read its data: the error is cleared, as by any exchange that read it
+        arguments(named("a borrowed call beside an own call that read its data", false), ""));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("newestExchangesThatBorrowed")
+  void givenAnOlderOwnCallThatCouldNotLogIn_whenTheNewestExchangeBorrowed_thenOnlyAnOwnCallClearsIt(
+      boolean borrowedAlone, String expected) {
+    // Arrange: an older exchange whose own call could not log in, then the newest exchange that
+    // called a tool, one that borrowed
+    String token = AuditIngestToken.of(BackendTestConfig.INGEST_KEY, space, airlock, "v1");
+    ingest(token, failedWith("login_refused", line(space, airlock, "older")));
+    ObjectNode newest =
+        (ObjectNode)
+            JSON.readTree(
+                SealedLines.sealed(
+                    "exchange-borrowed", Map.of("space", space, "airlock", airlock)));
+    if (borrowedAlone) {
+      ((ArrayNode) newest.path("tools")).remove(0);
+      ((ArrayNode) newest.path("sealed").path("parts").path("tools")).remove(0);
+    }
+    assertThat(ingest(token, JSON.writeValueAsString(newest)).statusCode()).isEqualTo(201);
+
+    // Act
+    JsonNode found = get("/v1/audit/data-error?space=" + space + "&airlock=" + airlock, auditor());
+
+    // Assert: the older exchange's data source and its time, not the newest exchange's
+    JsonNode dataError = found.path("data_error");
+    if (expected.isEmpty()) {
+      assertThat(dataError.isNull()).isTrue();
+    } else {
+      assertThat(dataError.path("data_source").asString()).isEqualTo("hr");
+      assertThat(dataError.path("error").asString()).isEqualTo(expected);
+      assertThat(dataError.path("ts").asString()).isEqualTo("2026-10-18T09:11:57.006Z");
+    }
+  }
+
   @Test
   void givenNoToken_whenReadingTheAudit_then401() {
     // Arrange / Act

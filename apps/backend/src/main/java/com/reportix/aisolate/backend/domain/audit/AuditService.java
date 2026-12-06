@@ -323,9 +323,10 @@ public class AuditService {
 
   /**
    * The first data source of its own the airlock's (or, given, the version's) newest exchange that
-   * called a tool could not read; empty when that exchange read its data, so a fixed password
-   * clears it with the next question. A borrowed call is never one, its data source being the
-   * lending airlock's: a newest exchange whose calls were all borrowed answers empty.
+   * called a tool of its own could not read; empty when that exchange read its data, so a fixed
+   * password clears it with the next question. A borrowed call is never one, its data source being
+   * the lending airlock's, and an exchange that only borrowed read none of the airlock's: it
+   * neither names nor clears an error.
    */
   public Optional<DataError> dataError(String space, String airlock, String version) {
     Optional<AuditRepository.Row> row =
