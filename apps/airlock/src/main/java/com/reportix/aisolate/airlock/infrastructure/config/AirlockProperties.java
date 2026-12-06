@@ -116,8 +116,8 @@ public record AirlockProperties(
   public record ToolServer(@DefaultValue("http://localhost:8081/mcp") String url) {}
 
   /**
-   * @param callsPerMinute the calls a person may make through the door in any 60 seconds, the
-   *     install's {@code platform.tools.callsPerMinute}
+   * @param callsPerMinute the calls a person may make through the door and the lending entry
+   *     together in any 60 seconds, the install's {@code platform.tools.callsPerMinute}
    * @param pods how many airlock pods of the version share that figure, the Deployment's replicas:
    *     each pod admits its share alone, as pods keep no state with one another
    */

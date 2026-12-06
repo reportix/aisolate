@@ -34,7 +34,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param gateway the chart's {@code platform.gateway}, the limits of every gateway's pod; absent:
  *     the defaults
  * @param tools the chart's {@code platform.tools}: how many calls a person may make through a
- *     version's door to its tools, at least {@code airlockPods.replicas}; the default when absent
+ *     version's door and its lending entry to its tools, at least {@code airlockPods.replicas}; the
+ *     default when absent
  * @param lending the chart's {@code platform.lending}: from how many airlocks a version may borrow
  *     tools; the default when absent
  */

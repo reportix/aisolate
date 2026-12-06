@@ -71,10 +71,10 @@ def version_of(configuration: config.Configuration, airlock_id: str, label: str)
 
 
 def door_limit(env=os.environ) -> DoorLimit:
-    """The calls a person may make through the door: ``AISOLATE_TOOLS_CALLS_PER_MINUTE``, the install's
-    ``platform.tools.callsPerMinute`` (default 30), over ``AISOLATE_TOOLS_PODS``, the version's pods that share it
-    (default 1), as the Java pod binds ``aisolate.tools.*``. ``ValueError`` for a value that is no whole number, or
-    below one."""
+    """The calls a person may make through the door and the lending entry together:
+    ``AISOLATE_TOOLS_CALLS_PER_MINUTE``, the install's ``platform.tools.callsPerMinute`` (default 30), over
+    ``AISOLATE_TOOLS_PODS``, the version's pods that share it (default 1), as the Java pod binds ``aisolate.tools.*``.
+    ``ValueError`` for a value that is no whole number, or below one."""
     return DoorLimit(int(env.get("AISOLATE_TOOLS_CALLS_PER_MINUTE") or "30"),
                      int(env.get("AISOLATE_TOOLS_PODS") or "1"))
 
