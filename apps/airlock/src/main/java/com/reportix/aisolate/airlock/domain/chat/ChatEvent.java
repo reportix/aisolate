@@ -2,6 +2,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.reportix.aisolate.airlock.domain.chat.audit.Lender;
 import com.reportix.aisolate.sdk.Verdict;
 import java.util.List;
 import java.util.Map;
@@ -26,20 +27,33 @@ public sealed interface ChatEvent {
   /**
    * {@code id} is numbered by the exchange ({@code call-1}, {@code call-2}, ...); the matching
    * evidence quotes it back as {@code call_id}.
+   *
+   * @param tool an own tool's name, or a borrowed one's as the documents name it, {@code
+   *     <airlock>/<tool>}
+   * @param lender the lending version of a borrowed call, for the audit line alone: the browser
+   *     learns the tool by its name and nothing else of where it is lent; null for an own tool
    */
-  record ToolCall(String id, String tool, Map<String, Object> args) implements ChatEvent {}
+  record ToolCall(String id, String tool, Map<String, Object> args, @JsonIgnore Lender lender)
+      implements ChatEvent {}
 
   /**
    * A tool call that returned no evidence, and why in one word: {@code login_refused} or {@code
-   * unreachable} (its data source) or {@code failed} (anything else). Never the tool server's text.
+   * unreachable} (its data source) or {@code failed} (anything else), and for a borrowed call also
+   * {@code not_lent}, {@code lender_unreachable} or {@code limit}. Never the tool server's text. Or
+   * a borrowed tool the exchange did not offer, told before the model is asked: no call, so no call
+   * id, and {@code not_lent}, {@code lender_unreachable} or {@code failed}.
    *
+   * @param callId the call's id; null for a borrowed tool the exchange did not offer
    * @param dataSource the data source the tool server named, for the audit line alone
+   * @param lender the lending version of a borrowed call that failed, for the audit line alone, as
+   *     its {@link ToolCall}'s; null for an own tool and for a tool the exchange did not offer
    */
   record ToolError(
       @JsonProperty("call_id") String callId,
       String tool,
       String error,
-      @JsonIgnore String dataSource)
+      @JsonIgnore String dataSource,
+      @JsonIgnore Lender lender)
       implements ChatEvent {}
 
   /**

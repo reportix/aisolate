@@ -625,7 +625,7 @@ class AgentLoopServiceTest {
 
     // Assert
     assertThat(events.get(0))
-        .isEqualTo(new ChatEvent.ToolCall("call-1", "read_records", Map.of("limit", 10)));
+        .isEqualTo(new ChatEvent.ToolCall("call-1", "read_records", Map.of("limit", 10), null));
     ChatEvent.Evidence evidence = (ChatEvent.Evidence) events.get(1);
     assertThat(evidence.id()).isEqualTo("ev-1");
     assertThat(evidence.callId()).isEqualTo("call-1");
@@ -1063,7 +1063,7 @@ class AgentLoopServiceTest {
     // Assert
     assertThat(events)
         .filteredOn(ChatEvent.ToolError.class::isInstance)
-        .containsExactly(new ChatEvent.ToolError("call-1", "read_records", error, "hr"));
+        .containsExactly(new ChatEvent.ToolError("call-1", "read_records", error, "hr", null));
     assertThat(events)
         .filteredOn(ChatEvent.AnswerChunk.class::isInstance)
         .containsExactly(new ChatEvent.AnswerChunk(answer));

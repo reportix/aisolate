@@ -591,7 +591,7 @@ final class ChatExchange implements Exchange {
       return REPEATED_CALL.formatted(toolName) + "\n\n" + answered;
     }
     String callId = "call-" + (++toolCallsAttempted);
-    eventSink.accept(new ChatEvent.ToolCall(callId, toolName, toolArguments));
+    eventSink.accept(new ChatEvent.ToolCall(callId, toolName, toolArguments, null));
     return tracing.tool(airlock, toolName, span -> callTool(callId, toolName, toolArguments, span));
   }
 
@@ -678,13 +678,14 @@ final class ChatExchange implements Exchange {
       // A fixed sentence or the argument check's; never a row.
       span.error(failed);
       eventSink.accept(
-          new ChatEvent.ToolError(callId, toolName, failed.getError(), failed.getDataSource()));
+          new ChatEvent.ToolError(
+              callId, toolName, failed.getError(), failed.getDataSource(), null));
       return "Error: " + failed.getMessage();
     } catch (JacksonException unreadable) {
       // Never rethrown: the parser quotes the text it choked on, and that text holds rows.
       toolFailures++;
       eventSink.accept(
-          new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null));
+          new ChatEvent.ToolError(callId, toolName, ToolCallFailedException.FAILED, null, null));
       return "Error: the tool server returned an unreadable result";
     }
   }

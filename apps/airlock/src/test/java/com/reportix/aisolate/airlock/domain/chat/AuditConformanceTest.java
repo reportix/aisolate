@@ -46,6 +46,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -79,7 +80,8 @@ class AuditConformanceTest {
         "tool-call-error.json",
         "tool-call-lent.json",
         "refusal-lent.json",
-        "openai.json");
+        "openai.json",
+        "exchange-borrowed.json");
   }
 
   @ParameterizedTest
@@ -100,12 +102,13 @@ class AuditConformanceTest {
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("clear");
     assertThat(names(line))
-        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line, line, "")));
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
             assertThat(names(entry))
-                .isEqualTo(inOrder(names(tool.path("properties")), required(schema, line, TOOL))));
+                .isEqualTo(
+                    inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL))));
   }
 
   /** The same events on a pod with an ingest, sealed with the key of the vectors. */
@@ -151,19 +154,24 @@ class AuditConformanceTest {
     JsonNode line = audit.events().getFirst();
     assertThat(line.path("text").asString()).isEqualTo("sealed");
     assertThat(names(line))
-        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line)));
-    // and the example's readable fields as they are, format, caller_system_text and borrower among
-    // them where it has them
+        .isEqualTo(inOrder(names(schema.path("properties")), held(schema, line, line, "")));
+    // and the example's readable fields as they are, format, caller_system_text, borrower and
+    // unavailable among them where it has them
     JsonNode readable = JSON.readTree(exampleLine);
     List<String> sealedAway = List.of("text", "question", "answer", "grounding", "tools");
     names(readable).stream()
         .filter(name -> !sealedAway.contains(name))
         .forEach(name -> assertThat(line.get(name)).as(name).isEqualTo(readable.get(name)));
+    // and each call's entry as the example has it but for its args, a borrowed call's lender among
+    // them: sealing takes the args alone
+    ArrayNode readableCalls = JSON.createArrayNode();
+    readable.path("tools").forEach(call -> readableCalls.add(withoutArgs(call)));
+    assertThat(line.get("tools")).isEqualTo(readableCalls);
     JsonNode tool = schema.path("properties").path("tools").path("items");
     line.path("tools")
         .forEach(entry ->
             assertThat(names(entry))
-                .isEqualTo(inOrder(names(tool.path("properties")), required(schema, line, TOOL)))
+                .isEqualTo(inOrder(names(tool.path("properties")), held(schema, line, entry, TOOL)))
                 .doesNotContain("args"));
     JsonNode sealed = schema.path("properties").path("sealed");
     assertThat(names(line.path("sealed"))).isEqualTo(names(sealed.path("properties")));
@@ -172,7 +180,7 @@ class AuditConformanceTest {
   }
 
   /** Each from an example the schema takes as it is. */
-  static Stream<Arguments> borrowersTheSchemaForbids() {
+  static Stream<Arguments> lendingFieldsTheSchemaForbids() {
     return Stream.of(
         forbidden(
             "an exchange naming a borrower",
@@ -206,12 +214,71 @@ class AuditConformanceTest {
         forbidden(
             "a borrower whose version is no label",
             "tool-call-lent.json",
-            line -> borrower(line).put("version", "V1")));
+            line -> borrower(line).put("version", "V1")),
+        // An exchange alone offers the model borrowed tools, so no other line names a lender or
+        // what was unavailable
+        forbidden(
+            "a refusal with what was unavailable",
+            "refusal.json",
+            line -> line.set("unavailable", unavailable())),
+        forbidden(
+            "a tool_call line with what was unavailable",
+            "tool-call.json",
+            line -> line.set("unavailable", unavailable())),
+        forbidden(
+            "a tool_call line whose call has a lender",
+            "tool-call.json",
+            line -> call(line, 0).set("lender", lender())),
+        forbidden(
+            "a refusal at the door whose call has a lender",
+            "refusal-door.json",
+            line -> call(line, 0).set("lender", lender())),
+        forbidden(
+            "a lender written as null",
+            "exchange-borrowed.json",
+            line -> call(line, 1).putNull("lender")),
+        forbidden(
+            "a lender with the lending's secret",
+            "exchange-borrowed.json",
+            line -> lender(line).put("secret", "the-lending-secret")),
+        forbidden(
+            "a lender without its version",
+            "exchange-borrowed.json",
+            line -> lender(line).remove("version")),
+        forbidden(
+            "a lender whose version is no label",
+            "exchange-borrowed.json",
+            line -> lender(line).put("version", "V2")),
+        // A tool reported unavailable is none of the exchange's calls: its words are the lists'
+        forbidden(
+            "a tool unavailable for the limit",
+            "exchange-borrowed.json",
+            line -> unavailable(line).put("error", "limit")),
+        forbidden(
+            "a tool unavailable with a call id",
+            "exchange-borrowed.json",
+            line -> unavailable(line).put("call_id", "call-3")),
+        forbidden(
+            "an own tool unavailable",
+            "exchange-borrowed.json",
+            line -> unavailable(line).put("name", "read_budget")),
+        forbidden(
+            "a tool unavailable whose name has a second slash",
+            "exchange-borrowed.json",
+            line -> unavailable(line).put("name", "budget/read/budget")),
+        forbidden(
+            "nothing unavailable written as []",
+            "exchange-borrowed.json",
+            line -> line.putArray("unavailable")),
+        forbidden(
+            "nothing unavailable written as null",
+            "exchange-borrowed.json",
+            line -> line.putNull("unavailable")));
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("borrowersTheSchemaForbids")
-  void givenALineWhoseBorrowerTheSchemaForbids_whenValidated_thenRefused(
+  @MethodSource("lendingFieldsTheSchemaForbids")
+  void givenALineWhoseLendingFieldsTheSchemaForbids_whenValidated_thenRefused(
       String example, Consumer<ObjectNode> change) throws Exception {
     // Arrange: the example is valid as it is, so only the change can be what is refused
     Schema schema =
@@ -314,6 +381,7 @@ class AuditConformanceTest {
             AuditEvent.Outcome.ANSWERED,
             null,
             List.of(),
+            null,
             List.of(),
             List.of(),
             new AuditEvent.Figures(0, 0, 0, 0),
@@ -354,6 +422,40 @@ class AuditConformanceTest {
 
   private static ObjectNode borrower(ObjectNode line) {
     return (ObjectNode) line.get("borrower");
+  }
+
+  private static ObjectNode call(ObjectNode line, int index) {
+    return (ObjectNode) line.get("tools").get(index);
+  }
+
+  /** The borrowed call's lender, its second call's. */
+  private static ObjectNode lender(ObjectNode line) {
+    return (ObjectNode) call(line, 1).get("lender");
+  }
+
+  /** Its first tool reported unavailable. */
+  private static ObjectNode unavailable(ObjectNode line) {
+    return (ObjectNode) line.get("unavailable").get(0);
+  }
+
+  /** What {@code exchange-borrowed.json} reports unavailable. */
+  private static JsonNode unavailable() {
+    return EXACT.readTree(path("exchange-borrowed.json").toFile()).get("unavailable");
+  }
+
+  /** The lender of {@code exchange-borrowed.json}'s borrowed call. */
+  private static JsonNode lender() {
+    return EXACT
+        .readTree(path("exchange-borrowed.json").toFile())
+        .path("tools")
+        .get(1)
+        .get("lender");
+  }
+
+  private static ObjectNode withoutArgs(JsonNode call) {
+    ObjectNode readable = (ObjectNode) call.deepCopy();
+    readable.remove("args");
+    return readable;
   }
 
   private static Stream<Arguments> cases(String file) {
@@ -464,20 +566,23 @@ class AuditConformanceTest {
   }
 
   /**
-   * The keys the line holds: those the schema requires of its kind and text, and each key no part
-   * of the schema ever requires (format, caller_system_text and borrower) where the line has it,
-   * since a line has those only when they are set.
+   * The keys the line ({@code at} empty, {@code node} the line) or one of its tool entries ({@link
+   * #TOOL}, {@code node} the entry) holds: those the schema requires of it, and each key no part of
+   * the schema ever requires of it (a line's format, caller_system_text, borrower and unavailable,
+   * an entry's lender) where it has it, since it has those only when they are set.
    */
-  private static Set<String> held(JsonNode schema, JsonNode line) {
-    Set<String> held = required(schema, line, "");
+  private static Set<String> held(JsonNode schema, JsonNode line, JsonNode node, String at) {
+    Set<String> held = required(schema, line, at);
     Set<String> everRequired = new HashSet<>();
-    schema.path("required").forEach(name -> everRequired.add(name.asString()));
+    schema.at(at + "/required").forEach(name -> everRequired.add(name.asString()));
     schema
         .path("allOf")
         .forEach(rule ->
-            rule.path("then").path("required").forEach(name -> everRequired.add(name.asString())));
-    names(schema.path("properties")).stream()
-        .filter(name -> line.has(name) && !everRequired.contains(name))
+            rule.path("then")
+                .at(at + "/required")
+                .forEach(name -> everRequired.add(name.asString())));
+    names(schema.at(at + "/properties")).stream()
+        .filter(name -> node.has(name) && !everRequired.contains(name))
         .forEach(held::add);
     return held;
   }

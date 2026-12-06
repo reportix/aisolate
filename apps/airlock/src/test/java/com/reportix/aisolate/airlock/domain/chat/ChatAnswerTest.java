@@ -10,8 +10,12 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.json.JsonMapper;
 
 class ChatAnswerTest {
+
+  /** As the pod's own mapper writes the document: nothing configured. */
+  private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private static ChatEvent.Evidence evidence(String id, String tool, String entity, int rows) {
     return new ChatEvent.Evidence(
@@ -49,7 +53,7 @@ class ChatAnswerTest {
     List<ChatEvent> events =
         List.of(
             evidence("ev-1", "hr-documents", "hr-documents", 2),
-            new ChatEvent.ToolCall("call-1", "read_records", Map.of()),
+            new ChatEvent.ToolCall("call-1", "read_records", Map.of(), null),
             new ChatEvent.Evidence(
                 "ev-2",
                 "call-1",
@@ -77,6 +81,24 @@ class ChatAnswerTest {
                 "ev-2", "read_records", "hr.compensation", 1, "acme_hr"));
     assertThat(answer.revision()).isEqualTo("a2cf258ece3d");
     assertThat(answer.traceId()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
+  }
+
+  @Test
+  void givenAnUnavailableTool_whenCollected_thenItsToolErrorHasNoCallId() {
+    // Arrange: a borrowed tool the exchange did not offer, told before the model was asked
+    List<ChatEvent> events =
+        List.of(
+            new ChatEvent.ToolError(null, "budget/read_budget", "not_lent", null, null),
+            new ChatEvent.AnswerChunk("I don't know."));
+
+    // Act
+    ChatAnswer answer = ChatAnswer.from(events, "r1", null);
+
+    // Assert: as the stream told it, a null call id written as null, since it was no call
+    assertThat(answer.toolErrors())
+        .containsExactly(new ChatAnswer.ToolErrorSummary(null, "budget/read_budget", "not_lent"));
+    assertThat(JSON.writeValueAsString(answer.toolErrors().getFirst()))
+        .isEqualTo("{\"call_id\":null,\"tool\":\"budget/read_budget\",\"error\":\"not_lent\"}");
   }
 
   @Test

@@ -35,6 +35,12 @@ import tools.jackson.databind.annotation.JsonNaming;
  *     conversations; null when it named none. The client's own id, up to 64 letters, digits, - and
  *     _, which may spell words; readable on a sealed line as on a clear one, it is no part of the
  *     seal. No log line, span or metric of the pod carries it
+ * @param tools an exchange's calls, a borrowed one among them with its {@link Tool#lender}
+ * @param unavailable the borrowed tools an exchange did not offer the model, in the order of the
+ *     version's {@code spec.tools}: none is a call, so none is in {@code tools}. Null, and then not
+ *     written at all, when it holds none, an empty list included, and on every refusal, so every
+ *     other line keeps its bytes. Readable on a sealed line as on a clear one, it is no part of the
+ *     seal
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AuditEvent(
@@ -56,6 +62,7 @@ public record AuditEvent(
     Outcome outcome,
     String reason,
     List<Tool> tools,
+    @JsonInclude(JsonInclude.Include.NON_NULL) List<Unavailable> unavailable,
     List<String> evidence,
     List<Verifier> verifiers,
     Figures figures,
@@ -86,6 +93,12 @@ public record AuditEvent(
   }
 
   /**
+   * @param name the tool as the call named it: an own tool's name, or a borrowed one's as the
+   *     documents name it, {@code <airlock>/<tool>}
+   * @param lender the lending version of a borrowed call, whether it answered or failed: the call
+   *     was made; null, and then not written at all, for an own tool's call and on every refusal,
+   *     so its entry keeps its bytes. Readable on a sealed line as on a clear one, it is no part of
+   *     the seal, which seals the call's args as any call's
    * @param args the arguments the tool server ran the call with, so it can be re-run at the same
    *     revision; null when the call failed, since an argument it refused (a filter on a hidden or
    *     masked column among them) is never recorded
@@ -100,11 +113,13 @@ public record AuditEvent(
    * @param rowsHash sha256 of the rows it returned, canonical: a re-run of the same query at the
    *     same revision gives the same hash, unless the data changed
    * @param error null when the call returned evidence; else {@code login_refused}, {@code
-   *     unreachable} or {@code failed}
+   *     unreachable} or {@code failed}, and for a borrowed call also {@code not_lent}, {@code
+   *     lender_unreachable} or {@code limit}, which the borrowing pod alone writes
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public record Tool(
       String name,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Lender lender,
       Map<String, Object> args,
       String dataSource,
       Integer rows,
@@ -137,6 +152,8 @@ public record AuditEvent(
   public AuditEvent {
     ts = ts.truncatedTo(ChronoUnit.MILLIS);
     tools = List.copyOf(tools);
+    // Never [] on the line: an exchange that offered every borrowed tool keeps an exchange's bytes
+    unavailable = unavailable == null || unavailable.isEmpty() ? null : List.copyOf(unavailable);
     evidence = List.copyOf(evidence);
     verifiers = List.copyOf(verifiers);
   }
@@ -219,6 +236,7 @@ public record AuditEvent(
         Outcome.REFUSED,
         reason,
         List.of(),
+        null,
         List.of(),
         List.of(),
         null,
@@ -321,7 +339,7 @@ public record AuditEvent(
 
   /** A refused call's entry: its name and the arguments sent, sealed as a question is. */
   private static Tool attempted(String tool, Map<String, Object> args) {
-    return new Tool(tool, args, null, null, null, null, null, null, null, null);
+    return new Tool(tool, null, args, null, null, null, null, null, null, null, null);
   }
 
   /** A request with no conversation and no message, turned away before anything ran. */
@@ -357,6 +375,7 @@ public record AuditEvent(
         Outcome.REFUSED,
         reason,
         attempted,
+        null,
         List.of(),
         List.of(),
         null,

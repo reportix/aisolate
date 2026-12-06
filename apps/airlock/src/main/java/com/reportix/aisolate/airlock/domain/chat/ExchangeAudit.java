@@ -3,6 +3,7 @@ package com.reportix.aisolate.airlock.domain.chat;
 import com.reportix.aisolate.airlock.domain.airlock.AirlockDefinition;
 import com.reportix.aisolate.airlock.domain.chat.audit.AuditEvent;
 import com.reportix.aisolate.airlock.domain.chat.audit.RequestFormat;
+import com.reportix.aisolate.airlock.domain.chat.audit.Unavailable;
 import com.reportix.aisolate.config.Answers;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -54,6 +55,9 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   /** Each call's arguments, recorded on its tool once its evidence shows the server ran them. */
   private final Map<String, Map<String, Object>> arguments = new HashMap<>();
 
+  /** The borrowed tools the exchange did not offer, in the order it told of them. */
+  private final List<Unavailable> unavailable = new ArrayList<>();
+
   private final List<String> evidence = new ArrayList<>();
 
   /** The evidence the answer's figures, tables and quotes rest on, from its {@code done}. */
@@ -90,11 +94,12 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
   public void accept(ChatEvent event) {
     switch (event) {
       // The data source arrives with the call's evidence: the tool server holds the plugin naming
-      // it.
+      // it. The lender is the call's own, known before it is made
       case ChatEvent.ToolCall call -> {
         tools.put(
             call.id(),
-            new AuditEvent.Tool(call.tool(), null, null, null, null, null, null, null, null, null));
+            new AuditEvent.Tool(
+                call.tool(), call.lender(), null, null, null, null, null, null, null, null, null));
         arguments.put(call.id(), call.args());
       }
       case ChatEvent.Evidence found -> {
@@ -104,6 +109,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
             (callId, tool) ->
                 new AuditEvent.Tool(
                     tool.name(),
+                    tool.lender(),
                     arguments.get(callId),
                     found.dataSource(),
                     found.rowCount(),
@@ -114,14 +120,20 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
                     found.rowsHash(),
                     null));
       }
+      // A borrowed tool the exchange did not offer was never called: it has no call id, and no
+      // entry of the calls, which count what the model ran
+      case ChatEvent.ToolError notOffered when notOffered.callId() == null ->
+          unavailable.add(new Unavailable(notOffered.tool(), notOffered.error()));
       // A failed call has no evidence: its rules and fingerprint are null, not [] and "", which
-      // would say the tool server applied nothing
+      // would say the tool server applied nothing. It was made all the same, so a borrowed one
+      // keeps its lender
       case ChatEvent.ToolError failed ->
           tools.computeIfPresent(
               failed.callId(),
               (callId, tool) ->
                   new AuditEvent.Tool(
                       tool.name(),
+                      tool.lender(),
                       null,
                       failed.dataSource(),
                       null,
@@ -215,6 +227,7 @@ final class ExchangeAudit implements Consumer<ChatEvent> {
         outcome,
         reason,
         List.copyOf(tools.values()),
+        unavailable,
         cited(said),
         verifiers,
         outcome == AuditEvent.Outcome.ERROR ? null : figures,
