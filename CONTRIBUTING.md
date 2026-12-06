@@ -132,6 +132,27 @@ demo cast matches no row of the template's database: the person must be a user w
 token, and no lending's secret, is on a command line or in its output. Lint it with
 `uvx ruff@0.17.6 check scripts/e2e-lending-entry.py`.
 
+`scripts/e2e-borrowing.py` (`uv run scripts/e2e-borrowing.py`, the official MCP client `mcp` 2.3.0) drives the
+borrowing side ([Lending](docs/configuration.md#lending)) on an install in its four pairings, a Java and a Python
+borrowing version each against a Java and a Python lending version: the person, with a role at all four airlocks, asks
+the borrowing airlock a question that leads its model to the borrowed tool, and the streamed answer cites the rows of
+`<lending airlock>/<tool>`; the borrowing airlock's exchange line names the call's `lender` and its `rows_hash`, and
+the lending airlock's `tool_call` line of the same trace names the `borrower` and holds the same hash, which the
+person's own call of the tool at the lending airlock's door, through `agents`, gets as well; an outsider with a role at
+the borrowing airlocks alone is never offered the tool and leaves no line at the lending one; each borrowing version's
+door lists no borrowed tool; a lending withdrawn is `not_lent` in each borrower's answer and in its line's
+`unavailable`, and a lending airlock whose pod is down is `lender_unreachable`. `--lend` writes the four lendings and
+`--withdraw` removes them at the end, as `scripts/e2e-lending-entry.py` does, with the writing, the read-back and the
+waiting both share (`scripts/lending_e2e.py`); the run waits on the versions' lending Secrets, read through `kubectl`
+and never printed, and on the kubelet's time to refresh the pods' files, and writes again a lending the backend's
+resync drops, asking again what the drop disturbed: start it right after a resync. It needs an install with the chart
+that seals, `kubectl` on its namespace, and a model that calls tools, so CI does not run it; its header names its
+options, the person, the outsider, the clients and the auditor it signs in as, and what it leaves behind. The chart's
+demo users realm needs `agents`, a person whose e-mail is a row of the template's database, such as
+`eric@example.com` with the role `employee`, and an outsider with a role the borrowing airlocks' space lists and no
+lending airlock does. No token, and no lending's secret, is on a command line or in its output. Lint the scripts with
+`uvx ruff@0.17.6 check scripts/`.
+
 The gateway has two opt-in proofs of its own, neither run in CI:
 
 - `GatewayLiveTest` runs an in-process gateway pod against real models, with OpenAI's Java client and the sealed lines
