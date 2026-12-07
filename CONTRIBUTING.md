@@ -162,8 +162,8 @@ a borrowed error or `unavailable` on the exchange line too (`e2e-borrowing.py` j
 model's own choices are asked again there: a tool not called, rows not cited, and in `e2e-lending.py` an own tool that
 failed on its arguments. With `--lend`, `e2e-borrowing.py` writes again a lending a resync dropped (without it the step
 fails, naming the resync), and its step 8 asks up to three times until each borrower's answer holds
-`lender_unreachable`, deleting the lending airlock's Ready pods before each try: the race is a replacement pod becoming Ready before the ask,
-not the model.
+`lender_unreachable`, deleting the lending airlock's Ready pods before each try: the race is a replacement pod becoming
+Ready before the ask, not the model.
 
 `scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
 airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
