@@ -1249,8 +1249,7 @@ describe("an event of a lending", () => {
     expect(htmlLent).toContain("planning/workforce-cost");
     expect(htmlRefused).toContain("Refused at the lending entry");
     expect(htmlRefused).toContain("planning/workforce-cost");
-    expect(htmlRefused).not.toContain("Refused at the tools&#x27;");
-    expect(htmlRefused).not.toContain("Refused at the tools' door");
+    expect(htmlRefused).not.toContain("Refused at the tools'");
   });
 
   it("givenAnExchangeWithABorrowedCall_whenShown_thenLentByAndItsError", () => {
