@@ -139,9 +139,25 @@ public class JaegerClient {
         span.path("operationName").asString(""),
         processes.path(process).path("serviceName").asString(null),
         process.isEmpty() ? null : process,
+        instance(processes.path(process)),
         span.path("startTime").asLong(0),
         span.path("duration").asLong(0),
         tags);
+  }
+
+  /**
+   * The process's {@code service.instance.id}; null unless it is a non-blank string. A forged
+   * process may give any value or type, and one that names nothing is as no process to the trace
+   * page ({@link TraceTree.Span}). It stays out of the span's tags, so the page never shows it.
+   */
+  private static String instance(JsonNode process) {
+    for (JsonNode tag : process.path("tags")) {
+      if (tag.path("key").asString("").equals("service.instance.id")) {
+        JsonNode v = tag.path("value");
+        return v.isString() && !v.stringValue().isBlank() ? v.stringValue() : null;
+      }
+    }
+    return null;
   }
 
   /** As Jaeger types it: string, bool, int64 or float64. */

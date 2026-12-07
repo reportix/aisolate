@@ -20,26 +20,37 @@ import java.util.Set;
  *
  * <ol>
  *   <li>its own {@code aisolate.space}, which an airlock pod sets on its spans;
- *   <li>else the space of the tagged spans of its own process that first meet it from below:
- *       walking down through its children of the same process that carry no tag, stopping at each
- *       one that carries one, when all those agree. That is an airlock pod's HTTP server span,
- *       which carries no tag, above its pod's {@code exchange}, {@code lending} or {@code door}
- *       span. The span above it is another pod's (the borrowing tool span above the lending
- *       entry's) or none (above the borrowing exchange's), so it cannot say;
- *   <li>else its parent's space, as resolved from the roots down: the tool server's spans carry no
- *       tag and have none of their process below them, and are of the airlock pod that called it.
+ *   <li>else, when its process names its instance, the space of the tagged spans of that process
+ *       that first meet it from below: walking down through its children of the same process that
+ *       carry no tag, stopping at each one that carries one, when all those agree. That is an
+ *       airlock pod's HTTP server span, which carries no tag, above its pod's {@code exchange},
+ *       {@code lending} or {@code door} span. The span above it is another pod's (the borrowing
+ *       tool span above the lending entry's) or none (above the borrowing exchange's), so it cannot
+ *       say;
+ *   <li>else, when its process names its instance, its parent's space, as resolved from the roots
+ *       down: the tool server's spans carry no tag and have none of their process below them, and
+ *       are of the airlock pod that called it.
  * </ol>
  *
- * <p>Below, never the process as a whole: a forger whose spans the trace store merged into another
- * pod's process (resource attributes alike are one process to it) could tag one span with its own
- * space and take every untagged span of that process. To be met from below it would have to add a
- * child under that pod's span, whose id it does not know.
+ * <p>A process counts as one pod's only when it names its instance: a {@code service.instance.id},
+ * which each pod makes at random once per process. The trace store gives one process to every span
+ * whose resource is the same, so a process that names none may be one pod or several the store
+ * merged, and nothing in it says which.
+ *
+ * <p>Below, never the process as a whole. A forger that learns a pod's instance id can put spans
+ * into that pod's process. A tool server's process tags nothing, so the forger's one tagged span
+ * there would take every span of it, without the id of any. To be met from below, it needs the id
+ * of a span to put its own under as well, and neither id leaves the pod but for the collector and
+ * the trace store. The walk costs one case the whole process could place better: a lending pod's
+ * HTTP span that the entry answers before it opens its {@code lending} span has no tagged span
+ * below it, so it is of its parent's space, the borrowing pod's.
  *
  * <p>A span still without a space fails closed: one whose own process's tagged spans below it
- * disagree; one the trace store gives no process; one whose walk down comes back to a span on the
- * way, or one under a cycle, both of which only a forged trace has; and an untagged root that
- * nothing below places. It is shown only to a caller who reads every space present in the trace, so
- * a trace of one space is shown to its readers as it always was.
+ * disagree; one the trace store gives no process, or whose process names no instance, which is as
+ * no process; one whose walk down comes back to a span on the way, or one under a cycle, both of
+ * which only a forged trace has; and an untagged root that nothing below places. It is shown only
+ * to a caller who reads every space present in the trace, so a trace of one space is shown to its
+ * readers as it always was.
  */
 final class SpanSpaces {
 
@@ -76,6 +87,11 @@ final class SpanSpaces {
 
   private static Object tag(TraceTree.Span span) {
     return span.tags().get(TAG);
+  }
+
+  /** The span's process when that names its instance, else null: then nothing says whose it is. */
+  private static String pod(TraceTree.Span span) {
+    return span.instance() == null ? null : span.process();
   }
 
   /**
@@ -140,16 +156,16 @@ final class SpanSpaces {
     }
 
     /**
-     * What the span's own tag, or its own process's tagged spans below it, say of its space; {@link
+     * What the span's own tag, or its own pod's tagged spans below it, say of its space; {@link
      * #UNKNOWN} when they disagree, or nothing can say; null when its parent's decides.
      *
-     * @param below what the walk down met, for an untagged span of a process; null for any other
+     * @param below what the walk down met, for an untagged span of a pod; null for any other
      */
     private Object own(TraceTree.Span span, Object below) {
       Object tag = tag(span);
       if (tag != null) return tag;
-      // No process, so nothing says which pod's it is
-      if (span.process() == null) return UNKNOWN;
+      // No process, or one that names no instance, so nothing says which pod's it is
+      if (pod(span) == null) return UNKNOWN;
       if (below == CONFLICT || below == CYCLE) return UNKNOWN;
       if (below != NONE) return below;
       if (span.parentId() == null || !byId.containsKey(span.parentId())) return UNKNOWN;
@@ -157,18 +173,18 @@ final class SpanSpaces {
     }
 
     /**
-     * For each untagged span of a process, what the tagged spans of its own process that first meet
-     * it from below say: {@link #NONE}, their one space, {@link #CONFLICT} or {@link #CYCLE}. Each
-     * span's is made of its children's, so each is worked out once: depth first, on a stack of its
-     * own rather than the thread's, so no depth can overflow it. A span whose walk down would come
-     * back to a span on the way, which only a forged trace has, meets {@link #CYCLE}, and so does
-     * every span above it whose walk goes through it.
+     * For each untagged span of a pod, what the tagged spans of its own pod that first meet it from
+     * below say: {@link #NONE}, their one space, {@link #CONFLICT} or {@link #CYCLE}. Each span's
+     * is made of its children's, so each is worked out once: depth first, on a stack of its own
+     * rather than the thread's, so no depth can overflow it. A span whose walk down would come back
+     * to a span on the way, which only a forged trace has, meets {@link #CYCLE}, and so does every
+     * span above it whose walk goes through it.
      */
     private Map<TraceTree.Span, Object> below() {
       Map<TraceTree.Span, Object> below = new IdentityHashMap<>();
       Set<TraceTree.Span> onTheWay = Collections.newSetFromMap(new IdentityHashMap<>());
       for (TraceTree.Span start : spans) {
-        if (tag(start) != null || start.process() == null || below.containsKey(start)) continue;
+        if (tag(start) != null || pod(start) == null || below.containsKey(start)) continue;
         Deque<Walk> stack = new ArrayDeque<>();
         stack.push(new Walk(start, children));
         onTheWay.add(start);
@@ -180,7 +196,7 @@ final class SpanSpaces {
             onTheWay.remove(walk.span);
             below.put(walk.span, walk.met);
             if (!stack.isEmpty()) stack.peek().meet(walk.met);
-          } else if (walk.span.process().equals(child.process())) {
+          } else if (pod(walk.span).equals(pod(child))) {
             Object tag = tag(child);
             if (tag != null) {
               walk.meet(tag);

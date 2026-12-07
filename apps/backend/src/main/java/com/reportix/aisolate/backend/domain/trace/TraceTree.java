@@ -66,9 +66,10 @@ public final class TraceTree {
    * @param parentId null for a root
    * @param process the trace store's id, within this trace alone, of the Jaeger process that
    *     recorded it; null when the store gives none. Pods whose resources are identical share one
-   *     process: Java pods set no {@code service.instance.id}, so every Java airlock pod of a trace
-   *     may share one. What a span's space is ({@link SpanSpaces}) therefore rests on walks that
-   *     stop at tagged spans and on span ids no other pod knows, never on processes being apart
+   *     process, so a process counts as one pod's only when it names its instance
+   * @param instance the process's {@code service.instance.id}, which each pod makes at random once
+   *     per process, when that is a non-blank string; else null, and {@link SpanSpaces} takes the
+   *     span to be of no process. It decides that alone and never reaches a {@link Step}
    * @param startUs microseconds since the epoch
    */
   public record Span(
@@ -77,6 +78,7 @@ public final class TraceTree {
       String name,
       String service,
       String process,
+      String instance,
       long startUs,
       long durationUs,
       Map<String, Object> tags) {}

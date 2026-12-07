@@ -31,6 +31,59 @@ class JaegerClientTest {
       int overTheLimit, int spansRead) throws IOException {
     // Arrange
     byte[] body = padded(JaegerClient.MAX_BYTES + overTheLimit);
+
+    // Act
+    Optional<List<TraceTree.Span>> spans = read(body);
+
+    // Assert
+    assertThat(spans.map(List::size).orElse(0)).isEqualTo(spansRead);
+  }
+
+  /**
+   * A process names its instance only with a non-blank string: a forged process may give any value
+   * or type, and one that names nothing is as no process to the trace page. A span's own tag of
+   * that key names nothing, as the instance is its process's. The process's tags never become the
+   * span's, so the id never reaches the page.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "process | string | 5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13 | "
+            + "5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13",
+        "process | string | '  ' | ",
+        "process | int64 | 42 | ",
+        "process | bool | true | ",
+        // No tag
+        "process | | | ",
+        "span | string | 5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13 | "
+      })
+  void givenAProcessTag_whenATraceIsRead_thenTheSpanNamesAnInstanceOnlyForANonBlankString(
+      String on, String type, String value, String instance) throws IOException {
+    // Arrange
+    ArrayNode tags = JSON.createArrayNode();
+    if (type != null) {
+      ObjectNode tag = tags.addObject().put("key", "service.instance.id").put("type", type);
+      switch (type) {
+        case "string" -> tag.put("value", value);
+        case "int64" -> tag.put("value", Long.parseLong(value));
+        case "bool" -> tag.put("value", Boolean.parseBoolean(value));
+        default -> throw new IllegalArgumentException(type);
+      }
+    }
+    ArrayNode none = JSON.createArrayNode();
+    ObjectNode answer = on.equals("span") ? answer(tags, none) : answer(none, tags);
+
+    // Act
+    TraceTree.Span span = read(JSON.writeValueAsBytes(answer)).orElseThrow().getFirst();
+
+    // Assert
+    assertThat(span.instance()).isEqualTo(instance);
+    assertThat(span.tags().containsKey("service.instance.id")).isEqualTo(on.equals("span"));
+  }
+
+  /** The trace as the client reads it from a stand-in store that answers with this body. */
+  private static Optional<List<TraceTree.Span>> read(byte[] body) throws IOException {
     HttpServer store = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
     store.createContext(
         "/api/traces/",
@@ -45,14 +98,8 @@ class JaegerClientTest {
         });
     store.start();
     try {
-      JaegerClient client =
-          new JaegerClient("http://localhost:" + store.getAddress().getPort(), JSON);
-
-      // Act
-      Optional<List<TraceTree.Span>> spans = client.spans("4bf92f3577b34da6a3ce929d0e0e4736");
-
-      // Assert
-      assertThat(spans.map(List::size).orElse(0)).isEqualTo(spansRead);
+      return new JaegerClient("http://localhost:" + store.getAddress().getPort(), JSON)
+          .spans("4bf92f3577b34da6a3ce929d0e0e4736");
     } finally {
       store.stop(0);
     }
@@ -60,6 +107,14 @@ class JaegerClientTest {
 
   /** An answer of one span, as Jaeger gives it, and spaces after it to make up this many bytes. */
   private static byte[] padded(int size) {
+    byte[] json = JSON.writeValueAsBytes(answer(JSON.createArrayNode(), JSON.createArrayNode()));
+    byte[] body = Arrays.copyOf(json, size);
+    Arrays.fill(body, json.length, size, (byte) ' ');
+    return body;
+  }
+
+  /** An answer of one span of process p1, as Jaeger gives it, with these tags on each. */
+  private static ObjectNode answer(ArrayNode spanTags, ArrayNode processTags) {
     ObjectNode trace = JSON.createObjectNode();
     ArrayNode spans = trace.putArray("spans");
     ObjectNode span = spans.addObject();
@@ -69,13 +124,12 @@ class JaegerClientTest {
     span.put("startTime", 1_792_399_413_459_030L);
     span.put("duration", 10);
     span.put("processID", "p1");
-    span.putArray("tags");
-    trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
+    span.set("tags", spanTags);
+    ObjectNode process = trace.putObject("processes").putObject("p1");
+    process.put("serviceName", "aisolate-airlock");
+    process.set("tags", processTags);
     ObjectNode answer = JSON.createObjectNode();
     answer.putArray("data").add(trace);
-    byte[] json = JSON.writeValueAsBytes(answer);
-    byte[] body = Arrays.copyOf(json, size);
-    Arrays.fill(body, json.length, size, (byte) ' ');
-    return body;
+    return answer;
   }
 }
