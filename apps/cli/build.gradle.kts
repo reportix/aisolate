@@ -32,7 +32,7 @@ dependencies {
 // The templates' Java is the sample code customers start from: compiled and tested against this
 // SDK in every build, offline, so an SDK change that breaks it fails here and not in a new project.
 // Their packages differ, so all templates share one source set.
-val javaTemplates = listOf("company-hr", "company-sales", "auditor", "hospital")
+val javaTemplates = listOf("company-hr", "company-sales", "company-planning", "auditor", "hospital")
 val templates: SourceSet = sourceSets.create("templates") {
     java.srcDirs(
         javaTemplates.flatMap { template ->

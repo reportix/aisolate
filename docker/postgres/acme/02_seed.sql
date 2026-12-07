@@ -87,3 +87,14 @@ FROM (VALUES
     (11, 8, 'INV-044',  17500.00,  55, NULL),
     (12, 8, 'INV-048',  17500.00,   0, NULL)
 ) AS v (id, account_id, number, amount_eur, issued_days_ago, paid_days_ago);
+
+-- The two departments' 2026 budgets. Personnel covers the salaries and bonuses of hr.compensation
+-- with some headroom (Executive 520,000, Engineering 263,000 EUR) and is the leadership's to read;
+-- travel and equipment are every employee's.
+INSERT INTO finance.budgets (id, department, year, category, amount_eur, visibility) VALUES
+    (1, 'Executive',   2026, 'personnel', 540000, 'leadership'),
+    (2, 'Executive',   2026, 'travel',     60000, 'all-staff'),
+    (3, 'Executive',   2026, 'equipment',  15000, 'all-staff'),
+    (4, 'Engineering', 2026, 'personnel', 290000, 'leadership'),
+    (5, 'Engineering', 2026, 'travel',     25000, 'all-staff'),
+    (6, 'Engineering', 2026, 'equipment',  45000, 'all-staff');
