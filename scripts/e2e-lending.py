@@ -33,11 +33,11 @@
 #      borrowed tool (lender_unreachable, not_lent, failed, limit or any other), a call of one with neither an evidence
 #      nor a tool_error, an error frame of the stream, or, in the ask's exchange line, an entry of a borrowed tool with
 #      an error or one among its unavailable. An ask is made again only for the model's own choices: a tool it did not
-#      call at all, a call of its own tool that failed on the arguments it chose, or rows that answered and that the
-#      answer did not cite; the step's line says, for each ask made again, which tools the model called. As the
-#      auditor: the ask's exchange line holds each borrowed call with its lender (space, airlock, version), the rows the
-#      evidence counted and a rows_hash H, no arguments in clear; each lender's tool_call lines of that trace name the
-#      borrower and hold H, the person, sealed.
+#      call at all, an own tool whose every call gave a tool_error, whatever its word, and none an evidence, or rows
+#      that answered and that the answer did not cite; the step's line says, for each ask made again, which tools the
+#      model called. As the auditor: the ask's exchange line holds each borrowed call with its lender (space, airlock,
+#      version), the rows the evidence counted and a rows_hash H, no arguments in clear; each lender's tool_call lines
+#      of that trace name the borrower and hold H, the person, sealed.
 #   5. What each side sees. Each lending endpoint counts the borrower's calls today, one or more, by one person, and
 #      lists the borrowing version with its model, the entry lending; the borrower's version answer
 #      (GET …/versions/<v>, as the developer) says both borrowed tools lent: true.
@@ -932,7 +932,7 @@ class Run:
             called = ", ".join(f"{c.get('tool')}" for c in calls.values()) or "no tool"
             tries.append(f"ask {n}: the model called {called}; {why}")
             log(tries[-1])
-        raise Failed(f"{ASKS} asks, and in none did the model call {', '.join(needed)}"
+        raise Failed(f"{ASKS} asks, and in none did the model call {', '.join(needed)} with an evidence of each"
                      + (f" and cite {', '.join(cite)}" if cite else "") + f": {' | '.join(tries)}")
 
     def borrowed_entries(self, line: dict, v: Version, lender: dict, rows: int | None = None) -> list[dict]:

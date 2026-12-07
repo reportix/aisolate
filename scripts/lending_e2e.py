@@ -476,7 +476,7 @@ def frames(text: str) -> list[dict]:
 
 
 def cited(done: dict) -> set[str]:
-    """The evidence ids the answer's sourced or computed figures and its sourced tables are drawn from."""
+    """The evidence ids the answer's sourced or computed figures and tables are drawn from."""
     found: set[str] = set()
 
     def walk(value) -> None:
@@ -497,9 +497,9 @@ def cited(done: dict) -> set[str]:
 
 
 def told(events: list[dict]) -> str:
-    """An ask's stream in brief, for a log: each event's type and tool, never rows (no event holds any). A call and
-    its evidence by their ids, so that the log pairs them, and the done frame's figures and tables, either of which a
-    step may find its rows cited in."""
+    """An ask's stream in brief, for a log: each event's type and tool; an evidence frame holds no rows. A call and
+    its evidence by their ids, so that the log pairs them, and the done frame's figures and tables as they are, either
+    of which a step may find its rows cited in: a table's rows hold the answer's cells, each with its value."""
     said = []
     for event in events:
         kind = event.get("type")
@@ -550,8 +550,11 @@ def lending_failures(events: list[dict], line: dict | None, borrowed: set[str]) 
             if event.get("id") not in answered:
                 failures.append(f"the call {event.get('id')} of {tool} has neither an evidence nor a tool_error")
         elif kind == "error":
+            # Worded for the tools judged: e2e-borrowing.py judges its pairing's alone, and another lender's call may
+            # have come before the error
             failures.append(f"the stream ended in the error {event.get('message')!r}, "
-                            + (f"after {', '.join(lent_calls)}" if lent_calls else "before any borrowed call"))
+                            + (f"after {', '.join(lent_calls)}" if lent_calls
+                               else f"before any call of {' or '.join(sorted(borrowed))}"))
     for entry in (line or {}).get("tools") or []:
         if isinstance(entry, dict) and entry.get("name") in borrowed and entry.get("error") is not None:
             failures.append(f"the exchange line's entry of {entry['name']} holds the error {entry['error']}")

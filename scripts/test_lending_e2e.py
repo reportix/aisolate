@@ -34,8 +34,14 @@ CLEAN_LINE = {"tools": [{"name": OWN, "rows": 1, "rows_hash": "a" * 64},
         [call("call-1", BORROWED), tool_error("call-1", BORROWED, "lender_unreachable"), DONE], None,
         [f"the stream's tool_error lender_unreachable of {BORROWED} (call call-1)"],
         id="a borrowed tool_error"),
-    # The own tool, needed first, was never called: judged by the needed tools in order, this ask would be asked
-    # again before the borrowed call was looked at
+    # A borrowed tool not offered to the model, told before the model was asked: e2e-borrowing.py judges the stream
+    # without the exchange line, so this tool_error is how it learns of it
+    pytest.param(
+        [tool_error(None, BORROWED, "not_lent"), DONE], None,
+        [f"the stream's tool_error not_lent of {BORROWED} (told before the model was asked)"],
+        id="a borrowed tool_error told before the model was asked"),
+    # One lender's tool was never called while the other lender's call crashed: judged by the needed tools in order,
+    # the ask would be asked again for the tool not called before the crashed call was looked at
     pytest.param(
         [call("call-1", BORROWED), DONE], None,
         [f"the call call-1 of {BORROWED} has neither an evidence nor a tool_error"],
@@ -44,6 +50,12 @@ CLEAN_LINE = {"tools": [{"name": OWN, "rows": 1, "rows_hash": "a" * 64},
         [call("call-1", BORROWED), evidence("ev-1", "call-1", BORROWED), {"message": CRASHED, "type": "error"}], None,
         [f"the stream ended in the error {CRASHED!r}, after the call call-1 of {BORROWED}"],
         id="a stream error event after a borrowed call"),
+    # Any error frame ends the step, not only one after a borrowed call: an exchange that failed is no choice of the
+    # model's
+    pytest.param(
+        [call("call-1", OWN), evidence("ev-1", "call-1", OWN), {"message": CRASHED, "type": "error"}], None,
+        [f"the stream ended in the error {CRASHED!r}, before any call of {BORROWED} or hr-staff/read_contract_terms"],
+        id="a stream error event before any borrowed call"),
     pytest.param(
         [call("call-1", BORROWED), evidence("ev-1", "call-1", BORROWED), DONE],
         {"tools": [{"name": BORROWED, "lender": LENDER, "error": "failed"}]},

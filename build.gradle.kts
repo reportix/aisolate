@@ -117,7 +117,8 @@ val pythonTest = tasks.register("pythonTest") {
         if (File(templates, "test_same_as_java.py").isFile) {
             pytest("libs/sdk-python", File(templates, "test_same_as_java.py").relativeTo(root).path)
         }
-        // The end-to-end scripts' shared helpers import the standard library alone: sdk-python's environment runs them
+        // The end-to-end scripts' shared helpers import the standard library alone, so sdk-python's environment
+        // runs their tests
         pytest("libs/sdk-python", "scripts/test_lending_e2e.py")
     }
 }
