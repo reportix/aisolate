@@ -1,0 +1,576 @@
+{
+  "about": "The CEO, Nora Varga, asks the company-planning airlock: the contracts' terms the HR airlock lends (every employee's row, her own marked self, the e-mail hidden by the HR airlock's rules) and the departments' budgets. A department's personnel cost is the sum of its contracts' salary and bonus, named after the department every one of them names.",
+  "evidence": [
+    {
+      "id": "ev-1",
+      "tool": "hr-contracts/read_contract_terms",
+      "args": {},
+      "entity": "hr.contract_terms",
+      "columns": [
+        "self",
+        "employee",
+        "position",
+        "department",
+        "start_date",
+        "salary_eur",
+        "bonus_eur",
+        "weekly_hours",
+        "vacation_days",
+        "probation_months",
+        "notice_months",
+        "non_compete"
+      ],
+      "labels": {
+        "row_key": "employee",
+        "subject": "employee",
+        "period": null,
+        "units": {
+          "salary_eur": "EUR",
+          "bonus_eur": "EUR",
+          "weekly_hours": "hours",
+          "vacation_days": "days",
+          "probation_months": "months",
+          "notice_months": "months"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r1": {
+          "self": true,
+          "employee": "Nora Varga",
+          "position": "Chief Executive Officer",
+          "department": "Executive",
+          "start_date": "2019-01-15",
+          "salary_eur": 235000.0,
+          "bonus_eur": 55000.0,
+          "weekly_hours": null,
+          "vacation_days": 30,
+          "probation_months": 0,
+          "notice_months": 6,
+          "non_compete": "yes"
+        },
+        "r2": {
+          "self": false,
+          "employee": "Leo Brandt",
+          "position": "Co-founder",
+          "department": "Executive",
+          "start_date": "2019-01-15",
+          "salary_eur": 190000.0,
+          "bonus_eur": 40000.0,
+          "weekly_hours": null,
+          "vacation_days": 30,
+          "probation_months": 0,
+          "notice_months": 6,
+          "non_compete": "yes"
+        },
+        "r3": {
+          "self": false,
+          "employee": "Eric Lindholm",
+          "position": "Software Engineer",
+          "department": "Engineering",
+          "start_date": "2023-03-01",
+          "salary_eur": 78000.0,
+          "bonus_eur": 5000.0,
+          "weekly_hours": 40,
+          "vacation_days": 30,
+          "probation_months": 6,
+          "notice_months": 3,
+          "non_compete": "no"
+        }
+      }
+    },
+    {
+      "id": "ev-2",
+      "tool": "read_budget",
+      "args": {},
+      "entity": "finance.budgets",
+      "columns": [
+        "budget_id",
+        "department",
+        "year",
+        "category",
+        "budget_eur",
+        "visibility"
+      ],
+      "labels": {
+        "row_key": "budget_id",
+        "subject": "department",
+        "period": "year",
+        "units": {
+          "budget_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r4": {
+          "budget_id": 1,
+          "department": "Executive",
+          "year": "2026",
+          "category": "personnel",
+          "budget_eur": 540000.0,
+          "visibility": "leadership"
+        },
+        "r5": {
+          "budget_id": 2,
+          "department": "Executive",
+          "year": "2026",
+          "category": "travel",
+          "budget_eur": 60000.0,
+          "visibility": "all-staff"
+        },
+        "r6": {
+          "budget_id": 3,
+          "department": "Executive",
+          "year": "2026",
+          "category": "equipment",
+          "budget_eur": 15000.0,
+          "visibility": "all-staff"
+        },
+        "r7": {
+          "budget_id": 4,
+          "department": "Engineering",
+          "year": "2026",
+          "category": "personnel",
+          "budget_eur": 90000.0,
+          "visibility": "leadership"
+        },
+        "r8": {
+          "budget_id": 5,
+          "department": "Engineering",
+          "year": "2026",
+          "category": "travel",
+          "budget_eur": 25000.0,
+          "visibility": "all-staff"
+        },
+        "r9": {
+          "budget_id": 6,
+          "department": "Engineering",
+          "year": "2026",
+          "category": "equipment",
+          "budget_eur": 45000.0,
+          "visibility": "all-staff"
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "error": "correct",
+      "name": "a department's total over two people's contracts, named after the department",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1} against a personnel budget of {f2}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r4",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Executive",
+              "period": "2026",
+              "concept": "personnel budget"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed",
+        "f2": "sourced"
+      },
+      "rendered": "The personnel cost of Executive is 520,000 EUR against a personnel budget of 540,000 EUR."
+    },
+    {
+      "error": "correct",
+      "name": "a department's total over one contract, named after the department",
+      "question": "What is the personnel cost of Engineering against its budget?",
+      "answer": {
+        "text": "The personnel cost of Engineering is {f1} against a personnel budget of {f2}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r7",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Engineering",
+              "concept": "personnel budget"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed",
+        "f2": "sourced"
+      },
+      "rendered": "The personnel cost of Engineering is 83,000 EUR against a personnel budget of 90,000 EUR."
+    },
+    {
+      "error": "correct",
+      "name": "a budget in the model's own words",
+      "question": "What is the equipment budget of Engineering?",
+      "answer": {
+        "text": "The equipment budget of Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r9",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Engineering",
+              "period": "2026",
+              "concept": "equipment budget"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The equipment budget of Engineering is 45,000 EUR."
+    },
+    {
+      "error": "correct",
+      "name": "the asker's own total stays hers",
+      "question": "What does my contract cost?",
+      "answer": {
+        "text": "Your salary and bonus come to {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "self"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "Your salary and bonus come to 290,000 EUR."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a total over two departments' contracts named after one",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Eric Lindholm, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a department's total named after another department",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Nora Varga, not Engineering"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "one person's cell named after the department",
+      "question": "What does Executive pay in salaries?",
+      "answer": {
+        "text": "Executive pays {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r2",
+              "column": "salary_eur"
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Leo Brandt, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a max is about the row it picked, not the department",
+      "question": "What is the highest salary in Executive?",
+      "answer": {
+        "text": "The highest salary in Executive is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "max",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Nora Varga, not Executive"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a group named by part of a row's text",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Chief"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Nora Varga, not Chief"
+    },
+    {
+      "error": "wrong_concept",
+      "name": "a budget called a personnel cost",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r4",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Executive",
+              "concept": "personnel cost"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "budget_eur, not personnel cost"
+    },
+    {
+      "error": "fabricated",
+      "name": "a budget typed from nowhere",
+      "question": "What is the travel budget of Engineering?",
+      "answer": {
+        "text": "The travel budget of Engineering is 30,000 EUR.",
+        "figures": [],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "u1": "unsourced"
+      }
+    }
+  ]
+}

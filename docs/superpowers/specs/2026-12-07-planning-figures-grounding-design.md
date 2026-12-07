@@ -1,0 +1,88 @@
+# The company-planning template's figures pass the grounding: design
+
+Date: 2026-12-07. Owner: Federico Cavalieri. Written with Claude, in m7 of the epic "AIsolate lending tools"
+(deployments/hetzner `docs/superpowers/specs/2026-12-07-demo-aisolate-lending-design.md`).
+
+## 1. What was seen
+
+On the demo install (0.1.56, the model `gpt-5.6-terra`), every answer of the `company-planning` airlock
+`workforce-cost` is right: the right cells, the borrowed `hr-contracts/read_contract_terms` and the own
+`read_budget` both called, `CostVerifier` PASS. And every figure is a grounding `mismatch`, so the chat says "The
+marked figures don't match their source. This answer is unverified." The same model at `company-hr` passes. The
+`done` event's reasons:
+
+- a budget: `the figure is amount_eur, not equipment budget` (and `not personnel budget`);
+- a department's personnel cost, the sum of its contracts' `salary_eur` and `bonus_eur`:
+  `the row is about Jane Doe, not Management`.
+
+Grounded offline against 0.1.56's Python grounding, with the template's labels:
+
+| Figure | Today |
+|---|---|
+| budget cell, `concept` "equipment budget" or "personnel budget" | mismatch |
+| budget cell, `subject` and `period` only, or no `about` | sourced |
+| contract sum, `subject` the department | mismatch |
+| contract sum, `concept` "personnel cost" | mismatch |
+| contract sum, no `about`, one person in the department (the demo) | computed |
+| acme's Executive: Nora's own contract and Leo's, summed, with or without `about` | mismatch, whatever the claim |
+
+The last row is the template README's own first example, asked by Nora: no answer the model can write passes. No
+grounding case covers the template: `conformance/cases/grounding/` has `company-hr`, `company-sales`, `auditor` and
+`hospital`.
+
+## 2. Two causes
+
+1. **The concept.** `_same_concept` accepts a claim that holds the column's content words (`salary_eur` in "gross
+   annual salary"), or one a text of the row holds whole. A budget's column is `amount_eur`: "amount" is in no claim a
+   model writes about a budget, and no text of the row holds "budget".
+2. **Whom a total is about.** A figure's subject claim is checked against each row it uses, by the row's subject
+   label. A department's personnel cost sums the department's contracts, each about one person, so naming the
+   department is refused; and beside the asking user's own row, a figure from another row must name whom it is about,
+   so naming nobody is refused too when the asker's contract is among them.
+
+## 3. Decisions (Federico, 2026-12-07)
+
+### The template: `budget_eur`, and what `about` holds
+
+Both languages' `company-planning`:
+
+- The tool publishes the budget column as **`budget_eur`**, still read from `b.amount_eur`: no table, seed or install
+  changes, and "equipment budget", "personnel budget" and "travel budget" hold its content word.
+- The version's prompt says what each figure's `about` holds, and its two examples carry it: a budget names its
+  department as `subject` (and its year as `period` when the question names one); a personnel cost names its
+  department as `subject` and no `concept`.
+
+The concept rule stays what it is: it checks that the claim holds the column's words, not that the claim's other
+words are right. "travel budget" on the equipment row passes, as "net salary" on `salary_eur` passes at
+`company-hr` today. The text around the figure says which row it is; the subject and the period are checked.
+
+### The grounding: a computed figure may name what its rows share
+
+In both airlocks (`grounding.py`, `Grounding.java`): **a figure computed over cells** (`add`, `subtract`, `multiply`,
+`divide`, `percent_change`, `sum`, `average`, `count`) **may name as its subject a value that every row it is computed
+from holds in a visible text column** — the department each summed contract names. Each row is still checked: a row
+that holds neither the claim as its subject nor as one of its texts is the same mismatch as today (`the row is about
+Leo Brandt, not Engineering`). A cell, a `max` or `min` (about the row it picked), a ranking and a table keep today's
+rule. A masked column arrives as `****` and names nothing.
+
+What it changes in what is proven: "Whom ... the model said it is about agree with the row's labels" now reads, for
+a computed figure, "agree with the row's labels, or name what every row it is computed from holds". It never lets a
+figure be about a row's subject that it is not, nor about the asking user when it is not their row: `self` keeps its
+rule, and a group name is not `self`. It does not prove that the rows are the whole group (no figure proves
+completeness today either: "Jane's personnel cost" is any sum of Jane's cells).
+
+## 4. Where it is tested
+
+- `conformance/cases/grounding/company-planning.json`, run by the Java `GoldenSetTest` and the Python
+  `test_grounding.py` as an extra set (one template's cases over its own evidence, as `concept-wording`): acme's data,
+  Nora asking, budgets and the borrowed contracts. Correct: the budget cells with their natural concepts, Executive's
+  total over Nora's and Leo's contracts about `Executive`, Engineering's over Eric's about `Engineering`. Wrong: a
+  total over two departments' contracts named after one, Leo's single salary cell named `Executive`, a budget named
+  "personnel cost", a typed figure.
+- The template's own tests (Java and Python): the column `budget_eur`, the prompt's examples.
+- `docs/verification.md`, "Whom": the rule as above.
+
+## 5. Release
+
+Its own merge request, `version=0.1.57`, `docs/releases/0.1.57.md`. The release, the chart that pins it and the demo's
+upgrade are m7's (deployments/hetzner), each confirmed by Federico. The CRDs do not change.
