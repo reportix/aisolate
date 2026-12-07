@@ -1162,7 +1162,8 @@ does not know the models a handler names at run time (`aisolate.llm("…")`), on
 An exchange that borrows joins the lending pod's spans to its trace. The trace page shows each team the spans of the
 spaces it reads and nothing of the others' (`GET /v1/traces/{trace_id}`, [Observability, A borrowing
 exchange](observability.md#a-borrowing-exchange)). A span's space is its own `aisolate.space`, else the space of the
-tagged spans that first meet it from below within its own pod, else its parent's; what that does not settle is shown
+tagged spans that first meet it from below within its own pod, else its parent's (a process counts as a pod's only when
+it names its instance, `service.instance.id`); what that does not settle is shown
 only to a reader of every space in the trace, and a trace that holds more than 2,000 spans, whose answer from the store
 passes 8 MiB, or whose tree of the spans the caller is shown is deeper than 200 levels shows its audit line and none of
 its spans. The rule is Security's, not Observability's: it is what keeps one team's steps, its tool and data-source
@@ -1183,10 +1184,13 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   read the refreshed `lent.json`, so for up to about 90 seconds a borrower can still be offered it and served its rows,
   for a person the lending airlock admits, while the backend already shows it as not lent. Taking out a whole entry
   closes the path when the controller writes the change ([Lending, Change and failure](lending.md#change-and-failure)).
-- **The trace page's rule rests on a span's space being met below it.** Java airlock pods set no `service.instance.id`,
-  so Jaeger may merge every Java airlock pod of a trace into one process. Then a span is placed by the first tagged
-  span below it, and the rule relies on span ids not being known outside their pod, not on a separation of processes. A
-  pod that holds a lending's secret can already choose the trace id of the lending airlock's line (below).
+- **The trace page's rule rests on separate processes, and on span ids.** Taking an untagged span of a pod into another
+  space needs spans in that pod's process, so its instance id, a random UUID that leaves the pod only for the
+  collector and the trace store, and a tagged span under the span, so its id. Code in a pod knows its own pod's
+  instance and span ids, so it can misplace only its own pod's spans. The trace store itself shows every span, with
+  those ids, to whoever the organisation lets read it: AIsolate scopes only its own trace page. And a holder of a
+  lending's secret already chooses the trace id of the lending airlock's line, which is its own residual risk
+  (below).
 - **A gateway's pod sees every request and answer in clear** while one passes, as an airlock pod does. The sealed part
   protects the line the pod writes, not the exchange. No developer's code runs in a gateway pod, so only AIsolate's own
   code sees it.
