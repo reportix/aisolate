@@ -86,7 +86,8 @@ public record LendingDTO(
   /**
    * A lent tool and who borrows it.
    *
-   * @param borrowers the entries that lend it now, in the block's order
+   * @param borrowers the entries that lend it, as {@link Borrowing#lends} says, in the block's
+   *     order
    */
   public record Affected(String tool, List<LendingEvent.Borrower> borrowers) {
     public Affected {

@@ -28,9 +28,6 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class AuditRepository {
 
-  /** How many UTC days of lent calls {@link #lentCallsByDay} counts, today the last. */
-  public static final int LENT_CALL_DAYS = 30;
-
   /** The class half of the chain locks: apart from every other advisory lock of the backend. */
   private static final int CHAIN_LOCK = 0x41554454; // "AUDT"
 
@@ -302,14 +299,14 @@ public class AuditRepository {
    * the calls; a machine client's call, which names no person, counts as a call. No text and no
    * e-mail is returned. Run inside {@link #becomeWriter}'s transaction, as {@link #countsOf} is.
    *
-   * @param since the lines received from then on, so the trail's partitions before it are not read:
-   *     now less {@value #LENT_CALL_DAYS} days. The days counted are the {@value #LENT_CALL_DAYS}
-   *     whole UTC days after the one it falls in, today the last of them, so a borrower has at most
-   *     that many rows however a pod's clock dated its lines.
+   * @param since the lines received from then on, so the trail's partitions before it are not read.
+   *     Each line counts on the UTC day its pod dated it, if that day is after the one {@code
+   *     since} falls in and not after the day the line was received: whole days only, and a pod's
+   *     clock adds none. With {@code since} N days back from now, the days are the N ending today,
+   *     and a borrower has at most N rows.
    * @return by the borrower's space, its id, then the day
    */
   public List<LendingDTO.DayCount> lentCallsByDay(String space, String airlock, Instant since) {
-    LocalDate first = since.atOffset(ZoneOffset.UTC).toLocalDate().plusDays(1);
     // ?? is the driver's escape for jsonb's key operator ?, which would read as a parameter.
     return db.sql(
             "SELECT b.borrower ->> 'space' AS borrower_space, b.borrower ->> 'airlock' AS"
@@ -317,9 +314,15 @@ public class AuditRepository {
                 + " count(DISTINCT e.user_email) AS people FROM audit_events e CROSS JOIN LATERAL"
                 + " (SELECT e.body::jsonb -> 'borrower' AS borrower) b WHERE e.event = 'tool_call'"
                 + " AND e.space = ? AND e.airlock = ? AND e.received_at >= ? AND e.body::jsonb ??"
-                + " 'borrower' AND (e.ts AT TIME ZONE 'UTC')::date BETWEEN ? AND ? GROUP BY 1, 2,"
-                + " 3 ORDER BY 1, 2, 3")
-        .params(space, airlock, Timestamp.from(since), first, first.plusDays(LENT_CALL_DAYS - 1))
+                + " 'borrower' AND (e.ts AT TIME ZONE 'UTC')::date > ? AND (e.ts AT TIME ZONE"
+                + " 'UTC')::date <= (e.received_at AT TIME ZONE 'UTC')::date GROUP BY 1, 2, 3"
+                + " ORDER BY 1, 2, 3")
+        .params(
+            space,
+            airlock,
+            Timestamp.from(since),
+            // Its UTC day, worked out here: a timestamp parameter's zone is the driver's to choose.
+            since.atOffset(ZoneOffset.UTC).toLocalDate())
         .query((rs, n) ->
             new LendingDTO.DayCount(
                 rs.getString("borrower_space"),

@@ -48,6 +48,12 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class LendingService {
 
+  /**
+   * How far back the calls lent are counted: the 30 whole UTC days ending today ({@link
+   * AuditRepository#lentCallsByDay}).
+   */
+  static final Duration CALLS = Duration.ofDays(30);
+
   private final AirlockRepository airlocks;
   private final AirlockVersionRepository versions;
   private final SpaceRepository spaces;
@@ -71,14 +77,21 @@ public class LendingService {
   public LendingDTO lending(String spaceId, String airlockId) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
     LendingFormDTO block = airlock.form().lending();
-    // Once, filtered here: lent() reads every airlock of the install that has a block.
-    List<Lent> lent =
+    Borrowers borrowers = new Borrowers(airlocks, versions, spaces, globals);
+    // What lends, worked out once for the borrowers and the moves alike: an entry lent now whose
+    // airlock is in the space it names. lent() reads every airlock of the install with a block,
+    // so it is called once and filtered here.
+    List<Lent> lends =
         lending.lent().stream()
             .filter(entry -> entry.lenderSpace().equals(spaceId))
             .filter(entry -> entry.lender().equals(airlockId))
+            .filter(entry -> borrowers.exists(entry.borrowerSpace(), entry.borrower()))
             .toList();
     return new LendingDTO(
-        block, borrowers(block, lent), calls(spaceId, airlockId), moves(airlockId, block, lent));
+        block,
+        borrowers(block, lends, borrowers),
+        calls(spaceId, airlockId),
+        moves(airlockId, block, lends));
   }
 
   /**
@@ -88,6 +101,10 @@ public class LendingService {
    * records nothing ({@link Access#readsAsDeveloper}). A caller the route admits as the admin or
    * the auditor is told nothing of it ({@code unseen} null), and nothing is written for them. The
    * rows are the path's space's alone, and an airlock that is gone keeps its record.
+   *
+   * <p>A developer reads no {@code actor} on a {@code borrower_version} row: it names a person of
+   * the borrowing space, of whom the lending team is told nothing ({@link LendingEvent}). The
+   * stored row keeps it, and the admin and the auditor read it.
    *
    * @param before only the rows older than the one of this id; null for the newest page
    */
@@ -101,42 +118,53 @@ public class LendingService {
     if (before == null && !rows.isEmpty()) {
       events.markSeen(spaceId, airlockId, email, rows.getFirst().id());
     }
-    return rows.stream().map(row -> row.withUnseen(row.id() > seen)).toList();
+    return rows.stream().map(row -> asDeveloperReadsIt(row, seen)).toList();
   }
 
   /**
-   * One per entry of the block, in its order. An entry lends when it is among what is lent now and
-   * names an airlock that is in that space: so the lending team learns that its borrower is gone,
-   * from a block it owns.
+   * A row as a developer of the lending space reads it: whether it is new to them, and no person of
+   * the borrowing space.
+   *
+   * @param seen the newest row they were shown before this read
    */
-  private List<Borrowing> borrowers(LendingFormDTO block, List<Lent> lent) {
+  private static LendingEvent asDeveloperReadsIt(LendingEvent row, long seen) {
+    LendingEvent shown = row.withUnseen(row.id() > seen);
+    return row.event() == LendingEvents.Event.BORROWER_VERSION ? shown.withActor(null) : shown;
+  }
+
+  /**
+   * One per entry of the block, in its order, lending when it is among {@code lends}: so the
+   * lending team learns that its borrower is gone, from a block it owns.
+   *
+   * @param lends the entries that lend, as {@link #lending} works them out
+   */
+  private static List<Borrowing> borrowers(
+      LendingFormDTO block, List<Lent> lends, Borrowers borrowers) {
     if (block == null) {
       return List.of();
     }
-    Borrowers borrowers = new Borrowers(airlocks, versions, spaces, globals);
     List<Borrowing> answer = new ArrayList<>();
     for (LendingFormDTO.Borrower entry : block.to()) {
       // A block that saved names an airlock once.
-      Optional<Lent> lends =
-          lent.stream()
+      Optional<Lent> lent =
+          lends.stream()
               .filter(each -> Objects.equals(each.borrowerSpace(), entry.space()))
               .filter(each -> Objects.equals(each.borrower(), entry.airlock()))
-              .findFirst()
-              .filter(each -> borrowers.exists(each.borrowerSpace(), each.borrower()));
+              .findFirst();
       answer.add(
           new Borrowing(
               entry.space(),
               entry.airlock(),
               entry.tools(),
-              lends.isPresent(),
-              lends.map(borrowers::of).orElse(List.of())));
+              lent.isPresent(),
+              lent.map(borrowers::of).orElse(List.of())));
     }
     return answer;
   }
 
-  /** The calls lent over the last 30 days, read as the audit's writer, as every count of it is. */
+  /** The calls lent over {@link #CALLS}, read as the audit's writer, as every count of it is. */
   private List<DayCount> calls(String spaceId, String airlockId) {
-    Instant since = clock.instant().minus(Duration.ofDays(AuditRepository.LENT_CALL_DAYS));
+    Instant since = clock.instant().minus(CALLS);
     return transactions.execute(status -> {
       audit.becomeWriter();
       return audit.lentCallsByDay(spaceId, airlockId, since);
@@ -146,12 +174,14 @@ public class LendingService {
   /**
    * One per version the block could be moved to: every chat version of the airlock that is no draft
    * but the one it names, stopped and Invalid ones included, which run nothing and so lack every
-   * lent tool. A lent tool is one an entry lends now; each is told with the entries that lend it,
+   * lent tool. A lent tool is one an entry of {@code lends} lends; each is told with those entries,
    * in the block's order.
+   *
+   * @param lends the entries that lend, as {@link #lending} works them out
    */
-  private List<Move> moves(String airlockId, LendingFormDTO block, List<Lent> lent) {
+  private List<Move> moves(String airlockId, LendingFormDTO block, List<Lent> lends) {
     Map<String, List<LendingEvent.Borrower>> borrowedBy = new LinkedHashMap<>();
-    for (Lent entry : lent) {
+    for (Lent entry : lends) {
       for (String tool : entry.tools()) {
         borrowedBy
             .computeIfAbsent(tool, t -> new ArrayList<>())

@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarFile;
+import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
@@ -41,6 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
  * runs the jar's static initialisers and constructors inside the backend, with its privileges: a
  * residual risk docs/security.md states, until a build-time manifest replaces the scan.
  */
+@Slf4j
 public final class JarInspector {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -183,7 +185,11 @@ public final class JarInspector {
       for (com.reportix.aisolate.sdk.Tool tool : instance.tools()) {
         tools.add(
             new Tool(
-                tool.name(), tool.description(), instance.name(), dataSource, inputSchema(tool)));
+                tool.name(),
+                tool.description(),
+                instance.name(),
+                dataSource,
+                inputSchema(instance.name(), tool)));
       }
     }
     return tools;
@@ -192,16 +198,24 @@ public final class JarInspector {
   /**
    * The tool's input schema as JSON holds it, which is how it is stored with the code; null for
    * none. A schema JSON cannot hold is unknown too: the deploy took such code before it read the
-   * schema, and it does not refuse it now.
+   * schema, and it does not refuse it now. The log says which tool, so that a move of a lending
+   * that cannot compare its schema is explained.
    */
-  private static Map<String, Object> inputSchema(com.reportix.aisolate.sdk.Tool tool) {
+  private static Map<String, Object> inputSchema(
+      String plugin, com.reportix.aisolate.sdk.Tool tool) {
     if (tool.inputSchema() == null) {
       return null;
     }
     try {
       return JSON.convertValue(tool.inputSchema(), SCHEMA);
     } catch (RuntimeException notJson) {
-      // The plugin's own map, which its code may implement as it likes.
+      // The plugin's own map, which its code may implement as it likes: its type alone is logged.
+      log.warn(
+          "tool {} of plugin {}: its input schema cannot be read as JSON ({}), so it is stored as"
+              + " unknown",
+          tool.name(),
+          plugin,
+          notJson.getClass().getName());
       return null;
     }
   }

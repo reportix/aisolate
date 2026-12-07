@@ -50,9 +50,10 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The two lending endpoints (section 7.4 of the lending design): who reads an airlock's lending and
  * its record, and what leaves the backend. jasmine develops loan-hr, where the lending airlocks
- * live, and loan-plan, where the borrowing airlocks live; guest builds in both and develops
- * neither; loan-other has no developer and no builder; andrew is the admin. Each test lends from an
- * airlock of its own, so its answers hold its own rows alone.
+ * live, and loan-plan, where the borrowing airlocks live; auditor-approver develops loan-team, a
+ * second borrowing space, alone; guest builds in all three and develops none; loan-other has no
+ * developer and no builder; andrew is the admin. Each test lends from an airlock of its own, so its
+ * answers hold its own rows alone.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -71,8 +72,14 @@ class LendingIntegrationTest {
   /** Where the borrowing airlocks live. */
   private static final String BORROWERS = "loan-plan";
 
+  /** A borrowing space whose developer works in no other space of this class. */
+  private static final String TEAM = "loan-team";
+
   /** A space none of this class's people works in. */
   private static final String OTHER = "loan-other";
+
+  /** loan-team's developer, a person of the borrowing side the lending team is never told of. */
+  private static final String TEAM_DEVELOPER = "auditor-approver@example.com";
 
   private static final String JASMINE = "jasmine@example.com";
   private static final String ERIC = "eric@example.com";
@@ -85,10 +92,10 @@ class LendingIntegrationTest {
   /** loan-plan's granite, as its form defines it. */
   private static final Model GRANITE = new Model("granite", "ollama", "granite4.1:8b");
 
-  /** A space with jasmine its developer, guest its builder, two models and the tools' source. */
+  /** A space with that developer, guest its builder, two models and the tools' source. */
   private static final String SPACE =
       """
-      {"id":"%1$s","name":"%1$s","developers":["jasmine@example.com"],
+      {"id":"%1$s","name":"%1$s","developers":["%2$s"],
        "builders":["guest@example.com"],
        "llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"},
                {"id":"gemma","provider":"ollama","url":"http://ollama:11434","model":"gemma3:4b"}],
@@ -179,11 +186,14 @@ class LendingIntegrationTest {
 
   @BeforeAll
   void theSpacesAndTheMatrixAirlocks() {
-    for (String space : List.of(LENDERS, BORROWERS)) {
+    Map<String, String> developers =
+        Map.of(LENDERS, JASMINE, BORROWERS, JASMINE, TEAM, TEAM_DEVELOPER);
+    developers.forEach((space, developer) -> {
       if (lab.get(andrew, "/v1/spaces/" + space).statusCode() == 404) {
-        lab.created(andrew, "/v1/spaces", SPACE.formatted(space) + lab.dataSource(space) + "}");
+        lab.created(
+            andrew, "/v1/spaces", SPACE.formatted(space, developer) + lab.dataSource(space) + "}");
       }
-    }
+    });
     if (lab.get(andrew, "/v1/spaces/" + OTHER).statusCode() == 404) {
       lab.created(andrew, "/v1/spaces", "{\"id\":\"%1$s\",\"name\":\"%1$s\"}".formatted(OTHER));
     }
@@ -208,6 +218,8 @@ class LendingIntegrationTest {
     "guest,    loan-hr,    lending,        403",
     "guest,    loan-other, lending,        403",
     "approver, loan-hr,    lending,        403",
+    // A developer of a space that no longer exists, as of one that never did: no list names them
+    "jasmine,  loan-gone,  lending,        403",
     // The same callers, the record
     "andrew,   loan-hr,    lending/events, 200",
     "auditor,  loan-hr,    lending/events, 200",
@@ -215,13 +227,15 @@ class LendingIntegrationTest {
     "jasmine,  loan-other, lending/events, 403",
     "guest,    loan-hr,    lending/events, 403",
     "guest,    loan-other, lending/events, 403",
-    "approver, loan-hr,    lending/events, 403"
+    "approver, loan-hr,    lending/events, 403",
+    "jasmine,  loan-gone,  lending/events, 403"
   })
   void givenEachCaller_whenTheLendingIsRead_thenAdmittedOrRefused(
       String caller, String space, String path, int status) {
-    // Arrange: an airlock that exists in the space read, so a refusal is never an unknown one's
+    // Arrange: an airlock that exists, in the space read but for the space that is gone, so a
+    // refusal is never an unknown airlock's
     String airlock = space.equals(LENDERS) ? readable : otherSpaces;
-    String bearer = TOKENS.computeIfAbsent(caller, user -> Tokens.forOperator(user, "password"));
+    String bearer = token(caller);
 
     // Act
     HttpResponse<String> read =
@@ -302,21 +316,25 @@ class LendingIntegrationTest {
   @Test
   void givenLentCallsOnTwoDays_whenRead_thenCallsAndPeoplePerBorrowerPerDay() {
     // Arrange: workforce-cost's calls on two days, by eric and ivy; budget's by a machine client,
-    // which names no person; and three lines that are no lent call of the last 30 days: a
-    // refusal, a call through the airlock's own door and a call 31 days old
+    // which names no person; and lines that are no lent call of the 30 whole days ending today: a
+    // refusal, a call through the airlock's own door, a call received 31 days ago, and two
+    // received now that a pod dated on the part of a day 30 days back and tomorrow
     String lender = lender();
     Instant now = Instant.now();
     Instant yesterday = now.minus(1, ChronoUnit.DAYS);
     Borrower wc = new Borrower(BORROWERS, "workforce-cost");
     Borrower budget = new Borrower(BORROWERS, "budget");
-    line(lender, "tool_call", now, ERIC, wc);
-    line(lender, "tool_call", now, ERIC, wc);
-    line(lender, "tool_call", now, IVY, wc);
-    line(lender, "tool_call", yesterday, ERIC, wc);
-    line(lender, "tool_call", now, null, budget);
-    line(lender, "refusal", now, ERIC, wc);
-    line(lender, "tool_call", now, ERIC, null);
-    line(lender, "tool_call", now.minus(31, ChronoUnit.DAYS), ERIC, wc);
+    line(lender, "tool_call", now, now, ERIC, wc);
+    line(lender, "tool_call", now, now, ERIC, wc);
+    line(lender, "tool_call", now, now, IVY, wc);
+    line(lender, "tool_call", yesterday, yesterday, ERIC, wc);
+    line(lender, "tool_call", now, now, null, budget);
+    line(lender, "refusal", now, now, ERIC, wc);
+    line(lender, "tool_call", now, now, ERIC, null);
+    Instant monthAgo = now.minus(31, ChronoUnit.DAYS);
+    line(lender, "tool_call", monthAgo, monthAgo, ERIC, wc);
+    line(lender, "tool_call", now, now.minus(30, ChronoUnit.DAYS), ERIC, wc);
+    line(lender, "tool_call", now, now.plus(1, ChronoUnit.DAYS), ERIC, wc);
 
     // Act
     HttpResponse<String> response = lab.get(jasmine, lendingPath(LENDERS, lender));
@@ -335,14 +353,25 @@ class LendingIntegrationTest {
   @Test
   void
       givenAVersionLackingALentToolAndOneWithAnotherSchema_whenRead_thenMovesNameThemAndWhoBorrows() {
-    // Arrange: v1 lends read_records to wc and budget, and export_payslips to budget; v2 lists no
-    // export_payslips; v3's read_records asks for a department; v4 has v3's code as stored before
-    // a deploy read input schemas, so nothing is known to differ; d1, guest's draft of v1, and v1
-    // itself are no versions to move to
+    // Arrange: v1 lends read_records to wc and budget, and export_payslips to budget; its third
+    // entry names an airlock loan-plan does not hold, which lends nothing and is named by no move.
+    // s1, guest's stopped version, runs nothing; v2 lists no export_payslips; v3's read_records
+    // asks for a department; v4 has v3's code as stored before a deploy read input schemas, so
+    // nothing is known to differ. d1, guest's draft of v1, g1, a gateway, and v1 itself are no
+    // versions to move to
     String lender = lender();
     String wc = borrower(BORROWERS);
     String budget = borrower(BORROWERS);
-    lent(lender, lending("v1", entry(BORROWERS, wc, READ), entry(BORROWERS, budget, BOTH)));
+    String gone = "gone-" + UUID.randomUUID().toString().substring(0, 8);
+    lent(
+        lender,
+        lending(
+            "v1",
+            entry(BORROWERS, wc, READ),
+            entry(BORROWERS, budget, BOTH),
+            entry(BORROWERS, gone, BOTH)));
+    built(lender, "s1", READ);
+    ok(lab.step(guest, LENDERS, lender, "s1", "stop", null));
     ok(
         lab.deploy(
             LENDERS,
@@ -367,14 +396,33 @@ class LendingIntegrationTest {
         .param(lender)
         .update();
     built(lender, "d1", READ);
+    HttpResponse<String> gateway =
+        lab.post(
+            jasmine,
+            "/v1/spaces/" + LENDERS + "/airlocks/" + lender + "/versions",
+            """
+            {"version":"g1","description":"The models.",
+             "gateway":{"models":["granite"],"on_behalf_of":[]}}
+            """);
+    assertThat(gateway.statusCode()).as(gateway.body()).isEqualTo(201);
 
     // Act
     LendingDTO read = lendingOf(jasmine, lender);
 
     // Assert
+    assertThat(read.borrowers())
+        .extracting(Borrowing::airlock, Borrowing::lends)
+        .containsExactly(tuple(wc, true), tuple(budget, true), tuple(gone, false));
     Borrower budgets = new Borrower(BORROWERS, budget);
+    Borrower wcs = new Borrower(BORROWERS, wc);
     assertThat(read.moves())
         .containsExactly(
+            new Move(
+                "s1",
+                List.of(
+                    new Affected("read_records", List.of(wcs, budgets)),
+                    new Affected("export_payslips", List.of(budgets))),
+                List.of()),
             new Move("v2", List.of(new Affected("export_payslips", List.of(budgets))), List.of()),
             new Move(
                 "v3",
@@ -428,6 +476,32 @@ class LendingIntegrationTest {
         .containsExactly(true);
   }
 
+  // Ruling R14: the row's actor is a person of the borrowing space, whom the design does not give
+  // the lending team (section 7.3: the version and its model ids).
+  @Test
+  void givenABorrowerVersionRow_whenADeveloperReadsTheRecord_thenNoPersonOfTheBorrowingSpace() {
+    // Arrange: loan-team's developer saves a version of its airlock that borrows the lent tool
+    String lender = lender();
+    String borrower = borrower(token("auditor-approver"), TEAM);
+    lent(lender, lending("v1", entry(TEAM, borrower, READ)));
+    borrowingBy(
+        token("auditor-approver"), TEAM, borrower, "v1", "granite", lender + "/read_records");
+
+    // Act
+    HttpResponse<String> developer = lab.get(jasmine, lendingPath(LENDERS, lender) + "/events");
+    List<LendingEvent> audited = events(auditor, lender, null);
+
+    // Assert: the auditor reads the row as stored
+    assertThat(developer.statusCode()).as(developer.body()).isEqualTo(200);
+    assertThat(JSON.readValue(developer.body(), EVENTS))
+        .extracting(LendingEvent::event, LendingEvent::actor)
+        .containsExactly(tuple(Event.BORROWER_VERSION, null), tuple(Event.LENT, JASMINE));
+    assertThat(developer.body()).doesNotContain(TEAM_DEVELOPER);
+    assertThat(audited)
+        .extracting(LendingEvent::event, LendingEvent::actor)
+        .containsExactly(tuple(Event.BORROWER_VERSION, TEAM_DEVELOPER), tuple(Event.LENT, JASMINE));
+  }
+
   @Test
   void givenAGoneAirlock_whenTheAdminReadsItsRecord_thenItsRows() {
     // Arrange: deleted by SQL, its versions with it: no endpoint deletes one airlock, and the
@@ -438,10 +512,14 @@ class LendingIntegrationTest {
 
     // Act
     HttpResponse<String> record = lab.get(andrew, lendingPath(LENDERS, lender) + "/events");
+    List<LendingEvent> audited = events(auditor, lender, null);
 
-    // Assert: the record outlives the airlock; the lending answer needs it
+    // Assert: the record outlives the airlock, for the auditor too; the lending answer needs it
     assertThat(record.statusCode()).as(record.body()).isEqualTo(200);
     assertThat(JSON.readValue(record.body(), EVENTS))
+        .extracting(LendingEvent::event, LendingEvent::unseen)
+        .containsExactly(tuple(Event.LENT, null));
+    assertThat(audited)
         .extracting(LendingEvent::event, LendingEvent::unseen)
         .containsExactly(tuple(Event.LENT, null));
     assertThat(lab.get(andrew, lendingPath(LENDERS, lender)).statusCode()).isEqualTo(404);
@@ -452,10 +530,15 @@ class LendingIntegrationTest {
     return lab.deployedAirlock(LENDERS, jasmine);
   }
 
-  /** A borrowing airlock of its own in the space, with no version. */
+  /** A borrowing airlock of its own in the space, jasmine's, with no version. */
   private String borrower(String space) {
+    return borrower(jasmine, space);
+  }
+
+  /** A borrowing airlock of its own in the space, created by the caller, with no version. */
+  private String borrower(String bearer, String space) {
     String id = "wc-" + UUID.randomUUID().toString().substring(0, 8);
-    lab.created(jasmine, "/v1/spaces/" + space + "/airlocks", BORROWER.formatted(id));
+    lab.created(bearer, "/v1/spaces/" + space + "/airlocks", BORROWER.formatted(id));
     return id;
   }
 
@@ -481,9 +564,15 @@ class LendingIntegrationTest {
     assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
   }
 
-  /** A chat version of the borrowing airlock saved in the AIsolate UI, listing those tools. */
+  /** jasmine's chat version of the borrowing airlock, saved in the AIsolate UI with those tools. */
   private void borrowing(
       String space, String airlock, String version, String llm, String... tools) {
+    borrowingBy(jasmine, space, airlock, version, llm, tools);
+  }
+
+  /** A chat version of the borrowing airlock saved in the AIsolate UI by the caller. */
+  private void borrowingBy(
+      String bearer, String space, String airlock, String version, String llm, String... tools) {
     String form =
         "{\"version\":\""
             + version
@@ -493,7 +582,7 @@ class LendingIntegrationTest {
             + JSON.writeValueAsString(Arrays.asList(tools))
             + "}";
     HttpResponse<String> saved =
-        lab.post(jasmine, "/v1/spaces/" + space + "/airlocks/" + airlock + "/versions", form);
+        lab.post(bearer, "/v1/spaces/" + space + "/airlocks/" + airlock + "/versions", form);
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
   }
 
@@ -507,15 +596,18 @@ class LendingIntegrationTest {
   }
 
   /**
-   * One line of the lending airlock's trail, as the ingest would store it, received and dated then:
-   * written here, since the ingest takes every line as received now.
+   * One line of the lending airlock's trail, as the ingest would store it: written here, since the
+   * ingest takes every line as received now.
    *
+   * @param received when the trail received it
+   * @param at when its pod dated it
    * @param user its person, null for a machine client's
    * @param borrower the borrowing airlock it names, null for a call through the airlock's own door
    */
-  private void line(String airlock, String event, Instant at, String user, Borrower borrower) {
+  private void line(
+      String airlock, String event, Instant received, Instant at, String user, Borrower borrower) {
     db.sql("SELECT audit_events_partition(CAST(? AS date))")
-        .param(at.atZone(ZoneOffset.UTC).toLocalDate())
+        .param(received.atZone(ZoneOffset.UTC).toLocalDate())
         .query()
         .listOfRows();
     Map<String, Object> body = new LinkedHashMap<>();
@@ -536,7 +628,7 @@ class LendingIntegrationTest {
                 + " user_email, client, outcome, reason, text_mode, body, digest, prev_hash, hash)"
                 + " VALUES (?, ?, ?, ?, 'v1', ?, ?, ?, ?, ?, 'clear', ?, ?, '', '')")
         .params(
-            Timestamp.from(at),
+            Timestamp.from(received),
             Timestamp.from(at),
             LENDERS,
             airlock,
@@ -573,6 +665,11 @@ class LendingIntegrationTest {
         .params(LENDERS, lender)
         .query((rs, n) -> tuple(rs.getString("email"), rs.getLong("seen")))
         .list();
+  }
+
+  /** The bearer of one of the operators' realm's users, signed in once for the class. */
+  private static String token(String user) {
+    return TOKENS.computeIfAbsent(user, name -> Tokens.forOperator(name, "password"));
   }
 
   /** The body of a refusal without its {@code instance}, the path it answered. */

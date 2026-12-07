@@ -93,8 +93,8 @@ class JarInspectorTest {
           """);
 
   /**
-   * A tool that tells the model its arguments, and one that tells it nothing: what a move of a
-   * lending compares (section 7.1 of the lending design).
+   * A tool that tells the model its arguments, one that tells it nothing, and one whose schema JSON
+   * cannot hold: what a move of a lending compares (section 7.1 of the lending design).
    */
   private static final PluginJars.Plugin HEADCOUNT_TOOLS =
       new PluginJars.Plugin(
@@ -107,6 +107,13 @@ class JarInspectorTest {
           import java.util.Map;
 
           public class HeadcountTools implements ToolPlugin {
+            /** Not JSON: reading its one property fails. */
+            public static class Odd {
+              public String getType() {
+                throw new IllegalStateException("no type");
+              }
+            }
+
             public String name() {
               return "headcount-tools";
             }
@@ -126,7 +133,9 @@ class JarInspectorTest {
                           "properties", Map.of("department", Map.of("type", "string")),
                           "required", List.of("department")),
                       null),
-                  new Tool("read_anything", "Says nothing of its arguments.", null, null));
+                  new Tool("read_anything", "Says nothing of its arguments.", null, null),
+                  new Tool("read_oddly", "Its schema is no JSON.", Map.of("type", new Odd()),
+                      null));
             }
           }
           """);
@@ -166,7 +175,7 @@ class JarInspectorTest {
     // Act
     JarInspector.Contents contents = JarInspector.read(PythonArtifacts.write(jar));
 
-    // Assert: as the model sees it, and unknown for a tool that gives none
+    // Assert: as the model sees it, and unknown for a tool that gives none or one JSON cannot hold
     assertThat(contents.tools())
         .extracting(JarInspector.Tool::name, JarInspector.Tool::inputSchema)
         .containsExactly(
@@ -179,7 +188,8 @@ class JarInspectorTest {
                     Map.of("department", Map.of("type", "string")),
                     "required",
                     List.of("department"))),
-            tuple("read_anything", null));
+            tuple("read_anything", null),
+            tuple("read_oddly", null));
   }
 
   @Test

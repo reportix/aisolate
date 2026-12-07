@@ -11,7 +11,10 @@ import tools.jackson.databind.annotation.JsonNaming;
  * are named as they were when it was written; the record outlives them.
  *
  * @param actor whose save caused it; {@code aisolate} for the backend's own and for a change found
- *     by the schedule
+ *     by the schedule. On a {@code borrower_version} row it is a person of the borrowing space,
+ *     whose save made the version borrow or change its model: the lending team is told the version
+ *     and its model ids (section 7.3 of the lending design) and never who that is, so a developer
+ *     of the lending space reads null there. The admin and the auditor read it as stored.
  * @param space the lending airlock's space
  * @param airlock the lending airlock
  * @param version the lending version when written; on {@code version_moved} the new one; on {@code
@@ -45,6 +48,26 @@ public record LendingEvent(
     List<Model> models,
     String why,
     Boolean unseen) {
+
+  /** The same row, naming that actor; null names nobody. */
+  public LendingEvent withActor(String actor) {
+    return new LendingEvent(
+        id,
+        at,
+        actor,
+        event,
+        space,
+        airlock,
+        version,
+        borrower,
+        tools,
+        toolsBefore,
+        versionBefore,
+        borrowingVersion,
+        models,
+        why,
+        unseen);
+  }
 
   /** The same row, telling whether the developer reading it has been shown it. */
   public LendingEvent withUnseen(Boolean unseen) {
