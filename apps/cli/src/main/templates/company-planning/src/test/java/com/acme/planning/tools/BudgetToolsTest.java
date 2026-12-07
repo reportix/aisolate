@@ -2,6 +2,7 @@ package com.acme.planning.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.reportix.aisolate.sdk.Column;
 import com.reportix.aisolate.sdk.Entity;
 import com.reportix.aisolate.sdk.Filter;
 import com.reportix.aisolate.sdk.GovernedQuery;
@@ -93,13 +94,29 @@ class BudgetToolsTest {
     Entity budgets = BudgetTools.BUDGETS;
 
     // Act
-    String unit = budgets.column("amount_eur").unit();
+    String unit = budgets.column("budget_eur").unit();
 
     // Assert
     assertThat(budgets.subjectName()).isEqualTo("department");
     assertThat(budgets.period()).isEqualTo("year");
     assertThat(unit).isEqualTo("EUR");
     assertThat(budgets.columns()).containsKey("visibility");
+  }
+
+  @Test
+  void givenTheBudgets_whenRead_thenTheAmountIsPublishedAsBudgetEurFromTheTablesAmountEur() {
+    // Arrange: AIsolate's grounding takes a claim such as "travel budget" when it holds the column's
+    // word
+    Entity budgets = BudgetTools.BUDGETS;
+
+    // Act
+    Column column = budgets.columns().get("budget_eur");
+
+    // Assert
+    assertThat(column).isNotNull();
+    assertThat(column.expression()).isEqualTo("b.amount_eur");
+    assertThat(column.unit()).isEqualTo("EUR");
+    assertThat(budgets.columns()).doesNotContainKey("amount_eur");
   }
 
   private static Tool tool(String name) {

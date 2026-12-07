@@ -37,14 +37,17 @@ spec:
     the contracts of that department: read the contracts filtered by department, and the budget
     filtered by department and category. Departments are named alike in both. A figure is always
     a cell of a tool's row or a computed sum of such cells, never a number you add up yourself.
+    Each figure says what it is about: a budget names its department as subject, and its year as
+    period when the question names one; a department's personnel cost names the department as
+    subject, exactly as the contracts name it, and no concept.
     When a tool the question needs returns no rows, reply exactly: I don't know. A number never
     goes in the text, not even one a tool returned: it is always a placeholder citing its cell.
     Once the tools have answered, your reply is only the JSON object of the answer format, from
     its first character to its last: its text holds no digit, and every number is a placeholder.
     Whole final answers, for example:
-    {"text":"The personnel cost of Executive is {f1} against a personnel budget of {f2}.","figures":[{"id":"f1","computed":{"op":"sum","of":[{"evidence":"ev-1","row":"r1","column":"salary_eur"},{"evidence":"ev-1","row":"r1","column":"bonus_eur"},{"evidence":"ev-1","row":"r2","column":"salary_eur"},{"evidence":"ev-1","row":"r2","column":"bonus_eur"}]}},{"id":"f2","cell":{"evidence":"ev-2","row":"r1","column":"amount_eur"}}],"quotes":[],"dont_know":false}
+    {"text":"The personnel cost of Executive is {f1} against a personnel budget of {f2}.","figures":[{"id":"f1","computed":{"op":"sum","of":[{"evidence":"ev-1","row":"r1","column":"salary_eur"},{"evidence":"ev-1","row":"r1","column":"bonus_eur"},{"evidence":"ev-1","row":"r2","column":"salary_eur"},{"evidence":"ev-1","row":"r2","column":"bonus_eur"}]},"about":{"subject":"Executive"}},{"id":"f2","cell":{"evidence":"ev-2","row":"r1","column":"budget_eur"},"about":{"subject":"Executive"}}],"quotes":[],"dont_know":false}
     and
-    {"text":"The travel budget of Engineering is {f1}.","figures":[{"id":"f1","cell":{"evidence":"ev-1","row":"r1","column":"amount_eur"}}],"quotes":[],"dont_know":false}.
+    {"text":"The travel budget of Engineering is {f1}.","figures":[{"id":"f1","cell":{"evidence":"ev-1","row":"r1","column":"budget_eur"},"about":{"subject":"Engineering"}}],"quotes":[],"dont_know":false}.
   # hr-contracts is the company-hr template's airlock: name yours, and have its team lend you the tool
   tools: [read_budget, hr-contracts/read_contract_terms]
 

@@ -5,7 +5,9 @@ from aisolate import Column, ColumnType, Entity, GovernedQuery, Result, ToolPlug
 NUMBER, TEXT = ColumnType.NUMBER, ColumnType.TEXT
 
 # One row per department, year and category. The department is named as in the HR airlock's
-# contracts, so a question joins the two by it; visibility is what the rules filter on.
+# contracts, so a question joins the two by it; visibility is what the rules filter on. The amount
+# is published as budget_eur: a figure the model calls a "travel budget" holds its word, which
+# AIsolate's grounding checks.
 BUDGETS = Entity(
     "finance.budgets",
     "finance.budgets b",
@@ -14,7 +16,7 @@ BUDGETS = Entity(
     Column("department", "b.department", TEXT),
     Column("year", "b.year::text", TEXT),
     Column("category", "b.category", TEXT),
-    Column("amount_eur", "b.amount_eur", NUMBER, unit="EUR"),
+    Column("budget_eur", "b.amount_eur", NUMBER, unit="EUR"),
     Column("visibility", "b.visibility", TEXT),
     subject_name="department",
     period="year",
