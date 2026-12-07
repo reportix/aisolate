@@ -915,26 +915,34 @@ final class Grounding {
   }
 
   /**
-   * The column's name, the column's content words all in the claim (salary_eur in gross annual
-   * salary), or, where each row holds one figure of a named concept (a reported figure: concept,
-   * period, value), a text of the row holding every word of the claim.
-   */
-  /**
    * The row holds the claimed name as one of its visible texts, word for word: the department each
    * of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
-   * Executive Officer").
+   * Executive Officer"), and a name the result's rows are about is no group: a contract's manager
+   * is the subject of the manager's own row.
    */
   private static boolean holds(Resolved row, String claimed) {
     Set<String> claim = words(claimed.replaceAll("['’]s\\b", ""));
     List<String> masked = row.rows().labels().masked();
-    return !claim.isEmpty()
-        && row.row().entrySet().stream()
-            .anyMatch(cell ->
-                cell.getValue() instanceof String text
-                    && !masked.contains(cell.getKey())
-                    && words(text).equals(claim));
+    boolean held =
+        !claim.isEmpty()
+            && row.row().entrySet().stream()
+                .anyMatch(cell ->
+                    cell.getValue() instanceof String text
+                        && !masked.contains(cell.getKey())
+                        && words(text.replaceAll("['’]s\\b", "")).equals(claim));
+    String label = row.rows().labels().subject();
+    return held
+        && (label == null
+            || row.rows().byHandle().values().stream()
+                .map(other -> text(other.get(label)))
+                .noneMatch(subject -> subject != null && sameName(claimed, subject)));
   }
 
+  /**
+   * The column's name, the column's content words all in the claim (salary_eur in gross annual
+   * salary), or, where each row holds one figure of a named concept (a reported figure: concept,
+   * period, value), a text of the row holding every word of the claim.
+   */
   private static boolean sameConcept(String claimed, Resolved row) {
     if (sameWords(claimed, row.column())) {
       return true;

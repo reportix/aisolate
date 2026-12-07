@@ -948,12 +948,21 @@ def _conflict(
 def _holds(row: _Resolved, claimed: str) -> bool:
     """The row holds the claimed name as one of its visible texts, word for word: the department each
     of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
-    Executive Officer")."""
+    Executive Officer"), and a name the result's rows are about is no group: a contract's manager is
+    the subject of the manager's own row."""
     claim = _words(POSSESSIVE.sub("", claimed))
     masked = row.rows.labels.masked
-    return bool(claim) and any(
-        isinstance(value, str) and column not in masked and _words(value) == claim
+    held = bool(claim) and any(
+        isinstance(value, str) and column not in masked and _words(POSSESSIVE.sub("", value)) == claim
         for column, value in row.row.items()
+    )
+    label = row.rows.labels.subject
+    return held and (
+        label is None
+        or not any(
+            (subject := _text(other.get(label))) is not None and _same_name(claimed, subject)
+            for other in row.rows.by_handle.values()
+        )
     )
 
 
