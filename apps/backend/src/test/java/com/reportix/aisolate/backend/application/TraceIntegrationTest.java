@@ -262,6 +262,34 @@ class TraceIntegrationTest {
     }
   }
 
+  /**
+   * A tree of 200 levels is answered whole, every level in a body the client reads to its end; one
+   * level more is gone, as a trace over the span cap is: deeper, the serializer would stop nesting
+   * after the 200 was sent and leave the page a body cut short.
+   */
+  @ParameterizedTest
+  @CsvSource({"200, held", "201, gone"})
+  void givenATraceOfSomeDepth_whenRead_thenWholeUpToTwoHundredLevelsAndGoneBeyond(
+      int depth, String spansStatus) {
+    // Arrange
+    String traceId = ingest("hr-acme");
+    STORE_MADE.put(traceId, chain(depth));
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
+    int levels = 0;
+    for (JsonNode level = trace.path("steps");
+        !level.isEmpty();
+        level = level.path(0).path("children")) {
+      levels++;
+    }
+    assertThat(levels).isEqualTo(spansStatus.equals("held") ? depth : 0);
+  }
+
   @Test
   void givenThreeExchanges_whenListedTwoAtATime_thenNewestFirstWithTheirCalls() {
     // Arrange
@@ -579,6 +607,35 @@ class TraceIntegrationTest {
       if (i == 0) {
         tags.addObject().put("key", "aisolate.space").put("type", "string").put("value", "hr-acme");
       }
+    }
+    trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
+    ObjectNode body = JSON.createObjectNode();
+    body.putArray("data").add(trace);
+    return JSON.writeValueAsBytes(body);
+  }
+
+  /**
+   * A trace of hr-acme as the store answers it: a chain of this many spans, each under the one
+   * before.
+   */
+  private static byte[] chain(int depth) {
+    ObjectNode trace = JSON.createObjectNode();
+    ArrayNode spans = trace.putArray("spans");
+    for (int i = 0; i < depth; i++) {
+      ObjectNode span = spans.addObject();
+      span.put("spanID", "%016x".formatted(i + 1));
+      span.put("operationName", i == 0 ? "exchange hr-acme/acme-hr" : "chat granite4.1:8b");
+      ArrayNode references = span.putArray("references");
+      if (i > 0)
+        references.addObject().put("refType", "CHILD_OF").put("spanID", "%016x".formatted(i));
+      span.put("startTime", 1_792_399_413_459_030L + i);
+      span.put("duration", 10);
+      span.put("processID", "p1");
+      span.putArray("tags")
+          .addObject()
+          .put("key", "aisolate.space")
+          .put("type", "string")
+          .put("value", "hr-acme");
     }
     trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
     ObjectNode body = JSON.createObjectNode();

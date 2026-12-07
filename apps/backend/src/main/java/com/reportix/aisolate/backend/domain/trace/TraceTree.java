@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import tools.jackson.databind.PropertyNamingStrategies;
@@ -46,6 +47,16 @@ public final class TraceTree {
           "internal.span.format",
           "thread.id",
           "thread.name");
+
+  /**
+   * The deepest tree the trace page is answered with, in levels; a root alone is one. The answer
+   * nests two JSON levels for each, a step and its children, and the serializer refuses to nest
+   * past 500 (Jackson's default), which a tree of about 250 levels reaches. It refuses mid-answer,
+   * after the 200 is sent, so the page would get a body cut short and lose its audit line with it.
+   * A deeper tree is refused whole instead, as a trace over JaegerClient's span cap is; an
+   * exchange's tree is a few levels deep.
+   */
+  static final int MAX_DEPTH = 200;
 
   private TraceTree() {}
 
@@ -91,8 +102,12 @@ public final class TraceTree {
       Map<String, Object> attributes,
       List<Step> children) {}
 
-  /** The roots, each with its children by start; a span whose parent the trace lacks is a root. */
-  public static List<Step> of(List<Span> spans) {
+  /**
+   * The roots, each with its children by start; a span whose parent the trace lacks is a root.
+   *
+   * @return empty when the tree is deeper than {@value #MAX_DEPTH} levels
+   */
+  public static Optional<List<Step>> of(List<Span> spans) {
     long start = spans.stream().mapToLong(Span::startUs).min().orElse(0);
     Map<String, Span> byId = new HashMap<>();
     spans.forEach(s -> byId.put(s.id(), s));
@@ -121,7 +136,10 @@ public final class TraceTree {
         Building building = stack.peek();
         if (building.next < building.children.size()) {
           Span child = building.children.get(building.next++);
-          if (placed.add(child)) stack.push(new Building(child, children));
+          if (!placed.add(child)) continue;
+          // The stack holds the child's ancestors: the child is one level below them all
+          if (stack.size() >= MAX_DEPTH) return Optional.empty();
+          stack.push(new Building(child, children));
         } else {
           stack.pop();
           Step step = step(building.span, building.built, start);
@@ -129,7 +147,7 @@ public final class TraceTree {
         }
       }
     }
-    return List.copyOf(steps);
+    return Optional.of(List.copyOf(steps));
   }
 
   /** A span whose step is being built: its children by start, those placed so far as steps. */

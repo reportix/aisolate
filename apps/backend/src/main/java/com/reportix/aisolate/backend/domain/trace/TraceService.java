@@ -108,7 +108,8 @@ public class TraceService {
    * @param answer a gateway call's answer line; null when none is stored, and on any other trace
    * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace, holds
    *     more spans of it than the backend reads ({@link JaegerClient}), or holds no span of it the
-   *     caller is shown; {@code unavailable} when it did not answer
+   *     caller is shown, or when the tree of those spans is deeper than {@value
+   *     TraceTree#MAX_DEPTH} levels; {@code unavailable} when it did not answer
    * @param steps the span tree of the spans the caller is shown; null unless held
    */
   public record Trace(
@@ -152,7 +153,8 @@ public class TraceService {
       return new Trace(event, answer, "unavailable", null);
     }
     if (spans == null) return new Trace(event, answer, "gone", null);
-    List<TraceTree.Step> steps = TraceTree.of(SpanSpaces.shown(spans, spaces));
+    // A tree deeper than the page is answered with is refused whole, as one over the span cap is
+    List<TraceTree.Step> steps = TraceTree.of(SpanSpaces.shown(spans, spaces)).orElse(List.of());
     // None of it is the caller's: a line naming another space's trace id gets no span of it
     if (steps.isEmpty()) return new Trace(event, answer, "gone", null);
     return new Trace(event, answer, "held", steps);

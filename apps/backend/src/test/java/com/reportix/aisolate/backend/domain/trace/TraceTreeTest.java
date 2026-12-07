@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -59,7 +60,7 @@ class TraceTreeTest {
             span("orphan", "not-in-the-trace", "http post", 1_500, Map.of()));
 
     // Act
-    List<TraceTree.Step> roots = TraceTree.of(spans);
+    List<TraceTree.Step> roots = TraceTree.of(spans).orElseThrow();
 
     // Assert
     assertThat(roots).extracting(TraceTree.Step::id).containsExactly("exchange", "orphan");
@@ -87,7 +88,7 @@ class TraceTreeTest {
             span("x", "x", "forged", 1_100, Map.of()));
 
     // Act
-    List<TraceTree.Step> roots = TraceTree.of(spans);
+    List<TraceTree.Step> roots = TraceTree.of(spans).orElseThrow();
 
     // Assert
     assertThat(roots).extracting(TraceTree.Step::name).containsExactly("exchange hr/v1");
@@ -100,19 +101,21 @@ class TraceTreeTest {
   }
 
   /**
-   * The deepest trace the backend reads (JaegerClient's cap): a chain of 1999 spans under its
-   * root's. Built on a small stack, so a build that took a frame per level would fail here whatever
-   * the JVM's default stack size.
+   * A chain of spans, each under the one before: built up to 200 levels, and refused beyond, the
+   * deepest trace the backend reads (JaegerClient's cap of 2000 spans) included. Built on a small
+   * stack, so a build that took a frame per level would fail here whatever the JVM's default stack
+   * size.
    */
-  @Test
-  void givenTheDeepestChainTheBackendReads_whenTreeBuilt_thenBuiltWithoutOverflow()
-      throws InterruptedException {
+  @ParameterizedTest
+  @CsvSource({"200, 200", "201, 0", "2000, 0"})
+  void givenAChainOfSomeDepth_whenTreeBuilt_thenBuiltUpToTwoHundredLevelsAndRefusedBeyond(
+      int spanCount, int depth) throws InterruptedException {
     // Arrange
     List<TraceTree.Span> spans = new ArrayList<>();
-    for (int i = 0; i < 1999; i++) {
+    for (int i = 0; i < spanCount; i++) {
       spans.add(span("s" + i, i == 0 ? null : "s" + (i - 1), "step " + i, i, Map.of()));
     }
-    AtomicReference<List<TraceTree.Step>> built = new AtomicReference<>();
+    AtomicReference<Optional<List<TraceTree.Step>>> built = new AtomicReference<>();
     AtomicReference<Throwable> failed = new AtomicReference<>();
     Thread thread =
         new Thread(
@@ -131,16 +134,17 @@ class TraceTreeTest {
     thread.start();
     thread.join();
 
-    // Assert: one root, and each span one level below the one before
+    // Assert: one root, and each span one level below the one before; nothing beyond the cap
     assertThat(failed.get()).isNull();
-    assertThat(built.get()).hasSize(1);
-    int depth = 1;
-    for (TraceTree.Step step = built.get().getFirst();
-        !step.children().isEmpty();
-        step = step.children().getFirst()) {
-      depth++;
+    int levels = 0;
+    for (List<TraceTree.Step> level = built.get().orElse(List.of());
+        !level.isEmpty();
+        level = level.getFirst().children()) {
+      assertThat(level).hasSize(1);
+      levels++;
     }
-    assertThat(depth).isEqualTo(1999);
+    assertThat(levels).isEqualTo(depth);
+    assertThat(built.get().isPresent()).isEqualTo(depth > 0);
   }
 
   @Test
@@ -157,7 +161,7 @@ class TraceTreeTest {
 
     // Act
     TraceTree.Step step =
-        TraceTree.of(List.of(span("chat", null, "chat granite", 0, tags))).getFirst();
+        TraceTree.of(List.of(span("chat", null, "chat granite", 0, tags))).orElseThrow().getFirst();
 
     // Assert
     assertThat(step.error()).isTrue();

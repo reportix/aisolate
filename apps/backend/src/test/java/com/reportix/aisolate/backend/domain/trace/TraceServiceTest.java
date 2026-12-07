@@ -151,10 +151,11 @@ class TraceServiceTest {
    * Guards the cost of a trace at JaegerClient's cap: 1999 untagged spans of one process in a chain
    * over the one tagged span at its foot, the shape on which a walk down from each span grew with
    * the square of the spans and a tree built by recursion overflowed. Placed in their spaces and
-   * built in well under a second; the bound is generous, so that a slow machine never fails it.
+   * refused for its depth in well under a second; the bound is generous, so that a slow machine
+   * never fails it.
    */
   @Test
-  void givenAChainOfAsManySpansAsTheBackendReads_whenRead_thenPlacedAndBuiltWithinTwoSeconds() {
+  void givenAChainOfAsManySpansAsTheBackendReads_whenRead_thenPlacedAndRefusedWithinTwoSeconds() {
     // Arrange
     List<TraceTree.Span> spans = new ArrayList<>();
     for (int i = 0; i < 1999; i++) {
@@ -168,17 +169,59 @@ class TraceServiceTest {
     TraceService.Trace trace = service.get(TRACE_ID, List.of("planning"));
     Duration took = Duration.ofNanos(System.nanoTime() - began);
 
-    // Assert: every span is planning's, by the one at the foot, each a level below the one before
+    // Assert: its 2000 levels pass the depth cap
     assertThat(took).isLessThan(Duration.ofSeconds(2));
-    assertThat(trace.spansStatus()).isEqualTo("held");
-    assertThat(trace.steps()).hasSize(1);
-    int depth = 1;
-    for (TraceTree.Step step = trace.steps().getFirst();
-        !step.children().isEmpty();
-        step = step.children().getFirst()) {
+    assertThat(trace.spansStatus()).isEqualTo("gone");
+    assertThat(trace.steps()).isNull();
+  }
+
+  /**
+   * The page answers a kept tree of 200 levels at most, and reads a deeper one as gone, as a trace
+   * over the span cap is: deeper, its JSON would pass the nesting the serializer writes, after the
+   * 200 was sent. Counted on the tree of the spans the caller is shown: planning's chain, with
+   * other's spans below it when there are, as a lent call's sit under the borrowing tool span.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    "200, 0, planning, held, 200",
+    "201, 0, planning, gone, 0",
+    // The 300 levels are planning's 200 and other's 100: planning keeps its own 200
+    "200, 100, planning, held, 200",
+    "200, 100, planning;other, gone, 0"
+  })
+  void givenAKeptChainOfSomeDepth_whenRead_thenHeldUpToTwoHundredLevelsAndGoneBeyond(
+      int planning, int other, String read, String spansStatus, int depth) {
+    // Arrange
+    List<TraceTree.Span> spans = new ArrayList<>();
+    for (int i = 0; i < planning + other; i++) {
+      boolean own = i < planning;
+      spans.add(
+          span(
+              "d" + i,
+              i == 0 ? null : "d" + (i - 1),
+              "step " + i,
+              own ? "p1" : "p9",
+              own ? "planning" : "other"));
+    }
+    TraceService service = service(spans);
+
+    // Act
+    TraceService.Trace trace = service.get(TRACE_ID, List.of(read.split(";")));
+
+    // Assert
+    assertThat(trace.spansStatus()).isEqualTo(spansStatus);
+    assertThat(trace.steps() == null ? 0 : depth(trace.steps())).isEqualTo(depth);
+  }
+
+  /** The levels of a tree whose roots each have one child at most, as a chain's has. */
+  private static int depth(List<TraceTree.Step> steps) {
+    int depth = 0;
+    for (List<TraceTree.Step> level = steps;
+        !level.isEmpty();
+        level = level.getFirst().children()) {
       depth++;
     }
-    assertThat(depth).isEqualTo(2000);
+    return depth;
   }
 
   private static TraceTree.Span span(
