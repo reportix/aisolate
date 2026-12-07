@@ -38,12 +38,14 @@ import java.util.Set;
  * merged, and nothing in it says which.
  *
  * <p>Below, never the process as a whole. A forger that learns a pod's instance id can put spans
- * into that pod's process. A tool server's process tags nothing, so the forger's one tagged span
- * there would take every span of it, without the id of any. To be met from below, it needs the id
- * of a span to put its own under as well, and neither id leaves the pod but for the collector and
- * the trace store. The walk costs one case the whole process could place better: a lending pod's
- * HTTP span that the entry answers before it opens its {@code lending} span has no tagged span
- * below it, so it is of its parent's space, the borrowing pod's.
+ * into that pod's process. Were the whole process to place its untagged spans, an airlock pod's
+ * would fail closed rather than be taken, as the forger's tag disagrees with the pod's own. But a
+ * tool server's process tags nothing, so the forger's one tagged span there would take every span
+ * of it, without the id of any. To be met from below, it needs the id of a span to put its own
+ * under as well, and neither id leaves the pod but for the collector and the trace store. The walk
+ * costs one case the whole process could place better: a lending pod's HTTP span that the entry
+ * answers before it opens its {@code lending} span has no tagged span below it, so it is of its
+ * parent's space, the borrowing pod's.
  *
  * <p>A span still without a space fails closed: one whose own process's tagged spans below it
  * disagree; one the trace store gives no process, or whose process names no instance, which is as

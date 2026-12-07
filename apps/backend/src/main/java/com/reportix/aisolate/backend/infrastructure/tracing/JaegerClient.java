@@ -39,7 +39,7 @@ public class JaegerClient {
    * proportion. A trace over the cap is refused whole, never cut short: a cut could drop a tagged
    * span and leave an untagged one to its parent's space, another space's.
    */
-  private static final int MAX_SPANS = 2000;
+  static final int MAX_SPANS = 2000;
 
   /**
    * The most bytes of the store's answer the backend reads. A recorded span takes about 1.3 KB as
@@ -124,11 +124,13 @@ public class JaegerClient {
       return Optional.empty();
     }
     JsonNode processes = trace.path("processes");
+    Map<String, String> instances = instances(processes);
     return Optional.of(
-        trace.path("spans").valueStream().map(span -> span(span, processes)).toList());
+        trace.path("spans").valueStream().map(span -> span(span, processes, instances)).toList());
   }
 
-  private static TraceTree.Span span(JsonNode span, JsonNode processes) {
+  private static TraceTree.Span span(
+      JsonNode span, JsonNode processes, Map<String, String> instances) {
     Map<String, Object> tags = new HashMap<>();
     span.path("tags").forEach(tag -> tags.put(tag.path("key").asString(""), value(tag)));
     JsonNode parent = span.path("references").path(0);
@@ -139,10 +141,26 @@ public class JaegerClient {
         span.path("operationName").asString(""),
         processes.path(process).path("serviceName").asString(null),
         process.isEmpty() ? null : process,
-        instance(processes.path(process)),
+        instances.get(process),
         span.path("startTime").asLong(0),
         span.path("duration").asLong(0),
         tags);
+  }
+
+  /**
+   * Each process's {@code service.instance.id}, by process id, for those that name one. Read once
+   * per trace: a forged process may hold as many tags as the byte limit leaves room for, and every
+   * span names its process, so a read per span would cost the spans times the tags.
+   */
+  private static Map<String, String> instances(JsonNode processes) {
+    Map<String, String> instances = new HashMap<>();
+    processes
+        .properties()
+        .forEach(process -> {
+          String instance = instance(process.getValue());
+          if (instance != null) instances.put(process.getKey(), instance);
+        });
+    return instances;
   }
 
   /**

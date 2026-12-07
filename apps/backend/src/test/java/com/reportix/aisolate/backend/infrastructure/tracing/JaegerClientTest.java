@@ -6,9 +6,11 @@ import com.reportix.aisolate.backend.domain.trace.TraceTree;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
@@ -80,6 +82,46 @@ class JaegerClientTest {
     // Assert
     assertThat(span.instance()).isEqualTo(instance);
     assertThat(span.tags().containsKey("service.instance.id")).isEqualTo(on.equals("span"));
+  }
+
+  /**
+   * Every span names its process, and a forged process may hold as many tags as the byte limit
+   * leaves room for: read once per span, they would cost the spans times the tags, about 300
+   * million steps here and half a minute of a request thread, within both caps. Read once per
+   * trace, the answer is read in time in proportion to its bytes, well under the bound.
+   */
+  @Test
+  void givenTheMostSpansOfOneProcessOfManyTags_whenATraceIsRead_thenItIsReadWithinTenSeconds()
+      throws IOException {
+    // Arrange
+    ArrayNode processTags = JSON.createArrayNode();
+    for (int i = 0; i < 150_000; i++) {
+      processTags.addObject().put("key", "k" + i).put("type", "string").put("value", "v");
+    }
+    // Last, so a scan of the tags goes through them all
+    processTags
+        .addObject()
+        .put("key", "service.instance.id")
+        .put("type", "string")
+        .put("value", "5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13");
+    ObjectNode answer = answer(JSON.createArrayNode(), processTags);
+    ArrayNode spans = (ArrayNode) answer.get("data").get(0).get("spans");
+    ObjectNode first = (ObjectNode) spans.get(0);
+    for (int i = 1; i < JaegerClient.MAX_SPANS; i++) {
+      spans.add(first.deepCopy().put("spanID", "%016x".formatted(i)));
+    }
+    byte[] body = JSON.writeValueAsBytes(answer);
+
+    // Act
+    long start = System.nanoTime();
+    Optional<List<TraceTree.Span>> read = read(body);
+    Duration took = Duration.ofNanos(System.nanoTime() - start);
+
+    // Assert
+    assertThat(read.orElseThrow())
+        .hasSize(JaegerClient.MAX_SPANS)
+        .allMatch(span -> "5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13".equals(span.instance()));
+    assertThat(took).isLessThan(Duration.ofSeconds(10));
   }
 
   /** The trace as the client reads it from a stand-in store that answers with this body. */

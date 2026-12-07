@@ -221,8 +221,8 @@ class SpanSpacesTest {
    * an orphan of a process that tags nothing below it; one whose own process's tagged spans below
    * it disagree; one of no process, as the trace store may give; one of a process that names no
    * instance, which counts as none, and a span of another process under it, which takes its
-   * parent's; one whose walk down comes back to a span on the way, through a forged namesake,
-   * though a tagged span is below it too.
+   * parent's; one whose instance is blank, which names none; one whose walk down comes back to a
+   * span on the way, through a forged namesake, though a tagged span is below it too.
    */
   @ParameterizedTest
   @CsvSource(
@@ -248,6 +248,10 @@ class SpanSpacesTest {
         "under-old | hr-acme | " + HR_ACME,
         "under-old | planning;hr-acme | " + BOTH + ";old;new",
         "under-old |  | " + BOTH + ";old;new",
+        "blank-instance | planning | " + PLANNING,
+        "blank-instance | hr-acme | " + HR_ACME,
+        "blank-instance | planning;hr-acme | " + BOTH + ";blank",
+        "blank-instance |  | " + BOTH + ";blank",
         "cycle | planning | " + PLANNING + ";tagged",
         "cycle | hr-acme | " + HR_ACME,
         "cycle | planning;hr-acme | " + BOTH + ";looped;below;looped;tagged",
@@ -274,6 +278,8 @@ class SpanSpacesTest {
           // parent decides, and its parent is of no space
           case "under-old" ->
               List.of(unnamed("old", "exchange", "p7", null), span("new", "old", "p8", null));
+          // Under planning's exchange too: a blank instance names nothing, whoever builds the span
+          case "blank-instance" -> List.of(span("blank", "exchange", "p9", "  ", null));
           // The second "looped" bears the first's id under "below", which is under the first
           case "cycle" ->
               List.of(

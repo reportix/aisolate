@@ -69,7 +69,8 @@ public final class TraceTree {
    *     process, so a process counts as one pod's only when it names its instance
    * @param instance the process's {@code service.instance.id}, which each pod makes at random once
    *     per process, when that is a non-blank string; else null, and {@link SpanSpaces} takes the
-   *     span to be of no process. It decides that alone and never reaches a {@link Step}
+   *     span to be of no process. Only {@link SpanSpaces} reads it, and it never reaches a {@link
+   *     Step}
    * @param startUs microseconds since the epoch
    */
   public record Span(
@@ -81,7 +82,13 @@ public final class TraceTree {
       String instance,
       long startUs,
       long durationUs,
-      Map<String, Object> tags) {}
+      Map<String, Object> tags) {
+
+    /** A blank instance names nothing, whoever builds the span. */
+    public Span {
+      if (instance != null && instance.isBlank()) instance = null;
+    }
+  }
 
   /**
    * @param kind {@code exchange}, {@code door}, {@code lending}, {@code borrowed}, {@code
