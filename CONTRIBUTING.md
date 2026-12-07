@@ -153,13 +153,15 @@ demo users realm needs `agents`, a person whose e-mail is a row of the template'
 lending airlock does. No token, and no lending's secret, is on a command line or in its output. Lint the scripts with
 `uvx ruff@0.17.6 check scripts/`.
 
-`scripts/e2e-borrowing.py` and `scripts/e2e-lending.py` share their helpers in `scripts/lending_e2e.py`, with
-`scripts/e2e-lending-entry.py`'s; the module is stdlib-only, and its tests
-(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. A lending failure ends a run's step at once and is never
-asked again: a borrowed `tool_error`, a borrowed call with neither evidence nor error, any `error` frame, or a borrowed
-error or `unavailable` on the exchange line. An ask is made again only for the model's own choices (an own tool that
-failed on its arguments, a tool not called, rows not cited), and for what a resync's drop of a lending disturbed in
-`scripts/e2e-borrowing.py`, which writes the lending again.
+The three lending scripts (`scripts/e2e-borrowing.py`, `scripts/e2e-lending.py` and `scripts/e2e-lending-entry.py`)
+import their shared helpers from `scripts/lending_e2e.py`, which is stdlib-only; its tests
+(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. In the steps that ask the person's question
+(`e2e-lending.py`'s steps 4 and 7, `e2e-borrowing.py`'s step 1) a lending failure ends the step at once: a borrowed
+`tool_error`, a borrowed call with neither evidence nor error, any `error` frame, or a borrowed error or `unavailable`
+on the exchange line. Only the model's own choices are asked again there (an own tool that failed on its arguments, a
+tool not called, rows not cited). The other asks are as they were: with `--lend`, `e2e-borrowing.py` writes again a
+lending a resync dropped (without it the step fails, naming the resync), and its step 8 waits for `lender_unreachable`,
+up to three tries with the pod deleted again first, which is the kubelet's timing and not the model's.
 
 `scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
 airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
