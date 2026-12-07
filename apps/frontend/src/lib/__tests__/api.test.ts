@@ -677,7 +677,7 @@ describe("orNullWhenRefused", () => {
     // These two are ApiErrors too, and onApiError's to route: to sign-in and to the down page
     ["ALostSignIn", new Unauthorized(), "rejected"],
     ["AnOutage", new Unreachable("server"), "rejected"],
-    ["ANetworkTypeError", new TypeError("boom"), "null"],
+    ["AnUnexpectedTypeError", new TypeError("boom"), "null"],
     ["ABodyThatIsNotJson", new SyntaxError("Unexpected token <"), "null"],
   ])("given%s_whenRead_thenNullExceptForALostSignInAndAnOutage", async (_, failure, outcome) => {
     // Arrange

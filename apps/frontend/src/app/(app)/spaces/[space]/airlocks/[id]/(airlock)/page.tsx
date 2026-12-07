@@ -9,7 +9,7 @@ import { ConversationCounts } from "@/components/ConversationCounts";
 import { LendingSection } from "@/components/LendingSection";
 import { useSession } from "@/components/Session";
 import { VersionTable } from "@/components/VersionTable";
-import { api } from "@/lib/api";
+import { LENDING_PAGE, api } from "@/lib/api";
 import { actionsOnAirlockPage } from "@/lib/build";
 import { env } from "@/lib/env";
 import { mayChange } from "@/lib/roles";
@@ -18,9 +18,6 @@ import { plainErrors } from "@/lib/text";
 import type { BuiltVersion } from "@/lib/types";
 import { useAirlock } from "@/lib/useAirlock";
 import { useLoad, usePaged } from "@/lib/useLoad";
-
-/** What the backend sends of the lending record at most in one page. */
-const LENDING_PAGE = 500;
 
 /**
  * The Overview tab: the airlock's versions, each on its own endpoint; under them the versions its

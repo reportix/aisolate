@@ -21,7 +21,7 @@ const tools = (names: string[]) => (names.length ? names.join(", ") : "no tools"
 const WHY = {
   removed: "taken out of the lending",
   version: "the lending version stopped lending",
-  deleted: "the airlock is gone",
+  deleted: "this airlock was deleted",
 } as const;
 
 /** With several models they are joined; with none, the version answers with no model. */
@@ -30,20 +30,24 @@ const answers = (models: LendingModel[]) =>
     ? `answers with ${models.map((m) => `${m.model} (${m.provider})`).join(", ")}`
     : "answers with no model";
 
-/** A row of the record in words; the row adds who caused it, and only when it knows. */
-export function eventText(e: LendingEvent): string {
+/**
+ * A row of the record in words. Who caused it comes before the reason, which ends the sentence, and
+ * only when the row knows: a null actor shows no "by" at all.
+ */
+function eventText(e: LendingEvent): string {
   const to = e.borrower ? at(e.borrower) : "another airlock";
+  const by = e.actor === null ? "" : ` by ${e.actor}`;
   switch (e.event) {
     case "lent":
-      return `Lent ${tools(e.tools ?? [])} to ${to}`;
+      return `Lent ${tools(e.tools ?? [])} to ${to}${by}`;
     case "tools_changed":
-      return `Changed what it lends to ${to} from ${tools(e.tools_before ?? [])} to ${tools(e.tools ?? [])}`;
+      return `Changed what it lends to ${to} from ${tools(e.tools_before ?? [])} to ${tools(e.tools ?? [])}${by}`;
     case "version_moved":
-      return `Moved the lending from version ${e.version_before ?? "none"} to version ${e.version}`;
+      return `Moved the lending${e.version_before === null ? "" : ` from version ${e.version_before}`} to version ${e.version}${by}`;
     case "withdrawn":
-      return `Withdrew ${tools(e.tools ?? [])} from ${to}${e.why ? `: ${WHY[e.why]}` : ""}`;
+      return `Withdrew ${tools(e.tools ?? [])} from ${to}${by}${e.why ? `: ${WHY[e.why]}` : ""}`;
     case "borrower_version":
-      return `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}`;
+      return `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}${by}`;
   }
 }
 
@@ -69,15 +73,15 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
           </p>
         )}
         {borrowing.map((b) => (
-          <div key={at(b)} className="grid gap-2" data-borrower={at(b)}>
-            <p className="px-4 text-sm font-medium">
+          <div key={at(b)} className="grid gap-2">
+            <h3 className="px-4 text-sm font-medium">
               {at(b)}
               {!b.lends && (
                 <span className="font-normal text-ink-tertiary"> (lends nothing now)</span>
               )}
-            </p>
+            </h3>
             <p className="px-4 text-sm">Tools: {tools(b.tools)}</p>
-            <Table>
+            <Table aria-label={`Versions of ${at(b)} that borrow, and their models`}>
               <thead>
                 <tr>
                   <Th>Version</Th>
@@ -98,10 +102,10 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
                 ))}
               </tbody>
             </Table>
-            <Table>
+            <Table aria-label={`Calls lent to ${at(b)} by day`}>
               <thead>
                 <tr>
-                  <Th>Day</Th>
+                  <Th>Day (UTC)</Th>
                   <Th>Calls</Th>
                   <Th>People</Th>
                 </tr>
@@ -123,9 +127,9 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
             </Table>
           </div>
         ))}
-        {moves.length > 0 && (
+        {lending && moves.length > 0 && (
           <div className="grid gap-2">
-            <p className="px-4 text-sm font-medium">If the lending moved to another version</p>
+            <h3 className="px-4 text-sm font-medium">If the lending moved to another version</h3>
             <Table>
               <thead>
                 <tr>
@@ -157,7 +161,7 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
           </div>
         )}
         <div className="grid gap-2">
-          <p className="px-4 text-sm font-medium">Record</p>
+          <h3 className="px-4 text-sm font-medium">Record</h3>
           <Table>
             <thead>
               <tr>
@@ -172,7 +176,12 @@ export function LendingSection({ overview, events, hasMore, loadingMore, onMore 
                   <Td>{stamp(e.at)}</Td>
                   <Td className="whitespace-normal!">
                     {eventText(e)}
-                    {e.actor !== null && ` by ${e.actor}`} {e.unseen === true && <Chip>New</Chip>}
+                    {e.unseen === true && (
+                      <>
+                        {" "}
+                        <Chip>New</Chip>
+                      </>
+                    )}
                   </Td>
                 </Tr>
               ))}

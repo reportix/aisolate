@@ -202,6 +202,9 @@ const bodyOf = <T extends { llms: LlmInput[]; data_sources: DataSourceInput[] }>
 /** A version save: the form as the version page read it; its models go through llmBody too. */
 const versionBody = (form: VersionInput) => ({ ...form, llms: form.llms.map(llmBody) });
 
+/** Rows in a page of the lending record at most; mirrors the backend's page, which a full page reaches. */
+export const LENDING_PAGE = 500;
+
 export const api = {
   /** AIsolate's own, which every space sees: an admin changes them, a developer of any space reads them. */
   llms: {
@@ -371,7 +374,7 @@ export const api = {
     /** The block, its borrowers and their versions' models, the calls by day, and the moves. */
     get: (t: string, spaceId: string, airlockId: string) =>
       call<LendingOverview>(t, "GET", `${airlock(spaceId, airlockId)}/lending`),
-    /** The record, newest first: `before`, the oldest row's id, pages on. */
+    /** The record, newest first, at most {@link LENDING_PAGE} rows: `before`, the oldest row's id, pages on. */
     events: (t: string, spaceId: string, airlockId: string, before?: number) =>
       call<LendingEvent[]>(
         t,

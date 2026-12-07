@@ -88,16 +88,22 @@ const render = (o: LendingOverview, events: LendingEvent[] = [], hasMore = false
 
 describe("LendingSection", () => {
   it("givenALending_whenRendered_thenEachBorrowerItsToolsItsVersionsAndTheirModels", () => {
-    // Act
+    // Arrange: the moves table names the same airlock and tool, so only the borrower blocks are read
     const html = render(overview);
+    const blocks = html.split("<h3").filter((b) => b.includes("Versions of"));
+
+    // Act
+    const [planningBlock, contractsBlock] = blocks;
 
     // Assert
-    expect(html).toContain("workforce-cost/planning");
-    expect(html).toContain("headcount");
-    expect(html).toContain("granite (ollama)");
-    expect(html).toContain("no model");
-    expect(html.match(/lends nothing now/g)).toHaveLength(1);
-    expect(html).toMatch(/hr-acme\/hr-contracts<span[^>]*> \(lends nothing now\)/);
+    expect(blocks).toHaveLength(2);
+    expect(planningBlock).toContain("workforce-cost/planning");
+    expect(planningBlock).toContain("Tools: headcount");
+    expect(planningBlock).toMatch(/>v1<\/td><td[^>]*>granite \(ollama\)</);
+    expect(planningBlock).toMatch(/>v2<\/td><td[^>]*>no model</);
+    expect(planningBlock).not.toContain("lends nothing now");
+    expect(contractsBlock).toContain("hr-acme/hr-contracts");
+    expect(contractsBlock).toContain("(lends nothing now)");
   });
 
   it("givenCalls_whenRendered_thenCallsAndPeoplePerBorrowerPerDayAsNumbers", () => {
@@ -115,10 +121,56 @@ describe("LendingSection", () => {
     // Act
     const html = render(overview);
 
+    // Assert: v3 lacks headcount (first column) and lists contracts differently (second)
+    expect(html).toMatch(
+      /<td[^>]*>v3<\/td><td[^>]*><div>headcount: borrowed by workforce-cost\/planning<\/div><\/td><td[^>]*><div>contracts: borrowed by hr-acme\/hr-contracts<\/div><\/td>/,
+    );
+  });
+
+  it("givenNoLending_whenRendered_thenNoMovesAreOffered", () => {
+    // Act
+    const html = render({ ...overview, lending: null }, [event({})]);
+
     // Assert
-    expect(html).toContain("v3");
-    expect(html).toContain("headcount: borrowed by workforce-cost/planning");
-    expect(html).toContain("contracts: borrowed by hr-acme/hr-contracts");
+    expect(html).not.toContain("If the lending moved");
+  });
+
+  it.each<[string, LendingEvent["why"], string]>([
+    [
+      "Removed",
+      "removed",
+      "Withdrew headcount from workforce-cost/planning by dev@example.org: taken out of the lending",
+    ],
+    [
+      "AVersionThatStopped",
+      "version",
+      "Withdrew headcount from workforce-cost/planning by aisolate: the lending version stopped lending",
+    ],
+    [
+      "ADeletedAirlock",
+      "deleted",
+      "Withdrew headcount from workforce-cost/planning by aisolate: this airlock was deleted",
+    ],
+  ])("givenWithdrawn%s_whenRendered_thenTheActorComesBeforeTheReason", (_, why, sentence) => {
+    // Arrange
+    const actor = why === "removed" ? "dev@example.org" : "aisolate";
+
+    // Act
+    const html = render(overview, [event({ event: "withdrawn", why, actor })]);
+
+    // Assert
+    expect(html).toContain(`>${sentence}<`);
+  });
+
+  it("givenAnAirlockThatOnceLent_whenRendered_thenTheSectionShowsItsRecord", () => {
+    // Act
+    const html = render({ lending: null, borrowers: [], calls: [], moves: [] }, [
+      event({ event: "withdrawn", why: "removed" }),
+    ]);
+
+    // Assert
+    expect(html).toContain("Lending");
+    expect(html).toContain("Withdrew headcount from workforce-cost/planning");
   });
 
   it("givenTheRecord_whenRendered_thenEachEventInWordsAndUnseenRowsMarked", () => {
@@ -159,11 +211,10 @@ describe("LendingSection", () => {
 
     // Assert
     expect(html).toContain("Lent headcount to workforce-cost/planning by dev@example.org");
-    expect(html).toContain("from headcount to headcount, payroll");
-    expect(html).toContain("Moved the lending from version v2 to version v3");
-    expect(html).toContain("taken out of the lending");
-    expect(html).toContain("the lending version stopped lending");
-    expect(html).toContain("the airlock is gone");
+    expect(html).toContain(
+      "Changed what it lends to workforce-cost/planning from headcount to headcount, payroll by dev@example.org",
+    );
+    expect(html).toContain("Moved the lending from version v2 to version v3 by dev@example.org");
     expect(html).toContain(
       "workforce-cost/planning/v1 answers with granite (ollama), gpt (openai)",
     );
@@ -180,6 +231,16 @@ describe("LendingSection", () => {
 
     // Assert
     expect(html).not.toContain(">New<");
+  });
+
+  it("givenNoVersionBefore_whenMoved_thenNoFromPart", () => {
+    // Act
+    const html = render(overview, [
+      event({ event: "version_moved", borrower: null, version_before: null, actor: null }),
+    ]);
+
+    // Assert
+    expect(html).toContain(">Moved the lending to version v2<");
   });
 
   it("givenNoActor_whenRendered_thenNoByPartAtAll", () => {
