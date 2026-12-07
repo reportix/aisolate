@@ -153,33 +153,38 @@ demo users realm needs `agents`, a person whose e-mail is a row of the template'
 lending airlock does. No token, and no lending's secret, is on a command line or in its output. Lint the scripts with
 `uvx ruff@0.17.6 check scripts/`.
 
-`scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend
-([Lending tools between airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces,
-a Java one that lends through its airlock's `PUT` and a Python one that lends through a deploy of its project with a
-`lending` block, and one borrowing airlock with Python code in a third space, the `company-planning` template's, every
-write made through the backend's API as a developer makes it. Before any lending, the borrower's deploy is refused three
-times with the one sentence `spec.tools <airlock>/<tool> is not lent to this airlock`, the same bytes for an airlock
-that does not exist, a tool that is not lent and a lending not yet made; then each lending endpoint holds the entry and
-each record a `lent` row; the borrower's deploy writes one `borrower_version` at each lender with its model, and one
-more each time its model changes; the person's answer cites both lenders' rows and the borrower's own budget, the
-exchange line names each `lender` with a `rows_hash` and each lender's `tool_call` line of the trace names the
-`borrower` with the same hash; the lending endpoints count the day's calls and people and list the borrowing version
-with its model, and the version's answer says each borrowed tool `lent`; a move of the lending version to one that
-lacks the tool is refused in the design's words, a move to one that has it is a `version_moved` and the next lent call
-that version's; a withdrawn entry is `withdrawn`, `not_lent` in the answer and `unavailable` on its line, `lent: false`
-on the version's answer and one more `not_lent` among its last day's errors; and each lending airlock's record since
-the run began is exactly the sequence the run wrote. `--setup` first readies the install (a lending version missing is
-deployed from its project, and each lending block names its version and no entry for the borrower) and `--withdraw`
-removes at the end the entry the run made. The run waits on the versions' lending Secrets and the kubelet's time as
-`scripts/e2e-borrowing.py` does, with the reading and the waiting in `scripts/lending_e2e.py`; a lending the backend
-holds survives its resync, so the run needs no start after one. It needs an install with the chart that seals and
-passes `platform.lending.maxAirlocks` to the backend, `kubectl` on its namespace, the three projects built
-(`aisolate build`), and a model that calls tools, so CI does not run it; its header names its options, the person, the
-developer and the auditor it signs in as, and what it leaves behind. The person must be a user whose e-mail is a row of
-the `company-hr` template's database with a role the three airlocks admit, such as `eric@example.com` with the role
-`employee`, who reads the budgets marked `all-staff`; the borrower's data source `finance` is the template database's
-`finance` schema, opened as `aisolate_finance`. No token, and no lending's secret, is on a command line or in its
-output.
+`scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
+airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
+through its airlock's `PUT` and a Python one that lends through a deploy of its project with a `lending` block, and one
+borrowing airlock with Python code in a third space, the `company-planning` template's, every write made through the
+backend's API as a developer makes it. Before any lending, the borrower's deploy is refused three times with the one
+sentence `spec.tools <airlock>/<tool> is not lent to this airlock`, the same bytes for an airlock that does not exist, a
+tool that is not lent and a lending not yet made; then each lending endpoint holds the entry and each record a `lent`
+row and no `borrower_version`, the borrower borrowing nothing yet; the borrower's deploy with the borrowed tools is the
+save that writes one `borrower_version` at each lender with its model, and one more is written each time its model
+changes; the person's answer cites both lenders' rows and the borrower's own budget, the exchange line names each
+`lender` with a `rows_hash` and each lender's `tool_call` line of the trace names the `borrower` with the same hash, and
+a borrowed tool's error there fails the run at once (a question is asked again only when the model did not call a tool,
+or did not cite its rows); the lending endpoints count the day's calls and people and list the borrowing version with
+its model, and the version's answer says each borrowed tool `lent`; a move of the lending version to one that lacks the
+tool is refused in the design's words, a move to one that has it is a `version_moved` and the next lent call that
+version's; a withdrawn entry is `withdrawn`, `not_lent` in the answer and `unavailable` on its line, `lent: false` on
+the version's answer and one more `not_lent` among its last day's errors; and each lending airlock's record since the
+run began is exactly the sequence the run wrote. `--setup` first readies the install (a lending version missing is
+deployed from its project, each lending block names its version and no entry for the borrower, and the borrower's
+version is deployed with its own tools alone) and `--withdraw` removes at the end the entry the run made. The run waits
+on the versions' lending Secrets and the kubelet's time as `scripts/e2e-borrowing.py` does, with the reading and the
+waiting in `scripts/lending_e2e.py`; a lending the backend holds survives its resync, so the run needs no start after
+one. It needs an install with the chart that seals and passes `platform.lending.maxAirlocks` to the backend, `kubectl`
+on its namespace, the three projects built (`aisolate build`), and a model that calls tools, so CI does not run it. The
+borrower's project needs two edits beyond the template: its version lists the second lender's tool beside
+`hr-contracts/read_contract_terms` (the run's example lists `hr-staff/read_contract_terms`), and its `Airlock` names
+among its `llms` a model `--other-llm` that names another model than the version's `llm`, which the run deploys once and
+never asks. Its header names its options, the person, the developer and the auditor it signs in as, and what it leaves
+behind. The person must be a user whose e-mail is a row of the `company-hr` template's database with a role the three
+airlocks admit, such as `eric@example.com` with the role `employee`, who reads the budgets marked `all-staff`; the
+borrower's data source `finance` is the template database's `finance` schema, opened as `aisolate_finance`. No token,
+and no lending's secret, is on a command line or in its output.
 
 The gateway has two opt-in proofs of its own, neither run in CI:
 

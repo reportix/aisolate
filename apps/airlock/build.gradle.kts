@@ -71,7 +71,7 @@ tasks.withType<Test>().configureEach {
     outputs.cacheIf("AISOLATE_GATEWAY_LIVE is unset or blank") { gatewayLive.get().isBlank() }
 }
 
-// The templates' handlers read the compose stack's Acme database as hr and clients, and the local Ollama's
+// The templates' handlers read the compose stack's Acme database as hr, clients and finance, and the local Ollama's
 // granite (the main LLM) and nomic. Your environment wins over these.
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     fun dev(name: String, default: String) =

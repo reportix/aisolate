@@ -421,16 +421,20 @@ class Lendings:
             raise Failed(f"kubectl answered no JSON for the lending Secret {v.lending_secret}") from None
 
     async def settle(self, read, pending, failure) -> float:
-        """Waits until ``pending`` finds nothing left in what ``read`` gives (wait_for, read every 2 s), then the
-        kubelet's KUBELET seconds, then reads again: whatever the pods' files held KUBELET seconds ago they read now, so
-        the wait is over when nothing changed meanwhile, and begins again when something did, SETTLES times at most.
-        The seconds it took."""
+        """Waits until ``pending`` finds nothing left in what ``read`` gives (wait_for, read every 2 s), reads it again
+        and, when that reading too leaves nothing pending, waits the kubelet's KUBELET seconds and reads once more:
+        whatever the pods' files held KUBELET seconds ago they read now, so the wait is over when that reading, which
+        agreed, has not changed meanwhile. It begins again when it did, or when the reading after wait_for no longer
+        agreed, SETTLES times at most: it never settles on Secrets that disagree. The seconds it took."""
         started = time.monotonic()
         for _ in range(SETTLES):
             await self.wait_for(read, pending, failure, every=2)
             before = await read()
+            if pending(before):
+                log("the lending Secrets changed as soon as they agreed: waited for again")
+                continue
             await asyncio.sleep(KUBELET)
             if await read() == before:
                 return time.monotonic() - started
             log("the lending Secrets changed while the pods read them: waited for again")
-        raise Failed(f"the lending Secrets kept changing over {SETTLES} waits of {KUBELET} s")
+        raise Failed(f"the lending Secrets did not hold still over {SETTLES} waits of {KUBELET} s")

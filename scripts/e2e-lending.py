@@ -19,14 +19,20 @@
 #      and the borrower; the Python lender's project deployed with that block in its Airlock document. Each lending
 #      endpoint (GET …/lending, as the developer) holds the entry, in its block and among its borrowers, and each record
 #      (GET …/lending/events) a lent row naming the borrower, the tool and the lending version, with the developer as
-#      its actor.
-#   3. The borrower deploys: saved, the cluster applied; each lending airlock's record holds one borrower_version since
-#      the run began, naming the borrowing version and the model its llm resolves to (over the borrowing airlock's
-#      models and its space's). Then the run waits for the borrowing version's pods, and until the lending Secrets agree
-#      on both lendings, then the kubelet's time (below).
+#      its actor, and no borrower_version: the borrower's version lists no borrowed tool yet (--setup), so no version
+#      of it borrows.
+#   3. The borrower deploys with its project's tools, the borrowed ones among them: saved, the cluster applied; this
+#      deploy is the save that writes one borrower_version at each lending airlock (a row after the newest before it),
+#      naming the borrowing version and the model its llm resolves to (over the borrowing airlock's models and its
+#      space's). Then the run waits for the borrowing version's pods, and until the lending Secrets agree on both
+#      lendings, then the kubelet's time (below).
 #   4. It answers from both. The person asks the borrower --question, streamed, at most three times, until the model
-#      called both borrowed tools and its own and the done frame sources a figure from the evidence of each: an ask
-#      whose model did not, is asked again, since the model's choices are not what the run proves. As the auditor: the
+#      called both borrowed tools and its own and the done frame sources a figure from the evidence of each. A lending
+#      failure ends the step at once, naming its word: a tool_error event of a borrowed tool (lender_unreachable,
+#      not_lent, failed, limit or any other), or, in the ask's exchange line, an entry of a borrowed tool with an error
+#      or one among its unavailable. An ask is made again only for the model's own choices: a tool it did not call at
+#      all, a call of its own tool that failed on the arguments it chose, or rows that answered and that the answer did
+#      not cite; the step's line says, for each ask made again, which tools the model called. As the auditor: the
 #      ask's exchange line holds each borrowed call with its lender (space, airlock, version), the rows the evidence
 #      counted and a rows_hash H, no arguments in clear; each lender's tool_call lines of that trace name the borrower
 #      and hold H, the person, sealed.
@@ -41,8 +47,9 @@
 #      tool, with the borrower, and v2 lacking nothing; the PUT that moves the block to v3 is refused with
 #      "lending.to[<i>].tools <tool> is not a tool of version v3" and changes nothing; the PUT that moves it to v2
 #      records one version_moved, v1 to v2. Once the Secrets agree on the lending from v2 and the kubelet had its time,
-#      the person asks --moved-question, at most three times until the model calls that lender's tool: the exchange
-#      line names lender version v2, and the lender's tool_call line of the trace names version v2 and the borrower.
+#      the person asks --moved-question, at most three times until the model calls that lender's tool, a lending
+#      failure ending the step at once as in step 4: the exchange line names lender version v2, and the lender's
+#      tool_call line of the trace names version v2 and the borrower.
 #   8. A withdrawal. The Python lender's project deployed with its block without the borrower's entry: one withdrawn
 #      row, why removed. Once the Secrets no longer name it and the kubelet had its time, the person's JSON answer to
 #      --question holds {call_id: null, tool: <Python lender>/<tool>, error: not_lent} and its exchange line's
@@ -54,9 +61,12 @@
 #      borrower's as written. Read as the developer, the borrower_version rows name no actor.
 #
 # With --setup the run first makes the install ready for step 1, through the backend's API: it deploys a lending
-# version that is missing from its project, and puts each lending airlock's block without an entry for the borrower and
-# naming the --lender version (other entries kept), then waits until no lending Secret names a lending to the borrower
-# and the kubelet had its time. Without it, the run checks that state and stops (exit 2) when it does not hold. With
+# version that is missing from its project, puts each lending airlock's block without an entry for the borrower and
+# naming the --lender version (other entries kept), and deploys the borrower's version from its project with its own
+# tools alone when it lists more (so that step 3's deploy is the save that makes it borrow), then waits until the
+# lending Secrets of those versions name no lending between them and the kubelet had its time. Without it, the run
+# checks that state and stops (exit 2) when it does not hold. A failure before the first step prints a FAIL line and
+# exits 2. With
 # --withdraw it ends by removing the entry it made from the Java lender's block (the Python one's goes in step 8), after
 # a FAIL too.
 #
@@ -75,11 +85,12 @@
 # this machine. The install must seal (platform.audit.text: sealed, the default): what the steps compare stays
 # readable, and the arguments must be absent from every tool entry.
 #
-# The run leaves behind: the borrowing airlock and its version (deployed by step 3, with its first model again); the
-# Java lender's versions v2 and v3 with their pods, its block naming v2 (with --withdraw, without the borrower's entry);
-# the Python lender's block without that entry; the record's rows of steps 2 to 8 and those --setup and --withdraw
-# write; the developer's mark of the rows read as seen; the person's exchange lines at the borrower (one per ask) and
-# the lent calls' tool_call lines at each lender; the person's audit key when they had none. Its last line says so.
+# The run leaves behind: a lending version --setup deployed because it was missing; the borrowing airlock and its
+# version (deployed by step 3, with its first model again); the Java lender's versions v2 and v3 with their pods, its
+# block naming v2 (with --withdraw, without the borrower's entry); the Python lender's block without that entry; the
+# record's rows of steps 2 to 8 and those --setup and --withdraw write; the developer's mark of the rows read as seen;
+# the person's exchange lines at the borrower (one per ask) and the lent calls' tool_call lines at each lender; the
+# person's audit key when they had none. Its last line says so.
 #
 #   uv run scripts/e2e-lending.py --api https://api.aisolate.example.com --airlocks https://aisolate.example.com \
 #     --operators-token-url https://id.example.com/realms/aisolate/protocol/openid-connect/token \
@@ -111,6 +122,8 @@
 #                                with the Airlock document first and the version's tools and llm on one line each, and
 #                                its code, build/libs/<name>.jar or build/aisolate/<name>.zip, as aisolate build leaves
 #                                them. The borrower's version lists its own tools and <lender>/<tool> of both lenders
+#                                (the company-planning template's lists hr-contracts/read_contract_terms alone: add the
+#                                other lender's), and its Airlock names the model --other-llm
 #   --other-llm <id>             a model of the borrowing airlock (its Airlock document's llms) naming another model
 #                                than its version's llm: deployed in step 6, never asked
 #   --question <text>            step 4's question (and step 8's): one that needs the borrower's own tool and both
@@ -228,6 +241,11 @@ class Asked:
 
 class Stop(Exception):
     """A step failed, and its FAIL line and output are printed."""
+
+
+class Unready(Exception):
+    """What the run reads before its first step failed (an answer it could not read, a call that did not reach):
+    a FAIL line, exit 2."""
 
 
 def claims_of(token: str) -> dict:
@@ -416,11 +434,12 @@ def brief(row: dict) -> str:
 @dataclass
 class Run:
     args: argparse.Namespace
-    passwords: dict
-    users: dict
-    lenders: list[Version]
-    borrower: Version
-    tool: str
+    # Kept out of the dataclass's repr, which a traceback may print
+    passwords: dict = field(repr=False)
+    users: dict = field(default_factory=dict)
+    lenders: list[Version] = field(default_factory=list)
+    borrower: Version | None = None
+    tool: str = ""
     start: str = ""
     # The newest record id of each lending airlock when the run began
     since: dict = field(default_factory=dict)
@@ -435,6 +454,8 @@ class Run:
     moved: Version | None = None
     # The entries the run wrote and has not yet removed, by lending airlock
     made: set = field(default_factory=set)
+    # The lending versions --setup deployed because they were missing
+    setup_deployed: list = field(default_factory=list)
     kube: Kube = field(init=False)
     lendings: Lendings = field(init=False)
 
@@ -500,7 +521,11 @@ class Run:
 
     async def deployed(self, v: Version, documents: str, what: str) -> dict:
         """A deploy that must be saved and applied to the cluster: its answer."""
-        response = await self.deploy(v, documents)
+        return self.applied(await self.deploy(v, documents), what)
+
+    @staticmethod
+    def applied(response: httpx2.Response, what: str) -> dict:
+        """A deploy's answer, which must say it was saved and applied to the cluster."""
         if response.status_code != 200:
             raise Failed(f"the deploy of {what} answered HTTP {response.status_code}: {short(response.text, 800)}")
         answer = response.json()
@@ -677,9 +702,13 @@ class Run:
         for v in versions:
             selector = f"aisolate.dev/space={v.space},aisolate.dev/airlock={v.airlock},aisolate.dev/version={v.name}"
             while True:
+                # An AirlockVersion names its airlock alone: the Airlock of that id must be the version's space's
+                found = (await self.kube.resource("airlocks", quiet=True)).get("items") or []
+                airlock = next((a for a in found if (a.get("metadata") or {}).get("name") == v.airlock), {})
                 documents = (await self.kube.resource("airlockversions", quiet=True)).get("items") or []
                 doc = next((d for d in documents if (d.get("spec") or {}).get("airlock") == v.airlock
-                            and (d.get("spec") or {}).get("version") == v.name), {})
+                            and (d.get("spec") or {}).get("version") == v.name
+                            and (airlock.get("spec") or {}).get("space") == v.space), {})
                 status = doc.get("status") or {}
                 revision = status.get("revision")
                 rendered = bool(revision) and status.get("observedGeneration") == (doc.get("metadata") or {}).get(
@@ -696,7 +725,8 @@ class Run:
                     break
                 if time.monotonic() - started > READY:
                     raise Failed(f"the pods of {v.path} are not all Ready at revision {revision} after {READY} s "
-                                 f"(rendered: {rendered}): {short(roles)}")
+                                 f"(Airlock {v.airlock} in space {(airlock.get('spec') or {}).get('space')!r}, its "
+                                 f"version rendered: {rendered}): {short(roles)}")
                 await asyncio.sleep(3)
         took = time.monotonic() - started
         log(f"the pods of {', '.join(v.path for v in versions)} Ready after {took:.0f} s")
@@ -722,8 +752,13 @@ class Run:
             lambda: self.view(versions), pending,
             lambda left: f"after {REFRESH} s the lending Secrets do not agree: {left}; the Airlocks' problems say why")
 
+    def secrets_of(self, lenders: list[Version]) -> str:
+        """The lending Secrets settle_parted and withdraw read, as their lines name them."""
+        return f"the lending Secrets of {', '.join(v.path for v in [self.borrower, *lenders])}"
+
     async def settle_parted(self, lenders: list[Version]) -> float:
-        """Waits until no lending Secret names a lending of those airlocks to the borrower, then the kubelet's time."""
+        """Waits until neither the borrowing version's lending Secret nor those lending versions' names a lending
+        between them, then the kubelet's time."""
         versions = [self.borrower, *lenders]
         return await self.lendings.settle(
             lambda: self.view(versions),
@@ -748,10 +783,13 @@ class Run:
 
     # --setup
     async def setup(self) -> str:
-        done = []
+        done, b = [], self.borrower
         for v in self.lenders:
             if (await self.call("GET", f"{self.airlock_path(v)}/versions/{v.name}", "developer")).status_code == 404:
-                await self.deployed(v, v.project.documents, f"{v.path} from its project")
+                response = await self.deploy(v, v.project.documents)
+                if response.status_code == 200:
+                    self.setup_deployed.append(v.path)
+                self.applied(response, f"{v.path} from its project")
                 done.append(f"{v.path} deployed from its project")
         await self.ready(*self.lenders)
         for v in self.lenders:
@@ -763,10 +801,22 @@ class Run:
             if response.status_code != 200:
                 raise Failed(f"the PUT of {v.airlock}'s lending answered HTTP {response.status_code}: "
                              f"{short(response.text, 600)}")
-            done.append(f"{v.airlock}'s block now names {v.name} and no entry for {self.borrower.airlock}")
+            done.append(f"{v.airlock}'s block now names {v.name} and no entry for {b.airlock}")
+        # The borrower's version lists its own tools alone, after the lendings went: no record row is written, and
+        # step 3's deploy is the save that makes it borrow
+        response = await self.call("GET", f"{self.airlock_path(b)}/versions/{b.name}", "developer")
+        listed = ((response.json().get("form") or {}).get("tools") if response.status_code == 200 else None)
+        if listed != self.own_tools:
+            own = with_tools(b.project.version_doc, self.own_tools)
+            await self.deployed(b, f"{b.project.airlock_doc.rstrip()}\n---\n{own}",
+                                f"{b.path} with its own tools alone")
+            done.append(f"{b.path} deployed listing {', '.join(self.own_tools)} alone (it listed {listed})")
+        else:
+            done.append(f"{b.path} lists {', '.join(self.own_tools)} alone already")
+        await self.ready(b)
         took = await self.settle_parted(self.lenders)
-        return (f"{'; '.join(done) or 'nothing to change'}; no lending Secret names a lending to "
-                f"{self.borrower.airlock}, the kubelet had {KUBELET} s, {took:.0f} s in all")
+        return (f"{'; '.join(done)}; {self.secrets_of(self.lenders)} name no lending between them, the kubelet had "
+                f"{KUBELET} s, {took:.0f} s in all")
 
     # Step 1
     async def refusals(self) -> str:
@@ -817,16 +867,20 @@ class Run:
         if response.status_code != 200:
             raise Failed(f"the PUT of {j.airlock}'s lending answered HTTP {response.status_code}: "
                          f"{short(response.text, 800)}")
+        # Saved: --withdraw must know of the entry whatever the checks below find
+        self.made.add(j.airlock)
         if response.json().get("lending") != wanted_java:
             raise Failed(f"the PUT answered the lending {short(response.json().get('lending'))}, not {wanted_java}")
-        self.made.add(j.airlock)
         # The Python lender, through a deploy of its project with the block
         block = await self.block_of(p) or {}
         others = [e for e in block.get("to") or [] if not is_entry(e, b)]
         wanted_python = {"version": p.name, "to": [*others, entry(b, self.tool)]}
-        answer = await self.deployed(p, f"{with_lending(p.project.airlock_doc, wanted_python).rstrip()}\n---\n"
-                                        f"{p.project.version_doc.strip()}\n", f"{p.airlock} with its lending")
-        self.made.add(p.airlock)
+        response = await self.deploy(p, f"{with_lending(p.project.airlock_doc, wanted_python).rstrip()}\n---\n"
+                                        f"{p.project.version_doc.strip()}\n")
+        # Saved is enough for the entry to stand, applied to the cluster or not: --withdraw must know it
+        if response.status_code == 200:
+            self.made.add(p.airlock)
+        answer = self.applied(response, f"{p.airlock} with its lending")
         if not (answer.get("airlock") or {}).get("updated"):
             raise Failed(f"the deploy did not save the airlock: {short(answer.get('airlock'))}")
         said = []
@@ -836,23 +890,22 @@ class Run:
                 raise Failed(f"{v.airlock}'s lending endpoint holds the block {short(lending.get('lending'))}, not "
                              f"{wanted}")
             borrowing = [x for x in lending.get("borrowers") or [] if is_entry(x, b)]
-            if len(borrowing) != 1 or borrowing[0].get("tools") != [self.tool]:
-                raise Failed(f"{v.airlock}'s lending endpoint lists the borrowers {short(lending.get('borrowers'))}")
+            # No version of the borrower borrows yet: --setup left it listing its own tools alone
+            if len(borrowing) != 1 or borrowing[0].get("tools") != [self.tool] or borrowing[0].get("versions"):
+                raise Failed(f"{v.airlock}'s lending endpoint lists the borrowers {short(lending.get('borrowers'))}: "
+                             f"not the entry with the tools [{self.tool}] and no version borrowing")
             rows = await self.events(v, "developer")
-            lent = [r for r in rows if r.get("event") == "lent"]
-            if len(lent) != 1:
-                raise Failed(f"{v.airlock}'s record holds {len(lent)} lent rows since the run began: "
-                             f"{[brief(r) for r in rows]}")
-            wrong = self.row_is(lent[0], "lent", v, version=v.name, actor=self.actor, tools=[self.tool],
+            if len(rows) != 1:
+                raise Failed(f"{v.airlock}'s record holds {[brief(r) for r in rows]} since the run began, not one lent "
+                             "row: no version of the borrower lists the tool yet, so no borrower_version")
+            wrong = self.row_is(rows[0], "lent", v, version=v.name, actor=self.actor, tools=[self.tool],
                                 borrower={"space": b.space, "airlock": b.airlock})
             if wrong:
                 raise Failed(f"{v.airlock}'s lent row: {wrong}")
-            others = [brief(r) for r in rows if r is not lent[0]]
             said.append(f"{v.airlock}: the endpoint's block and borrowers hold the entry (lends "
-                        f"{str(borrowing[0].get('lends')).lower()}), the record's lent row {lent[0]['id']} names "
-                        f"{b.space}/{b.airlock}, {self.tool}, {v.name}, actor {lent[0].get('actor')}"
-                        + (f", and with it {', '.join(others)}: a version of the borrower already lists the tool"
-                           if others else ""))
+                        f"{str(borrowing[0].get('lends')).lower()}, no version borrowing), the record's one row since "
+                        f"the run began is lent {rows[0]['id']}: {b.space}/{b.airlock}, {self.tool}, {v.name}, actor "
+                        f"{rows[0].get('actor')}, no borrower_version")
         return (f"{j.airlock} through its airlock's PUT, {p.airlock} through a deploy of its project with a lending "
                 f"block; {'; '.join(said)}")
 
@@ -872,79 +925,121 @@ class Run:
                          f"{self.args.other_llm} to {self.other_model}: two models are needed")
         said = []
         for v in self.lenders:
-            rows = [r for r in await self.events(v) if r.get("event") == "borrower_version"]
-            if len(rows) != 1 or self.borrower_row(rows[0], v, self.first_model, v.name):
-                raise Failed(f"{v.airlock}'s record holds {[brief(r) for r in rows]} since the run began, not one "
-                             f"borrower_version of {b.name} with {self.first_model}"
-                             + (f": {self.borrower_row(rows[0], v, self.first_model, v.name)}" if rows else ""))
-            # On an install where the version already listed the tool, step 2's lending wrote it, and this deploy,
-            # whose model is the same, writes none
-            by = "this deploy" if rows[0]["id"] > before[v.airlock] else "step 2's lending, the version already there"
-            said.append(f"{v.airlock}'s row {rows[0]['id']}, written by {by}")
+            # The deploy that makes the version list the borrowed tool is the save that writes the row
+            rows = await self.new_rows(v, before[v.airlock])
+            wrong = self.borrower_row(rows[0], v, self.first_model, v.name) if len(rows) == 1 else ""
+            if len(rows) != 1 or wrong:
+                raise Failed(f"after the deploy {v.airlock}'s record has {[brief(r) for r in rows]}, not one "
+                             f"borrower_version of {b.name} with {self.first_model}{': ' + wrong if wrong else ''}")
+            said.append(f"{v.airlock}'s row {rows[0]['id']}")
         pods = await self.ready(b, *self.lenders)
         took = await self.settle_lent([(v, []) for v in self.lenders])
         return (f"saved as {b.name} (revision {version.get('revision')}, "
-                f"{'created' if version.get('created') else 'updated'}), applied; one borrower_version of {b.name} "
-                f"with {self.first_model[0]['model']} ({self.llm}) at each lender: {', '.join(said)}; its pods Ready "
+                f"{'created' if version.get('created') else 'updated'}), applied; this deploy wrote one "
+                f"borrower_version of {b.name} with {self.first_model[0]['model']} ({self.llm}) at each lender: "
+                f"{', '.join(said)}; its pods Ready "
                 f"after {pods:.0f} s, the Secrets agree on both lendings and the kubelet had {KUBELET} s, "
                 f"{took:.0f} s more")
 
-    # Step 4
-    async def from_both(self) -> str:
+    async def ask_lent(self, question: str, needed: list[str], cite: list[str]) -> tuple:
+        """Asks the borrower the question, streamed, at most ASKS times, until the model has called each tool of
+        ``needed`` and the done frame sources a figure from the evidence of each tool of ``cite``. A lending failure is
+        no choice of the model's, and no ask again would mend it: a tool_error event of a borrowed tool, an entry of the
+        ask's exchange line for one with an error, or one among the line's unavailable, ends the step at once, naming
+        the word. The ask is made again only for the model's own choices: a tool it did not call at all, a call of its
+        own tool that failed on its arguments, or rows that answered and that the answer did not cite. The ask, its
+        exchange line, the evidence used by tool, the done frame, why each ask before was made again (with the tools
+        the model called), and the number of asks."""
         tries = []
         for n in range(1, ASKS + 1):
-            asked = await self.ask(self.args.question, stream=True)
+            asked = await self.ask(question, stream=True)
             events = asked.events
+            failed = [e for e in events if e.get("type") == "tool_error" and e.get("tool") in self.borrowed_names]
+            if failed:
+                said = ", ".join(f"{e.get('tool')} {e.get('error')} (call {e.get('call_id')})" for e in failed)
+                raise Failed(f"ask {n}: the stream holds the tool errors {said}: a lending failed, which no ask again "
+                             "mends")
+            line = await self.exchange_line(asked.began)
+            erred = [t for t in line.get("tools") or [] if isinstance(t, dict) and t.get("name") in self.borrowed_names
+                     and t.get("error") is not None]
+            unavailable = [u for u in line.get("unavailable") or [] if isinstance(u, dict)
+                           and u.get("name") in self.borrowed_names]
+            if erred or unavailable:
+                raise Failed(f"ask {n}: the exchange line of trace {line.get('trace_id')} holds the borrowed calls "
+                             f"{short(erred, 800)} and unavailable {short(unavailable, 400)}: a lending failed, "
+                             "which no ask again mends")
             calls = {e.get("id"): e for e in events if e.get("type") == "tool_call"}
             evidence = {e.get("call_id"): e for e in events if e.get("type") == "evidence"}
+            errors = {e.get("call_id"): e for e in events if e.get("type") == "tool_error"}
             done = next((e for e in events if e.get("type") == "done"), {})
             sources = cited(done)
             used, why = {}, ""
-            for name in (*(v.borrowed for v in self.lenders), *self.own_tools):
-                held = [evidence[c] for c, call in calls.items() if call.get("tool") == name and c in evidence]
-                if not held:
-                    why = f"no call of {name} with its evidence"
+            for name in needed:
+                made = [c for c, call in calls.items() if call.get("tool") == name]
+                if not made:
+                    why = f"no call of {name}"
                     break
-                if not any(ev.get("id") in sources for ev in held):
+                held = [evidence[c] for c in made if c in evidence]
+                if not held:
+                    if name in self.borrowed_names or not all(c in errors for c in made):
+                        raise Failed(f"ask {n}: the calls of {name} gave no evidence: {short(told(events), 1500)}")
+                    why = f"its calls of {name} failed: {', '.join(str(errors[c].get('error')) for c in made)}"
+                    break
+                citing = [ev for ev in held if ev.get("id") in sources]
+                if name in cite and not citing:
                     why = f"the answer cites no figure of {name}'s evidence"
                     break
-                used[name] = next(ev for ev in held if ev.get("id") in sources)
+                used[name] = (citing or held)[0]
             if not why:
-                break
-            tries.append(f"{n}: {why}")
-            log(f"ask {n}: {why}")
-        else:
-            raise Failed(f"{ASKS} asks, and in none did the model call and cite each of "
-                         f"{', '.join([*self.borrowed_names, *self.own_tools])}: {' | '.join(tries)}")
-        line = await self.exchange_line(asked.began)
+                if tries:
+                    log(f"asked {n} times, the asks before made again for the model's choices: {' | '.join(tries)}")
+                return asked, line, used, done, tries, n
+            called = ", ".join(f"{c.get('tool')}" for c in calls.values()) or "no tool"
+            tries.append(f"ask {n}: the model called {called}; {why}")
+            log(tries[-1])
+        raise Failed(f"{ASKS} asks, and in none did the model call {', '.join(needed)}"
+                     + (f" and cite {', '.join(cite)}" if cite else "") + f": {' | '.join(tries)}")
+
+    def borrowed_entries(self, line: dict, v: Version, lender: dict, rows: int | None = None) -> list[dict]:
+        """The exchange line's entries of the lender's borrowed tool, each with that lender, a row count (the
+        evidence's when given, for one of them at least) and a rows_hash, no arguments in clear: ask_lent already
+        failed the step on any entry with an error."""
+        entries = [t for t in line.get("tools") or [] if isinstance(t, dict) and t.get("name") == v.borrowed]
+        if (not entries or any(t.get("lender") != lender or not isinstance(t.get("rows"), int)
+                               or not HASH.match(t.get("rows_hash") or "") or "args" in t for t in entries)
+                or (rows is not None and not any(t.get("rows") == rows for t in entries))):
+            counted = f" ({rows}, the evidence's)" if rows is not None else ""
+            raise Failed(f"the exchange line holds {short(entries, 1200)} for {v.borrowed}: not calls with lender "
+                         f"{lender}, rows{counted} and a rows_hash, no args in clear")
+        return entries
+
+    # Step 4
+    async def from_both(self) -> str:
+        needed = [*self.borrowed_names, *self.own_tools]
+        _, line, used, done, tries, n = await self.ask_lent(self.args.question, needed, needed)
         trace = line.get("trace_id")
         if not isinstance(trace, str) or not trace:
             raise Failed(f"the exchange line has trace_id {trace!r}")
         said = []
         for v in self.lenders:
-            entries = [t for t in line.get("tools") or [] if isinstance(t, dict) and t.get("name") == v.borrowed]
             ev = used[v.borrowed]
-            lender = {"space": v.space, "airlock": v.airlock, "version": v.name}
-            good = [t for t in entries if t.get("lender") == lender and t.get("error") is None
-                    and t.get("rows") == ev.get("row_count") and HASH.match(t.get("rows_hash") or "")]
-            if not good or any("args" in t for t in entries):
-                raise Failed(f"the exchange line holds {short(entries, 1200)} for {v.borrowed}: not a call with lender "
-                             f"{lender}, {ev.get('row_count')} rows (the evidence's), a rows_hash, no args in clear")
-            hashes = sorted(t["rows_hash"] for t in entries if t.get("error") is None)
+            entries = self.borrowed_entries(line, v, {"space": v.space, "airlock": v.airlock, "version": v.name},
+                                            ev.get("row_count"))
+            hashes = sorted(t["rows_hash"] for t in entries)
             lent = await self.lent_calls(v, trace, len(hashes))
             found = sorted(self.check_lent_line(s, ln, v, v.name) for s, ln in lent)
             if found != hashes:
                 raise Failed(f"{v.airlock}'s lines of trace {trace} hold rows_hash {found}, the exchange line's calls "
                              f"{hashes}")
-            said.append(f"{v.borrowed}: lender {v.path}, {good[0].get('rows')} rows, rows_hash "
-                        f"{good[0]['rows_hash'][:12]}…, and {v.airlock}'s tool_call line "
-                        f"{', '.join(str(s['id']) for s, _ in lent)} names borrower {self.borrower.path}, the same "
-                        "hash")
+            said.append(f"{v.borrowed}: lender {v.path}, {ev.get('row_count')} rows, rows_hash {hashes[0][:12]}…, "
+                        f"and {v.airlock}'s tool_call line {', '.join(str(s['id']) for s, _ in lent)} names borrower "
+                        f"{self.borrower.path}, the same hash")
         figures = sorted(f.get("id") for f in done.get("figures") or [] if cited({"figures": [f]}))
         drawn = ", ".join(f"{k} ({e.get('id')})" for k, e in used.items())
         return (f"ask {n}: the answer {json.dumps(done.get('answer'), ensure_ascii=False)} sources "
-                f"{', '.join(figures)} from the evidence of {drawn}; exchange line of trace {trace}: {'; '.join(said)}"
-                + (f"; asks before: {' | '.join(tries)}" if tries else ""))
+                f"{', '.join(figures)} from the evidence of {drawn}; no borrowed tool erred in the stream or on the "
+                f"line; exchange line of trace {trace}: {'; '.join(said)}"
+                + (f"; asked again for the model's choices: {' | '.join(tries)}" if tries else ""))
 
     @property
     def own_tools(self) -> list[str]:
@@ -1035,25 +1130,9 @@ class Run:
         self.moved = v2
         pods = await self.ready(v2)
         took = await self.settle_lent([(v2, [j])])
-        tries = []
-        for n in range(1, ASKS + 1):
-            asked = await self.ask(self.args.moved_question, stream=True)
-            calls = [e for e in asked.events if e.get("type") == "tool_call" and e.get("tool") == j.borrowed]
-            evidence = [e for e in asked.events if e.get("type") == "evidence" and e.get("tool") == j.borrowed]
-            if calls and evidence:
-                break
-            tries.append(f"{n}: no call of {j.borrowed} with its evidence")
-            log(tries[-1])
-        else:
-            raise Failed(f"{ASKS} asks, and in none did the model call {j.borrowed}: {' | '.join(tries)}")
-        line = await self.exchange_line(asked.began)
+        _, line, _, _, tries, n = await self.ask_lent(self.args.moved_question, [j.borrowed], [])
         trace = line.get("trace_id")
-        entries = [t for t in line.get("tools") or [] if isinstance(t, dict) and t.get("name") == j.borrowed
-                   and t.get("error") is None]
-        lender = {"space": j.space, "airlock": j.airlock, "version": "v2"}
-        if not entries or any(t.get("lender") != lender for t in entries):
-            raise Failed(f"the exchange line holds {short(line.get('tools'), 1200)}: not a call of {j.borrowed} with "
-                         f"lender {lender}")
+        entries = self.borrowed_entries(line, v2, {"space": j.space, "airlock": j.airlock, "version": "v2"})
         lent = await self.lent_calls(v2, trace, len(entries))
         hashes = sorted(self.check_lent_line(s, ln, v2, "v2") for s, ln in lent)
         if hashes != sorted(t.get("rows_hash") for t in entries):
@@ -1064,8 +1143,8 @@ class Run:
                 f"nothing changed; the move to v2: one version_moved {j.name} to v2 (row {rows[0]['id']}); v2 Ready "
                 f"after {pods:.0f} s, the Secrets agree and the kubelet had {KUBELET} s, {took:.0f} s more; ask {n}: "
                 f"the exchange line of trace {trace} names lender version v2, and {j.airlock}'s tool_call line "
-                f"{', '.join(str(s['id']) for s, _ in lent)} version v2 and borrower {b.path}"
-                + (f"; asks before: {' | '.join(tries)}" if tries else ""))
+                f"{', '.join(str(s['id']) for s, _ in lent)} version v2 and borrower {b.path}; no borrowed tool erred"
+                + (f"; asked again for the model's choices: {' | '.join(tries)}" if tries else ""))
 
     async def not_lent_count(self) -> int:
         version = await self.version_answer(self.borrower)
@@ -1079,9 +1158,11 @@ class Run:
         rest = {"version": block.get("version") or p.name, "to": [e for e in block.get("to") or []
                                                                   if not is_entry(e, b)]}
         before = await self.newest_id(p)
-        await self.deployed(p, f"{with_lending(p.project.airlock_doc, rest).rstrip()}\n---\n"
-                               f"{p.project.version_doc.strip()}\n", f"{p.airlock} without the entry")
-        self.made.discard(p.airlock)
+        response = await self.deploy(p, f"{with_lending(p.project.airlock_doc, rest).rstrip()}\n---\n"
+                                        f"{p.project.version_doc.strip()}\n")
+        if response.status_code == 200:
+            self.made.discard(p.airlock)
+        self.applied(response, f"{p.airlock} without the entry")
         rows = await self.new_rows(p, before)
         wrong = self.row_is(rows[0], "withdrawn", p, why="removed", tools=[self.tool], version=p.name,
                             actor=self.actor, borrower={"space": b.space, "airlock": b.airlock}
@@ -1183,7 +1264,8 @@ class Run:
             lambda view: [v.path for v in lenders if not parted(view, v, self.borrower)], every=2,
             failure=lambda left: f"after {REFRESH} s the lending Secrets still name the lending of {left}")
         return (f"the entry for {self.borrower.space}/{self.borrower.airlock} removed from "
-                f"{', '.join(removed) or 'no block (none held it)'}; no lending Secret names it after {took:.0f} s")
+                f"{', '.join(removed) or 'no block (none held it)'}; {self.secrets_of(lenders)} name no lending "
+                f"between them after {took:.0f} s")
 
     # The pods' own reasons for a failure are in their logs, the backend's in its own: a FAIL shows them.
     def diagnose(self, versions: list[lending_e2e.Version]) -> None:
@@ -1308,6 +1390,8 @@ async def prepare(args: argparse.Namespace) -> Run:
         await check(run)
     except Failed as failed:
         raise Precondition(str(failed)) from None
+    except (httpx2.HTTPError, OSError, ValueError, KeyError, TypeError) as failure:
+        raise Unready(f"{type(failure).__name__}: {failure}") from None
     return run
 
 
@@ -1350,6 +1434,13 @@ async def check(run: Run) -> None:
                                    f"{b.airlock}, naming {v.name}; pass --setup")
             if not await run.ready_pods(v):
                 raise Precondition(f"no Running airlock pod of {v.path} (kubectl get pods -l {v.selector})")
+    if not args.setup:
+        # Step 3's deploy must be the save that makes the borrower borrow
+        response = await run.call("GET", f"{run.airlock_path(b)}/versions/{b.name}", "developer")
+        listed = (response.json().get("form") or {}).get("tools") or [] if response.status_code == 200 else []
+        if any(name in listed for name in run.borrowed_names):
+            raise Precondition(f"{b.path} lists the tools {listed}: step 3 needs it listing no borrowed tool, so that "
+                               "its deploy is the save that makes it borrow; pass --setup")
 
 
 async def main() -> None:
@@ -1384,6 +1475,9 @@ async def main() -> None:
     except Precondition as unmet:
         print(f"{sys.argv[0]}: {scrub(str(unmet))}", file=sys.stderr)
         sys.exit(2)
+    except Unready as failure:
+        print(scrub(f"FAIL before the first step: {failure}"))
+        sys.exit(2)
     began = time.monotonic()
     j, p, b = run.java, run.python, run.borrower
     everyone = [j, p, b]
@@ -1392,10 +1486,15 @@ async def main() -> None:
           f"{j.path} and {p.path} lend {run.tool} to {b.path}")
     try:
         if args.setup:
-            await step(run, f"setup: {j.airlock} and {p.airlock} run and lend nothing to {b.airlock}", run.setup,
-                       everyone)
+            await step(run, f"setup: {j.airlock} and {p.airlock} run and lend nothing to {b.airlock}, which lists its "
+                            "own tools alone", run.setup, everyone)
         # The record and the audit since here: --setup's own rows are before it
-        run.since = {v.airlock: await run.newest_id(v) for v in run.lenders}
+        try:
+            run.since = {v.airlock: await run.newest_id(v) for v in run.lenders}
+        except (Failed, httpx2.HTTPError, OSError, ValueError, KeyError, TypeError) as failure:
+            said = str(failure) if isinstance(failure, Failed) else f"{type(failure).__name__}: {failure}"
+            print(scrub(f"FAIL before the first step: the records' newest rows could not be read: {said}"))
+            sys.exit(2)
         run.start = datetime.now(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
         print(f"the run's start: the audit from {run.start}, the records after ids "
               f"{', '.join(f'{k} {v}' for k, v in run.since.items())}")
@@ -1404,12 +1503,14 @@ async def main() -> None:
                         "the one sentence each, equal bytes but for the name", run.refusals, [b])
         await step(run, f"2. {j.airlock} lends through its airlock's PUT, {p.airlock} through a deploy with a "
                         f"lending block: each lending endpoint holds the entry, each record a lent row with "
-                        f"{run.actor} as actor", run.lend, everyone)
-        await step(run, f"3. {b.airlock} deploys: saved, one borrower_version at each lender with its model; the "
-                        "Secrets agree", run.borrower_deploys, everyone)
+                        f"{run.actor} as actor and no borrower_version, {b.airlock} borrowing nothing yet", run.lend,
+                   everyone)
+        await step(run, f"3. {b.airlock} deploys with the borrowed tools: saved, and this deploy writes one "
+                        "borrower_version at each lender with its model; the Secrets agree", run.borrower_deploys,
+                   everyone)
         await step(run, f"4. the person's answer cites {', '.join(run.borrowed_names)} and "
-                        f"{', '.join(run.own_tools)}; the exchange line names each lender with rows_hash H, each "
-                        "lender's tool_call line the borrower with H", run.from_both, everyone)
+                        f"{', '.join(run.own_tools)}, no borrowed tool erring; the exchange line names each lender "
+                        "with rows_hash H, each lender's tool_call line the borrower with H", run.from_both, everyone)
         await step(run, "5. each lending endpoint counts the calls today by one person and lists the version with its "
                         "model; the version answer says both lent: true", run.seen, everyone)
         await step(run, f"6. {b.airlock} deployed with llm {args.other_llm}, then back: one borrower_version at each "
@@ -1423,8 +1524,8 @@ async def main() -> None:
         await step(run, "9. each lending airlock's record since the run began is exactly its sequence, newest first",
                    run.record, [j, p])
         if args.withdraw:
-            await step(run, f"withdraw: the entries the run made removed; no lending Secret names {b.airlock}",
-                       run.withdraw, everyone)
+            await step(run, f"withdraw: the entries the run made removed; the lending Secrets of {b.airlock} and the "
+                            "lending versions name no lending between them", run.withdraw, everyone)
     except Stop:
         if args.withdraw and run.made:
             try:
@@ -1434,11 +1535,15 @@ async def main() -> None:
         elif run.made:
             print(f"left behind: the entries for {b.airlock} the run wrote in the blocks of "
                   f"{' and '.join(sorted(run.made))}")
+        if run.setup_deployed:
+            print(f"left behind: {' and '.join(run.setup_deployed)}, which --setup deployed as missing")
         sys.exit(1)
     lending = ("the Java lender's block naming v2 without the borrower's entry" if args.withdraw
                else "the Java lender's block naming v2 and lending to the borrower")
-    print(f"PASS lending through the backend end to end ({time.monotonic() - began:.0f}s); left behind: {b.path} "
-          f"deployed with its llm {run.llm}; {j.airlock}'s versions v2 and v3 and their pods; {lending}; "
+    deployed = (f"{' and '.join(run.setup_deployed)}, which --setup deployed as missing; " if run.setup_deployed
+                else "")
+    print(f"PASS lending through the backend end to end ({time.monotonic() - began:.0f}s); left behind: {deployed}"
+          f"{b.path} deployed with its llm {run.llm}; {j.airlock}'s versions v2 and v3 and their pods; {lending}; "
           f"{p.airlock}'s block without that entry; the records' rows of the run; the developer's mark of the rows "
           f"read as seen; the person's exchange lines at {b.airlock} and the lent calls' tool_call lines at each "
           "lender; the person's audit key when they had none")
