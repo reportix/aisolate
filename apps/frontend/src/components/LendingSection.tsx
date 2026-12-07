@@ -47,7 +47,11 @@ function eventText(e: LendingEvent): string {
     case "withdrawn":
       return `Withdrew ${tools(e.tools ?? [])} from ${to}${by}${e.why ? `: ${WHY[e.why]}` : ""}`;
     case "borrower_version":
-      return `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}${by}`;
+      // The actor leads here: "answers with …" closes the sentence, so a "by" after the models
+      // would read as the models' own.
+      return e.actor === null
+        ? `${to}/${e.borrowing_version ?? ""} ${answers(e.models ?? [])}`
+        : `${e.actor} saved ${to}/${e.borrowing_version ?? ""}, which ${answers(e.models ?? [])}`;
   }
 }
 

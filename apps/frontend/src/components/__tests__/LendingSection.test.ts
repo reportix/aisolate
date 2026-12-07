@@ -216,10 +216,32 @@ describe("LendingSection", () => {
     );
     expect(html).toContain("Moved the lending from version v2 to version v3 by dev@example.org");
     expect(html).toContain(
-      "workforce-cost/planning/v1 answers with granite (ollama), gpt (openai)",
+      "dev@example.org saved workforce-cost/planning/v1, which answers with granite (ollama), gpt (openai)",
     );
-    expect(html).toContain("workforce-cost/planning/v2 answers with no model");
+    expect(html).toContain(
+      "dev@example.org saved workforce-cost/planning/v2, which answers with no model",
+    );
     expect(html.match(/>New</g)).toHaveLength(1);
+  });
+
+  it("givenABorrowerVersionRowWithAnActor_whenRendered_thenTheActorComesFirst", () => {
+    // Arrange
+    const row = event({
+      event: "borrower_version",
+      actor: "dev@example.org",
+      borrowing_version: "v1",
+      tools: null,
+      models: [{ id: "a", provider: "ollama", model: "granite" }],
+    });
+
+    // Act
+    const html = render(overview, [row]);
+
+    // Assert: who saved it leads, the models close the sentence
+    expect(html).toContain(
+      "dev@example.org saved workforce-cost/planning/v1, which answers with granite (ollama)",
+    );
+    expect(html).not.toContain("by dev@example.org");
   });
 
   it.each<[string, boolean | null]>([
