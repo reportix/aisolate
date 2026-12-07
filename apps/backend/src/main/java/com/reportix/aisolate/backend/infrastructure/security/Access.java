@@ -203,14 +203,19 @@ public class Access {
   }
 
   /**
-   * Whether the caller reads the space as one of its developers: its list names them, they are not
-   * the admin, whom the AIsolate UI shows as admin in every space, and their token carries an
-   * e-mail ({@link #callerEmail}), under which what they were shown is kept. What a lending's
-   * record marks as not yet seen is a developer's alone; the admin and the auditor read it and mark
-   * nothing.
+   * Whether the caller is told what of a lending's record of the space they have not seen yet, and
+   * has what they were shown kept: a developer of the space by its list who is neither the admin,
+   * whom the AIsolate UI shows as admin in every space, nor the auditor, and whose token carries an
+   * e-mail ({@link #callerEmail}), under which it is kept. The admin's role and the auditor's
+   * answer first, even where the list names them: each reads the record as stored and marks
+   * nothing. A developer whose token carries no e-mail reads the record as a developer does, with
+   * nothing marked.
    */
   public boolean readsAsDeveloper(String spaceId) {
-    return !admin() && callerEmail() != null && find(spaceId).map(this::develops).orElse(false);
+    return !admin()
+        && !auditor()
+        && callerEmail() != null
+        && find(spaceId).map(this::develops).orElse(false);
   }
 
   public boolean developerAnywhere() {
