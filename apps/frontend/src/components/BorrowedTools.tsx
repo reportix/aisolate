@@ -50,7 +50,8 @@ export function BorrowedTools({
           ))}
         </tbody>
       </Table>
-      <h3 className="mt-6 mb-2 text-sm font-medium">Tool errors in the last day</h3>
+      <div className="mt-6 grid gap-2">
+      <h3 className="px-4 text-sm font-medium">Tool errors in the last day</h3>
       <Table>
         <thead>
           <tr>
@@ -72,6 +73,7 @@ export function BorrowedTools({
           })}
         </tbody>
       </Table>
+      </div>
     </Section>
   );
 }

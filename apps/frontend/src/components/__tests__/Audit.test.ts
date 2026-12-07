@@ -1267,6 +1267,43 @@ describe("an event of a lending", () => {
     expect(html).toContain("version as the borrowing airlock states it");
   });
 
+  it("givenARefusalWithTheBorrowersVersion_whenShown_thenTheSentenceNamesItAsStated", () => {
+    // Arrange
+    const refused = door(
+      {
+        event: "refusal",
+        outcome: "refused",
+        reason: "role",
+        borrower: { ...borrower, version: "v1" },
+      },
+      [call],
+    );
+
+    // Act
+    const html = read(view(intact, refused));
+
+    // Assert
+    expect(html).toContain("for a call from planning/workforce-cost/v1 (version as the borrowing");
+  });
+
+  it("givenALenderVersionWithoutItsSpace_whenShown_thenTheAirlockAlone", () => {
+    // Arrange: `hr-contracts/v2` would read as `<space>/<airlock>`
+    const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
+      {
+        ...call,
+        name: "hr-contracts/read_headcount",
+        lender: { airlock: "hr-contracts", version: "v2" },
+      },
+    ]);
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain("lent by hr-contracts<");
+    expect(html).not.toContain("v2");
+  });
+
   it("givenABorrowedCallWithTheLendingVersion_whenShown_thenLentByNamesIt", () => {
     // Arrange
     const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [

@@ -61,6 +61,20 @@ const GATEWAY_SEALED = {
  * A gateway line's other line, found by its trace id: the line's summary, null when its trace holds
  * none, "failed" when the list could not be read; undefined while it is looked for.
  */
+
+/** The note under a borrower's version: the borrowing pod states it and nothing proves it. */
+const STATED = "version as the borrowing airlock states it";
+
+type Side = { space?: string; airlock: string; version?: string };
+
+/** The version is shown only with its space and airlock, all strings, as the PDF export does. */
+const versionShown = (s: Side): boolean =>
+  typeof s.space === "string" && typeof s.version === "string";
+
+/** `<space>/<airlock>/<version>` when all three are strings, else the airlock with its space if any. */
+const airlockOf = (s: Side): string =>
+  `${s.space ? `${s.space}/` : ""}${s.airlock}${versionShown(s) ? `/${s.version}` : ""}`;
+
 export type Pair = AuditSummary | null | "failed";
 
 type Props = {
@@ -116,13 +130,9 @@ function AirlockEventView({
             </DefinitionRow>
             {e.borrower && (
               <DefinitionRow label="Lent to">
-                <Mono
-                  value={`${e.borrower.space}/${e.borrower.airlock}${typeof e.borrower.version === "string" ? `/${e.borrower.version}` : ""}`}
-                />
-                {typeof e.borrower.version === "string" && (
-                  <span className="block text-xs text-ink-tertiary">
-                    version as the borrowing airlock states it
-                  </span>
+                <Mono value={airlockOf(e.borrower)} />
+                {versionShown(e.borrower) && (
+                  <span className="block text-xs text-ink-tertiary">{STATED}</span>
                 )}
               </DefinitionRow>
             )}
@@ -161,7 +171,7 @@ function AirlockEventView({
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
             {e.borrower
               ? // The lending entry refuses on its own: the door of the airlock that lends is not the borrower's.
-                `Refused at the lending entry, not at the door, for a call from ${e.borrower.space}/${e.borrower.airlock}`
+                `Refused at the lending entry, not at the door, for a call from ${airlockOf(e.borrower)}${versionShown(e.borrower) ? ` (${STATED})` : ""}`
               : isSurelyDoorRefusal(e)
                 ? "Refused at the tools' door"
                 : "Refused at the tools' door or at a gateway: a refusal of either names no question and no call"}
@@ -226,7 +236,7 @@ function AirlockEventView({
                     {callOf(t, sealed)}
                     {t.lender && (
                       <span className="block text-xs text-ink-tertiary">
-                        {`lent by ${t.lender.space ? `${t.lender.space}/` : ""}${t.lender.airlock}${typeof t.lender.version === "string" ? `/${t.lender.version}` : ""}`}
+                        {`lent by ${airlockOf(t.lender)}`}
                       </span>
                     )}
                     {t.lender && t.error && (

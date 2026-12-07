@@ -25,10 +25,18 @@ describe("BorrowedTools", () => {
     expect(html).toContain("Borrowed tools");
     expect(html).toContain("Tool errors in the last day");
     expect(html).toContain(">read_headcount<");
+    // The From column, in the tools table alone: one cell for each tool
+    const [tools, errorsTable] = html.split("Tool errors in the last day");
+    expect(tools.match(/<td[^>]*>hr-contracts<\/td>/g)).toHaveLength(2);
+    expect(tools.match(/<td[^>]*>budget<\/td>/g)).toHaveLength(1);
+    expect(errorsTable.match(/<td[^>]*>hr-contracts<\/td>/g)).toHaveLength(1);
+    expect(errorsTable.match(/<td[^>]*>budget<\/td>/g)).toHaveLength(1);
     expect(html).toContain(">yes<");
     expect(html).toContain(">no<");
     // Counted per lending airlock, so shown once per airlock, not on each of its tools
     expect(html.match(/lending airlock unreachable: 3, call limit reached: 1/g)).toHaveLength(1);
+    // The airlock without errors has its own row beside the one that has
+    expect(html.match(/>none</g)).toHaveLength(1);
     expect(html).not.toContain("not for each tool");
     // Says nothing of why a tool is not lent
     expect(html).not.toMatch(/does not exist|no such|href=/);
@@ -43,14 +51,32 @@ describe("BorrowedTools", () => {
     const borrowed = [
       { name: "budget/read_budget", airlock: "budget", lent: true },
       { name: "hr-contracts/read_salaries", airlock: "hr-contracts", lent: true },
+      { name: "hr-contracts/read_headcount", airlock: "hr-contracts", lent: true },
     ];
 
     // Act
     const html = render({ borrowed, errors });
 
-    // Assert: one row for each lending airlock
+    // Assert: one row for each lending airlock, not for each of its three tools
     expect(html.match(new RegExp(`>${cell}<`, "g"))).toHaveLength(2);
     expect(html).not.toContain(`>${cell === "none" ? "unknown" : "none"}<`);
+  });
+
+  it("givenToolsOfTwoAirlocksInterleaved_whenRendered_thenRowsInTheOrderTheToolsFirstNameThem", () => {
+    // Arrange
+    const borrowed = [
+      { name: "hr-contracts/a", airlock: "hr-contracts", lent: true },
+      { name: "budget/b", airlock: "budget", lent: true },
+      { name: "hr-contracts/c", airlock: "hr-contracts", lent: true },
+    ];
+
+    // Act
+    const html = render({ borrowed, errors: [] });
+
+    // Assert
+    const errorsTable = html.split("Tool errors in the last day")[1];
+    expect(errorsTable.indexOf(">hr-contracts<")).toBeLessThan(errorsTable.indexOf(">budget<"));
+    expect(errorsTable.match(/<tr/g)).toHaveLength(3);
   });
 
   it("givenAVersionThatBorrowsNothing_whenRendered_thenNoSection", () => {
