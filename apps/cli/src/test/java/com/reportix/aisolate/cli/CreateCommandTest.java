@@ -89,6 +89,7 @@ class CreateCommandTest {
   @CsvSource({
     "company-hr, hr-contracts, acme_hr",
     "company-sales, sales, acme_sales",
+    "company-planning, workforce-cost, acme_planning",
     "auditor, northbeck, halvardfinch_audit",
     "hospital, cardiology, aldermoor_ehr"
   })
@@ -165,7 +166,12 @@ class CreateCommandTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"company-hr, hr-contracts", "company-sales, sales", "hospital, cardiology"})
+  @CsvSource({
+    "company-hr, hr-contracts",
+    "company-sales, sales",
+    "company-planning, workforce-cost",
+    "hospital, cardiology"
+  })
   void givenNoAirlock_whenCreate_thenTheTemplatesAirlockInItsOwnDirectory(
       String template, String airlock) throws Exception {
     // Arrange
