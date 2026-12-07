@@ -445,7 +445,8 @@ public class AirlockService {
       checkCode(
           "tools",
           "a tool",
-          // A borrowed tool is the lending airlock's; the controller tells whether it is lent.
+          // A name with a / is never the code's: a borrowed tool is the lending airlock's, and the
+          // controller tells whether it is lent; the form refuses any other such name.
           form.tools().stream().filter(name -> !BorrowedTool.isBorrowed(name)).toList(),
           jar == null ? List.of() : jar.toolNames(),
           errors);

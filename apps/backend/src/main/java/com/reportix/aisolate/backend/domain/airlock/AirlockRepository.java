@@ -62,9 +62,9 @@ public class AirlockRepository {
   /**
    * Every airlock's row, by id, locked until the caller's transaction ends: the reset's lock after
    * the spaces' and before the versions', the order every writer takes them in ({@code
-   * SpaceService#deleteAll}). {@code FOR UPDATE}, the lock the delete that follows takes, so that
-   * no version is created in an airlock meanwhile: a weaker lock would let the create in, and the
-   * delete would then wait for it.
+   * SpaceService#deleteAll}). {@code FOR UPDATE} is the lock the delete that follows takes, so the
+   * reset needs no upgrade. No version is created in an airlock meanwhile: the names lock, taken
+   * first, keeps every create out.
    */
   public void lockAll() {
     db.sql("SELECT id FROM airlocks ORDER BY id FOR UPDATE").query().listOfRows();

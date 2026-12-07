@@ -38,14 +38,14 @@ public class SpaceRepository {
    * cluster names of the other levels, which no constraint covers, so two creates must not both
    * pass the check.
    *
-   * <p>The first lock of the backend's one order ({@code PublicationService}): taken before any
-   * row, by every create, a deploy, a build and the reset. A create holds it while its INSERT waits
-   * for the row it refers to, which the reset holds once it has the rows; taken after a row, it
-   * would close a ring of three with the reset and that create. Taking it again in the same
-   * transaction holds it once more and waits for nothing.
+   * <p>The first lock of the backend's one order ({@code PublicationService}). Since every create,
+   * deploy, build and the reset take it before any row, no create runs during a reset, and none of
+   * them waits for it while holding a row. Taking it again in the same transaction holds it once
+   * more and waits for nothing.
    */
-  // Limit: one install-wide lock for every create; creates are rare and short. Per-space keys if
-  // they ever contend.
+  // Limit: one install-wide lock. Every create holds it, and creates are rare and short; every
+  // deploy, its code's writes included, and every build hold it too. Per-space keys if they ever
+  // contend.
   public void lockNames() {
     db.sql("SELECT pg_advisory_xact_lock(?)").param(NAMES_LOCK).query().listOfRows();
   }
@@ -80,9 +80,9 @@ public class SpaceRepository {
   /**
    * Every space's row, by id, locked until the caller's transaction ends: the reset's first row,
    * after the names lock, as a space's row is every writer's first ({@code
-   * SpaceService#deleteAll}). {@code FOR UPDATE}, the lock the delete that follows takes, so that
-   * no airlock is created in a space meanwhile: a weaker lock would let the create in, and the
-   * delete would then wait for it.
+   * SpaceService#deleteAll}). {@code FOR UPDATE} is the lock the delete that follows takes, so the
+   * reset needs no upgrade. No airlock is created in a space meanwhile: the names lock, taken
+   * first, keeps every create out.
    */
   public void lockAll() {
     db.sql("SELECT id FROM spaces ORDER BY id FOR UPDATE").query().listOfRows();

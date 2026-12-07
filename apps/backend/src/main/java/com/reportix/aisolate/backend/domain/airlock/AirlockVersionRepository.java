@@ -379,8 +379,9 @@ public class AirlockVersionRepository {
    * Every developer's version of the install, the versions a built one may follow, by airlock and
    * name, each row locked until the caller's transaction ends: the reset's lock after the airlocks'
    * and before the built versions', as a draft's save and a restart lock the version followed
-   * before the built one ({@code SpaceService#deleteAll}). {@code FOR UPDATE}, the lock the delete
-   * that follows takes, so that no version is built from one meanwhile.
+   * before the built one ({@code SpaceService#deleteAll}). {@code FOR UPDATE} is the lock the
+   * delete that follows takes, so the reset needs no upgrade. No version is built from one
+   * meanwhile: the names lock, taken first, keeps every build out.
    */
   public void lockNotBuilt() {
     db.sql(
