@@ -111,8 +111,8 @@ One per item of !67's list, in its order. **Two are to confirm at approval.**
 13. **The Python verifiers read a malformed grounding as their Java twins do.** A value that is not an object reads
     as `{}`, and one that is not an array as `[]`. A missing display reads `null`. A malformed grounding then gets a
     verdict, the Java twin's, and never an exception (which the airlock turns into a WARN). **To confirm at approval:**
-    every Python verifier that reads the grounding (company-planning's `cost.py`, and company-hr's, company-sales',
-    the auditor's and the hospital's four, all copied from one reading) or company-planning's alone.
+    every Python verifier that reads the grounding (seven, all copied from one reading: company-planning's `cost.py`,
+    company-hr's, company-sales' and the auditor's one each, and the hospital's three) or company-planning's alone.
 14. **A lending failure is never retried by the end-to-end scripts.** A pure function in `scripts/lending_e2e.py`
     judges an ask before any of the model's choices are judged, whatever the order of the tools the step needs. A
     lending failed when the ask has any of these:
