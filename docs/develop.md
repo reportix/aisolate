@@ -123,32 +123,31 @@ can: `aisolate.llm("gpt-embedding").embed(exchange.question())`. An unknown id, 
 chat on one that cannot chat throw `LlmException`, an `IllegalArgumentException` with a plain message.
 Ids are known only at run time: a deploy never checks them.
 
-AIsolate's grounding writes every figure of the answer in from the
-evidence and flags every number the model typed itself, and every value of a fact column
-([Verification](verification.md)). A verifier gets the grounded answer and each evidence as JSON text
-(`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an evidence names the
-airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python, `hr-contracts` for a tool
-the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own tool's result and for
-passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the rows are the lending
-airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
-`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed tool's
-result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an own
-tool's. A handler or verifier that tells borrowed rows from an own tool's reads the evidence's lending airlock, never
-the tool's name, and its test builds the borrowed evidence with `Evidence.borrowed`, as the `company-planning`
-template's verifier test does. Java project code reads
-it with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
-`{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
-its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
+AIsolate's grounding writes every figure of the answer in from the evidence and flags every number the model typed
+itself, and every value of a fact column ([Verification](verification.md)). A verifier gets the grounded answer and each
+evidence as JSON text (`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an
+evidence names the airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python,
+`hr-contracts` for a tool the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own
+tool's result and for passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the
+rows are the lending airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
+`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed
+tool's result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an
+own tool's. A handler or verifier that tells borrowed rows from an own tool's reads the evidence's lending airlock,
+never the tool's name, and its test builds the borrowed evidence with `Evidence.borrowed`, as the `company-planning`
+template's verifier test does. Java project code reads it with `com.reportix.aisolate.sdk.Json.parse`, Python with
+`json`. The grounded answer is the JSON answer's `{answer, segments, figures, tables, quotes, provenance}`
+([API](api.md#the-chat-endpoint)); a tool's evidence is its result,
+`{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
 `{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
-column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates);
-an empty result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
+column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
+result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
 (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the row filter with its
 bound values, the hidden and masked columns and the minimum group size the governed query applied, which the airlock
-writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries
-none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool copies one from a governed
-query's result, as it can its `rules`. The platform ships no retriever, no document
-parser and no injection filter: the handler's predicates are the
-developer's invariant ([Context preparators](security.md#context-preparators)).
+writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries none
+(`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool
+copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no document parser
+and no injection filter: the handler's predicates are the developer's invariant
+([Context preparators](security.md#context-preparators)).
 
 ### Conversations
 
@@ -351,12 +350,11 @@ What follows is your side.
 **Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers. Open
 a version and the space's builders can build from its prompt and the tools it lists, with any model the airlock sees:
 those defined for all of AIsolate, on the space and on the airlock, never one the version defines for itself. A tool
-your code publishes and the version does not list is not offered. A tool the version borrows from another team's
-airlock is offered as the version lists it, with its lending airlock and never whether it is lent now: opening a
-version that borrows hands the space's builders that other team's tools, for the person asking and under the lending
-airlock's rules, for as long as it lends them ([Lending](lending.md#borrow-a-tool)). A version without code, and a
-built version, cannot be
-opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
+your code publishes and the version does not list is not offered. A tool the version borrows from another team's airlock
+is offered as the version lists it, with its lending airlock and never whether it is lent now: opening a version that
+borrows hands the space's builders that other team's tools, for the person asking and under the lending airlock's rules,
+for as long as it lends them ([Lending](lending.md#borrow-a-tool)). A version without code, and a built version, cannot
+be opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
 version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
 
 **A built version runs your code.** It has no code of its own: its pods fetch the opened version's current artifact, and

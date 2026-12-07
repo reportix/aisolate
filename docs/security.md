@@ -438,9 +438,8 @@ default ([Lending](lending.md)).
   lend another team's rows to themselves, and a deploy that names a tool not lent to its airlock is refused in one
   sentence that tells nothing of the other airlock ([Documents, A deploy's refusals](documents.md#a-deploys-refusals)).
 - **The person is admitted on both sides.** The borrowing airlock admits them to ask; the lending airlock admits them
-  for
-  each call, by its own roles, at its entry ([The gates](#the-gates)). The rows are the ones the person reads by asking
-  the lending airlock, under its rules; deny stays silent.
+  for each call, by its own roles, at its entry ([The gates](#the-gates)). The rows are the ones the person reads by
+  asking the lending airlock, under its rules; deny stays silent.
 - **The borrowing team's code sees the rows.** Its handlers, its verifiers and its model receive them, and can write
   them to their pod's log. The lending team trusts the borrowing team with what it lends, and no setting limits which
   models the rows reach: naming the airlock is the consent. The record says which models answer
