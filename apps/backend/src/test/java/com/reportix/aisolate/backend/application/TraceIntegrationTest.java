@@ -56,6 +56,24 @@ class TraceIntegrationTest {
   /** The recorded trace the stand-in answers a trace id with: jaeger-trace.json unless named. */
   private static final Map<String, String> STORE_TRACE = new ConcurrentHashMap<>();
 
+  /** The root of jaeger-trace-joined.json: the borrowing pod's HTTP span, which names no space. */
+  private static final String BORROWING_ROOT =
+      "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat";
+
+  /** The borrowing pod's spans of jaeger-trace-joined.json, each before its children. */
+  private static final String BORROWING =
+      BORROWING_ROOT
+          + ";exchange planning/workforce-cost;borrowed tools;tool"
+          + " hr-contracts/read_contract_terms";
+
+  /**
+   * The lending pod's spans of jaeger-trace-joined.json and its tool server's, each before its
+   * children: the lending entry's HTTP span first, which names no space either.
+   */
+  private static final String LENDING =
+      "http post /lending/mcp;lending hr-acme/hr-contracts;http POST /mcp;"
+          + "governed query read_contract_terms;sql hr";
+
   private static final HttpServer JAEGER = jaeger();
 
   @DynamicPropertySource
@@ -181,20 +199,15 @@ class TraceIntegrationTest {
   @CsvSource(
       delimiter = '|',
       value = {
-        // A developer of the borrowing space: its exchange, and no span of the lending pod
-        "guest | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
-            + "borrowed tools;tool hr-contracts/read_contract_terms",
-        // A developer of the lending space: its pod's line, and its pod's spans alone, as a root
-        // timed from its own start, not the borrowing exchange's
-        "jasmine | tool_call | lending hr-acme/hr-contracts | lending hr-acme/hr-contracts;"
-            + "http POST /mcp;governed query read_contract_terms;sql hr",
+        // A developer of the borrowing space: its exchange, its pod's spans, its HTTP root among
+        // them, and nothing of the lending pod's, its HTTP span included
+        "guest | exchange | " + BORROWING_ROOT + " | " + BORROWING,
+        // A developer of the lending space: its pod's line, and its pod's spans alone, under the
+        // lending entry's HTTP span as the root, timed from its own start, not the exchange's
+        "jasmine | tool_call | http post /lending/mcp | " + LENDING,
         // A developer of both, and the admin: the exchange's line and every span
-        "approver | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
-            + "borrowed tools;tool hr-contracts/read_contract_terms;lending hr-acme/hr-contracts;"
-            + "http POST /mcp;governed query read_contract_terms;sql hr",
-        "andrew | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
-            + "borrowed tools;tool hr-contracts/read_contract_terms;lending hr-acme/hr-contracts;"
-            + "http POST /mcp;governed query read_contract_terms;sql hr"
+        "approver | exchange | " + BORROWING_ROOT + " | " + BORROWING + ";" + LENDING,
+        "andrew | exchange | " + BORROWING_ROOT + " | " + BORROWING + ";" + LENDING
       })
   void givenAJoinedTrace_whenReadByEachCaller_thenTheSpansOfTheSpacesItReadsAlone(
       String username, String event, String root, String spans) {

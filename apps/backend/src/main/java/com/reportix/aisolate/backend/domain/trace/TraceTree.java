@@ -13,6 +13,10 @@ import tools.jackson.databind.annotation.JsonNaming;
 /**
  * A trace's spans as the AIsolate UI's trace page shows them: a tree of steps, each with its kind,
  * its time from the trace's start, whether it failed and its attributes (docs/observability.md).
+ *
+ * <p>It builds a tree of the spans it is given. Which spans a caller is given is TraceService's
+ * choice, by space, and each span carries its process for it: one process is one pod, and so one
+ * airlock of one space, and a span without a tag of its own is of its pod's space.
  */
 public final class TraceTree {
 
@@ -45,6 +49,9 @@ public final class TraceTree {
    * One span as the trace store holds it.
    *
    * @param parentId null for a root
+   * @param process the store's id of the process that recorded it, which is one pod, and so one
+   *     airlock of one space; it names that process within this trace alone; null when the store
+   *     gives none
    * @param startUs microseconds since the epoch
    */
   public record Span(
@@ -52,6 +59,7 @@ public final class TraceTree {
       String parentId,
       String name,
       String service,
+      String process,
       long startUs,
       long durationUs,
       Map<String, Object> tags) {}

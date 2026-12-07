@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -86,52 +87,115 @@ class TraceServiceTest {
         });
   }
 
+  /** The trace id of every trace below. */
+  private static final String TRACE_ID = "d8d28384dc929754bbc0261b191068f0";
+
   /**
-   * A forged join: spans tagged {@code other} under the trace id of an exchange of planning that
-   * borrows from hr-acme, each where a pod of a third space could put one. The callers read
-   * planning, or planning and hr-acme, never {@code other}.
+   * What every trace below starts from: an exchange of planning, in its pod's process p1, that
+   * borrowed a tool of hr-acme, whose lending pod is p2 and its tool server p3.
+   */
+  private static final List<TraceTree.Span> JOINED =
+      List.of(
+          span("exchange", null, "exchange planning/workforce-cost", "p1", "planning"),
+          span("tool", "exchange", "tool hr-contracts/read_contract_terms", "p1", "planning"),
+          span("lending", "tool", "lending hr-acme/hr-contracts", "p2", "hr-acme"),
+          span("mcp", "lending", "http POST /mcp", "p3", null));
+
+  /**
+   * A forged join: spans of a pod of a third space under the trace id, each where that pod could
+   * put one. The callers read planning, or planning and hr-acme, never {@code other}.
    */
   @ParameterizedTest
   @ValueSource(strings = {"planning", "planning,hr-acme"})
   void givenSpansOfAThirdSpaceUnderATraceId_whenRead_thenNeverShown(String read) {
-    // Arrange
-    String traceId = "d8d28384dc929754bbc0261b191068f0";
-    List<TraceTree.Span> spans =
+    // Arrange: other's pod is p9, its tool server p8, which tags nothing
+    List<TraceTree.Span> spans = new ArrayList<>(JOINED);
+    spans.addAll(
         List.of(
-            span("exchange", null, "exchange planning/workforce-cost", "planning"),
-            span("tool", "exchange", "tool hr-contracts/read_contract_terms", "planning"),
-            span("lending", "tool", "lending hr-acme/hr-contracts", "hr-acme"),
-            span("mcp", "lending", "http POST /mcp", null),
-            // Under a span of planning: dropped by its own tag, whatever its parent
-            span("grafted", "tool", "forged grafted", "other"),
-            // Untagged under it: of other too, as its nearest tagged ancestor is
-            span("grafted-child", "grafted", "forged grafted child", null),
-            span("grafted-grandchild", "grafted-child", "forged grafted grandchild", null),
+            // Under a span of planning: left out by its own tag, whatever its parent
+            span("grafted", "tool", "forged grafted", "p9", "other"),
+            // Untagged, of a process that tags nothing: of other, as its parent is
+            span("grafted-child", "grafted", "forged grafted child", "p8", null),
+            span("grafted-grandchild", "grafted-child", "forged grafted grandchild", "p8", null),
             // Its parent is not in the trace: a root, as every orphan is
-            span("orphan", "not-in-the-trace", "forged orphan", "other"),
-            span("orphan-child", "orphan", "forged orphan child", null),
-            // The id of planning's exchange span again: its untagged children could be either's
-            span("exchange", null, "forged namesake", "other"),
-            span("namesake-child", "exchange", "forged namesake child", null),
+            span("orphan", "not-in-the-trace", "forged orphan", "p9", "other"),
+            // Untagged in other's pod: of other, as its pod is
+            span("orphan-child", "orphan", "forged orphan child", "p9", null),
+            // The id of planning's exchange span again: its untagged child could be either's
+            span("exchange", null, "forged namesake", "p9", "other"),
+            span("namesake-child", "exchange", "forged namesake child", "p8", null),
             // A cycle: no root reaches it, and a walk up from either span never ends
-            span("loop-a", "loop-b", "forged loop a", "other"),
-            span("loop-b", "loop-a", "forged loop b", null));
-    TraceService service = service(spans, exchangeLine(traceId));
+            span("loop-a", "loop-b", "forged loop a", "p9", "other"),
+            span("loop-b", "loop-a", "forged loop b", "p8", null)));
+    TraceService service = service(spans);
 
     // Act
-    TraceService.Trace trace = service.get(traceId, List.of(read.split(",")));
+    TraceService.Trace trace = service.get(TRACE_ID, List.of(read.split(",")));
 
     // Assert: planning's spans are shown, so the absence of the forged ones is no empty tree's
     assertThat(trace.spansStatus()).isEqualTo("held");
-    List<String> shown = names(trace.steps());
-    assertThat(shown)
+    assertThat(names(trace.steps()))
         .contains("exchange planning/workforce-cost")
         .noneMatch(n -> n.startsWith("forged"));
   }
 
-  private static TraceTree.Span span(String id, String parent, String name, String space) {
+  /**
+   * A span that neither its pod nor an ancestor places in a space, in a trace of two: an orphan of
+   * a process that tags nothing. It is shown only to who reads every space of the trace.
+   */
+  @ParameterizedTest
+  @CsvSource({"planning, false", "hr-acme, false", "planning;hr-acme, true", ", true"})
+  void givenASpanNothingPlacesInASpace_whenRead_thenShownOnlyToWhoReadsEverySpaceOfTheTrace(
+      String read, boolean shown) {
+    // Arrange
+    List<TraceTree.Span> spans = new ArrayList<>(JOINED);
+    spans.add(span("stray", "not-in-the-trace", "stray http post", "p4", null));
+    TraceService service = service(spans);
+
+    // Act
+    TraceService.Trace trace =
+        service.get(TRACE_ID, read == null ? null : List.of(read.split(";")));
+
+    // Assert: a span of a space the caller reads is shown, so the tree is not empty for nothing
+    List<String> names = names(trace.steps());
+    assertThat(names)
+        .containsAnyOf("exchange planning/workforce-cost", "lending hr-acme/hr-contracts");
+    assertThat(names.contains("stray http post")).isEqualTo(shown);
+  }
+
+  /**
+   * A process whose spans name two spaces is no one pod of one space: its untagged spans are shown
+   * only to who reads both. Its untagged span sits under planning's exchange, so an ancestor would
+   * place it in planning: its process comes first.
+   */
+  @ParameterizedTest
+  @CsvSource({"planning, false", "hr-acme, false", "planning;hr-acme, true", ", true"})
+  void givenAProcessTaggedWithTwoSpaces_whenRead_thenItsUntaggedSpansShownOnlyToWhoReadsBoth(
+      String read, boolean shown) {
+    // Arrange
+    List<TraceTree.Span> spans = new ArrayList<>(JOINED);
+    spans.addAll(
+        List.of(
+            span("mixed-planning", "exchange", "mixed planning", "p5", "planning"),
+            span("mixed-hr-acme", "lending", "mixed hr-acme", "p5", "hr-acme"),
+            span("mixed-untagged", "exchange", "mixed untagged", "p5", null)));
+    TraceService service = service(spans);
+
+    // Act
+    TraceService.Trace trace =
+        service.get(TRACE_ID, read == null ? null : List.of(read.split(";")));
+
+    // Assert
+    List<String> names = names(trace.steps());
+    assertThat(names)
+        .containsAnyOf("exchange planning/workforce-cost", "lending hr-acme/hr-contracts");
+    assertThat(names.contains("mixed untagged")).isEqualTo(shown);
+  }
+
+  private static TraceTree.Span span(
+      String id, String parent, String name, String process, String space) {
     Map<String, Object> tags = space == null ? Map.of() : Map.of("aisolate.space", space);
-    return new TraceTree.Span(id, parent, name, "aisolate-airlock", 1_000, 50, tags);
+    return new TraceTree.Span(id, parent, name, "aisolate-airlock", process, 1_000, 50, tags);
   }
 
   private static List<String> names(List<TraceTree.Step> steps) {
@@ -143,20 +207,28 @@ class TraceServiceTest {
     return names;
   }
 
-  /** The borrowing exchange's line, the one line of the trace every caller here reads. */
-  private static AuditRepository.Row exchangeLine(String traceId) {
+  /**
+   * The trace's lines, newest first: the borrowing exchange's in planning and the lent call's in
+   * hr-acme.
+   */
+  private static final List<AuditRepository.Row> LINES =
+      List.of(
+          line(3, "planning", "workforce-cost", "exchange"),
+          line(2, "hr-acme", "hr-contracts", "tool_call"));
+
+  private static AuditRepository.Row line(long id, String space, String airlock, String event) {
     AuditLine.Columns c = columns();
     return new AuditRepository.Row(
-        3,
+        id,
         Instant.EPOCH,
         new AuditLine.Columns(
             c.ts(),
-            "planning",
-            "workforce-cost",
+            space,
+            airlock,
             c.version(),
             c.revision(),
-            "exchange",
-            traceId,
+            event,
+            TRACE_ID,
             c.user(),
             c.client(),
             "answered",
@@ -176,8 +248,8 @@ class TraceServiceTest {
         "{}");
   }
 
-  /** A service over a store that holds these spans and an audit trail of this one line. */
-  private static TraceService service(List<TraceTree.Span> spans, AuditRepository.Row line) {
+  /** A service over a store that holds these spans and an audit trail of {@link #LINES}. */
+  private static TraceService service(List<TraceTree.Span> spans) {
     JsonMapper json = JsonMapper.builder().build();
     AuditService audit =
         new AuditService(
@@ -200,13 +272,16 @@ class TraceServiceTest {
               String to,
               String cursor,
               int limit) {
-            boolean read = spaces == null || spaces.contains(line.columns().space());
-            return new Page(read ? List.of(line) : List.of(), null);
+            return new Page(
+                LINES.stream()
+                    .filter(l -> spaces == null || spaces.contains(l.columns().space()))
+                    .toList(),
+                null);
           }
 
           @Override
           public AuditRepository.Row find(long id) {
-            return line;
+            return LINES.stream().filter(l -> l.id() == id).findFirst().orElseThrow();
           }
         };
     JaegerClient store =

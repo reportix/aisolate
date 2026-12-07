@@ -7,9 +7,9 @@ import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.infrastructure.tracing.JaegerClient;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +35,10 @@ import tools.jackson.databind.node.MissingNode;
  * <p>A lent call joins the borrowing exchange's trace: one trace id then names the exchange's line,
  * in the borrowing space, and a line per lent call, in the lending space, and holds the spans of
  * both airlocks' pods. Each caller is shown the lines and the spans of the spaces it reads, and
- * nothing of the others.
+ * nothing of the others. A span's space is its own tag's, else its process's, else its parent's
+ * ({@link #shown}): the pod boundary is a process boundary, and a span with no tag is its pod's,
+ * not that of the span above it, which may be another pod's. A span nothing places in a space is
+ * shown only to who reads every space of the trace.
  */
 @Service
 public class TraceService {
@@ -52,8 +55,11 @@ public class TraceService {
   /** The line of a question at the chat, which stands for its trace. */
   private static final String EXCHANGE = "exchange";
 
-  /** Whose span it is: an airlock pod tags each of its own (docs/observability.md). */
+  /** Whose span it is: an airlock pod tags its own (docs/observability.md), its HTTP span aside. */
   private static final String SPACE = "aisolate.space";
+
+  /** The space of a span nothing places in one: compared by identity, so no tag can be it. */
+  private static final Object UNKNOWN = new Object();
 
   /**
    * The outcome of a gateway call whose answer line is not stored: its pod stopped mid-call, or the
@@ -168,40 +174,125 @@ public class TraceService {
   }
 
   /**
-   * The spans of the spaces the caller reads, and those of none. A span's space is its own {@code
-   * aisolate.space}, else its nearest tagged ancestor's: the tool server's spans and an HTTP
-   * client's carry none, and are their airlock pod's. A span whose parent is left out is a root of
-   * the tree ({@link TraceTree#of}).
+   * The spans of the spaces the caller reads. A span's space is the first of:
    *
-   * <p>Worked from the other end, which leaves out the same spans of any trace a pod records: each
-   * span tagged with a space the caller does not read, then every untagged span under it, down to
-   * the next tagged one. No way up is followed, so a forged trace's cycle ends it, and a span under
-   * an id two spans bear is left out when either is.
+   * <ol>
+   *   <li>its own {@code aisolate.space};
+   *   <li>else the one space its process tagged its spans with in this trace. The pod boundary is a
+   *       process boundary: one process is one pod, and so one airlock of one space. An airlock
+   *       pod's HTTP server span carries no tag, and must not take the space of a span of another
+   *       pod above it: the borrowing tool span above the lending entry's, nothing above the
+   *       borrowing exchange's;
+   *   <li>else its parent's space, as resolved: the tool server's process tags nothing, and its
+   *       spans are of the airlock pod that called it.
+   * </ol>
+   *
+   * <p>A span still without a space fails closed, and so does an untagged span of a process that
+   * tagged two spaces: it is shown only to a caller who reads every space present in the trace. A
+   * trace of one space is shown to its readers as it always was. A span whose parent is left out is
+   * a root of the tree ({@link TraceTree#of}).
    *
    * @param spaces the spaces the caller reads; null for every space
    */
   private static List<TraceTree.Span> shown(List<TraceTree.Span> spans, List<String> spaces) {
     if (spaces == null) return spans;
+    Set<Object> present = new HashSet<>();
+    for (TraceTree.Span span : spans) {
+      Object tag = span.tags().get(SPACE);
+      if (tag != null) present.add(tag);
+    }
+    boolean readsAll = spaces.containsAll(present);
+    Map<TraceTree.Span, Object> space = spaces(spans);
+    return spans.stream()
+        .filter(span -> {
+          Object of = space.get(span);
+          return of == UNKNOWN ? readsAll : spaces.contains(of);
+        })
+        .toList();
+  }
+
+  /**
+   * Each span's space as {@link #shown} tells it, {@link #UNKNOWN} when nothing tells it; each span
+   * by identity, as a record's hash would read all its attributes.
+   *
+   * <p>Resolved from the spans that need no parent downwards, never by walking up from a span: a
+   * forged trace's cycle then ends, as no root reaches it, and a span under an id that two spans
+   * bear waits for both, and is {@link #UNKNOWN} unless they agree.
+   */
+  private static Map<TraceTree.Span, Object> spaces(List<TraceTree.Span> spans) {
+    Map<String, Set<Object>> byProcess = new HashMap<>();
+    Map<String, List<TraceTree.Span>> byId = new HashMap<>();
     Map<String, List<TraceTree.Span>> children = new HashMap<>();
     for (TraceTree.Span span : spans) {
+      Object tag = span.tags().get(SPACE);
+      if (tag != null && span.process() != null) {
+        byProcess.computeIfAbsent(span.process(), p -> new HashSet<>()).add(tag);
+      }
+      byId.computeIfAbsent(span.id(), id -> new ArrayList<>()).add(span);
       if (span.parentId() != null) {
         children.computeIfAbsent(span.parentId(), id -> new ArrayList<>()).add(span);
       }
     }
-    // Each span by identity: a record's hash would read all its attributes
-    Set<TraceTree.Span> out = Collections.newSetFromMap(new IdentityHashMap<>());
-    Deque<TraceTree.Span> next = new ArrayDeque<>();
+    Map<TraceTree.Span, Object> space = new IdentityHashMap<>();
+    Deque<TraceTree.Span> resolved = new ArrayDeque<>();
     for (TraceTree.Span span : spans) {
-      // By its own tag, whatever its parent: any pod may give its spans any trace id and parent
-      Object space = span.tags().get(SPACE);
-      if (space != null && !spaces.contains(space) && out.add(span)) next.add(span);
-    }
-    while (!next.isEmpty()) {
-      for (TraceTree.Span child : children.getOrDefault(next.poll().id(), List.of())) {
-        if (child.tags().get(SPACE) == null && out.add(child)) next.add(child);
+      Object of = ownSpace(span, byProcess, byId);
+      if (of != null) {
+        space.put(span, of);
+        resolved.add(span);
       }
     }
-    return spans.stream().filter(span -> !out.contains(span)).toList();
+    while (!resolved.isEmpty()) {
+      for (TraceTree.Span child : children.getOrDefault(resolved.poll().id(), List.of())) {
+        if (space.containsKey(child)) continue;
+        Object of = parentSpace(byId.get(child.parentId()), space);
+        if (of != null) {
+          space.put(child, of);
+          resolved.add(child);
+        }
+      }
+    }
+    // Under a cycle, which only a forged trace has
+    for (TraceTree.Span span : spans) space.putIfAbsent(span, UNKNOWN);
+    return space;
+  }
+
+  /**
+   * What the span itself, or its process, says of its space; {@link #UNKNOWN} when neither says and
+   * no parent can; null when its parent's decides.
+   */
+  private static Object ownSpace(
+      TraceTree.Span span,
+      Map<String, Set<Object>> byProcess,
+      Map<String, List<TraceTree.Span>> byId) {
+    Object tag = span.tags().get(SPACE);
+    if (tag != null) return tag;
+    Set<Object> ofProcess =
+        span.process() == null ? Set.of() : byProcess.getOrDefault(span.process(), Set.of());
+    if (ofProcess.size() == 1) return ofProcess.iterator().next();
+    // Two spaces' spans in one process: no one pod, so no one space
+    if (ofProcess.size() > 1) return UNKNOWN;
+    if (span.parentId() == null || !byId.containsKey(span.parentId())) return UNKNOWN;
+    return null;
+  }
+
+  /**
+   * The space of the spans that bear a parent id: theirs when they agree, {@link #UNKNOWN} when
+   * not; null while one of them is not resolved.
+   */
+  private static Object parentSpace(
+      List<TraceTree.Span> parents, Map<TraceTree.Span, Object> space) {
+    Object agreed = null;
+    for (TraceTree.Span parent : parents) {
+      Object of = space.get(parent);
+      if (of == null) return null;
+      if (agreed == null) {
+        agreed = of;
+      } else if (!agreed.equals(of)) {
+        return UNKNOWN;
+      }
+    }
+    return agreed;
   }
 
   private static boolean isRequest(AuditRepository.Row line) {

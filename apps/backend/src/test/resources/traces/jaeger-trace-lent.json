@@ -5,13 +5,56 @@
    "spans": [
     {
      "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "9a7c5e3b1f8d6a24",
+     "operationName": "http post /lending/mcp",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "c3f7a1e5b9d2c864"
+      }
+     ],
+     "startTime": 1796553740489000,
+     "duration": 394000,
+     "tags": [
+      {
+       "key": "http.request.method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "http.response.status_code",
+       "type": "int64",
+       "value": 200
+      },
+      {
+       "key": "http.route",
+       "type": "string",
+       "value": "/lending/mcp"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.airlock"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      }
+     ],
+     "logs": [],
+     "processID": "p2"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
      "spanID": "2d9e6b4a8f1c7e30",
      "operationName": "lending hr-acme/hr-contracts",
      "references": [
       {
        "refType": "CHILD_OF",
        "traceID": "d8d28384dc929754bbc0261b191068f0",
-       "spanID": "c3f7a1e5b9d2c864"
+       "spanID": "9a7c5e3b1f8d6a24"
       }
      ],
      "startTime": 1796553740492000,

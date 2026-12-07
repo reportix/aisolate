@@ -96,6 +96,6 @@ class TraceTreeTest {
 
   private static TraceTree.Span span(
       String id, String parent, String name, long start, Map<String, Object> tags) {
-    return new TraceTree.Span(id, parent, name, "aisolate-airlock", start, 50, tags);
+    return new TraceTree.Span(id, parent, name, "aisolate-airlock", "p1", start, 50, tags);
   }
 }

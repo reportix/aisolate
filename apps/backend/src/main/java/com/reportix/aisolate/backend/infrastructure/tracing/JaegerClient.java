@@ -91,11 +91,13 @@ public class JaegerClient {
     Map<String, Object> tags = new HashMap<>();
     span.path("tags").forEach(tag -> tags.put(tag.path("key").asString(""), value(tag)));
     JsonNode parent = span.path("references").path(0);
+    String process = span.path("processID").asString("");
     return new TraceTree.Span(
         span.path("spanID").asString(""),
         parent.isMissingNode() ? null : parent.path("spanID").asString(null),
         span.path("operationName").asString(""),
-        processes.path(span.path("processID").asString("")).path("serviceName").asString(null),
+        processes.path(process).path("serviceName").asString(null),
+        process.isEmpty() ? null : process,
         span.path("startTime").asLong(0),
         span.path("duration").asLong(0),
         tags);
