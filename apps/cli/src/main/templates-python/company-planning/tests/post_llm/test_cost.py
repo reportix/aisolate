@@ -48,15 +48,15 @@ def budgets():
         {
             "entity": "finance.budgets",
             "row_count": 1,
-            "columns": ["budget_id", "department", "year", "category", "amount_eur"],
+            "columns": ["budget_id", "department", "year", "category", "budget_eur"],
             "rows": [
-                {"budget_id": 1, "department": "Executive", "year": "2026", "category": "personnel", "amount_eur": 540000}
+                {"budget_id": 1, "department": "Executive", "year": "2026", "category": "personnel", "budget_eur": 540000}
             ],
             "labels": {
                 "row_key": "budget_id",
                 "subject": "department",
                 "period": "year",
-                "units": {"amount_eur": "EUR"},
+                "units": {"budget_eur": "EUR"},
                 "function": None,
             },
         }
@@ -81,7 +81,7 @@ def budget(display, evidence):
     return {
         "evidence": evidence,
         "entity": "finance.budgets",
-        "column": "amount_eur",
+        "column": "budget_eur",
         "row_key": "1",
         "subject": "Executive",
         "period": "2026",

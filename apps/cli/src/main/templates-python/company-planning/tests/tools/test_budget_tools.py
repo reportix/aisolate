@@ -61,10 +61,23 @@ def test_given_the_budgets_when_their_labels_read_then_each_figure_shows_its_dep
     # Arrange: the rules filter on visibility, so the entity must declare it
 
     # Act
-    unit = BUDGETS.columns["amount_eur"].unit
+    unit = BUDGETS.columns["budget_eur"].unit
 
     # Assert
     assert BUDGETS.subject_name == "department"
     assert BUDGETS.period == "year"
     assert unit == "EUR"
     assert "visibility" in BUDGETS.columns
+
+
+def test_given_the_budgets_when_read_then_the_amount_is_published_as_budget_eur_from_the_tables_amount_eur():
+    # Arrange: AIsolate's grounding takes a claim such as "travel budget" when it holds the column's word
+
+    # Act
+    column = BUDGETS.columns.get("budget_eur")
+
+    # Assert
+    assert column is not None
+    assert column.expression == "b.amount_eur"
+    assert column.unit == "EUR"
+    assert "amount_eur" not in BUDGETS.columns

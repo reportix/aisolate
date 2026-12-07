@@ -35,7 +35,8 @@ class GoldenSetTest {
       List.of("company-hr", "company-sales", "auditor", "hospital");
 
   /** Beyond the templates' sets: one rule's cases over their own evidence. */
-  static final List<String> EXTRA = List.of("concept-wording");
+  static final List<String> EXTRA =
+      List.of("concept-wording", "company-planning", "company-planning-budget", "group-subject");
 
   /** Every template's set covers each of these. */
   static final Set<String> ERRORS =

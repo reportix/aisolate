@@ -1,0 +1,246 @@
+{
+  "about": "The head of the children's ward, Tom Reyes, asks about his staff: each contract names its employee, the department and the employee's manager, every one a text the user may see, his own row marked self. A total may be about the department its rows name, written as they write it, apostrophe included; never about a person a row names as its manager, whose own row is in the same result.",
+  "evidence": [
+    {
+      "id": "ev-1",
+      "tool": "read_staff",
+      "args": {},
+      "entity": "hr.staff",
+      "columns": [
+        "self",
+        "employee",
+        "department",
+        "manager",
+        "salary_eur"
+      ],
+      "labels": {
+        "row_key": "employee",
+        "subject": "employee",
+        "period": null,
+        "units": {
+          "salary_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r1": {
+          "self": true,
+          "employee": "Tom Reyes",
+          "department": "Children's Ward",
+          "manager": "Mia Kovac",
+          "salary_eur": 90000.0
+        },
+        "r2": {
+          "self": false,
+          "employee": "Ada Byrne",
+          "department": "Children's Ward",
+          "manager": "Tom Reyes",
+          "salary_eur": 70000.0
+        },
+        "r3": {
+          "self": false,
+          "employee": "Sam Ortiz",
+          "department": "Children's Ward",
+          "manager": "Tom Reyes",
+          "salary_eur": 65000.0
+        },
+        "r4": {
+          "self": false,
+          "employee": "Mia Kovac",
+          "department": "Administration",
+          "manager": "Board",
+          "salary_eur": 120000.0
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "error": "correct",
+      "name": "a department's total named as its rows name it, apostrophe included",
+      "question": "What does the Children's Ward pay in salaries?",
+      "answer": {
+        "text": "The Children's Ward pays {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children's Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children's Ward pays 225,000 EUR in salaries."
+    },
+    {
+      "error": "correct",
+      "name": "a department's name with a typographic apostrophe",
+      "question": "What does the Children's Ward pay in salaries?",
+      "answer": {
+        "text": "The Children’s Ward pays {f1} in salaries.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Children’s Ward"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed"
+      },
+      "rendered": "The Children’s Ward pays 225,000 EUR in salaries."
+    },
+    {
+      "error": "wrong_subject",
+      "name": "a report's salary named after the manager the row names, the asker",
+      "question": "What is my salary?",
+      "answer": {
+        "text": "Tom Reyes earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Tom Reyes"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Sam Ortiz, not Tom Reyes"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "the asker's own salary named after his manager",
+      "question": "What does Mia Kovac earn?",
+      "answer": {
+        "text": "Mia Kovac earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Mia Kovac"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Tom Reyes, not Mia Kovac"
+    },
+    {
+      "error": "wrong_subject",
+      "name": "two reports' salaries named after their manager",
+      "question": "What do Tom Reyes's reports earn?",
+      "answer": {
+        "text": "Tom Reyes's team earns {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r3",
+                  "column": "salary_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Tom Reyes"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "mismatch"
+      },
+      "reason": "the row is about Ada Byrne, not Tom Reyes"
+    }
+  ]
+}

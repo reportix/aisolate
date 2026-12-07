@@ -317,7 +317,7 @@ class CostVerifierTest {
             "row_count",
             1,
             "columns",
-            List.of("budget_id", "department", "year", "category", "amount_eur"),
+            List.of("budget_id", "department", "year", "category", "budget_eur"),
             "rows",
             List.of(
                 object(
@@ -329,7 +329,7 @@ class CostVerifierTest {
                     "2026",
                     "category",
                     "personnel",
-                    "amount_eur",
+                    "budget_eur",
                     540000)),
             "labels",
             object(
@@ -340,7 +340,7 @@ class CostVerifierTest {
                 "period",
                 "year",
                 "units",
-                object("amount_eur", "EUR"),
+                object("budget_eur", "EUR"),
                 "function",
                 null)));
   }
@@ -373,7 +373,7 @@ class CostVerifierTest {
         "entity",
         "finance.budgets",
         "column",
-        "amount_eur",
+        "budget_eur",
         "row_key",
         "1",
         "subject",

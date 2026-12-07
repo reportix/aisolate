@@ -63,6 +63,8 @@ tasks.test {
     inputs.files(templates.output.classesDirs)
     // TemplatesTest compares the documents page with the HR template's project file.
     inputs.file(rootProject.file("docs/documents.md")).withPropertyName("documentsPage").withPathSensitivity(PathSensitivity.RELATIVE)
+    // TemplatesTest and TemplateBuildTest read the airlocks' golden sets.
+    inputs.dir(rootProject.file("conformance/cases/grounding")).withPropertyName("goldenSets").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aisolate.templates.classes", templates.output.classesDirs.asPath)
     // The tests pin their endpoint and space in the project's .env; a developer's shell must not
     // override them.

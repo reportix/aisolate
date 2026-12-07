@@ -331,7 +331,8 @@ final class Grounding {
           null,
           new GroundedAnswer.Computed(op, of, null, null, null, null, null),
           about,
-          operands);
+          operands,
+          true);
     }
     List<BigDecimal> numbers = new ArrayList<>();
     for (Resolved operand : operands) {
@@ -398,7 +399,8 @@ final class Grounding {
     GroundedAnswer.Computed provenance =
         new GroundedAnswer.Computed(
             op, of, null, null, null, picked == null ? null : picked.source(), null);
-    // A max or a min is about the row that holds it, not every row it was taken over.
+    // A max or a min is about the row that holds it, not every row it was taken over; any other
+    // result is about every row it is computed from, which may share a group's name.
     return checked(
         id,
         display,
@@ -406,7 +408,8 @@ final class Grounding {
         unit,
         provenance,
         about,
-        picked == null ? operands : List.of(picked));
+        picked == null ? operands : List.of(picked),
+        picked == null);
   }
 
   private Figure checked(
@@ -416,11 +419,12 @@ final class Grounding {
       String unit,
       GroundedAnswer.Computed computed,
       About about,
-      List<Resolved> aboutRows) {
+      List<Resolved> aboutRows,
+      boolean group) {
     Figure figure = new Figure(id, display, value, COMPUTED, null, computed, null);
     figureUnits.put(id, unit);
     String conflict =
-        conflict(about, aboutRows, unit, aboutRows.stream().map(Resolved::column).toList());
+        conflict(about, aboutRows, unit, aboutRows.stream().map(Resolved::column).toList(), group);
     return conflict == null ? figure : mismatch(figure, conflict);
   }
 
@@ -842,12 +846,20 @@ final class Grounding {
 
   // ── claims ──
 
-  /**
-   * Where the model's claim of what a figure is about disagrees with the rows it rests on; null
-   * when it does not. A label the rows do not carry cannot disagree.
-   */
+  /** As {@link #conflict(About, List, String, List, boolean)}, for a figure that is no group. */
   private static String conflict(
       About about, List<Resolved> rows, String unit, List<String> columns) {
+    return conflict(about, rows, unit, columns, false);
+  }
+
+  /**
+   * Where the model's claim of what a figure is about disagrees with the rows it rests on; null
+   * when it does not. A label the rows do not carry cannot disagree. A figure computed over its
+   * rows ({@code group}) may instead be about a value every one of them holds: a department's total
+   * over its contracts.
+   */
+  private static String conflict(
+      About about, List<Resolved> rows, String unit, List<String> columns, boolean group) {
     String claimed = about == null ? null : about.subject();
     boolean self = claimed != null && SELF.contains(claimed.strip().toLowerCase(Locale.ROOT));
     for (Resolved row : rows) {
@@ -873,7 +885,11 @@ final class Grounding {
             + ", not about "
             + claimed.strip();
       }
-      if (claimed != null && !self && subject != null && !sameName(claimed, subject)) {
+      if (claimed != null
+          && !self
+          && subject != null
+          && !sameName(claimed, subject)
+          && !(group && holds(row, claimed))) {
         return "the row is about " + subject + ", not " + claimed.strip();
       }
     }
@@ -896,6 +912,30 @@ final class Grounding {
       return "the figure is in " + unit + ", not " + about.unit().strip();
     }
     return null;
+  }
+
+  /**
+   * The row holds the claimed name as one of its visible texts, word for word: the department each
+   * of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
+   * Executive Officer"), and a name the result's rows are about is no group: a contract's manager
+   * is the subject of the manager's own row.
+   */
+  private static boolean holds(Resolved row, String claimed) {
+    Set<String> claim = words(claimed.replaceAll("['’]s\\b", ""));
+    List<String> masked = row.rows().labels().masked();
+    boolean held =
+        !claim.isEmpty()
+            && row.row().entrySet().stream()
+                .anyMatch(cell ->
+                    cell.getValue() instanceof String text
+                        && !masked.contains(cell.getKey())
+                        && words(text.replaceAll("['’]s\\b", "")).equals(claim));
+    String label = row.rows().labels().subject();
+    return held
+        && (label == null
+            || row.rows().byHandle().values().stream()
+                .map(other -> text(other.get(label)))
+                .noneMatch(subject -> subject != null && sameName(claimed, subject)));
   }
 
   /**

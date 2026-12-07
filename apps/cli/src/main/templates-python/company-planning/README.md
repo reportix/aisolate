@@ -30,7 +30,10 @@ which reads the rows of `finance.budgets` the asking user may see, at most 50, w
 question calls for: one row per department, year and category (`personnel`, `travel`,
 `equipment`). Each figure is shown with the labels the entity declares: which department
 (`subject_name="department"`), which year (`period="year"`) and the unit
-(`unit="EUR"`). A tool reaches the data only through the governed query AIsolate hands it and
+(`unit="EUR"`). The amount is published as `budget_eur`, read from the
+table's `amount_eur`: a figure the model calls the "travel budget" holds the column's word, which
+AIsolate's grounding checks, and a department's personnel cost names the department every summed
+contract names. A tool reaches the data only through the governed query AIsolate hands it and
 holds no connection and no rules. The contracts' terms are no code of this project: the version
 lists `hr-contracts/read_contract_terms` beside `read_budget` (Borrowing), and the model calls it
 as it calls an own tool. `CostVerifier` checks where each figure the answer cites comes from (The

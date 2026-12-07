@@ -40,7 +40,8 @@ A placeholder refers to one of:
 | a quote (`quotes`) with `passage` (`evidence`, `index`) and `text` | Exact words of a document passage | The words, in quotation marks |
 
 `about` is the model's own claim of what a figure is about: `subject` (whom, as the row names them, or `self` for
-the asking user's own row), `period`, `concept` (the column, or the concept a row names) and `unit`, each
+the asking user's own row; for a value computed over cells, also what every row it is computed from names, such as
+their department), `period`, `concept` (the column, or the concept a row names) and `unit`, each
 optional. It is checked against the row; a claim that disagrees is a mismatch.
 
 ## How the format is asked for
@@ -73,7 +74,12 @@ the lending airlock named ([Develop, Write handlers](develop.md#write-handlers))
 - **Whom**: "the row is about Eric Lindholm, not Leo Brandt". `self` on a row not marked `self`: "the row is not
   the asking user's own". Beside the asking user's own row, a figure from another row must name whom it is about:
   "the row is not the asking user's own, and the figure does not say whom it is about". A group's value (an
-  aggregate) is about no one: "the row is the avg of a group (60-79), not about Julian".
+  aggregate) is about no one: "the row is the avg of a group (60-79), not about Julian". A value computed over cells
+  (not a `max` or `min`, which is about the row it picked) may instead name what every row it is computed from
+  holds, word for word, in a text column the user may see: a department's personnel cost over its contracts names
+  the department each of them names. Each row is checked: "the row is about Eric Lindholm, not Executive" when one
+  of them names another; part of a text is not enough, and neither is a name a row of the same result is about (a
+  manager a contract names, whose own contract is in the result).
 - **When**: "the row is about 2025, not 2026". ISO periods compare by prefix (`2026` holds `2026-03-14`,
   `2026-04` does not); a period in words compares by its years.
 - **What**: "the figure is target_bonus, not gross_salary"; where each row is one concept's figure (a reported
@@ -132,7 +138,9 @@ Proven, for every figure marked `sourced` or `computed`:
   computes over cells the user already holds.
 - It is written as that cell holds it, or as AIsolate computed it from such cells: no copied-wrong digit, no
   wrong scale, no wrong sign, no unit but the row's.
-- Whom, which period, which concept and which unit the model said it is about agree with the row's labels.
+- Whom, which period, which concept and which unit the model said it is about agree with the row's labels; a
+  value computed over cells may instead be about what every row it is computed from holds. Nothing proves that
+  those rows are the whole group.
 - A ranking is the ranking of the evidence it names, and the provenance shows the tool call and the arguments
   its schema declares and its query applied (not an undeclared `sort`, not a `limit` the rows did not reach), so
   a reader sees the query's scope. The audit line keeps the arguments as sent, sealed with the asker's key on a sealing install with the backend
@@ -145,6 +153,9 @@ Not proven:
 - **Whether the evidence is the whole story.** A ranking holds within the rows the tool returned, and a tool
   returns at most 20 or 50; a filter the model chose narrows them. The call's arguments are in the provenance
   for that reason.
+- **That a total's subject is a group.** A value computed over cells may be about a text its rows share, and
+  AIsolate refuses a name the result's own rows are about; a person's name in a column of every row (a manager)
+  whose own row the tool did not return passes as a group.
 - **Which row the question meant**, when the figure claims nothing. The labels are shown so a reader sees it;
   only a claim (`about`) can be checked.
 - **Numbers in words** ("seventy-eight thousand"), **words of a text column nobody marked as a fact**, and labels

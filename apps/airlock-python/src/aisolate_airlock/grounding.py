@@ -431,6 +431,7 @@ class Grounding:
                 Computed(op, of, None, None, None, None, None),
                 about,
                 operands,
+                True,
             )
         numbers = []
         for operand in operands:
@@ -486,9 +487,17 @@ class Grounding:
         decimals = declared[0] if len(declared) == 1 and op != "percent_change" else None
         display = _with_unit(_group(_shown(result, decimals, rounded), True), unit)
         provenance = Computed(op, of, None, None, None, None if picked is None else picked.source, None)
-        # A max or a min is about the row that holds it, not every row it was taken over.
+        # A max or a min is about the row that holds it, not every row it was taken over; any other
+        # result is about every row it is computed from, which may share a group's name.
         return self._checked(
-            id, display, plain(exact), unit, provenance, about, operands if picked is None else [picked]
+            id,
+            display,
+            plain(exact),
+            unit,
+            provenance,
+            about,
+            operands if picked is None else [picked],
+            picked is None,
         )
 
     def _checked(
@@ -500,10 +509,11 @@ class Grounding:
         computed: Computed,
         about: af.About | None,
         about_rows: list[_Resolved],
+        group: bool,
     ) -> Figure:
         figure = Figure(id, display, value, COMPUTED, None, computed, None)
         self.figure_units[id] = unit
-        conflict = _conflict(about, about_rows, unit, [r.column for r in about_rows])
+        conflict = _conflict(about, about_rows, unit, [r.column for r in about_rows], group)
         return figure if conflict is None else _mismatch(figure, conflict)
 
     def _ranking(self, id: str, computed: af.Computed) -> Figure:
@@ -899,10 +909,11 @@ class _Render:
 
 
 def _conflict(
-    about: af.About | None, rows: list[_Resolved], unit: str | None, columns: list[str]
+    about: af.About | None, rows: list[_Resolved], unit: str | None, columns: list[str], group: bool = False
 ) -> str | None:
     """Where the model's claim of what a figure is about disagrees with its rows; None when it does
-    not. A label the rows do not carry cannot disagree."""
+    not. A label the rows do not carry cannot disagree. A figure computed over its rows (group) may
+    instead be about a value every one of them holds: a department's total over its contracts."""
     claimed = None if about is None else about.subject
     is_self = claimed is not None and java_strip(claimed).lower() in SELF
     for row in rows:
@@ -919,7 +930,8 @@ def _conflict(
             key = "" if row.source.row_key is None else f" ({row.source.row_key})"
             return f"the row is the {function} of a group{key}, not about {java_strip(claimed)}"
         if claimed is not None and not is_self and subject is not None and not _same_name(claimed, subject):
-            return f"the row is about {subject}, not {java_strip(claimed)}"
+            if not (group and _holds(row, claimed)):
+                return f"the row is about {subject}, not {java_strip(claimed)}"
     if about is None:
         return None
     if about.period is not None:
@@ -931,6 +943,27 @@ def _conflict(
     if about.unit is not None and unit is not None and not _same_unit(about.unit, unit):
         return f"the figure is in {unit}, not {java_strip(about.unit)}"
     return None
+
+
+def _holds(row: _Resolved, claimed: str) -> bool:
+    """The row holds the claimed name as one of its visible texts, word for word: the department each
+    of a total's contracts names. Part of a text is not enough ("Chief" is no group of a "Chief
+    Executive Officer"), and a name the result's rows are about is no group: a contract's manager is
+    the subject of the manager's own row."""
+    claim = _words(POSSESSIVE.sub("", claimed))
+    masked = row.rows.labels.masked
+    held = bool(claim) and any(
+        isinstance(value, str) and column not in masked and _words(POSSESSIVE.sub("", value)) == claim
+        for column, value in row.row.items()
+    )
+    label = row.rows.labels.subject
+    return held and (
+        label is None
+        or not any(
+            (subject := _text(other.get(label))) is not None and _same_name(claimed, subject)
+            for other in row.rows.by_handle.values()
+        )
+    )
 
 
 def _same_concept(claimed: str, row: _Resolved) -> bool:
