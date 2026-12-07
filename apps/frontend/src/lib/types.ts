@@ -517,8 +517,8 @@ export type LendingEvent = {
   /** On `withdrawn` only. */
   why: "removed" | "version" | "deleted" | null;
   /**
-   * For a developer of the space, whether the row is new to them; null for the admin and the auditor
-   * (an auditor who develops the space included) and for a developer whose token carries no e-mail.
+   * New to a developer with an e-mail; null for the admin, the auditor (even one who
+   * develops the space) and a developer without an e-mail.
    */
   unseen: boolean | null;
 };

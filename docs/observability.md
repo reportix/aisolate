@@ -125,9 +125,9 @@ no team is shown the other's: a span is shown to a caller who reads its space.
   whose parent was dropped is a root of the tree.
 - **`gone`** means nothing is left to show for the caller or the store no longer holds the trace; the two look alike.
   The backend reads at most 2,000 spans of a trace and 8 MiB of the store's answer, and shows a tree of 200 levels at
-  most: a trace over any of them is `gone`, never cut short, and each of the three leaves a warning in the backend's log
-  naming the trace (`trace <id>: its spans nest deeper than the 200 levels the page shows: shown as gone`). Real
-  exchanges have tens of spans, a few levels deep.
+  most: a trace over any of them is `gone`, never cut short, and each of the three leaves a warning in the backend's
+  log naming the trace; the depth cap's reads `trace <id>: its spans nest deeper than the 200 levels the page shows:
+  shown as gone`. Real exchanges have tens of spans, a few levels deep.
 
 The rule rests on the pod: Java pods set no `service.instance.id`, so Jaeger may merge every Java airlock pod of a trace
 into one process, and then a span's space is met at the first tagged span below it, and span ids are not known outside
