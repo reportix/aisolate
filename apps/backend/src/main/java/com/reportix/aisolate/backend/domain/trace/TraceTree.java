@@ -1,8 +1,10 @@
 package com.reportix.aisolate.backend.domain.trace;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -51,8 +53,11 @@ public final class TraceTree {
    * One span as the trace store holds it.
    *
    * @param parentId null for a root
-   * @param process the store's id of the process that recorded it, a pod, within this trace alone;
-   *     null when the store gives none
+   * @param process the trace store's id, within this trace alone, of the Jaeger process that
+   *     recorded it; null when the store gives none. Pods whose resources are identical share one
+   *     process: Java pods set no {@code service.instance.id}, so every Java airlock pod of a trace
+   *     may share one. What a span's space is ({@link SpanSpaces}) therefore rests on walks that
+   *     stop at tagged spans and on span ids no other pod knows, never on processes being apart
    * @param startUs microseconds since the epoch
    */
   public record Span(
@@ -100,32 +105,60 @@ public final class TraceTree {
         roots.add(span);
       }
     }
+    Comparator<Span> byStart = Comparator.comparingLong(Span::startUs);
+    roots.sort(byStart);
+    children.values().forEach(list -> list.sort(byStart));
     // Each span once, by identity: a forged trace's span under an id it bears itself, or under a
     // namesake below it, would otherwise nest under itself without end
     Set<Span> placed = Collections.newSetFromMap(new IdentityHashMap<>());
-    return steps(roots, children, start, placed);
-  }
-
-  private static List<Step> steps(
-      List<Span> spans, Map<String, List<Span>> children, long start, Set<Span> placed) {
+    // Depth first on a stack of its own rather than the thread's, so no depth can overflow it
     List<Step> steps = new ArrayList<>();
-    for (Span s : spans.stream().sorted(Comparator.comparingLong(Span::startUs)).toList()) {
-      if (!placed.add(s)) continue;
-      steps.add(
-          new Step(
-              s.id(),
-              s.name(),
-              kind(s.name(), s.tags()),
-              s.service(),
-              s.startUs() - start,
-              s.durationUs(),
-              Boolean.TRUE.equals(s.tags().get("error"))
-                  || "ERROR".equals(s.tags().get("otel.status_code")),
-              s.tags().get("error.type") instanceof String t ? t : null,
-              attributes(s.tags()),
-              steps(children.getOrDefault(s.id(), List.of()), children, start, placed)));
+    Deque<Building> stack = new ArrayDeque<>();
+    for (Span root : roots) {
+      if (!placed.add(root)) continue;
+      stack.push(new Building(root, children));
+      while (!stack.isEmpty()) {
+        Building building = stack.peek();
+        if (building.next < building.children.size()) {
+          Span child = building.children.get(building.next++);
+          if (placed.add(child)) stack.push(new Building(child, children));
+        } else {
+          stack.pop();
+          Step step = step(building.span, building.built, start);
+          (stack.isEmpty() ? steps : stack.peek().built).add(step);
+        }
+      }
     }
     return List.copyOf(steps);
+  }
+
+  /** A span whose step is being built: its children by start, those placed so far as steps. */
+  private static final class Building {
+
+    private final Span span;
+    private final List<Span> children;
+    private final List<Step> built = new ArrayList<>();
+    private int next;
+
+    Building(Span span, Map<String, List<Span>> children) {
+      this.span = span;
+      this.children = children.getOrDefault(span.id(), List.of());
+    }
+  }
+
+  private static Step step(Span s, List<Step> children, long start) {
+    return new Step(
+        s.id(),
+        s.name(),
+        kind(s.name(), s.tags()),
+        s.service(),
+        s.startUs() - start,
+        s.durationUs(),
+        Boolean.TRUE.equals(s.tags().get("error"))
+            || "ERROR".equals(s.tags().get("otel.status_code")),
+        s.tags().get("error.type") instanceof String t ? t : null,
+        attributes(s.tags()),
+        List.copyOf(children));
   }
 
   /** What a span is, read from the names and attributes docs/observability.md gives it. */

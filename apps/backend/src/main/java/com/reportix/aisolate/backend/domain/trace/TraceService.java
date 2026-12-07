@@ -106,8 +106,9 @@ public class TraceService {
    * @param event its line: of a gateway call, its request line; of a joined trace, the exchange's,
    *     or for a caller who reads the lending space alone, its newest lent call's
    * @param answer a gateway call's answer line; null when none is stored, and on any other trace
-   * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace, or
-   *     holds no span of it the caller is shown; {@code unavailable} when it did not answer
+   * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace, holds
+   *     more spans of it than the backend reads ({@link JaegerClient}), or holds no span of it the
+   *     caller is shown; {@code unavailable} when it did not answer
    * @param steps the span tree of the spans the caller is shown; null unless held
    */
   public record Trace(

@@ -36,6 +36,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Monitoring's traces end to end, against a stand-in trace store that answers as Jaeger does: the
@@ -55,6 +57,9 @@ class TraceIntegrationTest {
 
   /** The recorded trace the stand-in answers a trace id with: jaeger-trace.json unless named. */
   private static final Map<String, String> STORE_TRACE = new ConcurrentHashMap<>();
+
+  /** A trace a test made, which the stand-in answers its trace id with before any recorded one. */
+  private static final Map<String, byte[]> STORE_MADE = new ConcurrentHashMap<>();
 
   /** The root of jaeger-trace-joined.json: the borrowing pod's HTTP span, which names no space. */
   private static final String BORROWING_ROOT =
@@ -230,6 +235,31 @@ class TraceIntegrationTest {
     assertThat(steps.path(0).path("name").asString()).isEqualTo(root);
     assertThat(steps.path(0).path("start_us").asLong()).isZero();
     assertThat(names(steps)).containsExactly(spans.split(";"));
+  }
+
+  /**
+   * The backend reads 2000 spans of a trace at most: a trace with more is refused whole, never cut
+   * short, and its page reads gone with its audit line, as when the store no longer holds it.
+   */
+  @ParameterizedTest
+  @CsvSource({"2000, held", "2001, gone"})
+  void givenATraceOfManySpans_whenRead_thenGoneOverTheCap(int count, String spansStatus) {
+    // Arrange
+    String traceId = ingest("hr-acme");
+    STORE_MADE.put(traceId, made(count));
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
+    if (spansStatus.equals("held")) {
+      assertThat(trace.path("steps")).hasSize(1);
+      assertThat(trace.path("steps").path(0).path("children")).hasSize(count - 1);
+    } else {
+      assertThat(trace.path("steps").isNull()).isTrue();
+    }
   }
 
   @Test
@@ -512,9 +542,11 @@ class TraceIntegrationTest {
             String id = exchange.getRequestURI().getPath().substring("/api/traces/".length());
             int status = STORE_STATUS.getOrDefault(id, 200);
             byte[] body =
-                status == 200
-                    ? recorded(STORE_TRACE.getOrDefault(id, "jaeger-trace.json"))
-                    : "{\"data\":null,\"errors\":[]}".getBytes(StandardCharsets.UTF_8);
+                status != 200
+                    ? "{\"data\":null,\"errors\":[]}".getBytes(StandardCharsets.UTF_8)
+                    : STORE_MADE.containsKey(id)
+                        ? STORE_MADE.get(id)
+                        : recorded(STORE_TRACE.getOrDefault(id, "jaeger-trace.json"));
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -524,6 +556,34 @@ class TraceIntegrationTest {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * A trace of hr-acme as the store answers it, of this many spans: an exchange span and the rest
+   * its children, so that its depth is no part of what the test reads.
+   */
+  private static byte[] made(int count) {
+    ObjectNode trace = JSON.createObjectNode();
+    ArrayNode spans = trace.putArray("spans");
+    for (int i = 0; i < count; i++) {
+      ObjectNode span = spans.addObject();
+      span.put("spanID", "%016x".formatted(i + 1));
+      span.put("operationName", i == 0 ? "exchange hr-acme/acme-hr" : "chat granite4.1:8b");
+      ArrayNode references = span.putArray("references");
+      if (i > 0)
+        references.addObject().put("refType", "CHILD_OF").put("spanID", "%016x".formatted(1));
+      span.put("startTime", 1_792_399_413_459_030L + i);
+      span.put("duration", 10);
+      span.put("processID", "p1");
+      ArrayNode tags = span.putArray("tags");
+      if (i == 0) {
+        tags.addObject().put("key", "aisolate.space").put("type", "string").put("value", "hr-acme");
+      }
+    }
+    trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
+    ObjectNode body = JSON.createObjectNode();
+    body.putArray("data").add(trace);
+    return JSON.writeValueAsBytes(body);
   }
 
   private static byte[] recorded(String name) throws IOException {

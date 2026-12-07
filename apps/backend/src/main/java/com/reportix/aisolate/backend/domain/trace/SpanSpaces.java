@@ -36,7 +36,8 @@ import java.util.Set;
  * child under that pod's span, whose id it does not know.
  *
  * <p>A span still without a space fails closed: one whose own process's tagged spans below it
- * disagree, one the trace store gives no process, one under a cycle, and an untagged root that
+ * disagree; one the trace store gives no process; one whose walk down comes back to a span on the
+ * way, or one under a cycle, both of which only a forged trace has; and an untagged root that
  * nothing below places. It is shown only to a caller who reads every space present in the trace, so
  * a trace of one space is shown to its readers as it always was.
  */
@@ -79,9 +80,16 @@ final class SpanSpaces {
 
   /**
    * One trace's spans by id and by parent id. Each span is kept by identity, as a record's hash
-   * would read all its attributes, and a forged trace may hold two spans of one id.
+   * would read all its attributes, and a forged trace may hold two spans of one id. Each step below
+   * is one pass over the spans, so a trace of n spans costs about n, whatever its shape.
    */
   private static final class Spans {
+
+    /** What a walk down meets: nothing yet, two spaces, or a span already on the way down. */
+    private static final Object NONE = new Object();
+
+    private static final Object CONFLICT = new Object();
+    private static final Object CYCLE = new Object();
 
     private final List<TraceTree.Span> spans;
     private final Map<String, List<TraceTree.Span>> byId = new HashMap<>();
@@ -100,27 +108,29 @@ final class SpanSpaces {
     /**
      * Each span's space, or {@link #UNKNOWN}. Parents are resolved before their children, from the
      * spans that need none, never by walking up from a span: a forged cycle then ends, as no root
-     * reaches it, and a span under an id two spans bear waits for both, and is {@link #UNKNOWN}
-     * unless they agree.
+     * reaches it. The children of an id are resolved once, when every span that bears it is: a span
+     * under an id two spans bear is {@link #UNKNOWN} unless they agree.
      */
     Map<TraceTree.Span, Object> spaces() {
+      Map<TraceTree.Span, Object> below = below();
       Map<TraceTree.Span, Object> space = new IdentityHashMap<>();
       Deque<TraceTree.Span> resolved = new ArrayDeque<>();
       for (TraceTree.Span span : spans) {
-        Object of = own(span);
+        Object of = own(span, below.get(span));
         if (of != null) {
           space.put(span, of);
           resolved.add(span);
         }
       }
+      Map<String, Integer> waiting = new HashMap<>();
+      byId.forEach((id, bearers) -> waiting.put(id, bearers.size()));
       while (!resolved.isEmpty()) {
-        for (TraceTree.Span child : children.getOrDefault(resolved.poll().id(), List.of())) {
-          if (space.containsKey(child)) continue;
-          Object of = parents(byId.get(child.parentId()), space);
-          if (of != null) {
-            space.put(child, of);
-            resolved.add(child);
-          }
+        String id = resolved.poll().id();
+        if (waiting.merge(id, -1, Integer::sum) > 0) continue;
+        Object of = agreed(byId.get(id), space);
+        for (TraceTree.Span child : children.getOrDefault(id, List.of())) {
+          // A child not resolved yet is one whose parent decides: own said nothing of it
+          if (space.putIfAbsent(child, of) == null) resolved.add(child);
         }
       }
       for (TraceTree.Span span : spans) space.putIfAbsent(span, UNKNOWN);
@@ -130,53 +140,96 @@ final class SpanSpaces {
     /**
      * What the span's own tag, or its own process's tagged spans below it, say of its space; {@link
      * #UNKNOWN} when they disagree, or nothing can say; null when its parent's decides.
+     *
+     * @param below what the walk down met, for an untagged span of a process; null for any other
      */
-    private Object own(TraceTree.Span span) {
+    private Object own(TraceTree.Span span, Object below) {
       Object tag = tag(span);
       if (tag != null) return tag;
       // No process, so nothing says which pod's it is
       if (span.process() == null) return UNKNOWN;
-      Set<Object> below = below(span);
-      if (below.size() == 1) return below.iterator().next();
-      if (below.size() > 1) return UNKNOWN;
+      if (below == CONFLICT || below == CYCLE) return UNKNOWN;
+      if (below != NONE) return below;
       if (span.parentId() == null || !byId.containsKey(span.parentId())) return UNKNOWN;
       return null;
     }
 
-    /** The tags of the spans of its own process that first meet it from below. */
-    private Set<Object> below(TraceTree.Span span) {
-      Set<Object> met = new HashSet<>();
-      Set<TraceTree.Span> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-      seen.add(span);
-      Deque<TraceTree.Span> next = new ArrayDeque<>(List.of(span));
-      while (!next.isEmpty()) {
-        for (TraceTree.Span child : children.getOrDefault(next.poll().id(), List.of())) {
-          if (!span.process().equals(child.process()) || !seen.add(child)) continue;
-          Object tag = tag(child);
-          if (tag != null) {
-            met.add(tag);
-          } else {
-            next.add(child);
+    /**
+     * For each untagged span of a process, what the tagged spans of its own process that first meet
+     * it from below say: {@link #NONE}, their one space, {@link #CONFLICT} or {@link #CYCLE}. Each
+     * span's is made of its children's, so each is worked out once: depth first, on a stack of its
+     * own rather than the thread's, so no depth can overflow it. A span whose walk down would come
+     * back to a span on the way, which only a forged trace has, meets {@link #CYCLE}, and so does
+     * every span above it whose walk goes through it.
+     */
+    private Map<TraceTree.Span, Object> below() {
+      Map<TraceTree.Span, Object> below = new IdentityHashMap<>();
+      Set<TraceTree.Span> onTheWay = Collections.newSetFromMap(new IdentityHashMap<>());
+      for (TraceTree.Span start : spans) {
+        if (tag(start) != null || start.process() == null || below.containsKey(start)) continue;
+        Deque<Walk> stack = new ArrayDeque<>();
+        stack.push(new Walk(start, children));
+        onTheWay.add(start);
+        while (!stack.isEmpty()) {
+          Walk walk = stack.peek();
+          TraceTree.Span child = walk.next();
+          if (child == null) {
+            stack.pop();
+            onTheWay.remove(walk.span);
+            below.put(walk.span, walk.met);
+            if (!stack.isEmpty()) stack.peek().meet(walk.met);
+          } else if (walk.span.process().equals(child.process())) {
+            Object tag = tag(child);
+            if (tag != null) {
+              walk.meet(tag);
+            } else if (onTheWay.contains(child)) {
+              walk.meet(CYCLE);
+            } else if (below.containsKey(child)) {
+              walk.meet(below.get(child));
+            } else {
+              stack.push(new Walk(child, children));
+              onTheWay.add(child);
+            }
           }
         }
       }
-      return met;
+      return below;
     }
 
-    /**
-     * The space of the spans that bear a parent id: theirs when they agree, {@link #UNKNOWN} when
-     * not; null while one of them is not resolved.
-     */
-    private static Object parents(List<TraceTree.Span> parents, Map<TraceTree.Span, Object> space) {
-      Object agreed = null;
-      for (TraceTree.Span parent : parents) {
-        Object of = space.get(parent);
-        if (of == null) return null;
-        if (agreed == null) {
-          agreed = of;
-        } else if (!agreed.equals(of)) {
-          return UNKNOWN;
+    /** One span on the way down: its children still to look at, and what they met so far. */
+    private static final class Walk {
+
+      private final TraceTree.Span span;
+      private final List<TraceTree.Span> children;
+      private int next;
+      private Object met = NONE;
+
+      Walk(TraceTree.Span span, Map<String, List<TraceTree.Span>> children) {
+        this.span = span;
+        this.children = children.getOrDefault(span.id(), List.of());
+      }
+
+      /** Its next child; null when none is left. */
+      TraceTree.Span next() {
+        return next < children.size() ? children.get(next++) : null;
+      }
+
+      void meet(Object other) {
+        if (met == CYCLE || other == CYCLE) {
+          met = CYCLE;
+        } else if (met == NONE) {
+          met = other;
+        } else if (other != NONE && met != CONFLICT && !met.equals(other)) {
+          met = CONFLICT;
         }
+      }
+    }
+
+    /** The space of the spans that bear one id, all resolved: theirs, or {@link #UNKNOWN}. */
+    private static Object agreed(List<TraceTree.Span> bearers, Map<TraceTree.Span, Object> space) {
+      Object agreed = space.get(bearers.getFirst());
+      for (TraceTree.Span bearer : bearers) {
+        if (!agreed.equals(space.get(bearer))) return UNKNOWN;
       }
       return agreed;
     }

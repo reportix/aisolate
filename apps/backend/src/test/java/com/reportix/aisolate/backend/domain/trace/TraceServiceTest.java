@@ -9,6 +9,7 @@ import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.infrastructure.audit.AuditProperties;
 import com.reportix.aisolate.backend.infrastructure.tracing.JaegerClient;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -144,6 +145,40 @@ class TraceServiceTest {
     // Assert
     assertThat(trace.spansStatus()).isEqualTo("held");
     assertThat(names(trace.steps())).containsExactly(shown.split(";"));
+  }
+
+  /**
+   * Guards the cost of a trace at JaegerClient's cap: 1999 untagged spans of one process in a chain
+   * over the one tagged span at its foot, the shape on which a walk down from each span grew with
+   * the square of the spans and a tree built by recursion overflowed. Placed in their spaces and
+   * built in well under a second; the bound is generous, so that a slow machine never fails it.
+   */
+  @Test
+  void givenAChainOfAsManySpansAsTheBackendReads_whenRead_thenPlacedAndBuiltWithinTwoSeconds() {
+    // Arrange
+    List<TraceTree.Span> spans = new ArrayList<>();
+    for (int i = 0; i < 1999; i++) {
+      spans.add(span("c" + i, i == 0 ? null : "c" + (i - 1), "chain " + i, "p1", null));
+    }
+    spans.add(span("foot", "c1998", "exchange planning/workforce-cost", "p1", "planning"));
+    TraceService service = service(spans);
+
+    // Act
+    long began = System.nanoTime();
+    TraceService.Trace trace = service.get(TRACE_ID, List.of("planning"));
+    Duration took = Duration.ofNanos(System.nanoTime() - began);
+
+    // Assert: every span is planning's, by the one at the foot, each a level below the one before
+    assertThat(took).isLessThan(Duration.ofSeconds(2));
+    assertThat(trace.spansStatus()).isEqualTo("held");
+    assertThat(trace.steps()).hasSize(1);
+    int depth = 1;
+    for (TraceTree.Step step = trace.steps().getFirst();
+        !step.children().isEmpty();
+        step = step.children().getFirst()) {
+      depth++;
+    }
+    assertThat(depth).isEqualTo(2000);
   }
 
   private static TraceTree.Span span(

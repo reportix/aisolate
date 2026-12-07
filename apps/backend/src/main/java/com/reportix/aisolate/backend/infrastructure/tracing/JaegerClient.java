@@ -32,6 +32,14 @@ public class JaegerClient {
 
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
+  /**
+   * The most spans of one trace the backend reads. An exchange leaves a few dozen; any pod can add
+   * spans under a trace id it holds, and placing them in their spaces and in a tree takes time in
+   * proportion. A trace over the cap is refused whole, never cut short: a cut could drop a tagged
+   * span and leave an untagged one to its parent's space, another space's.
+   */
+  private static final int MAX_SPANS = 2000;
+
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
   private final JsonMapper json;
   private final String base;
@@ -46,11 +54,12 @@ public class JaegerClient {
 
   /**
    * @param traceId 32 hex digits, checked by the caller: it goes into the path
-   * @return empty when the store holds no such trace (Jaeger keeps them for a while only)
+   * @return empty when the store holds no such trace (Jaeger keeps them for a while only), or one
+   *     of more than {@value #MAX_SPANS} spans
    * @throws UnavailableException the store did not answer, or not with a trace
    */
-  // The whole answer in memory; a cap on its size if a trace ever runs to thousands of
-  // spans.
+  // The whole answer in memory, read before its spans are counted against MAX_SPANS; a cap on
+  // its bytes as well if a store's answer ever outgrows the heap.
   public Optional<List<TraceTree.Span>> spans(String traceId) {
     HttpResponse<String> response;
     try {
@@ -82,6 +91,14 @@ public class JaegerClient {
       throw new UnavailableException();
     }
     if (!trace.path("spans").isArray() || trace.path("spans").isEmpty()) return Optional.empty();
+    if (trace.path("spans").size() > MAX_SPANS) {
+      log.warn(
+          "trace store: trace {} holds {} spans, more than the {} read: shown as gone",
+          traceId,
+          trace.path("spans").size(),
+          MAX_SPANS);
+      return Optional.empty();
+    }
     JsonNode processes = trace.path("processes");
     return Optional.of(
         trace.path("spans").valueStream().map(span -> span(span, processes)).toList());

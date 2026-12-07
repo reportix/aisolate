@@ -56,6 +56,47 @@ class SpanSpacesTest {
   }
 
   /**
+   * A trace of Java airlock pods, which set no {@code service.instance.id}: the trace store gives
+   * the borrowing and the lending airlock pods one process, p1. The lending entry's HTTP spans are
+   * under the tagged span whose {@code traceparent} the borrowing pod sends: {@code borrowed tools}
+   * for the list, the tool span for the call. Each walk down stops at the first tagged span, so
+   * each reader of one space still sees its own pod's spans alone.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "planning | root-http;exchange;borrowed;tool",
+        "hr-acme | list-http;list-lending;lending-http;lending;mcp;query;sql",
+        // The admin
+        " | root-http;exchange;borrowed;list-http;list-lending;tool;lending-http;lending;mcp;query;"
+            + "sql"
+      })
+  void givenJavaPodsThatShareOneProcess_whenShown_thenEachReaderItsOwnPodsSpans(
+      String read, String shown) {
+    // Arrange
+    List<TraceTree.Span> spans =
+        List.of(
+            span("root-http", null, "p1", null),
+            span("exchange", "root-http", "p1", "planning"),
+            span("borrowed", "exchange", "p1", "planning"),
+            span("list-http", "borrowed", "p1", null),
+            span("list-lending", "list-http", "p1", "hr-acme"),
+            span("tool", "exchange", "p1", "planning"),
+            span("lending-http", "tool", "p1", null),
+            span("lending", "lending-http", "p1", "hr-acme"),
+            span("mcp", "lending", "p3", null),
+            span("query", "mcp", "p3", null),
+            span("sql", "query", "p3", null));
+
+    // Act
+    List<TraceTree.Span> kept = SpanSpaces.shown(spans, spaces(read));
+
+    // Assert
+    assertThat(ids(kept)).containsExactly(shown.split(";"));
+  }
+
+  /**
    * The borrowing pod's HTTP client span between its tool span and the lending entry's HTTP span:
    * no tagged span of its own process is below it, as the walk down stops at the lending pod's, so
    * it is of its parent's space, not the lending pod's.
@@ -112,7 +153,8 @@ class SpanSpacesTest {
   /**
    * A span that nothing places in one space, in a trace of two, is shown only to a reader of both:
    * an orphan of a process that tags nothing below it; one whose own process's tagged spans below
-   * it disagree; one of no process, as the trace store may give.
+   * it disagree; one of no process, as the trace store may give; one whose walk down comes back to
+   * a span on the way, through a forged namesake, though a tagged span is below it too.
    */
   @ParameterizedTest
   @CsvSource(
@@ -129,7 +171,11 @@ class SpanSpacesTest {
         "no-process | planning | " + PLANNING,
         "no-process | hr-acme | " + HR_ACME,
         "no-process | planning;hr-acme | " + BOTH + ";nameless",
-        "no-process |  | " + BOTH + ";nameless"
+        "no-process |  | " + BOTH + ";nameless",
+        "cycle | planning | " + PLANNING + ";tagged",
+        "cycle | hr-acme | " + HR_ACME,
+        "cycle | planning;hr-acme | " + BOTH + ";looped;below;looped;tagged",
+        "cycle |  | " + BOTH + ";looped;below;looped;tagged"
       })
   void givenASpanNothingPlacesInOneSpace_whenShown_thenOnlyToAReaderOfEverySpaceOfTheTrace(
       String shape, String read, String shown) {
@@ -146,6 +192,13 @@ class SpanSpacesTest {
                   span("mixed-hr-acme", "mixed", "p5", "hr-acme"));
           // Under planning's exchange too: with no process, nothing says it is of that pod
           case "no-process" -> List.of(span("nameless", "exchange", null, null));
+          // The second "looped" bears the first's id under "below", which is under the first
+          case "cycle" ->
+              List.of(
+                  span("looped", "exchange", "p6", null),
+                  span("below", "looped", "p6", null),
+                  span("looped", "below", "p6", null),
+                  span("tagged", "below", "p6", "planning"));
           default -> throw new IllegalArgumentException(shape);
         });
 
