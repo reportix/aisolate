@@ -163,18 +163,17 @@ class TraceIntegrationTest {
 
   @ParameterizedTest
   @CsvSource({
-    "andrew, hr-acme, jaeger-trace.json, 404, gone",
-    "andrew, hr-acme, jaeger-trace.json, 503, unavailable",
-    // The recorded spans are a lent call's in hr-acme, with no span of planning: a developer of
-    // planning reading that trace through a line of planning is left with none of them
-    "guest, planning, jaeger-trace-lent.json, 200, gone"
+    "andrew, hr-acme, 404, gone",
+    "andrew, hr-acme, 503, unavailable",
+    // The recorded spans are all hr-acme's, its pod's HTTP root as the exchange span under it is:
+    // a developer of planning reading that trace through a line of planning is left with none
+    "guest, planning, 200, gone"
   })
   void givenATraceTheStoreCannotShow_whenRead_thenTheAuditLineAndWhy(
-      String username, String space, String recorded, int storeStatus, String spansStatus) {
+      String username, String space, int storeStatus, String spansStatus) {
     // Arrange
     joinedSpaces();
     String traceId = ingest(space);
-    STORE_TRACE.put(traceId, recorded);
     STORE_STATUS.put(traceId, storeStatus);
 
     // Act

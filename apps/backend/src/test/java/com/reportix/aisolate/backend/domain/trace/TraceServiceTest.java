@@ -17,7 +17,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -103,11 +102,22 @@ class TraceServiceTest {
 
   /**
    * A forged join: spans of a pod of a third space under the trace id, each where that pod could
-   * put one. The callers read planning, or planning and hr-acme, never {@code other}.
+   * put one, and a line of its own naming the trace, as any pod may write. Each caller is shown the
+   * spans of the spaces it reads alone: the forger, through its own line, its pod's spans alone.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"planning", "planning,hr-acme"})
-  void givenSpansOfAThirdSpaceUnderATraceId_whenRead_thenNeverShown(String read) {
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "planning | exchange planning/workforce-cost;tool hr-contracts/read_contract_terms",
+        "planning;hr-acme | exchange planning/workforce-cost;tool hr-contracts/read_contract_terms;"
+            + "lending hr-acme/hr-contracts;http POST /mcp",
+        // The loop is other's too, but no root reaches it; the namesake's child is of no one space
+        "other | forged grafted;forged grafted child;forged grafted grandchild;forged orphan;"
+            + "forged orphan child;forged namesake"
+      })
+  void givenSpansOfAThirdSpaceUnderATraceId_whenRead_thenShownToThatSpaceAlone(
+      String read, String shown) {
     // Arrange: other's pod is p9, its tool server p8, which tags nothing
     List<TraceTree.Span> spans = new ArrayList<>(JOINED);
     spans.addAll(
@@ -119,7 +129,6 @@ class TraceServiceTest {
             span("grafted-grandchild", "grafted-child", "forged grafted grandchild", "p8", null),
             // Its parent is not in the trace: a root, as every orphan is
             span("orphan", "not-in-the-trace", "forged orphan", "p9", "other"),
-            // Untagged in other's pod: of other, as its pod is
             span("orphan-child", "orphan", "forged orphan child", "p9", null),
             // The id of planning's exchange span again: its untagged child could be either's
             span("exchange", null, "forged namesake", "p9", "other"),
@@ -130,66 +139,11 @@ class TraceServiceTest {
     TraceService service = service(spans);
 
     // Act
-    TraceService.Trace trace = service.get(TRACE_ID, List.of(read.split(",")));
-
-    // Assert: planning's spans are shown, so the absence of the forged ones is no empty tree's
-    assertThat(trace.spansStatus()).isEqualTo("held");
-    assertThat(names(trace.steps()))
-        .contains("exchange planning/workforce-cost")
-        .noneMatch(n -> n.startsWith("forged"));
-  }
-
-  /**
-   * A span that neither its pod nor an ancestor places in a space, in a trace of two: an orphan of
-   * a process that tags nothing. It is shown only to who reads every space of the trace.
-   */
-  @ParameterizedTest
-  @CsvSource({"planning, false", "hr-acme, false", "planning;hr-acme, true", ", true"})
-  void givenASpanNothingPlacesInASpace_whenRead_thenShownOnlyToWhoReadsEverySpaceOfTheTrace(
-      String read, boolean shown) {
-    // Arrange
-    List<TraceTree.Span> spans = new ArrayList<>(JOINED);
-    spans.add(span("stray", "not-in-the-trace", "stray http post", "p4", null));
-    TraceService service = service(spans);
-
-    // Act
-    TraceService.Trace trace =
-        service.get(TRACE_ID, read == null ? null : List.of(read.split(";")));
-
-    // Assert: a span of a space the caller reads is shown, so the tree is not empty for nothing
-    List<String> names = names(trace.steps());
-    assertThat(names)
-        .containsAnyOf("exchange planning/workforce-cost", "lending hr-acme/hr-contracts");
-    assertThat(names.contains("stray http post")).isEqualTo(shown);
-  }
-
-  /**
-   * A process whose spans name two spaces is no one pod of one space: its untagged spans are shown
-   * only to who reads both. Its untagged span sits under planning's exchange, so an ancestor would
-   * place it in planning: its process comes first.
-   */
-  @ParameterizedTest
-  @CsvSource({"planning, false", "hr-acme, false", "planning;hr-acme, true", ", true"})
-  void givenAProcessTaggedWithTwoSpaces_whenRead_thenItsUntaggedSpansShownOnlyToWhoReadsBoth(
-      String read, boolean shown) {
-    // Arrange
-    List<TraceTree.Span> spans = new ArrayList<>(JOINED);
-    spans.addAll(
-        List.of(
-            span("mixed-planning", "exchange", "mixed planning", "p5", "planning"),
-            span("mixed-hr-acme", "lending", "mixed hr-acme", "p5", "hr-acme"),
-            span("mixed-untagged", "exchange", "mixed untagged", "p5", null)));
-    TraceService service = service(spans);
-
-    // Act
-    TraceService.Trace trace =
-        service.get(TRACE_ID, read == null ? null : List.of(read.split(";")));
+    TraceService.Trace trace = service.get(TRACE_ID, List.of(read.split(";")));
 
     // Assert
-    List<String> names = names(trace.steps());
-    assertThat(names)
-        .containsAnyOf("exchange planning/workforce-cost", "lending hr-acme/hr-contracts");
-    assertThat(names.contains("mixed untagged")).isEqualTo(shown);
+    assertThat(trace.spansStatus()).isEqualTo("held");
+    assertThat(names(trace.steps())).containsExactly(shown.split(";"));
   }
 
   private static TraceTree.Span span(
@@ -208,13 +162,14 @@ class TraceServiceTest {
   }
 
   /**
-   * The trace's lines, newest first: the borrowing exchange's in planning and the lent call's in
-   * hr-acme.
+   * The trace's lines, newest first: the borrowing exchange's in planning, the lent call's in
+   * hr-acme, and one a pod of other wrote under the same trace id, as any pod may.
    */
   private static final List<AuditRepository.Row> LINES =
       List.of(
           line(3, "planning", "workforce-cost", "exchange"),
-          line(2, "hr-acme", "hr-contracts", "tool_call"));
+          line(2, "hr-acme", "hr-contracts", "tool_call"),
+          line(1, "other", "forger", "tool_call"));
 
   private static AuditRepository.Row line(long id, String space, String airlock, String event) {
     AuditLine.Columns c = columns();

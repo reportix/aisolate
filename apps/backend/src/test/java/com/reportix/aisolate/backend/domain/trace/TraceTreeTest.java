@@ -72,6 +72,31 @@ class TraceTreeTest {
         .containsExactly("sql");
   }
 
+  /**
+   * Two spans of one id, the second naming that id as its parent, as a forged trace may hold them:
+   * the second is the first's child, and so its own, without end were each span not placed once.
+   */
+  @Test
+  void givenASpanUnderAnIdItBearsItself_whenTreeBuilt_thenEachSpanPlacedOnce() {
+    // Arrange
+    List<TraceTree.Span> spans =
+        List.of(
+            span("x", null, "exchange hr/v1", 1_000, Map.of()),
+            span("x", "x", "forged", 1_100, Map.of()));
+
+    // Act
+    List<TraceTree.Step> roots = TraceTree.of(spans);
+
+    // Assert
+    assertThat(roots).extracting(TraceTree.Step::name).containsExactly("exchange hr/v1");
+    assertThat(roots.getFirst().children())
+        .singleElement()
+        .satisfies(forged -> {
+          assertThat(forged.name()).isEqualTo("forged");
+          assertThat(forged.children()).isEmpty();
+        });
+  }
+
   @Test
   void givenAFailedSpan_whenTreeBuilt_thenItsErrorTypeAndNoDescriptionOrBookkeeping() {
     // Arrange

@@ -1,8 +1,10 @@
 package com.reportix.aisolate.backend.domain.trace;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,9 +16,9 @@ import tools.jackson.databind.annotation.JsonNaming;
  * A trace's spans as the AIsolate UI's trace page shows them: a tree of steps, each with its kind,
  * its time from the trace's start, whether it failed and its attributes (docs/observability.md).
  *
- * <p>It builds a tree of the spans it is given. Which spans a caller is given is TraceService's
- * choice, by space, and each span carries its process for it: one process is one pod, and so one
- * airlock of one space, and a span without a tag of its own is of its pod's space.
+ * <p>It builds a tree of the spans it is given. Which spans a caller is given is {@link
+ * SpanSpaces}'s choice, by space, and each span carries its process for it: an untagged span of an
+ * airlock pod takes the space of its own process's tagged spans below it.
  */
 public final class TraceTree {
 
@@ -49,9 +51,8 @@ public final class TraceTree {
    * One span as the trace store holds it.
    *
    * @param parentId null for a root
-   * @param process the store's id of the process that recorded it, which is one pod, and so one
-   *     airlock of one space; it names that process within this trace alone; null when the store
-   *     gives none
+   * @param process the store's id of the process that recorded it, a pod, within this trace alone;
+   *     null when the store gives none
    * @param startUs microseconds since the epoch
    */
   public record Span(
@@ -99,26 +100,32 @@ public final class TraceTree {
         roots.add(span);
       }
     }
-    return steps(roots, children, start);
+    // Each span once, by identity: a forged trace's span under an id it bears itself, or under a
+    // namesake below it, would otherwise nest under itself without end
+    Set<Span> placed = Collections.newSetFromMap(new IdentityHashMap<>());
+    return steps(roots, children, start, placed);
   }
 
-  private static List<Step> steps(List<Span> spans, Map<String, List<Span>> children, long start) {
-    return spans.stream()
-        .sorted(Comparator.comparingLong(Span::startUs))
-        .map(s ->
-            new Step(
-                s.id(),
-                s.name(),
-                kind(s.name(), s.tags()),
-                s.service(),
-                s.startUs() - start,
-                s.durationUs(),
-                Boolean.TRUE.equals(s.tags().get("error"))
-                    || "ERROR".equals(s.tags().get("otel.status_code")),
-                s.tags().get("error.type") instanceof String t ? t : null,
-                attributes(s.tags()),
-                steps(children.getOrDefault(s.id(), List.of()), children, start)))
-        .toList();
+  private static List<Step> steps(
+      List<Span> spans, Map<String, List<Span>> children, long start, Set<Span> placed) {
+    List<Step> steps = new ArrayList<>();
+    for (Span s : spans.stream().sorted(Comparator.comparingLong(Span::startUs)).toList()) {
+      if (!placed.add(s)) continue;
+      steps.add(
+          new Step(
+              s.id(),
+              s.name(),
+              kind(s.name(), s.tags()),
+              s.service(),
+              s.startUs() - start,
+              s.durationUs(),
+              Boolean.TRUE.equals(s.tags().get("error"))
+                  || "ERROR".equals(s.tags().get("otel.status_code")),
+              s.tags().get("error.type") instanceof String t ? t : null,
+              attributes(s.tags()),
+              steps(children.getOrDefault(s.id(), List.of()), children, start, placed)));
+    }
+    return List.copyOf(steps);
   }
 
   /** What a span is, read from the names and attributes docs/observability.md gives it. */
