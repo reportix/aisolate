@@ -319,15 +319,16 @@ auditor or a developer of its space.
 `<space>/<airlock>/<version>` (the `borrower` field), and a refusal there says it was refused at the lending entry, not
 at the door, for a call from that airlock, in the same words. On an exchange line of a borrowing airlock, a borrowed
 call's row in **Tools** names its lending airlock, `lent by <space>/<airlock>/<version>` (`lender`). Both show the
-version only when the line gives a non-empty space, the airlock and the version, all as text, and the note "version as
-the borrowing airlock states it" goes with the version; without the version they read `<space>/<airlock>`, and without a
-space the airlock alone. A borrowed call's row also tells its error when it failed, and the borrowed tools the exchange
-could not offer (`unavailable`) are listed under the tools, each as `<airlock>/<tool>: <error>`. The page tells each
-error by a short label, as the version's **Tools** page counts them, not in the words the chat said to the asker at the
-time: `not_lent`, "not lent"; `lender_unreachable`, "lending airlock unreachable"; `limit`, "call limit reached";
-`failed`, "failed". A word the page does not know reads as `failed`. The PDF export names the `Borrower` of a lent
-call's line. The lending team's own view of who borrows its tools, which models they answer with and what changed is the
-airlock's **Lending** section, not the audit trail ([Lending](lending.md#what-each-side-sees)).
+version only when the line gives a non-empty space, the airlock and the version, all as text; without the version they
+read `<space>/<airlock>`, and without a space the airlock alone. **Lent to** and the refusal carry the note "version as
+the borrowing airlock states it" under the borrower's version, and `lent by` has none. A borrowed call's row also tells
+its error when it failed, and the borrowed tools the exchange could not offer (`unavailable`) are listed under the
+tools, each as `<airlock>/<tool>: <error>`. The page tells each error by a short label, as the version's **Tools** page
+counts them, not in the words the chat said to the asker at the time: `not_lent`, "not lent"; `lender_unreachable`,
+"lending airlock unreachable"; `limit`, "call limit reached"; `failed`, "failed". A word the page does not know reads as
+`failed`. The PDF export names the `Borrower` of a lent call's line. The lending team's own view of who borrows its
+tools, which models they answer with and what changed is the airlock's **Lending** section, not the audit trail
+([Lending](lending.md#what-each-side-sees)).
 
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 

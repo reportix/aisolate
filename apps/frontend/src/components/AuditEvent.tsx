@@ -77,7 +77,6 @@ const airlockOf = (s: Side): string =>
  * A gateway line's other line, found by its trace id: the line's summary, null when its trace holds
  * none, "failed" when the list could not be read; undefined while it is looked for.
  */
-
 export type Pair = AuditSummary | null | "failed";
 
 type Props = {

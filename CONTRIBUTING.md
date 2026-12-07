@@ -155,13 +155,15 @@ lending airlock does. No token, and no lending's secret, is on a command line or
 
 The three lending scripts (`scripts/e2e-borrowing.py`, `scripts/e2e-lending.py` and `scripts/e2e-lending-entry.py`)
 import their shared helpers from `scripts/lending_e2e.py`, which is stdlib-only; its tests
-(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. In the steps that ask the person's question
-(`e2e-lending.py`'s steps 4 and 7, `e2e-borrowing.py`'s step 1) a lending failure ends the step at once: a borrowed
-`tool_error`, a borrowed call with neither evidence nor error, any `error` frame, or a borrowed error or `unavailable`
-on the exchange line. Only the model's own choices are asked again there (an own tool that failed on its arguments, a
-tool not called, rows not cited). The other asks are as they were: with `--lend`, `e2e-borrowing.py` writes again a
-lending a resync dropped (without it the step fails, naming the resync), and its step 8 waits for `lender_unreachable`,
-up to three tries with the pod deleted again first, which is the kubelet's timing and not the model's.
+(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. In the streamed asks that need the borrowed
+tools to answer (`e2e-lending.py`'s steps 4 and 7, `e2e-borrowing.py`'s step 1) a lending failure ends the step at once:
+a borrowed `tool_error`, a borrowed call with neither evidence nor error, or any `error` frame, and in `e2e-lending.py`
+a borrowed error or `unavailable` on the exchange line too (`e2e-borrowing.py` judges the stream alone). Only the
+model's own choices are asked again there: a tool not called, rows not cited, and in `e2e-lending.py` an own tool that
+failed on its arguments. With `--lend`, `e2e-borrowing.py` writes again a lending a resync dropped (without it the step
+fails, naming the resync), and its step 8 asks up to three times until each borrower's answer holds
+`lender_unreachable`, deleting the lending airlock's Ready pods before each try: the race is a replacement pod becoming Ready before the ask,
+not the model.
 
 `scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
 airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
