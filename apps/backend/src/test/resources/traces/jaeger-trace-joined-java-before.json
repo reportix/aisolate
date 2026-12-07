@@ -1,0 +1,975 @@
+{
+ "data": [
+  {
+   "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+   "spans": [
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "1f6a3c8e5b2d7f40",
+     "operationName": "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat",
+     "references": [],
+     "startTime": 1796553737380969,
+     "duration": 7412062,
+     "tags": [
+      {
+       "key": "exception",
+       "type": "string",
+       "value": "none"
+      },
+      {
+       "key": "http.url",
+       "type": "string",
+       "value": "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
+      },
+      {
+       "key": "method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "outcome",
+       "type": "string",
+       "value": "SUCCESS"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      },
+      {
+       "key": "status",
+       "type": "string",
+       "value": "200"
+      },
+      {
+       "key": "uri",
+       "type": "string",
+       "value": "/v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "6c0e9a4d2f8b1e53",
+     "operationName": "exchange planning/workforce-cost",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "1f6a3c8e5b2d7f40"
+      }
+     ],
+     "startTime": 1796553737381000,
+     "duration": 7412000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.client",
+       "type": "string",
+       "value": "workforce-chat"
+      },
+      {
+       "key": "aisolate.figures.computed",
+       "type": "string",
+       "value": "1"
+      },
+      {
+       "key": "aisolate.figures.mismatch",
+       "type": "string",
+       "value": "0"
+      },
+      {
+       "key": "aisolate.figures.sourced",
+       "type": "string",
+       "value": "1"
+      },
+      {
+       "key": "aisolate.figures.unsourced",
+       "type": "string",
+       "value": "0"
+      },
+      {
+       "key": "aisolate.outcome",
+       "type": "string",
+       "value": "answered"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "a2d84f1b7e3c9065",
+     "operationName": "admission",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "6c0e9a4d2f8b1e53"
+      }
+     ],
+     "startTime": 1796553737381020,
+     "duration": 26,
+     "tags": [
+      {
+       "key": "aisolate.admitted",
+       "type": "string",
+       "value": "true"
+      },
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "3e7b1d9f5a0c6b82",
+     "operationName": "borrowed tools",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "6c0e9a4d2f8b1e53"
+      }
+     ],
+     "startTime": 1796553737381052,
+     "duration": 118000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "d94f2a6e0b8c3d17",
+     "operationName": "http post /lending/mcp",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "3e7b1d9f5a0c6b82"
+      }
+     ],
+     "startTime": 1796553737383000,
+     "duration": 112000,
+     "tags": [
+      {
+       "key": "exception",
+       "type": "string",
+       "value": "none"
+      },
+      {
+       "key": "http.url",
+       "type": "string",
+       "value": "/lending/mcp"
+      },
+      {
+       "key": "method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "outcome",
+       "type": "string",
+       "value": "SUCCESS"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      },
+      {
+       "key": "status",
+       "type": "string",
+       "value": "200"
+      },
+      {
+       "key": "uri",
+       "type": "string",
+       "value": "/lending/mcp"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "5b8e0c3a7f1d4e29",
+     "operationName": "lending hr-acme/hr-contracts",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "d94f2a6e0b8c3d17"
+      }
+     ],
+     "startTime": 1796553737384000,
+     "duration": 109000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.borrower",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "hr-acme"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "8f1c5e9b3d7a2f64",
+     "operationName": "execute_tool read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "6c0e9a4d2f8b1e53"
+      }
+     ],
+     "startTime": 1796553740484000,
+     "duration": 404000,
+     "tags": [
+      {
+       "key": "gen_ai.operation.name",
+       "type": "string",
+       "value": "framework"
+      },
+      {
+       "key": "gen_ai.system",
+       "type": "string",
+       "value": "spring_ai"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      },
+      {
+       "key": "spring.ai.kind",
+       "type": "string",
+       "value": "tool_call"
+      },
+      {
+       "key": "spring.ai.tool.definition.name",
+       "type": "string",
+       "value": "read_contract_terms"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "c6a0e4b8d2f61a37",
+     "operationName": "tool hr-contracts/read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "8f1c5e9b3d7a2f64"
+      }
+     ],
+     "startTime": 1796553740485000,
+     "duration": 402000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.lender",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.rows",
+       "type": "string",
+       "value": "4"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.tool",
+       "type": "string",
+       "value": "hr-contracts/read_contract_terms"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "2b9d7f3e1a5c8b06",
+     "operationName": "http post /lending/mcp",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "c6a0e4b8d2f61a37"
+      }
+     ],
+     "startTime": 1796553740489000,
+     "duration": 394000,
+     "tags": [
+      {
+       "key": "exception",
+       "type": "string",
+       "value": "none"
+      },
+      {
+       "key": "http.url",
+       "type": "string",
+       "value": "/lending/mcp"
+      },
+      {
+       "key": "method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "outcome",
+       "type": "string",
+       "value": "SUCCESS"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      },
+      {
+       "key": "status",
+       "type": "string",
+       "value": "200"
+      },
+      {
+       "key": "uri",
+       "type": "string",
+       "value": "/lending/mcp"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "e3f5a9c1b7d04e82",
+     "operationName": "lending hr-acme/hr-contracts",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "2b9d7f3e1a5c8b06"
+      }
+     ],
+     "startTime": 1796553740492000,
+     "duration": 388000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.borrower",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "hr-acme"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "7a4c2e8f0d6b3a91",
+     "operationName": "admission",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "e3f5a9c1b7d04e82"
+      }
+     ],
+     "startTime": 1796553740493000,
+     "duration": 2000,
+     "tags": [
+      {
+       "key": "aisolate.admitted",
+       "type": "string",
+       "value": "true"
+      },
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "hr-acme"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "0d6e8b2f4a9c1d75",
+     "operationName": "tool read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "e3f5a9c1b7d04e82"
+      }
+     ],
+     "startTime": 1796553740496000,
+     "duration": 370000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.rows",
+       "type": "string",
+       "value": "4"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "hr-acme"
+      },
+      {
+       "key": "aisolate.tool",
+       "type": "string",
+       "value": "read_contract_terms"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "b5c7d9e1f3a20b48",
+     "operationName": "http post /mcp",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "0d6e8b2f4a9c1d75"
+      }
+     ],
+     "startTime": 1796553740499000,
+     "duration": 362000,
+     "tags": [
+      {
+       "key": "exception",
+       "type": "string",
+       "value": "none"
+      },
+      {
+       "key": "http.url",
+       "type": "string",
+       "value": "/mcp"
+      },
+      {
+       "key": "method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "outcome",
+       "type": "string",
+       "value": "SUCCESS"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      },
+      {
+       "key": "status",
+       "type": "string",
+       "value": "200"
+      },
+      {
+       "key": "uri",
+       "type": "string",
+       "value": "/mcp"
+      }
+     ],
+     "logs": [],
+     "processID": "p2"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "4f8a0c2e6b9d5f13",
+     "operationName": "governed query read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "b5c7d9e1f3a20b48"
+      }
+     ],
+     "startTime": 1796553740502000,
+     "duration": 341000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.outcome",
+       "type": "string",
+       "value": "rows"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.rows",
+       "type": "string",
+       "value": "4"
+      },
+      {
+       "key": "aisolate.tool",
+       "type": "string",
+       "value": "read_contract_terms"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p2"
+    },
+    {
+     "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+     "spanID": "9e2b4d6f8a1c7e50",
+     "operationName": "sql hr",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "4b7e2d91c0f35a68e1d94c27b60a3f85",
+       "spanID": "4f8a0c2e6b9d5f13"
+      }
+     ],
+     "startTime": 1796553740521000,
+     "duration": 21000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.data_source",
+       "type": "string",
+       "value": "hr"
+      },
+      {
+       "key": "aisolate.entity",
+       "type": "string",
+       "value": "contract_terms"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "org.springframework.boot"
+      },
+      {
+       "key": "otel.scope.version",
+       "type": "string",
+       "value": "4.2.0"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p2"
+    }
+   ],
+   "processes": {
+    "p1": {
+     "serviceName": "aisolate-airlock",
+     "tags": [
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "java"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.68.0"
+      }
+     ]
+    },
+    "p2": {
+     "serviceName": "tool-server",
+     "tags": [
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "java"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.68.0"
+      }
+     ]
+    }
+   },
+   "warnings": null
+  }
+ ],
+ "total": 0,
+ "limit": 0,
+ "offset": 0,
+ "errors": null
+}

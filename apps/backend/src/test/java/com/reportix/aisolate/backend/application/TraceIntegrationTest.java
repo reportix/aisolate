@@ -61,7 +61,10 @@ class TraceIntegrationTest {
   /** A trace a test made, which the stand-in answers its trace id with before any recorded one. */
   private static final Map<String, byte[]> STORE_MADE = new ConcurrentHashMap<>();
 
-  /** The root of jaeger-trace-joined.json: the borrowing pod's HTTP span, which names no space. */
+  /**
+   * The root of jaeger-trace-joined.json and of jaeger-trace-joined-java.json: the borrowing pod's
+   * HTTP span, which names no space.
+   */
   private static final String BORROWING_ROOT =
       "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat";
 
@@ -78,6 +81,19 @@ class TraceIntegrationTest {
   private static final String LENDING =
       "http post /lending/mcp;lending hr-acme/hr-contracts;http POST /mcp;"
           + "governed query read_contract_terms;sql hr";
+
+  /**
+   * Every span of jaeger-trace-joined-java.json, each before its children; its twin
+   * jaeger-trace-joined-java-before.json holds the same spans.
+   */
+  private static final String JAVA =
+      BORROWING_ROOT
+          + ";exchange planning/workforce-cost;admission;borrowed tools"
+          + ";http post /lending/mcp;lending hr-acme/hr-contracts"
+          + ";execute_tool read_contract_terms;tool hr-contracts/read_contract_terms"
+          + ";http post /lending/mcp;lending hr-acme/hr-contracts"
+          + ";admission;tool read_contract_terms"
+          + ";http post /mcp;governed query read_contract_terms;sql hr";
 
   private static final HttpServer JAEGER = jaeger();
 
@@ -217,7 +233,7 @@ class TraceIntegrationTest {
       String username, String event, String root, String spans) {
     // Arrange
     joinedSpaces();
-    String traceId = ingestJoined();
+    String traceId = ingestJoined("jaeger-trace-joined.json");
 
     // Act
     HttpResponse<String> response =
@@ -235,6 +251,80 @@ class TraceIntegrationTest {
     assertThat(steps.path(0).path("name").asString()).isEqualTo(root);
     assertThat(steps.path(0).path("start_us").asLong()).isZero();
     assertThat(names(steps)).containsExactly(spans.split(";"));
+  }
+
+  /**
+   * The same exchange as Java pods record it, with the lending pod's list under {@code borrowed
+   * tools} and its call under the borrowed tool span, below Spring AI's untagged {@code
+   * execute_tool}. In jaeger-trace-joined-java.json each pod names its instance, so each is a
+   * process of its own; in jaeger-trace-joined-java-before.json, as pods before this release record
+   * it, none does, and the store merges both airlock pods into one process and gives the tool
+   * server another. A process that names no instance places none of its untagged spans.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        // A developer of the borrowing space: its pod's spans, the HTTP root and execute_tool
+        // placed by the tagged spans below them, and nothing of the lending pod's or the tool
+        // server's
+        "jaeger-trace-joined-java.json | guest | "
+            + BORROWING_ROOT
+            + " | "
+            + BORROWING_ROOT
+            + ";exchange planning/workforce-cost;admission;borrowed tools"
+            + ";execute_tool read_contract_terms;tool hr-contracts/read_contract_terms",
+        // A developer of the lending space: the lending pod's spans of the list and of the call,
+        // each under its HTTP span as a root, and the tool server's, of the tool span they serve
+        "jaeger-trace-joined-java.json | jasmine"
+            + " | http post /lending/mcp;http post /lending/mcp"
+            + " | http post /lending/mcp;lending hr-acme/hr-contracts"
+            + ";http post /lending/mcp;lending hr-acme/hr-contracts"
+            + ";admission;tool read_contract_terms"
+            + ";http post /mcp;governed query read_contract_terms;sql hr",
+        // A developer of both, and the admin: every span
+        "jaeger-trace-joined-java.json | approver | " + BORROWING_ROOT + " | " + JAVA,
+        "jaeger-trace-joined-java.json | andrew | " + BORROWING_ROOT + " | " + JAVA,
+        // A developer of one space: its tagged spans alone, each a root where its parent is an
+        // untagged span the merged process cannot place
+        "jaeger-trace-joined-java-before.json | guest"
+            + " | exchange planning/workforce-cost;tool hr-contracts/read_contract_terms"
+            + " | exchange planning/workforce-cost;admission;borrowed tools"
+            + ";tool hr-contracts/read_contract_terms",
+        "jaeger-trace-joined-java-before.json | jasmine"
+            + " | lending hr-acme/hr-contracts;lending hr-acme/hr-contracts"
+            + " | lending hr-acme/hr-contracts;lending hr-acme/hr-contracts;admission"
+            + ";tool read_contract_terms",
+        // A reader of both spaces reads every space present, so it is shown what nothing places
+        "jaeger-trace-joined-java-before.json | approver | " + BORROWING_ROOT + " | " + JAVA,
+        "jaeger-trace-joined-java-before.json | andrew | " + BORROWING_ROOT + " | " + JAVA
+      })
+  void givenAJoinedTraceOfJavaPods_whenReadByEachCaller_thenTheSpansOfTheSpacesItReadsAlone(
+      String fixture, String username, String roots, String names) {
+    // Arrange
+    joinedSpaces();
+    String traceId = ingestJoined(fixture);
+
+    // Act
+    HttpResponse<String> response =
+        send("/v1/traces/" + traceId, Tokens.forOperator(username, "password"));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode trace = JSON.readTree(response.body());
+    assertThat(trace.path("spans_status").asString()).isEqualTo("held");
+    JsonNode steps = trace.path("steps");
+    assertThat(steps.valueStream().map(s -> s.path("name").asString()))
+        .containsExactly(roots.split(";"));
+    assertThat(names(steps)).containsExactly(names.split(";"));
+    // The instances decide which spans are shown, and the page names none of them: not even to
+    // the admin, who is shown every span
+    assertThat(response.body())
+        .doesNotContain(
+            "service.instance.id",
+            "5e8f2c1a-9b47-4d3e-8a61-c2f04b7d9e13",
+            "a3d71f6b-2e94-4c58-b07a-61e9c4f2d815",
+            "7c29e5b0-d1f3-4a86-9e42-0b5d8a3f6c71");
   }
 
   /**
@@ -482,13 +572,13 @@ class TraceIntegrationTest {
 
   /**
    * Stores the lines of an exchange of planning that borrowed a tool of hr-acme, under one trace id
-   * of its own, which the stand-in answers with jaeger-trace-joined.json: the exchange's line, then
-   * the lent call's. Each pod ships its own lines, so the lending pod's may well arrive last, and
-   * the newest line is then not the exchange's.
+   * of its own, which the stand-in answers with {@code fixture}, such an exchange's trace as the
+   * store gives it: the exchange's line, then the lent call's. Each pod ships its own lines, so the
+   * lending pod's may well arrive last, and the newest line is then not the exchange's.
    */
-  private String ingestJoined() {
+  private String ingestJoined(String fixture) {
     String traceId = UUID.randomUUID().toString().replace("-", "");
-    STORE_TRACE.put(traceId, "jaeger-trace-joined.json");
+    STORE_TRACE.put(traceId, fixture);
     Map<String, Object> borrowing =
         Map.of("trace_id", traceId, "space", "planning", "airlock", airlock, "version", "v1");
     store("planning", SealedLines.sealed("exchange-borrowed", borrowing));
