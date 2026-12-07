@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -52,6 +53,9 @@ class TraceIntegrationTest {
   /** The status the stand-in answers a trace id with; 200 and the recorded trace otherwise. */
   private static final Map<String, Integer> STORE_STATUS = new ConcurrentHashMap<>();
 
+  /** The recorded trace the stand-in answers a trace id with: jaeger-trace.json unless named. */
+  private static final Map<String, String> STORE_TRACE = new ConcurrentHashMap<>();
+
   private static final HttpServer JAEGER = jaeger();
 
   @DynamicPropertySource
@@ -63,6 +67,7 @@ class TraceIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
+  @Autowired JdbcClient db;
 
   /** Each test's own airlock, so a list filtered by it holds that test's lines alone. */
   private final String airlock = "a" + UUID.randomUUID().toString().substring(0, 8);
@@ -140,19 +145,23 @@ class TraceIntegrationTest {
 
   @ParameterizedTest
   @CsvSource({
-    "hr-acme, 404, gone",
-    "hr-acme, 503, unavailable",
-    // The recorded spans name hr-acme: a line of another space naming that trace gets none
-    "other, 200, gone"
+    "andrew, hr-acme, jaeger-trace.json, 404, gone",
+    "andrew, hr-acme, jaeger-trace.json, 503, unavailable",
+    // The recorded spans are a lent call's in hr-acme, with no span of planning: a developer of
+    // planning reading that trace through a line of planning is left with none of them
+    "guest, planning, jaeger-trace-lent.json, 200, gone"
   })
   void givenATraceTheStoreCannotShow_whenRead_thenTheAuditLineAndWhy(
-      String space, int storeStatus, String spansStatus) {
+      String username, String space, String recorded, int storeStatus, String spansStatus) {
     // Arrange
+    joinedSpaces();
     String traceId = ingest(space);
+    STORE_TRACE.put(traceId, recorded);
     STORE_STATUS.put(traceId, storeStatus);
 
     // Act
-    HttpResponse<String> response = send("/v1/traces/" + traceId, admin());
+    HttpResponse<String> response =
+        send("/v1/traces/" + traceId, Tokens.forOperator(username, "password"));
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(200);
@@ -160,6 +169,55 @@ class TraceIntegrationTest {
     assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
     assertThat(trace.path("steps").isNull()).isTrue();
     assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+  }
+
+  /**
+   * An exchange of planning that borrowed a tool of hr-acme: one trace id, the exchange's line in
+   * planning, the lent call's line in hr-acme, and the spans of both pods
+   * (jaeger-trace-joined.json). This is the test that fails when a team is shown a span of a space
+   * it does not read.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        // A developer of the borrowing space: its exchange, and no span of the lending pod
+        "guest | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
+            + "borrowed tools;tool hr-contracts/read_contract_terms",
+        // A developer of the lending space: its pod's line, and its pod's spans alone, as a root
+        // timed from its own start, not the borrowing exchange's
+        "jasmine | tool_call | lending hr-acme/hr-contracts | lending hr-acme/hr-contracts;"
+            + "http POST /mcp;governed query read_contract_terms;sql hr",
+        // A developer of both, and the admin: the exchange's line and every span
+        "approver | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
+            + "borrowed tools;tool hr-contracts/read_contract_terms;lending hr-acme/hr-contracts;"
+            + "http POST /mcp;governed query read_contract_terms;sql hr",
+        "andrew | exchange | exchange planning/workforce-cost | exchange planning/workforce-cost;"
+            + "borrowed tools;tool hr-contracts/read_contract_terms;lending hr-acme/hr-contracts;"
+            + "http POST /mcp;governed query read_contract_terms;sql hr"
+      })
+  void givenAJoinedTrace_whenReadByEachCaller_thenTheSpansOfTheSpacesItReadsAlone(
+      String username, String event, String root, String spans) {
+    // Arrange
+    joinedSpaces();
+    String traceId = ingestJoined();
+
+    // Act
+    HttpResponse<String> response =
+        send("/v1/traces/" + traceId, Tokens.forOperator(username, "password"));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode trace = JSON.readTree(response.body());
+    assertThat(trace.path("event").path("event").asString()).isEqualTo(event);
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("answer_event").isNull()).isTrue();
+    assertThat(trace.path("spans_status").asString()).isEqualTo("held");
+    JsonNode steps = trace.path("steps");
+    assertThat(steps).hasSize(1);
+    assertThat(steps.path(0).path("name").asString()).isEqualTo(root);
+    assertThat(steps.path(0).path("start_us").asLong()).isZero();
+    assertThat(names(steps)).containsExactly(spans.split(";"));
   }
 
   @Test
@@ -336,6 +394,41 @@ class TraceIntegrationTest {
   }
 
   /**
+   * The joined trace's two spaces and who reads them: guest develops planning, jasmine hr-acme (as
+   * the seed has it), approver both. Written in this class's own database, so no other class meets
+   * them; the same each time, so any test may ask first.
+   */
+  private void joinedSpaces() {
+    db.sql(
+            "INSERT INTO spaces (id, name, definition) VALUES ('planning', 'Planning',"
+                + " '{\"developers\": [\"guest@example.com\", \"approver@example.com\"]}')"
+                + " ON CONFLICT (id) DO UPDATE SET definition = EXCLUDED.definition")
+        .update();
+    db.sql(
+            "UPDATE spaces SET definition = jsonb_set(definition, '{developers}',"
+                + " '[\"jasmine@example.com\", \"approver@example.com\"]') WHERE id = 'hr-acme'")
+        .update();
+  }
+
+  /**
+   * Stores the lines of an exchange of planning that borrowed a tool of hr-acme, under one trace id
+   * of its own, which the stand-in answers with jaeger-trace-joined.json: the exchange's line, then
+   * the lent call's. Each pod ships its own lines, so the lending pod's may well arrive last, and
+   * the newest line is then not the exchange's.
+   */
+  private String ingestJoined() {
+    String traceId = UUID.randomUUID().toString().replace("-", "");
+    STORE_TRACE.put(traceId, "jaeger-trace-joined.json");
+    Map<String, Object> borrowing =
+        Map.of("trace_id", traceId, "space", "planning", "airlock", airlock, "version", "v1");
+    store("planning", SealedLines.sealed("exchange-borrowed", borrowing));
+    Map<String, Object> lending =
+        Map.of("trace_id", traceId, "space", "hr-acme", "airlock", airlock, "version", "v1");
+    store("hr-acme", SealedLines.sealed("tool-call-lent", lending));
+    return traceId;
+  }
+
+  /**
    * Stores a gateway call of this test's airlock in {@code space}: its request line, then its
    * answer line when {@code answered}; returns its trace id.
    */
@@ -365,6 +458,16 @@ class TraceIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
   }
 
+  /** Every step's name, each before its children, as the page lists them. */
+  private static List<String> names(JsonNode steps) {
+    List<String> names = new ArrayList<>();
+    steps.forEach(s -> {
+      names.add(s.path("name").asString());
+      names.addAll(names(s.path("children")));
+    });
+    return names;
+  }
+
   private static List<String> kinds(JsonNode steps) {
     List<String> kinds = new ArrayList<>();
     steps.forEach(s -> kinds.add(s.path("kind").asString()));
@@ -389,9 +492,7 @@ class TraceIntegrationTest {
   }
 
   private static HttpServer jaeger() {
-    try (InputStream in =
-        TraceIntegrationTest.class.getResourceAsStream("/traces/jaeger-trace.json")) {
-      byte[] trace = in.readAllBytes();
+    try {
       HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
       server.createContext(
           "/api/traces/",
@@ -400,7 +501,7 @@ class TraceIntegrationTest {
             int status = STORE_STATUS.getOrDefault(id, 200);
             byte[] body =
                 status == 200
-                    ? trace
+                    ? recorded(STORE_TRACE.getOrDefault(id, "jaeger-trace.json"))
                     : "{\"data\":null,\"errors\":[]}".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
@@ -410,6 +511,12 @@ class TraceIntegrationTest {
       return server;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  private static byte[] recorded(String name) throws IOException {
+    try (InputStream in = TraceIntegrationTest.class.getResourceAsStream("/traces/" + name)) {
+      return in.readAllBytes();
     }
   }
 }

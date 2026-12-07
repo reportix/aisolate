@@ -1,0 +1,461 @@
+{
+ "data": [
+  {
+   "traceID": "d8d28384dc929754bbc0261b191068f0",
+   "spans": [
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "5b1d0c7e9a3f2e41",
+     "operationName": "exchange planning/workforce-cost",
+     "references": [],
+     "startTime": 1796553737381000,
+     "duration": 7412000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.client",
+       "type": "string",
+       "value": "workforce-chat"
+      },
+      {
+       "key": "aisolate.figures.computed",
+       "type": "string",
+       "value": "1"
+      },
+      {
+       "key": "aisolate.figures.mismatch",
+       "type": "string",
+       "value": "0"
+      },
+      {
+       "key": "aisolate.figures.sourced",
+       "type": "string",
+       "value": "1"
+      },
+      {
+       "key": "aisolate.figures.unsourced",
+       "type": "string",
+       "value": "0"
+      },
+      {
+       "key": "aisolate.outcome",
+       "type": "string",
+       "value": "answered"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.airlock"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "8e2a4f6c1d9b3a75",
+     "operationName": "borrowed tools",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "5b1d0c7e9a3f2e41"
+      }
+     ],
+     "startTime": 1796553737381052,
+     "duration": 118000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.airlock"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "c3f7a1e5b9d2c864",
+     "operationName": "tool hr-contracts/read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "5b1d0c7e9a3f2e41"
+      }
+     ],
+     "startTime": 1796553740485000,
+     "duration": 402000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.lender",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "58ea46666797"
+      },
+      {
+       "key": "aisolate.rows",
+       "type": "int64",
+       "value": 4
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "planning"
+      },
+      {
+       "key": "aisolate.tool",
+       "type": "string",
+       "value": "hr-contracts/read_contract_terms"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v1"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.airlock"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p1"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "2d9e6b4a8f1c7e30",
+     "operationName": "lending hr-acme/hr-contracts",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "c3f7a1e5b9d2c864"
+      }
+     ],
+     "startTime": 1796553740492000,
+     "duration": 388000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.borrower",
+       "type": "string",
+       "value": "workforce-cost"
+      },
+      {
+       "key": "aisolate.revision",
+       "type": "string",
+       "value": "25d47e24e424"
+      },
+      {
+       "key": "aisolate.space",
+       "type": "string",
+       "value": "hr-acme"
+      },
+      {
+       "key": "aisolate.version",
+       "type": "string",
+       "value": "v2"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.airlock"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p2"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "a6c8e0f2b4d6a819",
+     "operationName": "http POST /mcp",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "2d9e6b4a8f1c7e30"
+      }
+     ],
+     "startTime": 1796553740499000,
+     "duration": 362000,
+     "tags": [
+      {
+       "key": "http.request.method",
+       "type": "string",
+       "value": "POST"
+      },
+      {
+       "key": "http.response.status_code",
+       "type": "int64",
+       "value": 200
+      },
+      {
+       "key": "http.route",
+       "type": "string",
+       "value": "/mcp"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "opentelemetry.instrumentation.fastapi"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "server"
+      }
+     ],
+     "logs": [],
+     "processID": "p3"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "f1b3d5e7a9c2e4f6",
+     "operationName": "governed query read_contract_terms",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "a6c8e0f2b4d6a819"
+      }
+     ],
+     "startTime": 1796553740502000,
+     "duration": 341000,
+     "tags": [
+      {
+       "key": "aisolate.airlock",
+       "type": "string",
+       "value": "hr-contracts"
+      },
+      {
+       "key": "aisolate.data_source",
+       "type": "string",
+       "value": "hr"
+      },
+      {
+       "key": "aisolate.entity",
+       "type": "string",
+       "value": "contract_terms"
+      },
+      {
+       "key": "aisolate.outcome",
+       "type": "string",
+       "value": "rows"
+      },
+      {
+       "key": "aisolate.rows",
+       "type": "int64",
+       "value": 4
+      },
+      {
+       "key": "aisolate.tool",
+       "type": "string",
+       "value": "read_contract_terms"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "aisolate.tool-server"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "internal"
+      }
+     ],
+     "logs": [],
+     "processID": "p3"
+    },
+    {
+     "traceID": "d8d28384dc929754bbc0261b191068f0",
+     "spanID": "7e9a1c3e5f7b9d0a",
+     "operationName": "sql hr",
+     "references": [
+      {
+       "refType": "CHILD_OF",
+       "traceID": "d8d28384dc929754bbc0261b191068f0",
+       "spanID": "f1b3d5e7a9c2e4f6"
+      }
+     ],
+     "startTime": 1796553740521000,
+     "duration": 21000,
+     "tags": [
+      {
+       "key": "db.system",
+       "type": "string",
+       "value": "postgresql"
+      },
+      {
+       "key": "otel.scope.name",
+       "type": "string",
+       "value": "opentelemetry.instrumentation.sqlalchemy"
+      },
+      {
+       "key": "span.kind",
+       "type": "string",
+       "value": "client"
+      }
+     ],
+     "logs": [],
+     "processID": "p3"
+    }
+   ],
+   "processes": {
+    "p1": {
+     "serviceName": "aisolate-airlock",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "3f0c9a52-7d1e-4b8a-9c26-5e4f1a7b0d83"
+      },
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "python"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.45.1"
+      }
+     ]
+    },
+    "p2": {
+     "serviceName": "aisolate-airlock",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "b81e4d07-2c9a-4f63-a5d8-17c0e9f3b24e"
+      },
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "python"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.45.1"
+      }
+     ]
+    },
+    "p3": {
+     "serviceName": "tool-server",
+     "tags": [
+      {
+       "key": "service.instance.id",
+       "type": "string",
+       "value": "6d2a9f14-e83b-4c75-8a01-f4b7c3e95d26"
+      },
+      {
+       "key": "telemetry.sdk.language",
+       "type": "string",
+       "value": "python"
+      },
+      {
+       "key": "telemetry.sdk.name",
+       "type": "string",
+       "value": "opentelemetry"
+      },
+      {
+       "key": "telemetry.sdk.version",
+       "type": "string",
+       "value": "1.45.1"
+      }
+     ]
+    }
+   },
+   "warnings": null
+  }
+ ],
+ "total": 0,
+ "limit": 0,
+ "offset": 0,
+ "errors": null
+}

@@ -16,6 +16,10 @@ class TraceTreeTest {
     "exchange hr-space/hr, , exchange",
     // A client's request at an airlock's door: the root its admission and its tool call nest under
     "door hr/x, , door",
+    // A lent call at the lending airlock's pod: the root its spans nest under in a joined trace
+    "lending hr-acme/hr-contracts, , lending",
+    // The borrowing exchange's lists of its lending airlocks' tools
+    "borrowed tools, , borrowed",
     "admission, , admission",
     "Read HR documents, aisolate.handler, handler",
     "Remember the conversation, aisolate.handler, handler",

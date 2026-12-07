@@ -57,10 +57,11 @@ public final class TraceTree {
       Map<String, Object> tags) {}
 
   /**
-   * @param kind {@code exchange}, {@code door}, {@code admission}, {@code handler}, {@code
-   *     verifier}, {@code embedding}, {@code model}, {@code tool}, {@code mcp}, {@code query},
-   *     {@code sql}, {@code http} or {@code other}
-   * @param startUs microseconds after the trace's first span started
+   * @param kind {@code exchange}, {@code door}, {@code lending}, {@code borrowed}, {@code
+   *     admission}, {@code handler}, {@code verifier}, {@code embedding}, {@code model}, {@code
+   *     tool}, {@code mcp}, {@code query}, {@code sql}, {@code http} or {@code other}
+   * @param startUs microseconds after the first of the tree's spans started: of a joined trace, the
+   *     first the caller reads, so no span of another space sets the clock
    * @param errorType the exception's class when the runtime recorded one
    */
   @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -119,6 +120,10 @@ public final class TraceTree {
     if (name.startsWith("exchange ")) return "exchange";
     // A client's request at an airlock's door, the root as an exchange is at the chat
     if (name.startsWith("door ")) return "door";
+    // A lent call at the lending airlock's pod, the root its spans nest under in a joined trace
+    if (name.startsWith("lending ")) return "lending";
+    // The borrowing exchange's lists of its lending airlocks' tools
+    if (name.equals("borrowed tools")) return "borrowed";
     if (name.equals("admission")) return "admission";
     if (name.startsWith("embedding")) return "embedding";
     if (name.startsWith("chat ")) return "model";
