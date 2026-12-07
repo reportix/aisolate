@@ -61,7 +61,8 @@ class OtlpHttpExporter(SpanExporter):
 def resource(service_name: str) -> Resource:
     """The pod's resource, naming a fresh random instance: the backend counts a process as one pod's only when it
     names ``service.instance.id``, and attributes given to ``create()`` are merged after the environment's, so
-    ``OTEL_RESOURCE_ATTRIBUTES`` or the detector list cannot replace the id."""
+    ``OTEL_RESOURCE_ATTRIBUTES`` or the detector list cannot replace the id. Only a forked child's own detector
+    replaces it, with another random uuid4."""
     return Resource.create({"service.name": service_name, "service.instance.id": str(uuid.uuid4())})
 
 

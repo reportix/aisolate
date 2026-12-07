@@ -5,13 +5,14 @@ import stat
 import subprocess
 import sys
 import time
-import uuid
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
 import pytest
+from opentelemetry.sdk.resources import Resource
 from starlette.testclient import TestClient
 
 from conftest import serving
@@ -129,23 +130,35 @@ def test_given_otlp_endpoint_when_resolved_then_traces_url(endpoint: str | None,
     assert telemetry.otlp_traces_url(endpoint) == url
 
 
+@pytest.mark.parametrize("through_setup", [False, True])
 @pytest.mark.parametrize("environment", [None, "service.instance.id=fixed"])
 def test_given_an_environment_when_the_resource_is_made_then_it_names_a_random_instance(
-    monkeypatch: pytest.MonkeyPatch, environment: str | None
+    monkeypatch: pytest.MonkeyPatch, environment: str | None, through_setup: bool
 ) -> None:
     # Arrange
     if environment is None:
         monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
     else:
         monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", environment)
+    monkeypatch.delenv("MANAGEMENT_OTLP_TRACING_ENDPOINT", raising=False)
+    installed = []
+    monkeypatch.setattr(telemetry.trace, "set_tracer_provider", installed.append)  # the global one is set once
+
+    def made() -> Resource:
+        if not through_setup:
+            return telemetry.resource("aisolate-airlock")
+        telemetry.setup("aisolate-airlock")
+        return installed[-1].resource
 
     # Act
-    attributes = telemetry.resource("aisolate-airlock").attributes
+    attributes = made().attributes
+    other = made().attributes
 
     # Assert
-    instance = str(attributes["service.instance.id"])
+    instance = attributes["service.instance.id"]
+    assert isinstance(instance, str)
     assert uuid.UUID(instance).version == 4
-    assert instance != "fixed"
+    assert other["service.instance.id"] != instance
     assert attributes["service.name"] == "aisolate-airlock"
 
 
