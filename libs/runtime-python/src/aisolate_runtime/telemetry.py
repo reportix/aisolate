@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,11 +58,18 @@ class OtlpHttpExporter(SpanExporter):
         self.client.close()
 
 
+def resource(service_name: str) -> Resource:
+    """The pod's resource, naming a fresh random instance: the backend counts a process as one pod's only when it
+    names ``service.instance.id``, and attributes given to ``create()`` are merged after the environment's, so
+    ``OTEL_RESOURCE_ATTRIBUTES`` or the detector list cannot replace the id."""
+    return Resource.create({"service.name": service_name, "service.instance.id": str(uuid.uuid4())})
+
+
 def setup(service_name: str) -> Tracer:
     """A tracer provider (sampling 1.0) exporting OTLP/HTTP protobuf in batches to the endpoint above
     with httpx2; without one, spans still get trace ids and go nowhere. Inbound trace headers are the
     caller's business: the apps start a new trace per request."""
-    provider = TracerProvider(resource=Resource.create({"service.name": service_name}), sampler=ALWAYS_ON)
+    provider = TracerProvider(resource=resource(service_name), sampler=ALWAYS_ON)
     url = otlp_traces_url(os.environ.get("MANAGEMENT_OTLP_TRACING_ENDPOINT"))
     if url is not None:
         provider.add_span_processor(BatchSpanProcessor(OtlpHttpExporter(url)))

@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import time
+import uuid
 import urllib.error
 import urllib.request
 import zipfile
@@ -126,6 +127,26 @@ def test_given_artifact_of_another_cpu_when_loaded_then_refused_naming_the_rebui
 def test_given_otlp_endpoint_when_resolved_then_traces_url(endpoint: str | None, url: str | None) -> None:
     # Arrange / Act / Assert
     assert telemetry.otlp_traces_url(endpoint) == url
+
+
+@pytest.mark.parametrize("environment", [None, "service.instance.id=fixed"])
+def test_given_an_environment_when_the_resource_is_made_then_it_names_a_random_instance(
+    monkeypatch: pytest.MonkeyPatch, environment: str | None
+) -> None:
+    # Arrange
+    if environment is None:
+        monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", environment)
+
+    # Act
+    attributes = telemetry.resource("aisolate-airlock").attributes
+
+    # Assert
+    instance = str(attributes["service.instance.id"])
+    assert uuid.UUID(instance).version == 4
+    assert instance != "fixed"
+    assert attributes["service.name"] == "aisolate-airlock"
 
 
 @pytest.mark.parametrize(
