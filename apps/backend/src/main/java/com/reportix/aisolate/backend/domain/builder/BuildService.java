@@ -490,13 +490,12 @@ public class BuildService {
       VersionFormDTO form, JarInspector.Contents jar) {
     List<OpenedVersionDTO.Tool> listed = new ArrayList<>();
     for (String name : form.tools()) {
-      if (BorrowedTool.isBorrowed(name)) {
-        // A name with a / that is no borrowed tool names nothing; the version's form refuses it.
-        BorrowedTool borrowed = BorrowedTool.parse(name);
-        if (borrowed != null) {
-          listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
-        }
-      } else if (jar != null) {
+      BorrowedTool borrowed = BorrowedTool.parse(name);
+      if (borrowed != null) {
+        listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
+      } else if (jar != null && !BorrowedTool.isBorrowed(name)) {
+        // A name with a / is never the code's; one that is no borrowed tool names nothing, and the
+        // version's form refuses it.
         jar.tools().stream()
             .filter(tool -> tool.name().equals(name))
             .findFirst()

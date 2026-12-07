@@ -134,7 +134,7 @@ public class LendingChecks {
    */
   public List<String> borrowing(Airlock airlock, List<String> tools) {
     // Most versions borrow nothing: their saves need not read every lending of the install.
-    if (tools.stream().noneMatch(BorrowedTool::isBorrowed)) {
+    if (tools.stream().noneMatch(name -> BorrowedTool.parse(name) != null)) {
       return List.of();
     }
     return Borrowing.check(

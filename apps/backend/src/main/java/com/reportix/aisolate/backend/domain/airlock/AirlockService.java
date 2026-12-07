@@ -32,6 +32,7 @@ import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -58,7 +59,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Slf4j
 public class AirlockService {
 
-  /** How far back the errors of a version's borrowed tools are counted: the last day. */
+  /**
+   * How far back the errors of a version's borrowed tools are counted at most: the last day, and
+   * never before the version was created ({@link #withBorrowedErrors}).
+   */
   static final Duration BORROWED_ERRORS = Duration.ofHours(24);
 
   private final SpaceRepository spaces;
@@ -236,32 +240,29 @@ public class AirlockService {
 
   /**
    * The airlock's versions, each with its borrowed tools and whether each is lent, worked out once
-   * for them all; without the errors of the last day ({@link AirlockVersion#borrowedErrors} null),
-   * which the single version's answer alone reads.
+   * for them all; without the errors of their borrowed tools ({@link AirlockVersion#borrowedErrors}
+   * null), which the single version's answer alone reads.
    */
   public List<AirlockVersion> listVersions(String spaceId, String airlockId) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
     Space space = spaces.require(spaceId);
     GlobalDocument global = globals.document();
     List<AirlockVersionRepository.Row> rows = versions.list(airlockId);
-    Map<String, List<String>> lent = lentTo(airlock, rows);
-    return rows.stream().map(row -> buildVersion(row, airlock, space, global, lent)).toList();
+    List<VersionFormDTO> forms = rows.stream().map(row -> VersionFormDTO.from(row, json)).toList();
+    Map<String, List<String>> lent = lentTo(airlock, forms);
+    return IntStream.range(0, rows.size())
+        .mapToObj(i -> buildVersion(rows.get(i), forms.get(i), airlock, space, global, lent))
+        .toList();
   }
 
   /**
-   * One version, with its borrowed tools, whether each is lent, and their errors over the last day
-   * ({@link #withBorrowedErrors}).
+   * One version, with its borrowed tools, whether each is lent, and their errors since it was
+   * created, over the last day at most ({@link #withBorrowedErrors}).
    */
   public AirlockVersion findVersion(String spaceId, String airlockId, String version) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
     AirlockVersionRepository.Row row = requireVersion(airlockId, version);
-    AirlockVersion found =
-        buildVersion(
-            row,
-            airlock,
-            spaces.require(spaceId),
-            globals.document(),
-            lentTo(airlock, List.of(row)));
+    AirlockVersion found = buildVersion(row, airlock, spaces.require(spaceId), globals.document());
     return withBorrowedErrors(spaceId, found);
   }
 
@@ -307,7 +308,7 @@ public class AirlockService {
       requireNameFree(spaceId, airlockId, form.version());
       AirlockVersionRepository.Row inserted = versions.insert(airlockId, form, code, actor);
       record.changed();
-      return buildVersion(inserted, airlock, space, global, lentTo(airlock, List.of(inserted)));
+      return buildVersion(inserted, airlock, space, global);
     });
   }
 
@@ -387,7 +388,7 @@ public class AirlockService {
       AirlockVersionRepository.Row saved = versions.update(airlockId, form, code);
       record.changed();
       builtVersions.recheck(spaceId, airlockId, version);
-      return buildVersion(saved, airlock, space, global, lentTo(airlock, List.of(saved)));
+      return buildVersion(saved, airlock, space, global);
     });
   }
 
@@ -730,15 +731,17 @@ public class AirlockService {
 
   /**
    * What is lent to the airlock now, by lending airlock ({@link LendingState#lentTo}), when one of
-   * the versions lists a borrowed tool; empty when none does. Called once per answer, a list's
-   * included: it reads every lending of the install, and never the airlock a borrowed name names.
+   * the versions lists a borrowed tool ({@link BorrowedTool#parse}); empty when none does. Called
+   * once per answer, a list's included: it reads every lending of the install, and never the
+   * airlock a borrowed name names.
+   *
+   * @param forms the versions' forms, as the answer's {@link #buildVersion} takes them
    */
-  private Map<String, List<String>> lentTo(
-      Airlock airlock, List<AirlockVersionRepository.Row> rows) {
+  private Map<String, List<String>> lentTo(Airlock airlock, List<VersionFormDTO> forms) {
     boolean borrows =
-        rows.stream()
-            .flatMap(row -> VersionFormDTO.from(row, json).tools().stream())
-            .anyMatch(BorrowedTool::isBorrowed);
+        forms.stream()
+            .flatMap(form -> form.tools().stream())
+            .anyMatch(name -> BorrowedTool.parse(name) != null);
     return borrows ? lending.lentTo(airlock.spaceId(), airlock.id()) : Map.of();
   }
 
@@ -766,9 +769,11 @@ public class AirlockService {
   }
 
   /**
-   * The version as its single answer gives it: with the errors of its borrowed tools over the last
-   * day ({@link AuditRepository#borrowedErrors}), read as the audit's writer, as every count of the
-   * audit is, in a transaction of its own.
+   * The version as its single answer gives it: with the errors of its borrowed tools ({@link
+   * AuditRepository#borrowedErrors}), read as the audit's writer, as every count of the audit is,
+   * in a transaction of its own. They are counted since the later of a day ago and the version's
+   * creation: a version created again under a name answers none of the former one's errors, which
+   * its lines, keyed by the name, would otherwise give it.
    *
    * <p>A read that fails answers the errors as null, never an error: a save calls it once its own
    * transaction has committed, so the save took effect, and a create sent again would meet 409.
@@ -782,7 +787,9 @@ public class AirlockService {
           "the errors of a version's borrowed tools are not read inside a transaction: it would"
               + " hold the audit's role to its end");
     }
-    Instant since = clock.instant().minus(BORROWED_ERRORS);
+    Instant dayAgo = clock.instant().minus(BORROWED_ERRORS);
+    Instant created = version.createdAt().toInstant();
+    Instant since = created.isAfter(dayAgo) ? created : dayAgo;
     List<AirlockVersion.BorrowedErrors> errors;
     try {
       errors =
@@ -803,19 +810,30 @@ public class AirlockService {
   }
 
   /**
+   * {@link #buildVersion(AirlockVersionRepository.Row, VersionFormDTO, Airlock, Space,
+   * GlobalDocument, Map)} for one version: its form read once, for what is lent and for the answer.
+   */
+  private AirlockVersion buildVersion(
+      AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
+    VersionFormDTO form = VersionFormDTO.from(row, json);
+    return buildVersion(row, form, airlock, space, global, lentTo(airlock, List.of(form)));
+  }
+
+  /**
    * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
-   * controller resolves them, and its borrowed tools; without the errors of the last day, which
-   * {@link #withBorrowedErrors} adds to a single version's answer.
+   * controller resolves them, and its borrowed tools; without the errors of its borrowed tools,
+   * which {@link #withBorrowedErrors} adds to a single version's answer.
    *
+   * @param form the row's form ({@link VersionFormDTO#from}), read once per answer
    * @param lent what is lent to the version's airlock ({@link #lentTo})
    */
   private AirlockVersion buildVersion(
       AirlockVersionRepository.Row row,
+      VersionFormDTO form,
       Airlock airlock,
       Space space,
       GlobalDocument global,
       Map<String, List<String>> lent) {
-    VersionFormDTO form = VersionFormDTO.from(row, json);
     AirlockVersionRepository.Built built = row.built();
     Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
     boolean gateway = form.isGateway();

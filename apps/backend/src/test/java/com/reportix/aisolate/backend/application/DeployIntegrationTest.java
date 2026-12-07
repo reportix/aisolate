@@ -12,6 +12,7 @@ import com.reportix.aisolate.backend.domain.deploy.DeployService;
 import com.reportix.aisolate.backend.domain.deploy.PythonArtifacts;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
 import com.reportix.aisolate.backend.support.BuildLab;
+import com.reportix.aisolate.backend.support.ToolJars;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.HandlerJars;
@@ -128,15 +129,14 @@ class DeployIntegrationTest {
 
   /** The lending airlocks' code: the contract tools, and the names the models cannot take. */
   private static final byte[] CONTRACTS_JAR =
-      PluginJars.buildPluginJar(
-          plugin(
-              "ContractTools",
-              List.of("read_contract_terms", "fetch_salary", LONGEST, TOO_LONG, DOTTED)));
+      ToolJars.publishing(
+          "ContractTools",
+          List.of("read_contract_terms", "fetch_salary", LONGEST, TOO_LONG, DOTTED));
 
   /** workforce-cost's code: its own tool, and one named as the model would see one borrowed. */
   private static final byte[] COST_JAR =
-      PluginJars.buildPluginJar(
-          plugin("CostTools", List.of("estimate_cost", "hr-contracts__read_contract_terms")));
+      ToolJars.publishing(
+          "CostTools", List.of("estimate_cost", "hr-contracts__read_contract_terms"));
 
   /**
    * Every face of a tool that is not lent answers this, the name read as {@code X}: the whole body,
@@ -1137,48 +1137,6 @@ class DeployIntegrationTest {
         """
             .formatted(version, String.join(", ", tools));
     return deploy(jasmine, PLANNING + "/deploy", COST_JAR, documents);
-  }
-
-  /** A plugin publishing these tools, which read acme_hr as the HR tools do. */
-  private static PluginJars.Plugin plugin(String className, List<String> tools) {
-    StringBuilder published = new StringBuilder();
-    for (String tool : tools) {
-      published
-          .append(published.isEmpty() ? "" : ",\n")
-          .append("new Tool(\"")
-          .append(tool)
-          .append("\", \"The ")
-          .append(tool)
-          .append(" tool.\", Map.of(), null)");
-    }
-    return new PluginJars.Plugin(
-        "com.example.lending." + className,
-        """
-        package com.example.lending;
-
-        import com.reportix.aisolate.sdk.*;
-        import java.util.List;
-        import java.util.Map;
-
-        public class %1$s implements ToolPlugin {
-          public String name() {
-            return "%1$s";
-          }
-
-          public String dataSource() {
-            return "acme_hr";
-          }
-
-          public List<Entity> entities() {
-            return List.of();
-          }
-
-          public List<Tool> tools() {
-            return List.of(%2$s);
-          }
-        }
-        """
-            .formatted(className, published));
   }
 
   /** hr-contracts' Airlock lending v2's {@code tool} to planning's workforce-cost, and its v2. */

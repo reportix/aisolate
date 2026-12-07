@@ -7,6 +7,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.ToolJars;
 import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -114,6 +116,24 @@ class AirlockIntegrationTest {
       """;
 
   private static final byte[] HR_TOOLS_JAR = PluginJars.buildPluginJar(PluginJars.HR_TOOLS);
+
+  /** Created by the tests of section 4.3's sentences: an airlock of lending-lab that borrows. */
+  private static final String LAB_COST = LENDING_LAB + "/airlocks/lab-cost";
+
+  /** lab-terms__ and 54 characters: the model would see 65, one more than it takes. */
+  private static final String TOO_LONG = "t".repeat(54);
+
+  /** MCP takes a dot in a tool's name; the models do not. */
+  private static final String DOTTED = "read.contract_terms";
+
+  /** lab-terms' code: a contract tool, and the names the models cannot take. */
+  private static final byte[] TERMS_JAR =
+      ToolJars.publishing("TermsTools", List.of("read_contract_terms", TOO_LONG, DOTTED));
+
+  /** lab-cost's code: its own tool, and one named as the model would see one borrowed. */
+  private static final byte[] COST_JAR =
+      ToolJars.publishing(
+          "LabCostTools", List.of("estimate_cost", "lab-terms__read_contract_terms"));
 
   @LocalServerPort int port;
   @LocalManagementPort int managementPort;
@@ -1560,7 +1580,8 @@ class AirlockIntegrationTest {
     // Arrange: lab-borrower's calls borrows lab-payroll's read_records. Its exchange lines of the
     // last day hold borrowed calls that failed and one that answered, a call of a tool of its own
     // that failed, and borrowed tools it could not offer. Not counted: its line of 25 hours ago, a
-    // line of its v1, and a line of it that is no exchange
+    // line of its v1, and a line of it that is no exchange. It was created two days ago, so the
+    // day alone keeps out the line of 25 hours ago
     lentLab();
     HttpResponse<String> saved =
         post(
@@ -1569,6 +1590,7 @@ class AirlockIntegrationTest {
             "{\"version\":\"calls\",\"llm\":\"granite\",\"tools\":[\"lab-payroll/read_records\"]}");
     assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
     Instant now = Instant.now();
+    createdAt("calls", now.minus(2, ChronoUnit.DAYS));
     borrowerLine(
         "calls",
         "exchange",
@@ -1648,6 +1670,193 @@ class AirlockIntegrationTest {
             JSON.readTree(get(jasmine, LAB_BORROWER + "/versions/listed").body())
                 .path("borrowed_errors"))
         .isEqualTo(JSON.readTree("[{\"airlock\":\"lab-payroll\",\"errors\":{\"failed\":1}}]"));
+  }
+
+  @Test
+  @Order(52)
+  void
+      givenLinesBeforeTheVersionWasCreated_whenTheVersionIsRead_thenOnlyTheErrorsSinceItsCreation() {
+    // Arrange: lab-borrower's again borrows lab-payroll's read_records. A call of it failed two
+    // hours ago, when lab-lender's aggregate_records could not be offered either, and one met its
+    // limit an hour ago. Then again was created half an hour ago, as a version created again under
+    // its name would be, and one more call failed
+    lentLab();
+    HttpResponse<String> saved =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"again\",\"llm\":\"granite\",\"tools\":[\"lab-payroll/read_records\"]}");
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+    Instant now = Instant.now();
+    borrowerLine(
+        "again",
+        "exchange",
+        now.minus(2, ChronoUnit.HOURS),
+        List.of(payrollCall("failed")),
+        List.of(unavailable("lab-lender/aggregate_records", "not_lent")));
+    borrowerLine(
+        "again",
+        "exchange",
+        now.minus(1, ChronoUnit.HOURS),
+        List.of(payrollCall("limit")),
+        List.of());
+    createdAt("again", now.minus(30, ChronoUnit.MINUTES));
+    borrowerLine("again", "exchange", now, List.of(payrollCall("failed")), List.of());
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions/again");
+
+    // Assert: the last call alone; the former version's errors are not this one's
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()).path("borrowed_errors"))
+        .isEqualTo(JSON.readTree("[{\"airlock\":\"lab-payroll\",\"errors\":{\"failed\":1}}]"));
+  }
+
+  static Stream<Arguments>
+      givenABorrowedToolSection43Refuses_whenAVersionIsSavedInTheUi_thenItsSentenceInTheFormsWords() {
+    List<String> nine = new ArrayList<>();
+    for (int i = 1; i <= 9; i++) {
+      nine.add("lab-lender-" + i + "/read_records");
+    }
+    return Stream.of(
+        arguments(
+            named("past the limit of lending airlocks", nine),
+            "tools: lab-lender-9/read_records: this version borrows from more than 8 airlocks"
+                + " (platform.lending.maxAirlocks)"),
+        arguments(
+            named("a model's name of 65 characters", List.of("lab-terms/" + TOO_LONG)),
+            "tools: lab-terms/"
+                + TOO_LONG
+                + ": the model would see it as lab-terms__"
+                + TOO_LONG
+                + ", longer than 64 characters"),
+        arguments(
+            named("a character the models do not take", List.of("lab-terms/" + DOTTED)),
+            "tools: lab-terms/read.contract_terms: the model would see it as"
+                + " lab-terms__read.contract_terms, which holds a character outside A-Z a-z 0-9 _"
+                + " -"),
+        arguments(
+            named(
+                "the name of another tool",
+                List.of("lab-terms__read_contract_terms", "lab-terms/read_contract_terms")),
+            "tools: lab-terms/read_contract_terms: the model would see it as"
+                + " lab-terms__read_contract_terms, the name of another tool of this version"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(53)
+  @MethodSource
+  void givenABorrowedToolSection43Refuses_whenAVersionIsSavedInTheUi_thenItsSentenceInTheFormsWords(
+      List<String> tools, String expected) {
+    // Arrange: lab-cost's v1, saved in place so that its code, which publishes the own tool the
+    // last row lists, stays; every borrowed tool listed is lent to lab-cost
+    costLab();
+    String v1 = get(jasmine, LAB_COST + "/versions/v1").body();
+    Map<String, Object> form = new LinkedHashMap<>();
+    form.put("version", "v1");
+    form.put("llm", "granite");
+    form.put("prompt", "Estimate what the work costs.");
+    form.put("tools", tools);
+
+    // Act
+    HttpResponse<String> response =
+        put(jasmine, LAB_COST + "/versions/v1", JSON.writeValueAsString(form));
+
+    // Assert: the deploy's sentence with spec.tools read as tools:, alone, and v1 as it was
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response)).containsExactly(expected);
+    assertThat(JSON.readTree(get(jasmine, LAB_COST + "/versions/v1").body()))
+        .isEqualTo(JSON.readTree(v1));
+  }
+
+  @Test
+  @Order(54)
+  void givenANameWithTwoSlashes_whenTheVersionIsRead_thenItIsNoBorrowedTool() {
+    // Arrange: lab-borrower's faces lists a/b/c, written in the database since a save refuses it
+    lentLab();
+    facesListing("a/b/c");
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions/faces");
+
+    // Assert: a name with a / that is no borrowed tool names nothing
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode read = JSON.readTree(response.body());
+    assertThat(strings(read.path("form").path("tools"))).containsExactly("a/b/c");
+    assertThat(read.path("borrowed")).isEqualTo(JSON.readTree("[]"));
+  }
+
+  /**
+   * lending-lab's lab-cost, as DeployIntegrationTest's planning has workforce-cost: its v1 deployed
+   * with code that publishes estimate_cost and a tool named as the model would see
+   * lab-terms/read_contract_terms. And the airlocks of lending-lab that lend to it: lab-lender-1 to
+   * 9, each read_records and aggregate_records, and lab-terms, read_contract_terms and the names
+   * the models cannot take.
+   */
+  private void costLab() {
+    lendingLab();
+    if (get(rita, LENDING_LAB + "/airlocks/lab-terms").statusCode() == 200) {
+      return;
+    }
+    HttpResponse<String> cost =
+        deployLab(
+            COST_JAR,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: lab-cost}
+            spec:
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: lab-cost-v1}
+            spec:
+              airlock: lab-cost
+              version: v1
+              llm: granite
+              prompt: Estimate what the work costs.
+              tools: [estimate_cost]
+            """);
+    assertThat(cost.statusCode()).as(cost.body()).isEqualTo(200);
+    for (int i = 1; i <= 9; i++) {
+      deployLender(
+          "lab-lender-" + i,
+          "{version: v1, to: [{space: lending-lab, airlock: lab-cost, tools: [read_records,"
+              + " aggregate_records]}]}");
+    }
+    HttpResponse<String> terms =
+        deployLab(
+            TERMS_JAR,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: lab-terms}
+            spec:
+              lending: {version: v1, to: [{space: lending-lab, airlock: lab-cost, tools: [%1$s]}]}
+            ---
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: lab-terms-v1}
+            spec:
+              airlock: lab-terms
+              version: v1
+              llm: granite
+              prompt: Answer from the contracts.
+              tools: [%1$s]
+            """
+                .formatted(String.join(", ", "read_contract_terms", TOO_LONG, DOTTED)));
+    assertThat(terms.statusCode()).as(terms.body()).isEqualTo(200);
+  }
+
+  /** lab-borrower's version as created then: its {@code created_at}, written in the database. */
+  private void createdAt(String version, Instant created) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET created_at = ? WHERE airlock_id = 'lab-borrower'"
+                    + " AND version = ?")
+            .params(Timestamp.from(created), version)
+            .update();
+    assertThat(updated).isEqualTo(1);
   }
 
   /**
@@ -1900,8 +2109,13 @@ class AirlockIntegrationTest {
 
   /** jasmine's deploy of this project file into lending-lab, with the HR tools. */
   private HttpResponse<String> deployLab(String documents) {
+    return deployLab(HR_TOOLS_JAR, documents);
+  }
+
+  /** jasmine's deploy of this project file into lending-lab, with this code. */
+  private HttpResponse<String> deployLab(byte[] jar, String documents) {
     Map<String, Object> parts = new LinkedHashMap<>();
-    parts.put("jar", new Http.FilePart("project.jar", HR_TOOLS_JAR));
+    parts.put("jar", new Http.FilePart("project.jar", jar));
     parts.put("documents", documents);
     HttpRequest.Builder request =
         HttpRequest.newBuilder(URI.create("http://localhost:" + port + LENDING_LAB + "/deploy"));
