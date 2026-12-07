@@ -4,8 +4,7 @@ A project is one version of an airlock: its code (tools, handlers and rule sets)
 `AirlockVersion` and, the templates' way, its `Airlock`. The space exists first, created in the AIsolate UI: it
 lists the roles that may ask every airlock of it, and the LLM and the data sources its airlocks share are set
 there too. Every deploy creates the airlock from the file's `Airlock`, or updates each field the document
-writes (all but `lending`, which a deploy refuses:
-[Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
+writes, `lending` too ([Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
 in place; a project that names another version runs beside the first. The `aisolate` CLI creates the project from a
 template and deploys it into that airlock, in a cluster installed with the AIsolate UI (`headless=false`).
 A version runs only as a pod: the deploy becomes a pod pair there, and a chat such as
@@ -36,7 +35,7 @@ Each template is one airlock, its own by default (the
 auditor has none); `--airlock=<id>` (`-a`) writes
 another airlock's id into `metadata.name` and names the directory
 `./<template>-<id>`. The repository stays the airlock's source of truth: the deploy never changes the
-airlock it names. The CLI ships four templates:
+airlock it names. The CLI ships five templates:
 
 | Template | Airlock by default | Asked about |
 |---|---|---|
@@ -44,6 +43,7 @@ airlock it names. The CLI ships four templates:
 | `company-sales` | `sales` | client accounts, invoices and the client contracts, by the founders |
 | `auditor` | none: `--airlock=<company>` is required | one audited company's books, minutes and policies, by the audit firm's auditors: one airlock per company, each defining its own data source `ledger` in the AIsolate UI |
 | `hospital` | `cardiology` | one department's part of the hospital's one health record, the space's data source `ehr`: `--airlock=cardiology` or `--airlock=psychiatry` decides which tools the airlock offers and whose notes it reads |
+| `company-planning` | `workforce-cost` | what a department's people cost against its budget: the budgets are its own, read by `read_budget` from the data source `finance` (the CEO reads every row, an employee the `all-staff` ones), and the salaries and bonuses are borrowed from the HR airlock's tool `hr-contracts/read_contract_terms`, which `company-hr`'s team lends it; a verifier tells a borrowed figure from an own one by the airlock that lent it. A deploy of it is refused until the HR team lends the tool ([Lending](lending.md)) |
 
 ```
 company-hr/
@@ -134,7 +134,9 @@ passages. A borrowed tool's result is read as an own tool's: it holds the same m
 airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
 `Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed tool's
 result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an own
-tool's. Java project code reads
+tool's. A handler or verifier that tells borrowed rows from an own tool's reads the evidence's lending airlock, never
+the tool's name, and its test builds the borrowed evidence with `Evidence.borrowed`, as the `company-planning`
+template's verifier test does. Java project code reads
 it with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
 `{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
 its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
@@ -223,6 +225,19 @@ tools from the project, and replaces its description with the project's `spec.de
 the project has none. To run a second version beside the first, change `spec.version` and `metadata.name`
 and deploy again: the first keeps answering at its own endpoint.
 
+**Borrowing in the project file.** A version lists a tool another team's airlock lends beside its own, as
+`<airlock>/<tool>`: `tools: [read_budget, hr-contracts/read_contract_terms]`. The project's code has no class for it,
+and the deploy does not look for one: the tool is the lending airlock's. The `Airlock` document declares nothing for
+borrowing; the lending team writes its own `lending` block, on its `Airlock` in its project or in the AIsolate UI. A
+deploy is refused until that block names your airlock and its space, and the tool, in one sentence that is the same
+whatever the reason: `aisolate.yaml: AirlockVersion workforce-cost-v1: spec.tools hr-contracts/read_contract_terms is not
+lent to this airlock`. It also refuses a name the models cannot take (`<airlock>__<tool>` over 64 characters, or a
+character outside `A-Z a-z 0-9 _ -`), a name that is another tool of the version, and a version that borrows from more
+than `platform.lending.maxAirlocks` airlocks ([Documents, A deploy's refusals](documents.md#a-deploys-refusals)). To
+lend, write `lending` under `spec` of the `Airlock`: the version whose tools are lent and, for each borrowing airlock, its
+space, its id and the tools; a deploy with the block replaces the stored one whole, one without it keeps it
+([Lending](lending.md#lend-a-tool)).
+
 ## Set the variables
 
 A value in `aisolate.yaml` may read a variable: `${NAME}`, or `${NAME:-fallback}` when NAME may stay unset.
@@ -310,7 +325,9 @@ The AIsolate UI is a view of the same objects a deploy writes. Who does what is 
 spaces they develop, creates and edits their airlocks and their versions and deploys into them, and sees the space's
 own LLMs and Data sources read-only; anyone else only asks, in the chat, and sees no space here. Every list, add and edit is a page of its own with its own breadcrumb, and a save applies at once. The
 rail follows where you are: Dashboard and Spaces; inside a space, its LLMs and Data sources; inside an
-airlock, its Overview, Details, Tools, LLMs and Data sources. In the order a project is set up:
+airlock, its Overview, Details, Tools, LLMs and Data sources. An airlock that lends, or that others borrow from, has a
+**Lending** section on its page, and the airlock's Edit form a **Lending** field ([Lending](lending.md)). In the order a
+project is set up:
 
 - **New space** (the admin's): a name and a description; the id is generated from the name. The space's own
   pages come next, the admin's to change. The form has **Developers**, e-mails typed as chips, who edit the space in the UI, and **Roles**, the

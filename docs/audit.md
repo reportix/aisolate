@@ -57,6 +57,15 @@ refused for its tool or the limit a JSON-RPC error; the refusal's line is the on
 A draft that is called through its door is used: the backend counts `exchange` and `tool_call` lines alike when it
 looks for a draft nobody has used in the days its admin allows ([Build](build.md)).
 
+### The record of lending
+
+What an airlock lends, to whom and with which models its rows are answered is not in the audit trail: it is the
+append-only record `lending_events`, written by the backend beside the record of building
+([Lending, The lending record](lending.md#the-lending-record)), with its own readers: the admin, the auditor and a
+developer of the space, through the airlock's **Lending** section and `GET …/lending/events`
+([API](api.md#the-lending-endpoints)). The audit lines say who called through a lending; the record says that a
+lending exists.
+
 ### A borrowed call
 
 An exchange of an airlock that borrows tools ([Security, A borrowed call](security.md#a-borrowed-call)) is one `exchange`
@@ -305,6 +314,17 @@ nothing on it tells which. A refusal for a reason a gateway alone gives (`invali
 `size`, `on_behalf_of_*`) is shown as that refusal.
 `Request opening` is on a sealed `tool_call` line and a sealed refusal at the door as on any sealed line, for an
 auditor or a developer of its space.
+
+**Lending on the page.** A `tool_call` or `refusal` line of a lending airlock names the borrowing airlock, **Lent to**
+`<space>/<airlock>` (the `borrower` field), and a refusal there says it was refused at the lending entry, not at the door,
+for a call from that airlock. On an exchange line of a borrowing airlock, a borrowed call's row in **Tools** names its
+lending airlock, `lent by <airlock>` (`lender`), with its error in words when it failed, and the borrowed tools the
+exchange could not offer (`unavailable`) are listed under the tools, each with a word. The words are the chat's:
+`not_lent`, "is not available to this assistant right now"; `lender_unreachable`, "could not be reached through its
+airlock"; `limit`, "reached the limit of calls you may make in a minute"; `failed`, "did not complete". A word the page
+does not know reads as `failed`. The PDF export names the `Borrower` of a lent call's line.
+The lending team's own view of who borrows its tools, which models they answer with and what changed is the airlock's
+**Lending** section, not the audit trail ([Lending](lending.md#what-each-side-sees)).
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 
 ## Openings
@@ -313,6 +333,12 @@ The text of a line is sealed with the key of the person who asked, and the reada
 key it is (`key_id`). An **opening** is how AIsolate reads that text for somebody else: a request, a decision,
 and a window in which the person's lines of one period can be read, with every step on a record that cannot be
 changed.
+
+**Each team opens its own line alone.** A lent call leaves two lines, the borrowing airlock's exchange and the lending
+airlock's `tool_call`, and an opening is requested for a space or an airlock: the lending team may ask to read the
+arguments of the calls into its tools, the borrowing team may ask to read its questions and answers, and neither
+reads the other's. The two lines share the exchange's trace id ([Lending, The audit
+trail](lending.md#the-audit-trail)).
 
 **Who requests.** An auditor (realm role `aisolate-auditor`), for any space's lines, and a space's developer, for
 that space's alone, by the space's developer list. The admin reads what the auditor reads but requests nothing, even

@@ -54,6 +54,7 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_BUILDER_MAX_PUBLISHED` | `20` | The published built versions one airlock may have, an Invalid one included; an approval past it is refused (`platform.builder.maxPublished`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_IDLE_DAYS` | `7` | The days a draft may run without an exchange or a tool call before the backend stops it; a version awaiting approval is not stopped (`platform.builder.idleDays`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_MAX_PROMPT_CHARS` | `8000` | The longest prompt a builder may write, in characters (`platform.builder.maxPromptChars`). At least 1, or the backend does not start |
+| `AISOLATE_LENDING_MAX_AIRLOCKS` | `8` | The most airlocks one version may borrow tools from, the controller's `lending.maxAirlocks` ([Controller](#controller)) read by the backend, which refuses a deploy, and a version saved in the AIsolate UI, past it (`spec.tools hr-contracts/read_headcount: this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)`, [Documents](documents.md#a-deploys-refusals)). The chart sets both from `platform.lending.maxAirlocks`. At least 1, or the backend does not start (`aisolate.lending.max-airlocks: at least 1, not 0`). An older backend ignores it |
 | `AISOLATE_BUILDER_IDLE_INTERVAL` | `PT1H` | How often the backend looks for idle drafts, at start and then at this interval, an ISO-8601 duration. The chart sets no value for it |
 
 A value of any of the five `AISOLATE_CONVERSATIONS_` bounds below 1, and a `MAX_ANSWER_BYTES` above 16,777,216, stops the backend at start. A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
@@ -365,7 +366,7 @@ is install-wide, not per airlock: with the default of 30, more than 30 airlock r
 not any airlock opens a door, and an install that needs more replicas raises the limit. The chart refuses it at render
 too.
 `lending.maxAirlocks`, the chart's `platform.lending.maxAirlocks` (default 8, at least 1): the most airlocks one
-version borrows tools from. The tools of the airlocks past it, counted in the order the version's `spec.tools` first
+version borrows tools from; the backend reads the same value as `AISOLATE_LENDING_MAX_AIRLOCKS` ([Backend](#backend)). The tools of the airlocks past it, counted in the order the version's `spec.tools` first
 names them, are left out and told in the version's `status.problems`, and the others stay; a value below 1 refuses to
 bind and the controller does not start (`platform.lending.maxAirlocks is at least 1, not 0`); [Lending](#lending).
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest

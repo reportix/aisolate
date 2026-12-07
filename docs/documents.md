@@ -175,7 +175,7 @@ spec:
 | In the project file | Rule |
 |---|---|
 | One `AirlockVersion`, at most one `Airlock` | A project is one `AirlockVersion` and at most its `Airlock`. A `Space` in the file is refused (the space is `AISOLATE_SPACE`'s, defined in the AIsolate UI), and so are a second `Airlock` and one whose `metadata.name` is not the version's `spec.airlock`. |
-| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `access.toolCallers`, `conversations`, `llms`, `dataSources`; `lending` is the one field a deploy does not write: it is refused ([An airlock's lending](#an-airlocks-lending)); a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, machine clients one without `access.clients`, and tool callers one without `access.toolCallers` (an empty list written closes the door). Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
+| The `Airlock` | Every deploy applies it, in one transaction with the version. An airlock the space does not have is created from it (its name the `displayName`, else its id; callers `*` unless it sets them). An existing one gets each field the document writes: `displayName`, `description`, `access.roles`, `access.callers`, `access.clients`, `access.toolCallers`, `conversations`, `llms`, `dataSources`, `lending` ([An airlock's lending](#an-airlocks-lending)); a field it leaves out keeps what the AIsolate UI or an earlier deploy set, so roles added there survive a document without `access.roles`, machine clients one without `access.clients`, tool callers one without `access.toolCallers` (an empty list written closes the door), and a lending one without `lending` (`lending: {to: []}` withdraws every entry). Nothing different, nothing saved. Data source credentials work as below. `spec.space` is refused: the space is `AISOLATE_SPACE`. A refused version saves no airlock either. |
 | `spec.airlock` | Required: an airlock of the space `AISOLATE_SPACE` names, or the file's `Airlock`. Without that document, an airlock the space does not have is refused (404): add its `Airlock` to the file, or create it in the AIsolate UI. An airlock id another space holds is refused (409). |
 | `spec.version`, `metadata.name` | The version's name ([Version name](#names-ids-and-revision)) and `<airlock>-<version>`. A name the airlock has no version of creates one; an existing name updates that version in place. The templates write `v1`; a project that names another version runs beside it. |
 | `spec.description` | Optional; shown with the version in the AIsolate UI and in discovery. |
@@ -275,7 +275,8 @@ An airlock lends tools of one of its versions to other airlocks with a `lending`
 that lends names each airlock that may borrow, and which tools; a borrowing airlock declares nothing on its own
 `Airlock`. The controller prepares a lending, and the lending airlock's pod serves the lent tools at its lending entry
 ([Security, The lending entry's path](security.md#the-lending-entrys-path)); the airlock pod of a borrowing airlock
-calls it ([A borrowed tool](#a-borrowed-tool)).
+calls it ([A borrowed tool](#a-borrowed-tool)). What each team writes and sees, and what happens when a lending
+changes: [Lending tools between airlocks](lending.md).
 
 ```yaml
 apiVersion: aisolate.dev/v1
@@ -311,13 +312,32 @@ Nothing is lent by default. A lending is the lending team's trust in the borrowi
 its rows reach the borrowing airlock's pod, its handlers and its model, and the lending team sees, on the line of
 every lent call, who uses the borrowing airlock ([Security, A lent call](security.md#a-lent-call)).
 
-**Where the block is written.** A deploy refuses a `lending` block in a project's `aisolate.yaml`, since it would read
-and drop it, and a developer would believe a lending made or withdrawn:
-`aisolate.yaml: Airlock <id>: spec.lending: a deploy does not write an airlock's lending`. On an install without a
-backend the block is applied on the `Airlock` resource. On an install with the AIsolate UI nothing writes a lending
-yet: the backend stores none and writes each `Airlock` resource whole from what it stores, after every save and every
-five minutes, so a block applied there by hand is gone at its next sync, and the controller then removes the lending's
-Secrets.
+**Where the block is written.** On an install with the AIsolate UI, a developer of the airlock's space or the admin
+writes it in the airlock's form or in a deploy's `Airlock` document, and the backend writes each `Airlock` resource
+whole from what it stores, after every save and every five minutes. The airlock's `PUT` takes `lending` as it takes
+`tool_callers`: absent or null lends nothing, so the AIsolate UI sends the stored block back on every save of the
+airlock. A deploy replaces the stored block whole when the file writes the key, withdraws every entry with
+`lending: {to: []}`, and keeps the stored block when the file leaves the key out. On an install without a backend the
+block is applied on the `Airlock` resource. A block applied by hand on an install with the backend is gone at its next
+sync, and the controller then removes the lending's Secrets.
+
+**What saving a lending refuses.** The block's own rules are the loader's sentences below, in the same words without
+the `spec.` prefix, from the one function the loader and the backend share (`lending.version is required`,
+`lending.to[0].tools hr-contracts/read is a borrowed tool: no tool is lent onward`). A deploy refuses a block the
+loader refuses in the loader's words. What depends on the versions is checked at the end of the save, after a deploy
+has saved its version too, so one deploy may create a version and lend it, and only for a block with at least one
+entry:
+
+| Sentence | When |
+|---|---|
+| `lending.version <v> is no version of this airlock` | the airlock has no such version |
+| `lending.version <v> is a gateway: a gateway runs no tool and cannot lend` | the version is a gateway |
+| `lending.version <v> is a draft: a draft answers its testers alone and cannot lend` | the version is a draft, or awaits approval |
+| `lending.to[<i>].tools <t> is not a tool of version <v>` | the version does not list the tool; a deploy prefixes `Airlock <id>: `, giving `Airlock hr-contracts: lending.to[0].tools read_payroll is not a tool of version v2` |
+| `tools: <t> is lent by this airlock's lending (lending.to[<i>]); take it out of the lending first` | a save of the lending version, by its form or a deploy, that drops a lent tool |
+
+A stopped or Invalid built version is a chat version and no draft: it may be named, and lends nothing while it runs
+nothing.
 
 The loader's sentences for the block, each after `Airlock <id>:`, in both runtimes (the cases are
 `conformance/cases/documents/lending.json`):
@@ -352,7 +372,9 @@ with three notes (after the lines of its versions that are held back):
 | `Airlock hr-contracts: spec.lending.to[0]: no airlock workforce-cost in space planning: it lends to nobody` | no airlock of that id is in that space: that entry lends to nobody |
 | `Airlock hr-contracts: spec.lending.to[0].tools read_payroll is not a tool of version v2` | the version lists no such tool of its own: the tool is left out of the entry |
 
-A block the loader refuses is another matter: the Airlock is held back with its versions, as for any field.
+A block the loader refuses is another matter: the Airlock is held back with its versions, as for any field. These
+notes are the controller's, and the only place an install without a backend learns them; with the backend, a save
+is refused first, in the sentences above, and what changes afterwards (a lending version that stops) is told here.
 
 ## A borrowed tool
 
@@ -376,16 +398,40 @@ spec:
 - A version borrows from at most `platform.lending.maxAirlocks` airlocks ([Configuration](configuration.md#controller)).
 - A borrowed tool is not lent onward: no `lending` block may name one.
 
-The loader checks the shape of the name alone. A name with a `/` that is not one `/` between an airlock id and a tool
+With the backend, a deploy refuses what the controller would leave out, before the version is saved
+([A deploy's refusals](#a-deploys-refusals)). The loader checks the shape of the name alone. A name with a `/` that is not one `/` between an airlock id and a tool
 is refused: `AirlockVersion <name>: spec.tools hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`
 (the cases are `conformance/cases/documents/borrowed-tools.json`). The form of a version in the AIsolate UI checks
 the shape the same way and keeps the name as written. Whether the other airlock exists, lends that tool and lends it
 to this airlock is not the loader's.
 
+### A deploy's refusals
+
+A deploy, and a version saved in the AIsolate UI, check each borrowed tool against what its lending airlock lends
+now, from the backend's own rows. The deploy refuses (400) with every sentence below that applies, each after
+`aisolate.yaml: AirlockVersion <name>: `, and saves nothing; the version's form says the same with `tools: ` in the
+place of `spec.tools `.
+
+| Sentence | When |
+|---|---|
+| `spec.tools hr-contracts/read_headcount is not lent to this airlock` | the tool is not lent, for any reason (below) |
+| `spec.tools hr-contracts/read_headcount: this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)` | past the limit, the whole version |
+| `spec.tools <airlock>/<tool>: the model would see it as <airlock>__<tool>, longer than 64 characters` | the model's name is too long |
+| `spec.tools <airlock>/<tool>: the model would see it as <airlock>__<tool>, which holds a character outside A-Z a-z 0-9 _ -` | a character the models do not take |
+| `spec.tools hr-contracts/read_headcount: the model would see it as hr-contracts__read_headcount, the name of another tool of this version` | an own tool of that name |
+
+The one sentence about a tool that is not lent has the same bytes and the same status, and nothing else in the answer,
+whether the other airlock does not exist, has no such tool, lends it to another airlock, lends it to an airlock of that
+id in another space, or names a lending version that is a draft or stopped. A deploy runs the check once more inside the
+version's save, and a lending withdrawn between the two reads is answered in the form's words. The version's page says
+`lent: false` for all of them alike ([Lending](lending.md#what-a-deploy-refuses)).
+
 ### What a version may not borrow
 
 The controller tells each borrowed tool it leaves out in the version's `status.problems`, as
-`AirlockVersion workforce-cost-v1: ` and one of five sentences, the first that the tool breaks. The version stays as it
+`AirlockVersion workforce-cost-v1: ` and one of five sentences, the first that the tool breaks. An install without a
+backend has no deploy, so this is where it learns them; with the backend, a deploy refuses them first
+([A deploy's refusals](#a-deploys-refusals)), and a lending withdrawn afterwards is told here. The version stays as it
 is, `Ready` or `Pending`: one team's decision never stops another team's version.
 
 | Sentence | When |

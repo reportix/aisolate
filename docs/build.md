@@ -22,7 +22,8 @@ model's address, or a data source's address or login. A developer or the admin c
 For each space you build in, the page has two lists.
 
 - **Opened versions** are the versions a developer opened for building, each with its airlock, its description and
-  the tools it lists. A tool its code publishes and the developer did not list is not offered.
+  the tools it lists, a tool another team's airlock lends it among them, shown with that airlock. A tool its code
+  publishes and the developer did not list is not offered.
 - **Your versions** are the versions you built there, with their states, the reviewer's note when a request was
   refused, and, when a version runs nothing for a reason, **Why Invalid**.
 
@@ -39,7 +40,7 @@ tools, and has these fields:
 | Description | Optional; at most 2,000 characters. |
 | Model | One of the models offered, shown by id and name, never with an address or a credential. The offer is the models defined for all of AIsolate, on the space and on the airlock, each id once, without the models the opened version defines for itself. When the opened version answers with a model of its own, the editor starts with no model picked. |
 | Prompt | At most as many characters as your admin allows, 8,000 unless changed; a longer prompt is refused, with the limit named. |
-| Tools | Ticked among the tools the opened version lists, each shown with its description and the data source it reads. |
+| Tools | Ticked among the tools the opened version lists, each shown with its description and the data source it reads, and a borrowed tool with the airlock that lends it (`lent by the airlock hr-contracts`), never with whether it is lent now ([Borrowed tools](#borrowed-tools)). |
 | Testers | The people who may ask your draft, besides you, by e-mail. You are always the first. At most 200 testers, you among them, each e-mail at most 254 characters. |
 
 A name, a description, a model, a prompt or a tester list that breaks a rule is refused, with the field named; the
@@ -57,7 +58,18 @@ airlock does.
 
 A built version has no code of its own. It runs the opened version's current code and rules, every time. When a
 developer tightens a rule, the version you built gives the tighter result at once: it restarts on the new code. So
-whatever you build reaches no data and no person that the airlock does not already serve.
+whatever you build reaches no data and no person that the airlock does not already serve, and no tool that the opened
+version does not list. A borrowed tool is one of those: it reaches the rows of the airlock that lends it, for the
+person asking, under that airlock's rules, for as long as that airlock lends it.
+
+### Borrowed tools
+
+A tool the opened version borrows from another team's airlock is offered to you like any other, and a version you build
+takes it as it takes any tool. The team that lends it decides who may borrow it and can withdraw it, and you do not see
+whether it is lent now: a built version that lists a tool no longer lent keeps running, and the person asking is told
+that the tool was not available. Your **draft** calls a borrowed tool for its testers alone, as it calls its own tools.
+Whoever asks still needs a role at the lending airlock for the borrowed tool to answer: a person it does not admit is
+offered none of its tools ([Lending](lending.md#borrow-a-tool)).
 
 ## Testers and Try it
 
