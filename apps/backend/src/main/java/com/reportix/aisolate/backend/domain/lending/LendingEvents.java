@@ -52,7 +52,7 @@ public class LendingEvents {
           + " tools, tools_before::text AS tools_before, version_before, borrowing_version,"
           + " models::text AS models, why";
 
-  /** {@link #lastOfEachEntry}'s scan, which {@code lending_events_entry} (V12) serves. */
+  /** {@link #lastOfEachEntry}'s scan. */
   static final String LAST_OF_EACH_ENTRY =
       "SELECT DISTINCT ON (space, airlock, borrower_space, borrower) "
           + COLUMNS
@@ -60,8 +60,9 @@ public class LendingEvents {
           + " ORDER BY space, airlock, borrower_space, borrower, id DESC";
 
   /**
-   * {@link #modelsSinceLent}'s scan, which {@code lending_events_entry} (V12) serves. The outer
-   * columns are e's, its one table; the subquery names each of its own.
+   * {@link #modelsSinceLent}'s scan. Its subquery, run for each {@code borrower_version} row, finds
+   * the entry's last {@code lent} row with one lookup in {@code lending_events_entry} (V12). The
+   * outer columns are e's, its one table; the subquery names each of its own.
    */
   static final String MODELS_SINCE_LENT =
       "SELECT DISTINCT ON (space, airlock, borrower_space, borrower, borrowing_version) "

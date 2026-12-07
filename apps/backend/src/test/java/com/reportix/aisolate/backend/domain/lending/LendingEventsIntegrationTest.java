@@ -13,8 +13,6 @@ import com.reportix.aisolate.backend.support.OwnDatabase;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,8 +28,8 @@ import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * The lending record's table: nothing changes or removes a row, a row is written in a transaction
- * that is the caller's alone, an airlock's rows are read newest first, a page at a time, and an
- * index serves the reconciliation's scans.
+ * that is the caller's alone, an airlock's rows are read newest first, a page at a time, and the
+ * reconciliation looks up an entry's last lend in an index.
  */
 @SpringBootTest(classes = BackendApplication.class)
 // A database of its own: the rows here name airlocks that do not exist, and a reconciliation of
@@ -209,32 +207,37 @@ class LendingEventsIntegrationTest {
     assertThat(events.seen(space, "hr-contracts", "eric@example.com")).isZero();
   }
 
-  // The reconciliation reads the whole record before each marked transaction commits. A test's
-  // few rows are read cheapest from the table itself, which says nothing of a long record: with
-  // sequential scans priced out, the plan names the index each scan can be served by.
+  // The reconciliation runs modelsSinceLent before each marked transaction commits, and its
+  // subquery once for each borrower_version row: an entry's last lent row must be looked up in the
+  // index, its event among the index's conditions, not sifted from the entry's rows in the table.
+  // No plan shows whether event comes before id, which makes the lookup one descent: V12 does.
+  // The record is the test's own, analysed in its transaction, so the plan rests on no other
+  // test's rows; with sequential scans priced out, its few thousand rows are not simply read whole.
+  // lastOfEachEntry is not asserted: on this record alone the planner read it through
+  // lending_events_airlock, by a small margin of cost.
   @Test
-  void
-      givenTheReconciliationsScans_whenPlannedWithoutSequentialScans_thenTheEntryIndexServesThem() {
-    // Arrange
-    Map<String, String> scans =
-        Map.of(
-            "lastOfEachEntry", LendingEvents.LAST_OF_EACH_ENTRY,
-            "modelsSinceLent", LendingEvents.MODELS_SINCE_LENT);
-
-    // Act: SET LOCAL ends with the transaction, so the setting reaches no other test
-    Map<String, String> plans =
+  void givenARecord_whenModelsSinceLentIsPlanned_thenEachEntrysLastLentIsLookedUpInTheEntryIndex() {
+    // Arrange, then Act, in one transaction that rolls back: the record and the setting end with it
+    String space = unique("hr");
+    List<String> plan =
         transactions.execute(status -> {
+          status.setRollbackOnly();
+          // Arrange
+          aRecord(space);
+          db.sql("ANALYZE lending_events").update();
           db.sql("SET LOCAL enable_seqscan = off").update();
-          Map<String, String> planned = new TreeMap<>();
-          scans.forEach((scan, sql) ->
-              planned.put(
-                  scan, String.join("\n", db.sql("EXPLAIN " + sql).query(String.class).list())));
-          return planned;
+
+          // Act
+          return db.sql("EXPLAIN (COSTS OFF) " + LendingEvents.MODELS_SINCE_LENT)
+              .query(String.class)
+              .list();
         });
 
-    // Assert
-    assertThat(plans)
-        .allSatisfy((scan, plan) -> assertThat(plan).as(scan).contains("lending_events_entry"));
+    // Assert: the subquery's scan, the one that names the table l, and its index conditions
+    assertThat(String.join("\n", plan))
+        .containsPattern(
+            "using lending_events_entry on lending_events l\n"
+                + " +Index Cond: .*\\(event = 'lent'::text\\)");
   }
 
   private static LendingEvent lent(String space, String airlock, List<String> tools) {
@@ -254,6 +257,50 @@ class LendingEventsIntegrationTest {
         null,
         null,
         null);
+  }
+
+  /**
+   * A record as the reconciliation meets it, written in the caller's transaction as the table's
+   * owner. Four lending airlocks are lent to three borrowers each and their tools changed twice,
+   * then five borrowing versions are written forty times each; every second borrower's entry is
+   * withdrawn, lent again and written as often since. Most of its 3,244 rows are borrower_version.
+   */
+  private void aRecord(String space) {
+    String entries = " FROM generate_series(1, 4) AS a, generate_series(1, 3) AS b";
+    String everySecond = " WHERE b % 2 = 0";
+    String lent =
+        "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+            + " borrower, tools) SELECT 'jasmine@example.com', 'lent', ?, 'lending-' || a, 'v1',"
+            + " 'planning', 'borrower-' || b, '[\"read_contract_terms\"]'::jsonb"
+            + entries;
+    String toolsChanged =
+        "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+            + " borrower, tools, tools_before) SELECT 'jasmine@example.com', 'tools_changed', ?,"
+            + " 'lending-' || a, 'v1', 'planning', 'borrower-' || b, '[\"read_contract_terms\","
+            + " \"read_payroll\"]'::jsonb, '[\"read_contract_terms\"]'::jsonb"
+            + entries
+            + ", generate_series(1, 2)";
+    // Ordered so that each round writes every borrowing version once, as models change over time
+    String written =
+        "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+            + " borrower, borrowing_version, models) SELECT 'aisolate', 'borrower_version', ?,"
+            + " 'lending-' || a, 'v1', 'planning', 'borrower-' || b, 'v' || v, '[]'::jsonb"
+            + entries
+            + ", generate_series(1, 40) AS n, generate_series(1, 5) AS v";
+    String withdrawn =
+        "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
+            + " borrower, tools, why) SELECT 'jasmine@example.com', 'withdrawn', ?, 'lending-' ||"
+            + " a, 'v1', 'planning', 'borrower-' || b, '[\"read_contract_terms\","
+            + " \"read_payroll\"]'::jsonb, 'removed'"
+            + entries;
+    List.of(
+            lent,
+            toolsChanged,
+            written + " ORDER BY n, v",
+            withdrawn + everySecond,
+            lent + everySecond,
+            written + everySecond + " ORDER BY n, v")
+        .forEach(step -> db.sql(step).param(space).update());
   }
 
   /** One row, committed by a transaction that holds nothing else. */
