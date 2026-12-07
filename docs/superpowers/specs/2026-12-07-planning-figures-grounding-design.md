@@ -68,8 +68,11 @@ rule. A masked column arrives as `****` and names nothing.
 What it changes in what is proven: "Whom ... the model said it is about agree with the row's labels" now reads, for
 a computed figure, "agree with the row's labels, or name what every row it is computed from holds". It never lets a
 figure be about a row's subject that it is not, nor about the asking user when it is not their row: `self` keeps its
-rule, and a group name is not `self`. It does not prove that the rows are the whole group (no figure proves
-completeness today either: "Jane's personnel cost" is any sum of Jane's cells).
+rule, and a group name is not `self`. A name a row of the same result is about is no group (the review's finding,
+2026-12-07: a contract that names its employee's manager would otherwise let the manager's name pass on it); a
+manager whose own row the tool did not return is the residual, written down in `docs/verification.md`, "Not proven".
+A group column the entity declares would close it, and is beyond this design. It does not prove that the rows are
+the whole group (no figure proves completeness today either: "Jane's personnel cost" is any sum of Jane's cells).
 
 ## 4. Where it is tested
 
