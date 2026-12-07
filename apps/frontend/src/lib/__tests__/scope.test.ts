@@ -136,7 +136,8 @@ describe("writeOwner", () => {
       "data sources",
       { data_sources: [{ id: "hr", url: "jdbc:postgresql://db/hr", secret_ref: "" }] },
     ],
-    // The airlock's Edit without the lending fields: what IdentityForm sends there.
+    // The airlock's Edit, which saves through writeOwner too: what IdentityForm sends there
+    // without the lending fields. Whether it sends no `lending` is IdentityForm.test.ts'.
     [
       "name",
       {

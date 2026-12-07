@@ -371,11 +371,12 @@ describe("IdentityForm of an airlock's lending", () => {
   const render = (
     lending: LendingOption | undefined,
     errors: string[] = [],
-    onSubmit = vi.fn(),
+    stored: Lending | null = LENDING,
   ) => {
+    const onSubmit = vi.fn();
     const html = renderToStaticMarkup(
       createElement(IdentityForm, {
-        initial: { id: "hr", name: "HR", description: "", roles: ["staff"], lending: LENDING },
+        initial: { id: "hr", name: "HR", description: "", roles: ["staff"], lending: stored },
         id: "fixed",
         url: { label: "Airlock URL", path: "/spaces/acme/airlocks/" },
         lists: ["roles"],
@@ -421,13 +422,26 @@ describe("IdentityForm of an airlock's lending", () => {
     // Act
     const { html } = render(OPTION, [error]);
 
-    // Assert: whole, once, inside the lending's fieldset, and counted as its problem
+    // Assert: whole, once, inside the lending's fieldset (each entry's nests in it), and counted
+    // as its problem
     const fields = html.indexOf("<legend");
     expect(fields).toBeGreaterThan(-1);
     expect(html.split(error)).toHaveLength(2);
     expect(html.indexOf(error)).toBeGreaterThan(fields);
-    expect(html.indexOf(error)).toBeLessThan(html.indexOf("</fieldset>"));
+    expect(html.indexOf(error)).toBeLessThan(html.lastIndexOf("</fieldset>"));
     expect(html).toContain(">1 problem<");
+  });
+
+  it("givenAStoredLendingWithNoEntry_whenSubmittedUntouched_thenItGoesBackAsWritten", () => {
+    // Arrange: a deploy may write one; only entries removed by hand make the save send null
+    const stored: Lending = { version: "v1", to: [] };
+    const { onSubmit } = render(OPTION, [], stored);
+
+    // Act
+    columns.at(-1)!.onSubmit();
+
+    // Assert
+    expect((onSubmit.mock.calls[0][0] as Identity).lending).toStrictEqual(stored);
   });
 
   it("givenAServerErrorOfAnotherField_whenShown_thenItStaysUnderItsOwnField", () => {

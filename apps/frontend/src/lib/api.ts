@@ -470,6 +470,22 @@ export const api = {
   },
 };
 
+/**
+ * A read a page does without: null when the backend refused or failed it. A lost sign-in and an
+ * unreachable backend are ApiErrors too, and go on to onApiError, which sends them to the sign-in
+ * and to the down page rather than leave a page that reads as if the backend had answered.
+ */
+export async function orNullWhenRefused<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (e) {
+    if (e instanceof ApiError && !(e instanceof Unauthorized) && !(e instanceof Unreachable)) {
+      return null;
+    }
+    throw e;
+  }
+}
+
 type Show = { banner: (message: string) => void; errors?: (errors: string[]) => void };
 
 export const STALE = "Someone else changed this; reload to see their changes.";

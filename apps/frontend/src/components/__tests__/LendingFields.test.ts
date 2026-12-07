@@ -85,6 +85,9 @@ const ticked = (html: string) =>
   checkboxes(html)
     .filter((input) => input.includes('checked=""'))
     .map(valueOf);
+/** The text of the element with that id, its tags taken out. */
+const textOf = (html: string, id: string) =>
+  (new RegExp(`id="${id}"[^>]*>(.*?)</div>`).exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "");
 
 const WORKFORCE = { space: "finance", airlock: "workforce-cost" };
 const PLANNER = { space: "ops", airlock: "planner" };
@@ -102,7 +105,7 @@ describe("LendingFields' versions", () => {
   it("givenTheAirlocksVersions_whenRendered_thenTheChatVersionsThatAreNoDraftToChooseFrom", () => {
     // Arrange: a gateway runs no tool, a draft and one awaiting approval answer their testers
     // alone; a stopped one may be named, and lends nothing while it runs nothing
-    const value = draftOf(null, OPTION.versions);
+    const value = draftOf(null);
 
     // Act
     const html = render({ value });
@@ -141,16 +144,73 @@ describe("LendingFields' versions", () => {
     expect(html).toContain("not a tool of v10");
   });
 
-  it("givenAStoredVersionThatCannotLend_whenRendered_thenItStaysChosenAndSaysSo", () => {
-    // Arrange: trial is a draft now; the select must not show another version as chosen
-    const stored: Lending = { version: "trial", to: [{ ...WORKFORCE, tools: ["read_payroll"] }] };
+  it("givenAStoredVersionThatCannotLend_whenRendered_thenItStaysChosenAndSaysSoOnce", () => {
+    // Arrange: trial is a draft now, and lists read_contract_terms all the same; the select must
+    // not show another version as chosen
+    const stored: Lending = {
+      version: "trial",
+      to: [{ ...WORKFORCE, tools: ["read_contract_terms"] }],
+    };
 
     // Act
-    const html = render({ stored, value: draftOf(stored, OPTION.versions) });
+    const html = render({ stored, value: draftOf(stored) });
 
-    // Assert
+    // Assert: one note on the version; no tool reads as one trial lacks
     expect(options(html)).toEqual(["paused", "pub", "v1", "v10", "trial"]);
     expect(html).toMatch(/<option value="trial" selected="">trial \(cannot lend\)<\/option>/);
+    expect(html.split("trial cannot lend")).toHaveLength(2);
+    expect(html).not.toContain("not a tool of");
+    expect(ticked(html)).toEqual(["read_contract_terms"]);
+  });
+
+  it("givenANewLending_whenRendered_thenNoVersionIsChosen", () => {
+    // Arrange: the first version by name would be chosen for the person, not by them
+
+    // Act
+    const value = draftOf(null);
+    const html = render({ value });
+
+    // Assert
+    expect(value).toStrictEqual({ version: "", to: [] });
+    expect(html).toMatch(/<option value="" disabled="" selected="">Choose a version<\/option>/);
+  });
+});
+
+describe("LendingFields' accessibility", () => {
+  it("givenProblemsOfTheVersionAndAnEntry_whenRendered_thenEachEntryIsAFieldsetAndItsControlsAreDescribedByThem", () => {
+    // Arrange
+    const errors = [
+      "lending.version v9 is no version of this airlock",
+      "lending.to[1].tools read_payroll is not a tool of version v2",
+    ];
+
+    // Act
+    const html = render({ stored: STORED, value: STORED, errors });
+
+    // Assert: entries told apart by their legend
+    expect([...html.matchAll(/<legend[^>]*>([^<]+)/g)].map((m) => m[1])).toEqual([
+      "Lending",
+      "Borrowing airlock 1",
+      "Borrowing airlock 2",
+    ]);
+    // The version select is described by the version's problem
+    const select = html.match(/<select[^>]*>/)?.[0] ?? "";
+    const describedBy = /aria-describedby="([^"]*)"/.exec(select)?.[1].split(" ") ?? [];
+    expect(describedBy).toContain("field-lending-error");
+    expect(textOf(html, "field-lending-error")).toContain(errors[0]);
+    // Each control of the second entry by its problem, and its ticks marked invalid
+    const second = checkboxes(html).filter((input) => input.includes('id="field-lending-1-'));
+    expect(second.length).toBeGreaterThan(0);
+    for (const input of second) {
+      expect(input).toContain('aria-describedby="field-lending-1-error"');
+      expect(input).toContain('aria-invalid="true"');
+    }
+    expect(html).toMatch(/<input[^>]*id="field-lending-1-space"[^>]*>/);
+    expect(html.match(/<input[^>]*id="field-lending-1-space"[^>]*>/)?.[0]).toContain(
+      'aria-describedby="field-lending-1-error"',
+    );
+    expect(textOf(html, "field-lending-1-error")).toContain(errors[1]);
+    expect(textOf(html, "field-lending-0-error")).toBe("");
   });
 });
 
@@ -196,7 +256,7 @@ describe("what a save of the lending sends", () => {
     const value: Lending = { version: "v1", to: [] };
 
     // Act
-    const sent = lendingOf(value);
+    const sent = lendingOf(value, STORED);
     const html = render({ stored: STORED, value });
 
     // Assert: null withdraws every entry, and the form says so before it is sent
@@ -224,15 +284,22 @@ describe("what a save of the lending sends", () => {
     else expect(html).not.toContain("Saving withdraws");
   });
 
-  it("givenAnUntouchedLending_whenSubmitted_thenTheStoredBlockGoesBack", () => {
+  it.each<[string, Lending | null]>([
+    ["WithEntries", STORED],
+    // A deploy may write a block with no entry: it goes back as written, not as null
+    ["WithNoEntry", { version: "v1", to: [] }],
+    ["None", null],
+  ])("givenAnUntouchedLending%s_whenSubmitted_thenExactlyTheStoredBlockGoesBack", (_, stored) => {
     // Arrange
-    const value = draftOf(STORED, OPTION.versions);
+    const value = draftOf(stored);
 
     // Act
-    const sent = lendingOf(value);
+    const sent = lendingOf(value, stored);
+    const html = render({ stored, value });
 
     // Assert
-    expect(sent).toStrictEqual(STORED);
+    expect(sent).toStrictEqual(stored);
+    expect(html).not.toContain("Saving withdraws");
   });
 
   it("givenTypedIdsWithSpaces_whenSubmitted_thenTheyAreTrimmed", () => {
@@ -243,7 +310,7 @@ describe("what a save of the lending sends", () => {
     };
 
     // Act
-    const sent = lendingOf(value);
+    const sent = lendingOf(value, null);
 
     // Assert
     expect(sent).toStrictEqual({
@@ -256,7 +323,7 @@ describe("what a save of the lending sends", () => {
 describe("LendingFields' help", () => {
   it("givenTheFields_whenRendered_thenTheHelpSaysWhereTheRowsGoAndLinksTheLendingPage", () => {
     // Arrange / Act
-    const html = render({ value: draftOf(null, OPTION.versions) });
+    const html = render({ value: draftOf(null) });
 
     // Assert
     expect(html).toContain("another team's airlock, its handlers and its model");

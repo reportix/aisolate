@@ -1,6 +1,13 @@
 import { ApiError, Unauthorized, Unreachable } from "@aisolate/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STALE, api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError } from "../api";
+import {
+  STALE,
+  api,
+  clusterReasonOfLastWrite,
+  clusterTookLastWrite,
+  onApiError,
+  orNullWhenRefused,
+} from "../api";
 import { forgetAndLogin } from "../auth";
 import { reportDown } from "../connection";
 import type { ExportFormat } from "../audit";
@@ -660,6 +667,37 @@ describe("an airlock's lending", () => {
     // Assert
     const [, init] = call();
     expect(JSON.parse(init.body as string).lending).toStrictEqual(lending);
+  });
+});
+
+describe("orNullWhenRefused", () => {
+  it.each<[string, Error, "null" | "rejected"]>([
+    ["ARefusal", new ApiError(403, "Forbidden"), "null"],
+    ["AServerError", new ApiError(500, "Internal Server Error"), "null"],
+    // These two are ApiErrors too, and onApiError's to route: to sign-in and to the down page
+    ["ALostSignIn", new Unauthorized(), "rejected"],
+    ["AnOutage", new Unreachable("server"), "rejected"],
+    ["AnythingElse", new TypeError("boom"), "rejected"],
+  ])("given%s_whenRead_thenNullOnlyForWhatTheBackendRefused", async (_, failure, outcome) => {
+    // Arrange
+    const read = Promise.reject(failure);
+
+    // Act
+    const result = orNullWhenRefused(read).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+
+    // Assert
+    expect(await result).toStrictEqual(outcome === "null" ? { value: null } : { error: failure });
+  });
+
+  it("givenARead_whenItAnswers_thenItsAnswer", async () => {
+    // Arrange / Act
+    const result = await orNullWhenRefused(Promise.resolve({ moves: [] }));
+
+    // Assert
+    expect(result).toStrictEqual({ moves: [] });
   });
 });
 

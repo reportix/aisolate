@@ -8,11 +8,12 @@ import { IdentityForm } from "@/components/IdentityForm";
 import { lendingVersionsOf } from "@/components/LendingFields";
 import { EntityLoading, PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
-import { api } from "@/lib/api";
+import { api, orNullWhenRefused } from "@/lib/api";
 import { dataErrorMessage } from "@/lib/audit";
 import { mayChange } from "@/lib/roles";
-import { airlockFormOf, toolsOpenLine, useSave } from "@/lib/scope";
+import { toolsOpenLine, useSave, writeOwner } from "@/lib/scope";
 import { clock } from "@/lib/time";
+import type { Airlock } from "@/lib/types";
 import { AirlockContext } from "@/lib/useAirlock";
 import { useLoad } from "@/lib/useLoad";
 import { subscribeOverview } from "@/lib/useOverview";
@@ -42,12 +43,13 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
     "Could not load the airlock",
   );
   // What moving the lending would take from whom, read when Edit opens rather than on every visit:
-  // the answer counts a month of calls. Unread, the form shows no lending fields, and its save
-  // sends the airlock's block back as read (airlockFormOf), so nothing is withdrawn.
+  // the answer counts a month of calls. A read the backend refuses or fails leaves the form without
+  // the lending fields, under a banner, and its save sends the airlock's block back as read
+  // (writeOwner), so nothing is withdrawn; a lost sign-in or an outage goes where onApiError sends it.
   const { data: lent } = useLoad(
     editing ? `${spaceId}/${id}/lending/${saves}` : "",
     async (t) =>
-      editing ? { overview: await api.lending.get(t, spaceId, id).catch(() => null) } : null,
+      editing ? { overview: await orNullWhenRefused(api.lending.get(t, spaceId, id)) } : null,
     "Could not load what this airlock lends",
   );
   const { errors, setErrors, busy, save } = useSave(setBanner);
@@ -121,15 +123,12 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
           busy={busy}
           onSubmit={(identity) =>
             void save(
-              (t) =>
-                api.airlocks.update(
-                  t,
-                  spaceId,
-                  { ...airlockFormOf(airlock), ...identity },
-                  airlock.updated_at,
-                ),
+              // As every tab's save: the airlock as read, the form's fields over it, so its lending
+              // goes back unless the form sends its own (scope.test.ts pins it).
+              (t) => writeOwner(t, { spaceId, airlockId: id, space, airlock }, identity),
               (saved) => {
-                setData({ ...data, airlock: saved });
+                // The route names the airlock, so writeOwner answers the airlock.
+                setData({ ...data, airlock: saved as Airlock });
                 setEditing(false);
               },
             )

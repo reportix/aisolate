@@ -126,7 +126,7 @@ export function IdentityForm({
     toolCallers: initial.tool_callers ?? [],
     keep: initial.conversations?.keep ?? false,
     days: initial.conversations?.retention_days?.toString() ?? "",
-    lending: draftOf(initial.lending ?? null, lending?.versions ?? []),
+    lending: draftOf(initial.lending ?? null),
   });
   const showsConversations = initial.conversations !== undefined;
   // The host is the browser's; the server renders none, so hydration matches.
@@ -156,7 +156,7 @@ export function IdentityForm({
           ...(lists.includes("roles") && { roles: draft.roles }),
           ...(lists.includes("toolCallers") && { tool_callers: draft.toolCallers }),
           ...(showsConversations && { conversations: conversationsOf(draft.keep, draft.days) }),
-          ...(lending && { lending: lendingOf(draft.lending) }),
+          ...(lending && { lending: lendingOf(draft.lending, initial.lending ?? null) }),
         })
       }
       busy={busy}

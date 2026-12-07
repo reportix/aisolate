@@ -140,7 +140,7 @@ type Route = { spaceId: string; airlockId?: string; space: Space | null; airlock
  * PUTs the whole owner the route names with `part` replaced: the airlock under airlocks/[id], else
  * the space, never the other one because it loaded first.
  */
-export function writeOwner(t: string, route: Route, part: Part) {
+export function writeOwner(t: string, route: Route, part: Part): Promise<Space | Airlock> {
   const { spaceId, airlockId, space, airlock } = route;
   if (airlockId) {
     if (!airlock) return Promise.reject(new Error("The airlock has not loaded yet"));

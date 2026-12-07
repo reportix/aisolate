@@ -37,28 +37,28 @@ export const lendingVersionsOf = (versions: AirlockVersion[]): LendingOption["ve
 
 /**
  * The lending as the form edits it: a copy of the stored one, never changed by opening the form,
- * or a new one on the first version it may name, with no entry.
+ * or a new one with no version chosen, so the person picks it on purpose, and no entry.
  */
-export const draftOf = (stored: Lending | null, versions: LendingOption["versions"]): Lending =>
+export const draftOf = (stored: Lending | null): Lending =>
   stored
     ? { version: stored.version, to: stored.to.map((e) => ({ ...e, tools: [...e.tools] })) }
-    : { version: versions[0]?.version ?? "", to: [] };
+    : { version: "", to: [] };
 
 /**
- * What a save sends: null with no entry, which withdraws every entry; else the version and the
- * entries, their ids trimmed as every form trims what is typed.
+ * What a save sends: the version and the entries, their ids trimmed as every form trims what is
+ * typed. With no entry, null when the stored lending had entries, which withdraws every one: only
+ * removing them by hand gets there, and the form says so first. A stored block with no entry,
+ * which a deploy may write, goes back as written, with the version the form holds.
  */
-export const lendingOf = (draft: Lending): Lending | null =>
-  draft.to.length === 0
-    ? null
-    : {
-        version: draft.version,
-        to: draft.to.map((e) => ({
-          space: e.space.trim(),
-          airlock: e.airlock.trim(),
-          tools: e.tools,
-        })),
-      };
+export const lendingOf = (draft: Lending, stored: Lending | null): Lending | null => {
+  if (draft.to.length === 0) {
+    return stored && stored.to.length === 0 ? { version: draft.version, to: [] } : null;
+  }
+  return {
+    version: draft.version,
+    to: draft.to.map((e) => ({ space: e.space.trim(), airlock: e.airlock.trim(), tools: e.tools })),
+  };
+};
 
 /** A borrowing airlock as the lending's pages name it: finance/workforce-cost. */
 const named = (b: Borrower) => `${b.space}/${b.airlock}`;
@@ -72,7 +72,7 @@ const namesOf = (borrowers: Borrower[]) => borrowers.map(named).join(", ");
 function withdrawalOf(stored: Lending | null, draft: Lending): string | null {
   const before = stored?.to ?? [];
   if (before.length === 0) return null;
-  const sent = lendingOf(draft)?.to ?? [];
+  const sent = lendingOf(draft, stored)?.to ?? [];
   if (sent.length === 0) return "Saving withdraws every tool this airlock lends.";
   const gone = before.filter(
     (e) => !sent.some((s) => s.space === e.space && s.airlock === e.airlock),
@@ -147,8 +147,9 @@ type Props = {
  * An airlock's lending in its Edit: the version whose tools it lends, from its chat versions that
  * are no draft, and an entry per borrowing airlock, with its space and the tools lent to it,
  * ticked among the version's own. A tool an entry holds that the version does not list stays
- * ticked and says so, so it can be taken off; nothing is dropped unless a person takes it off,
- * and what the save withdraws is said before it is sent.
+ * ticked and says so, so it can be taken off, and a stored version that can lend no more stays
+ * chosen with one note on it; nothing is dropped unless a person takes it off, and what the save
+ * withdraws is said before it is sent.
  */
 export function LendingFields({ option, stored, value, onChange, control, errors }: Props) {
   const { id } = control;
@@ -159,6 +160,9 @@ export function LendingFields({ option, stored, value, onChange, control, errors
     onInput: control.onInput,
   };
   const offered = option.versions.map((v) => v.version);
+  // A version named that cannot lend (gone, a draft again, a gateway) has no tools to tick among:
+  // one note on it, rather than every ticked tool reading as one it lacks.
+  const cannotLend = value.version !== "" && !offered.includes(value.version);
   const tools = option.versions.find((v) => v.version === value.version)?.tools ?? [];
   const setEntry = (i: number, entry: Lending["to"][number]) =>
     onChange({ ...value, to: value.to.map((e, j) => (j === i ? entry : e)) });
@@ -171,7 +175,14 @@ export function LendingFields({ option, stored, value, onChange, control, errors
     const at = entryOf(e);
     return at === null || at >= value.to.length;
   });
-  const moves = moveLines(option.moves, stored, value.version);
+  const notes = [
+    ...(cannotLend
+      ? [
+          `${value.version} cannot lend: a lending names a chat version of this airlock that is no draft.`,
+        ]
+      : []),
+    ...moveLines(option.moves, stored, value.version),
+  ];
   const withdrawal = withdrawalOf(stored, value);
 
   return (
@@ -198,6 +209,8 @@ export function LendingFields({ option, stored, value, onChange, control, errors
         </label>
         <select
           {...control}
+          // Its problems, then what choosing it means, then the help.
+          aria-describedby={`${id}-error ${id}-note ${id}-help`}
           className={fieldClass}
           value={value.version}
           onChange={(e) => onChange({ ...value, version: e.target.value })}
@@ -213,25 +226,34 @@ export function LendingFields({ option, stored, value, onChange, control, errors
             </option>
           ))}
           {/* The stored version stays chosen when it can lend no more, rather than show another. */}
-          {value.version !== "" && !offered.includes(value.version) && (
-            <option value={value.version}>{`${value.version} (cannot lend)`}</option>
-          )}
+          {cannotLend && <option value={value.version}>{`${value.version} (cannot lend)`}</option>}
         </select>
         <Problems id={`${id}-error`} items={loose} />
-        {moves.length > 0 && (
-          <ul className="grid gap-0.5 text-xs text-warn">
-            {moves.map((m) => (
-              <li key={m}>{m}</li>
-            ))}
-          </ul>
-        )}
+        <div id={`${id}-note`} className="empty:hidden">
+          {notes.length > 0 && (
+            <ul className="grid gap-0.5 text-xs text-warn">
+              {notes.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
       {value.to.map((entry, i) => {
-        const ticks = [...tools, ...entry.tools.filter((t) => !tools.includes(t))];
+        const ticks = cannotLend
+          ? entry.tools
+          : [...tools, ...entry.tools.filter((t) => !tools.includes(t))];
         const at = `${id}-${i}`;
+        const mine = errors.filter((e) => entryOf(e) === i);
+        // Each control described by its entry's problems, and marked by those naming its part.
+        const about = (part: "space" | "airlock" | "tools") => ({
+          "aria-describedby": `${at}-error`,
+          "aria-invalid": mine.some((e) => e.startsWith(`lending.to[${i}].${part}`)) || undefined,
+        });
         return (
           // Entries have no id of their own; every value they show is the draft's.
-          <div key={i} className="grid gap-3 rounded border border-hairline p-3">
+          <fieldset key={i} className="grid gap-3 rounded border border-hairline p-3">
+            <legend className="px-1 text-sm font-medium text-ink">{`Borrowing airlock ${i + 1}`}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-1">
                 <label htmlFor={`${at}-space`} className="text-sm font-medium text-ink">
@@ -239,6 +261,7 @@ export function LendingFields({ option, stored, value, onChange, control, errors
                 </label>
                 <input
                   {...edits}
+                  {...about("space")}
                   id={`${at}-space`}
                   className={fieldClass}
                   placeholder="the borrowing airlock's space"
@@ -252,6 +275,7 @@ export function LendingFields({ option, stored, value, onChange, control, errors
                 </label>
                 <input
                   {...edits}
+                  {...about("airlock")}
                   id={`${at}-airlock`}
                   className={fieldClass}
                   placeholder="its id"
@@ -268,6 +292,7 @@ export function LendingFields({ option, stored, value, onChange, control, errors
                 <label key={tool} className="flex items-start gap-2">
                   <input
                     {...edits}
+                    {...about("tools")}
                     id={`${at}-tool-${k}`}
                     type="checkbox"
                     value={tool}
@@ -284,7 +309,7 @@ export function LendingFields({ option, stored, value, onChange, control, errors
                   />
                   <span className="grid gap-0.5">
                     <span className="text-sm font-medium">{tool}</span>
-                    {!tools.includes(tool) && (
+                    {!cannotLend && !tools.includes(tool) && (
                       <span className="text-xs text-error">
                         {value.version ? `not a tool of ${value.version}` : "no version chosen"}
                       </span>
@@ -294,23 +319,25 @@ export function LendingFields({ option, stored, value, onChange, control, errors
               ))}
               {ticks.length === 0 && (
                 <p className="text-sm text-ink-tertiary">
-                  {value.version
-                    ? `${value.version} lists no tool of its own.`
-                    : "Choose the version first."}
+                  {value.version === ""
+                    ? "Choose the version first."
+                    : cannotLend
+                      ? "Choose a version that can lend."
+                      : `${value.version} lists no tool of its own.`}
                 </p>
               )}
             </div>
-            <Problems items={errors.filter((e) => entryOf(e) === i)} />
+            <Problems id={`${at}-error`} items={mine} />
             <div>
               <Button
                 variant="secondary"
-                aria-label={`Remove entry ${i + 1}`}
+                aria-label={`Remove borrowing airlock ${i + 1}`}
                 onClick={() => setEntries(value.to.filter((_, j) => j !== i))}
               >
                 Remove
               </Button>
             </div>
-          </div>
+          </fieldset>
         );
       })}
       <div>
