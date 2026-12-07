@@ -257,11 +257,7 @@ class LendingRecordIntegrationTest {
     // Arrange: guest built p1 from v1 with export_payslips, jasmine published it, and it lends
     Lender lender = lender();
     String airlock = lender.airlock();
-    built(airlock, "p1", PAYSLIPS);
-    ok(lab.step(guest, LENDERS, airlock, "p1", "ask", null));
-    HttpResponse<String> read =
-        lab.get(jasmine, BuildLab.versionsOf(LENDERS) + "/" + airlock + "/p1");
-    ok(lab.approve(jasmine, LENDERS, airlock, "p1", JSON.readTree(read.body())));
+    published(airlock, "p1", PAYSLIPS);
     lent(lender, lending("p1", entry(BORROWERS, "workforce-cost", PAYSLIPS)));
 
     // Act
@@ -279,6 +275,27 @@ class LendingRecordIntegrationTest {
         lender.lent(JASMINE, "p1", wc(), PAYSLIPS),
         lender.withdrawn(JASMINE, "p1", wc(), PAYSLIPS, "version"),
         lender.lent(JASMINE, "p1", wc(), PAYSLIPS));
+  }
+
+  // The withdrawal marks its transaction: unmarked, the entry would stay recorded as lent until the
+  // next marked commit anywhere, under that commit's actor, or the schedule's, as aisolate. Its
+  // builder withdraws it here, so the row's actor is not the lending's developer.
+  @Test
+  void givenAPublishedBuiltLendingVersion_whenWithdrawn_thenWithdrawnVersionAsWhoWithdrew() {
+    // Arrange: guest built p1 from v1 with export_payslips, jasmine published it, and it lends
+    Lender lender = lender();
+    String airlock = lender.airlock();
+    published(airlock, "p1", PAYSLIPS);
+    lent(lender, lending("p1", entry(BORROWERS, "workforce-cost", PAYSLIPS)));
+
+    // Act: by its builder, whom the step admits beside a developer of the space and the admin
+    ok(lab.step(guest, LENDERS, airlock, "p1", "withdraw", null));
+
+    // Assert: the block still names p1, which runs nothing any more
+    assertRecord(
+        lender,
+        lender.lent(JASMINE, "p1", wc(), PAYSLIPS),
+        lender.withdrawn(GUEST, "p1", wc(), PAYSLIPS, "version"));
   }
 
   @Test
@@ -579,28 +596,10 @@ class LendingRecordIntegrationTest {
     // Arrange: the borrowing airlock's v1, with code, opened for building
     Lender lender = lender();
     String wc = borrower(BORROWERS);
-    lent(lender, lending("v1", entry(BORROWERS, wc, READ)));
-    ok(
-        lab.deploy(
-            BORROWERS,
-            BORROWING_PROJECT.formatted(wc, "v1", lender.tool("read_records")),
-            jasmine));
-    assertThat(lab.setOpened(jasmine, BORROWERS, wc, "v1", true).statusCode()).isEqualTo(200);
+    openedBorrowing(lender, wc);
 
     // Act: guest's draft keeps the borrowed tool and answers with the airlock's qwen
-    HttpResponse<String> built =
-        lab.build(
-            guest,
-            BORROWERS,
-            new BuildFormDTO(
-                wc,
-                "v1",
-                "d1",
-                "Costs.",
-                "qwen",
-                "You estimate costs.",
-                List.of(lender.tool("read_records")),
-                List.of("eric@example.com")));
+    HttpResponse<String> built = lab.build(guest, BORROWERS, draft(lender, wc));
 
     // Assert
     assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
@@ -611,6 +610,76 @@ class LendingRecordIntegrationTest {
         lender.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)),
         lender.borrowerVersion(
             GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", QWEN))));
+  }
+
+  // A draft's save marks its transaction: unmarked, the draft would answer with the new model
+  // unrecorded until the next marked commit anywhere, under that commit's actor, or the
+  // schedule's, as aisolate. Its builder is the one caller the save admits.
+  @Test
+  void
+      givenAnOpenedBorrowingVersion_whenABuilderSavesTheirDraftWithAnotherModel_thenBorrowerVersionAsTheBuilder() {
+    // Arrange: guest's d1 of the borrowing airlock's v1 answers with the airlock's qwen
+    Lender lender = lender();
+    String wc = borrower(BORROWERS);
+    openedBorrowing(lender, wc);
+    BuildFormDTO draft = drafted(lender, wc);
+
+    // Act: the same draft, answering with its space's granite
+    HttpResponse<String> saved =
+        lab.save(guest, BORROWERS, wc, "d1", draft.withLlm("granite"), null);
+
+    // Assert
+    ok(saved);
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    assertRecord(
+        lender,
+        lender.lent(JASMINE, "v1", borrower, READ),
+        lender.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE)),
+        lender.borrowerVersion(
+            GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", QWEN))),
+        lender.borrowerVersion(GUEST, "v1", borrower, "d1", List.of(GRANITE)));
+  }
+
+  // A stopped version runs nothing, so the airlock's save that changes its model writes nothing
+  // for it, and the restart, which runs it again, is what makes the new model one it answers with.
+  // The restart marks its transaction: unmarked, the model would wait for the next marked commit
+  // anywhere, or the schedule's aisolate. A builder stops only a draft or a request, never a
+  // published version, and the restart is their step alone.
+  @Test
+  void
+      givenAStoppedBorrowingBuiltVersion_whenItsModelChangedWhileStoppedAndItIsRestarted_thenBorrowerVersionAsWhoRestarted() {
+    // Arrange: guest's d1 answers with the airlock's qwen and is stopped; jasmine then gives that
+    // qwen another model, which writes no row
+    Lender lender = lender();
+    String wc = borrower(BORROWERS);
+    openedBorrowing(lender, wc);
+    drafted(lender, wc);
+    ok(lab.step(guest, BORROWERS, wc, "d1", "stop", null));
+    ok(
+        lab.put(
+            jasmine,
+            "/v1/spaces/" + BORROWERS + "/airlocks/" + wc,
+            BORROWER.formatted(wc, "qwen3.6:35b")));
+    Borrower borrower = new Borrower(BORROWERS, wc);
+    LendingEvent lentRow = lender.lent(JASMINE, "v1", borrower, READ);
+    LendingEvent deployedRow =
+        lender.borrowerVersion(JASMINE, "v1", borrower, "v1", List.of(GRANITE));
+    LendingEvent builtRow =
+        lender.borrowerVersion(
+            GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", QWEN)));
+    assertRecord(lender, lentRow, deployedRow, builtRow);
+
+    // Act
+    ok(lab.step(guest, BORROWERS, wc, "d1", "restart", null));
+
+    // Assert
+    assertRecord(
+        lender,
+        lentRow,
+        deployedRow,
+        builtRow,
+        lender.borrowerVersion(
+            GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", "qwen3.6:35b"))));
   }
 
   @Test
@@ -813,6 +882,37 @@ class LendingRecordIntegrationTest {
     assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
   }
 
+  /** {@link #built}, asked for publication by guest and published by jasmine as she read it. */
+  private void published(String airlock, String version, List<String> tools) {
+    built(airlock, version, tools);
+    ok(lab.step(guest, LENDERS, airlock, version, "ask", null));
+    HttpResponse<String> read =
+        lab.get(jasmine, BuildLab.versionsOf(LENDERS) + "/" + airlock + "/" + version);
+    ok(lab.approve(jasmine, LENDERS, airlock, version, JSON.readTree(read.body())));
+  }
+
+  /**
+   * The lender's v1 lends read_records to the borrowing airlock, whose v1, with code, borrows it
+   * and is opened for building.
+   */
+  private void openedBorrowing(Lender lender, String wc) {
+    lent(lender, lending("v1", entry(BORROWERS, wc, READ)));
+    ok(
+        lab.deploy(
+            BORROWERS,
+            BORROWING_PROJECT.formatted(wc, "v1", lender.tool("read_records")),
+            jasmine));
+    assertThat(lab.setOpened(jasmine, BORROWERS, wc, "v1", true).statusCode()).isEqualTo(200);
+  }
+
+  /** {@link #draft}, built by guest: the test's setup, which must go through. */
+  private BuildFormDTO drafted(Lender lender, String wc) {
+    BuildFormDTO draft = draft(lender, wc);
+    HttpResponse<String> built = lab.build(guest, BORROWERS, draft);
+    assertThat(built.statusCode()).as(built.body()).isEqualTo(201);
+    return draft;
+  }
+
   /** A chat version of the borrowing airlock saved in the AIsolate UI, listing those tools. */
   private void borrowing(
       String space, String airlock, String version, String llm, String... tools) {
@@ -879,6 +979,22 @@ class LendingRecordIntegrationTest {
         + "\",\"tools\":"
         + JSON.writeValueAsString(tools)
         + "}";
+  }
+
+  /**
+   * guest's draft d1 of the borrowing airlock's v1, as the build sends it: it keeps the borrowed
+   * tool and answers with the airlock's qwen.
+   */
+  private static BuildFormDTO draft(Lender lender, String wc) {
+    return new BuildFormDTO(
+        wc,
+        "v1",
+        "d1",
+        "Costs.",
+        "qwen",
+        "You estimate costs.",
+        List.of(lender.tool("read_records")),
+        List.of("eric@example.com"));
   }
 
   private static String versionForm(String version, String llm, String... tools) {
