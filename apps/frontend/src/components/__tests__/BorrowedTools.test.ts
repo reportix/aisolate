@@ -33,10 +33,11 @@ describe("BorrowedTools", () => {
     expect(html).not.toMatch(/does not exist|no such|href=/);
   });
 
-  it.each<[string, Parameters<typeof BorrowedTools>[0]["errors"]]>([
-    ["NoErrors", []],
-    ["AList", null],
-  ])("givenABorrowedToolWithout%s_whenRendered_thenItsErrorsCellIsNone", (_, errors) => {
+  it.each<[string, Parameters<typeof BorrowedTools>[0]["errors"], string]>([
+    // None counted, which is not the same as none known: the backend could not read them
+    ["NoErrors", [], "none"],
+    ["ErrorsTheBackendCouldNotRead", null, "unknown"],
+  ])("givenABorrowedToolWith%s_whenRendered_thenItsErrorsCellSaysSo", (_, errors, cell) => {
     // Arrange
     const borrowed = [{ name: "budget/read_budget", airlock: "budget", lent: true }];
 
@@ -44,7 +45,8 @@ describe("BorrowedTools", () => {
     const html = render({ borrowed, errors });
 
     // Assert
-    expect(html).toContain(">none<");
+    expect(html).toContain(`>${cell}<`);
+    expect(html).not.toContain(`>${cell === "none" ? "unknown" : "none"}<`);
   });
 
   it("givenAVersionThatBorrowsNothing_whenRendered_thenNoSection", () => {

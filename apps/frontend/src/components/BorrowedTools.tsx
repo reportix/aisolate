@@ -2,9 +2,9 @@ import { Muted, Section, Table, Td, Th, Tr } from "@aisolate/ui";
 import { toolErrorLabel } from "@/lib/audit";
 import type { Borrowed, BorrowedErrors } from "@/lib/types";
 
-/** "lending airlock unreachable: 3, call limit reached: 1"; none when it has no errors. */
-function wordsOf(airlock: string, errors: BorrowedErrors[] | null): string | null {
-  const counts = Object.entries(errors?.find((e) => e.airlock === airlock)?.errors ?? {});
+/** "lending airlock unreachable: 3, call limit reached: 1"; null when it has no errors. */
+function countsOf(airlock: string, errors: BorrowedErrors[]): string | null {
+  const counts = Object.entries(errors.find((e) => e.airlock === airlock)?.errors ?? {});
   return counts.length
     ? counts.map(([word, n]) => `${toolErrorLabel(word)}: ${n}`).join(", ")
     : null;
@@ -14,7 +14,8 @@ function wordsOf(airlock: string, errors: BorrowedErrors[] | null): string | nul
  * The tools the version borrows, each with its lending airlock and whether it is lent now; nothing
  * for a version that borrows none. A tool that is not lent reads "no" and no more: the page never
  * says why, nor looks the airlock up. The errors are counted per lending airlock, not per tool, so
- * each tool of an airlock shows that airlock's.
+ * each tool of an airlock shows that airlock's. Errors the backend could not read (null) are
+ * "unknown", never "none", which would say that nothing failed.
  */
 export function BorrowedTools({
   borrowed,
@@ -40,14 +41,16 @@ export function BorrowedTools({
         </thead>
         <tbody>
           {borrowed.map((b) => {
-            const words = wordsOf(b.airlock, errors);
+            const counts = errors === null ? null : countsOf(b.airlock, errors);
             return (
               <Tr key={b.name}>
                 {/* The name is `<airlock>/<tool>`: the tool is what follows the airlock's own id */}
                 <Td>{b.name.slice(b.airlock.length + 1)}</Td>
                 <Td>{b.airlock}</Td>
                 <Td>{b.lent ? "yes" : "no"}</Td>
-                <Td className="whitespace-normal!">{words ?? <Muted>none</Muted>}</Td>
+                <Td className="whitespace-normal!">
+                  {counts ?? <Muted>{errors === null ? "unknown" : "none"}</Muted>}
+                </Td>
               </Tr>
             );
           })}
