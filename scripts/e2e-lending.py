@@ -1123,8 +1123,8 @@ class Run:
                          f"and {self.java.borrowed} true")
         now = await self.not_lent_count()
         if now != counted + 1:
-            raise Failed(f"the version answer counts {now} not_lent of {p.airlock} over the last day, {counted} before "
-                         f"the ask: not one more ({short(version.get('borrowed_errors'))})")
+            raise Failed(f"the version answer counts {now} not_lent of {p.airlock} since the version was created, "
+                         f"{counted} before the ask: not one more ({short(version.get('borrowed_errors'))})")
         return (f"{p.airlock} deployed without the entry: one withdrawn, why removed (row {rows[0]['id']}); the "
                 f"Secrets no longer name it and the kubelet had {KUBELET} s, {took:.0f} s in all; the answer holds "
                 f"{json.dumps(wanted)}, its line's unavailable {json.dumps(unavailable)}; the version answer: "

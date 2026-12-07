@@ -273,8 +273,8 @@ export type AirlockVersion = {
    */
   borrowed: Borrowed[];
   /**
-   * The last 24 hours' failed borrowed calls and unavailable tools, by lending airlock; `[]` when
-   * there are none, null on a list's version and when the backend could not read them.
+   * The failed borrowed calls and unavailable tools of the last 24 hours, none from before the version
+   * was created, by lending airlock; `[]` when there are none, null on a list's version and when the backend could not read them.
    */
   borrowed_errors: BorrowedErrors[] | null;
   /** Whether a developer opened it for building: its space's builders build versions from it. */
@@ -516,6 +516,9 @@ export type LendingEvent = {
   models: LendingModel[] | null;
   /** On `withdrawn` only. */
   why: "removed" | "version" | "deleted" | null;
-  /** For a developer of the space, whether the row is new to them; null for the admin and the auditor. */
+  /**
+   * For a developer of the space, whether the row is new to them; null for the admin and the auditor
+   * (an auditor who develops the space included) and for a developer whose token carries no e-mail.
+   */
   unseen: boolean | null;
 };

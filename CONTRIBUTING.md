@@ -153,6 +153,12 @@ demo users realm needs `agents`, a person whose e-mail is a row of the template'
 lending airlock does. No token, and no lending's secret, is on a command line or in its output. Lint the scripts with
 `uvx ruff@0.17.6 check scripts/`.
 
+Both lending scripts share their helpers in `scripts/lending_e2e.py`, which is stdlib-only, and its tests
+(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. A lending failure ends a run's step at once and is never
+asked again: a borrowed `tool_error`, a borrowed call with neither evidence nor error, any `error` frame, or a borrowed
+error or `unavailable` on the exchange line. An ask is made again only for the model's own choices (an own tool that
+failed on its arguments, a tool not called, rows not cited).
+
 `scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
 airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
 through its airlock's `PUT` and a Python one that lends through a deploy of its project with a `lending` block, and one

@@ -1150,8 +1150,9 @@ a row joins the transaction of its step. A reconciliation writes it just before 
 commits, and the backend's schedule writes it again every five minutes, as `aisolate`, so a path that forgot to mark its
 transaction is recorded within five minutes. It outlives the airlocks it names. The admin, the auditor and the space's
 developers read it ([API, The lending endpoints](api.md#the-lending-endpoints)), and it holds no question, answer or
-argument: on a `borrower_version` row a developer of the lending space reads `actor: null`,
-since the lending team is told which version of the borrowing airlock answers with which model, and never who saved it.
+argument: on a `borrower_version` row a developer of the lending space reads `actor: null` whatever their token carries
+and the admin and the auditor, an auditor who also develops the space included, read it as stored, since the lending
+team is told which version of the borrowing airlock answers with which model, and never who saved it.
 
 `borrower_version` is how the lending team learns that its rows reach a new model, whatever save caused it. The record
 does not know the models a handler names at run time (`aisolate.llm("…")`), only the model that answers the version.

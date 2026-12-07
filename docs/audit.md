@@ -316,9 +316,12 @@ nothing on it tells which. A refusal for a reason a gateway alone gives (`invali
 auditor or a developer of its space.
 
 **Lending on the page.** A `tool_call` or `refusal` line of a lending airlock names the borrowing airlock, **Lent to**
-`<space>/<airlock>` (the `borrower` field), and a refusal there says it was refused at the lending entry, not at the
-door, for a call from that airlock. On an exchange line of a borrowing airlock, a borrowed call's row in **Tools** names
-its lending airlock, `lent by <space>/<airlock>` when the line gives the space, else `lent by <airlock>` (`lender`),
+`<space>/<airlock>/<version>` (the `borrower` field), with the note "version as the borrowing airlock states it", and a
+refusal there says it was refused at the lending entry, not at the door, for a call from that airlock, in the same
+words. The version shows only when the line gives the space, the airlock and the version all as text; otherwise the
+airlock alone. On an exchange line of a borrowing airlock, a borrowed call's row in **Tools** names
+its lending airlock, `lent by <space>/<airlock>/<version>` when the line gives the space, the airlock and the version,
+else `lent by <airlock>` (`lender`),
 with its error when it failed, and the borrowed tools the exchange could not offer (`unavailable`) are listed under the
 tools, each as `<airlock>/<tool>: <error>`. The page tells each error by a short label, as the version's **Tools** page
 counts them, not in the words the chat said to the asker at the time: `not_lent`, "not lent"; `lender_unreachable`,
