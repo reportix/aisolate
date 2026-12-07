@@ -1,0 +1,82 @@
+{
+  "about": "An employee asks the company-planning airlock for one department's budget: the budget tool alone, filtered by department and category as its description asks, so its one row is the exchange's first.",
+  "evidence": [
+    {
+      "id": "ev-1",
+      "tool": "read_budget",
+      "args": {
+        "filters": [
+          {
+            "column": "department",
+            "op": "ilike",
+            "value": "Engineering"
+          },
+          {
+            "column": "category",
+            "op": "eq",
+            "value": "travel"
+          }
+        ]
+      },
+      "entity": "finance.budgets",
+      "columns": [
+        "budget_id",
+        "department",
+        "year",
+        "category",
+        "budget_eur",
+        "visibility"
+      ],
+      "labels": {
+        "row_key": "budget_id",
+        "subject": "department",
+        "period": "year",
+        "units": {
+          "budget_eur": "EUR"
+        },
+        "unit_columns": {},
+        "masked": [],
+        "function": null
+      },
+      "rows": {
+        "r1": {
+          "budget_id": 5,
+          "department": "Engineering",
+          "year": "2026",
+          "category": "travel",
+          "budget_eur": 25000.0,
+          "visibility": "all-staff"
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "error": "correct",
+      "name": "the prompt's second example",
+      "question": "What is the travel budget of Engineering?",
+      "answer": {
+        "text": "The travel budget of Engineering is {f1}.",
+        "figures": [
+          {
+            "id": "f1",
+            "cell": {
+              "evidence": "ev-1",
+              "row": "r1",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Engineering"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "sourced"
+      },
+      "rendered": "The travel budget of Engineering is 25,000 EUR."
+    }
+  ]
+}

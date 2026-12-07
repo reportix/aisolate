@@ -10,11 +10,16 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class TemplatesTest {
 
@@ -32,6 +37,42 @@ class TemplatesTest {
 
     // Assert
     assertThat(page).contains("```yaml\n" + template + "```\n");
+  }
+
+  @Test
+  void givenPlanningPrompts_whenTheirExamplesAreRead_thenEachIsAGoldenCaseEveryFigureOfWhichPasses()
+      throws Exception {
+    // Arrange: both airlocks ground the golden cases, so an example among them passes the grounding
+    JsonMapper json = JsonMapper.builder().build();
+    List<JsonNode> passing = new ArrayList<>();
+    for (String set : List.of("company-planning", "company-planning-budget")) {
+      JsonNode golden = json.readTree(Path.of("../../conformance/cases/grounding", set + ".json"));
+      for (JsonNode golden1 : golden.path("cases")) {
+        List<String> statuses = new ArrayList<>();
+        golden1.path("expect").forEach(status -> statuses.add(status.asString()));
+        if (Set.of("sourced", "computed").containsAll(statuses)) {
+          passing.add(golden1.path("answer"));
+        }
+      }
+    }
+
+    for (String prompt :
+        List.of(
+            "src/main/templates/company-planning/aisolate.yaml",
+            "src/main/templates-python/company-planning/aisolate.yaml")) {
+      // Act: an example is a line of the prompt holding one whole answer, a full stop after it
+      List<JsonNode> examples =
+          Files.readAllLines(Path.of(prompt)).stream()
+              .map(String::strip)
+              .filter(line -> line.startsWith("{\"text\""))
+              .map(line ->
+                  json.readTree(line.endsWith(".") ? line.substring(0, line.length() - 1) : line))
+              .toList();
+
+      // Assert
+      assertThat(examples).as(prompt).hasSize(2);
+      assertThat(passing).as(prompt).containsAll(examples);
+    }
   }
 
   @Test

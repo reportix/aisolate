@@ -221,6 +221,65 @@
     },
     {
       "error": "correct",
+      "name": "the prompt's first example",
+      "question": "What is the personnel cost of Executive against its budget?",
+      "answer": {
+        "text": "The personnel cost of Executive is {f1} against a personnel budget of {f2}.",
+        "figures": [
+          {
+            "id": "f1",
+            "computed": {
+              "op": "sum",
+              "of": [
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r1",
+                  "column": "bonus_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "salary_eur"
+                },
+                {
+                  "evidence": "ev-1",
+                  "row": "r2",
+                  "column": "bonus_eur"
+                }
+              ]
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          },
+          {
+            "id": "f2",
+            "cell": {
+              "evidence": "ev-2",
+              "row": "r4",
+              "column": "budget_eur"
+            },
+            "about": {
+              "subject": "Executive"
+            }
+          }
+        ],
+        "quotes": [],
+        "dont_know": false
+      },
+      "expect": {
+        "f1": "computed",
+        "f2": "sourced"
+      },
+      "rendered": "The personnel cost of Executive is 520,000 EUR against a personnel budget of 540,000 EUR."
+    },
+    {
+      "error": "correct",
       "name": "a department's total over one contract, named after the department",
       "question": "What is the personnel cost of Engineering against its budget?",
       "answer": {

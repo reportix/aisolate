@@ -11,7 +11,7 @@ from conftest import read_case
 
 TEMPLATES = ["company-hr", "company-sales", "auditor", "hospital"]
 # Beyond the templates' sets: one rule's cases over their own evidence.
-EXTRA = ["concept-wording", "company-planning", "group-subject"]
+EXTRA = ["concept-wording", "company-planning", "company-planning-budget", "group-subject"]
 
 ERRORS = {
     "correct",

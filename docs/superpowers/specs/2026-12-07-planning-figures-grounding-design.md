@@ -82,7 +82,11 @@ the whole group (no figure proves completeness today either: "Jane's personnel c
   total over Nora's and Leo's contracts about `Executive`, Engineering's over Eric's about `Engineering`. Wrong: a
   total over two departments' contracts named after one, Leo's single salary cell named `Executive`, a budget named
   "personnel cost", a typed figure.
-- The template's own tests (Java and Python): the column `budget_eur`, the prompt's examples.
+- The template's own tests (Java and Python): the column `budget_eur`.
+- The prompt's examples: each is a golden case every figure of which passes (the first in `company-planning.json`,
+  the second, the budget tool alone, in `company-planning-budget.json`), and the CLI's `TemplatesTest` reads both
+  languages' prompts and finds each example among them. The review found the first example's budget citing
+  `ev-2` `r1`, a handle `ev-1` holds; it cites `r4` now.
 - `docs/verification.md`, "Whom": the rule as above.
 
 ## 5. Release
