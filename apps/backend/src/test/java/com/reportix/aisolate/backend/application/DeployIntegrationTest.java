@@ -49,7 +49,6 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.NullNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -149,6 +148,12 @@ class DeployIntegrationTest {
 
   /** The name a deploy gives an airlock while a save of it is under way. */
   private static final String RENAMED = "Renamed by the deploy";
+
+  /** What that save lends: v1's fetch_salary, to planning's workforce-cost. */
+  private static final String SAVED_LENDING =
+      """
+      {"version":"v1","to":[{"space":"planning","airlock":"workforce-cost","tools":["fetch_salary"]}]}
+      """;
 
   private final String jasmine = Tokens.forOperator("jasmine", "password");
   private final String rita = Tokens.forOperator("andrew", "password");
@@ -956,10 +961,17 @@ class DeployIntegrationTest {
   static Stream<Arguments>
       givenASaveOfTheAirlockAndADeployAtOnce_whenBothCommit_thenTheLendingIsTheLastWritersAndNothingIsDropped() {
     return Stream.of(
-        // The save withdraws the lending; the deploy, whose file names none, keeps it withdrawn.
-        arguments(named("the save holds the row first", true), 200, false),
-        // The save, read before the deploy, waits behind it and is refused: it withdraws nothing.
-        arguments(named("the deploy commits first", false), 409, true));
+        // The deploy, whose file names no lending, keeps the one the save wrote.
+        arguments(named("the save holds the row first", true), true, 200, true),
+        // The save, read before the deploy, waits behind it and is refused: it lends nothing.
+        arguments(named("the deploy commits first", false), true, 409, false),
+        // A deploy that changes nothing of the airlock still holds its row: the save waits for
+        // it, then finds the airlock as it read it, and commits.
+        arguments(
+            named("a deploy leaving the airlock as it was commits first", false),
+            false,
+            200,
+            true));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -967,20 +979,23 @@ class DeployIntegrationTest {
   @MethodSource
   void
       givenASaveOfTheAirlockAndADeployAtOnce_whenBothCommit_thenTheLendingIsTheLastWritersAndNothingIsDropped(
-          boolean saveFirst, int secondAnswers, boolean stillLent) throws Exception {
+          boolean saveFirst, boolean renames, int secondAnswers, boolean saveStands)
+          throws Exception {
     // Arrange: an airlock lending v1's read_contract_terms, as the AIsolate UI reads it, and the
-    // save it makes of it: the same form, the lending withdrawn
-    String airlock = saveFirst ? "hr-save-first" : "hr-deploy-first";
+    // save it makes of it: the same form, lending v1's fetch_salary instead. The deploy renames
+    // the airlock and saves v1, or names no Airlock and creates v2
+    String airlock = BuildLab.unique();
     lend(airlock, "v1", lendsToCost("v1", "read_contract_terms"));
     String path = SPACE + "/airlocks/" + airlock;
     JsonNode read = JSON.readTree(get(jasmine, path).body());
     assertThat(read.path("lending").isObject()).as(read.toString()).isTrue();
     String ifMatch = "\"" + read.path("updated_at").asString() + "\"";
-    ObjectNode withdrawn = (ObjectNode) read.deepCopy();
-    withdrawn.putNull("lending");
-    AirlockFormDTO form = JSON.treeToValue(withdrawn, AirlockFormDTO.class);
-    String project = renamedProject(airlock);
-    try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+    ObjectNode saved = (ObjectNode) read.deepCopy();
+    saved.set("lending", JSON.readTree(SAVED_LENDING));
+    AirlockFormDTO form = JSON.treeToValue(saved, AirlockFormDTO.class);
+    String project = renames ? renamedProject(airlock) : lenderVersion(airlock, "v2");
+    ExecutorService other = Executors.newSingleThreadExecutor();
+    try {
 
       // Act: the first writer holds the airlock's row, uncommitted, until the second waits for it
       Future<HttpResponse<String>> second =
@@ -999,19 +1014,23 @@ class DeployIntegrationTest {
                   null,
                   new Creator("jasmine", "Jasmine"));
               waiting =
-                  other.submit(() -> putIfMatch(path, JSON.writeValueAsString(withdrawn), ifMatch));
+                  other.submit(() -> putIfMatch(path, JSON.writeValueAsString(saved), ifMatch));
             }
             lab.awaitWaitingForARow(1);
             return waiting;
           });
       HttpResponse<String> answered = second.get(1, TimeUnit.MINUTES);
 
-      // Assert: the deploy's name stands whoever came last, and the lending is the last writer's
+      // Assert: the airlock is the last writer's, and nothing of the other's that it kept is lost
       JsonNode stored = JSON.readTree(get(jasmine, path).body());
       assertThat(answered.statusCode()).as(answered.body()).isEqualTo(secondAnswers);
-      assertThat(stored.path("name").asString()).isEqualTo(RENAMED);
+      assertThat(stored.path("name").asString())
+          .isEqualTo(renames ? RENAMED : read.path("name").asString());
       assertThat(stored.path("lending"))
-          .isEqualTo(stillLent ? read.path("lending") : NullNode.getInstance());
+          .isEqualTo(saveStands ? saved.path("lending") : read.path("lending"));
+    } finally {
+      // A call still under way is interrupted, never waited for without a limit.
+      other.shutdownNow();
     }
   }
 

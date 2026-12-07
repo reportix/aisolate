@@ -124,9 +124,10 @@ public class DeployService {
    * The deploy's transaction. A stored airlock is read under its row's lock once it is known to be
    * this space's, and the fields the file does not write are kept from that read: a save of the
    * airlock that commits meanwhile is waited for and kept, never written back over, and a save that
-   * comes after waits for the deploy. Rows are locked in the order every writer takes them ({@code
-   * PublicationService}): the airlock's, then its version's, then the versions built from it
-   * ({@link AirlockService#updateVersion}).
+   * comes after waits for the deploy. Its locks follow the backend's one order ({@code
+   * PublicationService}): the names lock first, always, since a deploy may create its airlock or
+   * its version and a create takes it; then the airlock's row, its version's, and the versions
+   * built from it ({@link AirlockService#updateVersion}).
    */
   private DeployResultDTO save(
       String spaceId,
@@ -134,6 +135,9 @@ public class DeployService {
       JarInspector.Contents contents,
       DocumentForms.Project project,
       Creator actor) {
+    // Before any row: taken by the create after the airlock's, it closed a ring with the reset,
+    // which holds the airlocks, and a create, which holds the names lock and waits for one of them.
+    spaces.lockNames();
     Space space = spaces.require(spaceId);
     Optional<Airlock> found = airlocks.find(project.airlock());
     if (found.isPresent() && !found.get().spaceId().equals(spaceId)) {

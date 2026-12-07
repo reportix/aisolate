@@ -32,13 +32,20 @@ import org.springframework.transaction.support.TransactionOperations;
  * borrow, and each step changes what it runs, so each marks its transaction for the lending record
  * ({@link LendingRecord#changed}).
  *
- * <p>Rows are locked in the order every writer of them takes: the space's, the airlock's, the row
- * of the version followed, the built version's. {@code approve} takes the airlock's first, for its
- * count, and {@code restart} the space's and the followed version's; the other steps lock the built
- * version's row alone. A deploy takes the airlock's, then its version's. The install's reset takes
- * them in that order too: every space's row, then every airlock's, then the versions ({@code
- * SpaceService#deleteAll}), so it waits for a step under way at the first row they share, and the
- * two never wait for each other.
+ * <p>The backend's one lock order, which every transaction follows for the locks it takes: the
+ * names lock ({@code SpaceRepository#lockNames}) before any row; then the space's row, the
+ * airlock's, the developer's version a built version follows, the built version's; and the lending
+ * record's lock last, as the transaction commits ({@link LendingRecord#changed}). {@code approve}
+ * takes the airlock's row first, for its count, and {@code restart} the space's and the followed
+ * version's; the other steps lock the built version's row alone. A create, a deploy and a build
+ * take the names lock first: a deploy then the airlock's row and its version's, a build the space's
+ * and the version followed. The install's reset takes every lock of the order: the names lock,
+ * every space's row, every airlock's, every developer's version, the built versions ({@code
+ * SpaceService#deleteAll}). So the reset waits for a transaction under way at the first lock they
+ * share, while it holds nothing that transaction waits for. An INSERT also takes a share lock on
+ * the row its foreign key names, which only the reset's {@code FOR UPDATE} blocks: an airlock or a
+ * version is inserted under the names lock, which the reset holds throughout, and a version's code
+ * under that version's own row lock.
  *
  * <p>Who takes which step: {@code ask}, {@code stop} and {@code restart} are its builder's alone,
  * and anyone else, a developer and the admin included, is answered as for a version that does not

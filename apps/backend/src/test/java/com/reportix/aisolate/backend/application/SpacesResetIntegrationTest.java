@@ -5,7 +5,10 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.Creator;
+import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockService;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
@@ -133,6 +136,9 @@ class SpacesResetIntegrationTest {
   /** The draft built from the reset lab's v1. */
   static final String BUILT = "summer";
 
+  /** A space whose id sorts before every other space's. */
+  static final String FIRST = "a-lab";
+
   /** A data source with its login on the space and on the airlock's deploy: one Secret each. */
   static final String SPACE_FORM =
       """
@@ -185,7 +191,13 @@ class SpacesResetIntegrationTest {
   @Autowired SpaceRepository spaces;
   @Autowired AirlockRepository airlocks;
   @Autowired AirlockVersionRepository versions;
+  @Autowired AirlockService airlockService;
   private final BuildLab lab = new BuildLab(() -> port, () -> db, true);
+
+  /** A call that takes the names lock, on an airlock of build-lab, answered as its caller is. */
+  interface Writer {
+    HttpResponse<String> write(BuildLab lab, String airlock);
+  }
 
   @ParameterizedTest
   @Order(1)
@@ -357,28 +369,33 @@ class SpacesResetIntegrationTest {
             named(
                 "restart's: the space, the version followed, then the built version",
                 List.of(SPACE, "v1", BUILT))),
-        arguments(named("a deploy's: the airlock, then its version", List.of(AIRLOCK, "v1"))));
+        arguments(named("a deploy's: the airlock, then its version", List.of(AIRLOCK, "v1"))),
+        arguments(
+            named(
+                "a draft's save: the version followed, then the built version",
+                List.of("v1", BUILT))));
   }
 
   @ParameterizedTest(name = "{0}")
   @Order(8)
   @MethodSource
   void givenRowsLockedInTheWritersOrder_whenTheInstallIsResetMeanwhile_thenNeitherDeadlocks(
-      List<String> rows) throws Exception {
+      List<String> held) throws Exception {
     // Arrange: the reset lab deployed, and a draft built from its v1
     setUpResetLab();
     lab.builtRow("reset-assistant", BUILT, "v1", "guest@example.com", "draft");
-    try (ExecutorService admin = Executors.newSingleThreadExecutor()) {
+    ExecutorService admin = Executors.newSingleThreadExecutor();
+    try {
 
       // Act: a writer holds its first row when the admin resets, and takes the others once the
       // reset waits for it. Its own waits are bounded: a deadlock fails the test, never hangs it
       Future<HttpResponse<String>> reset =
           transactions.execute(writer -> {
             db.sql("SET LOCAL lock_timeout = '5s'").update();
-            lock(rows.getFirst());
+            lock(held.getFirst());
             Future<HttpResponse<String>> waiting = admin.submit(() -> deleteAllSpaces(rita));
             lab.awaitWaitingForARow(1);
-            rows.subList(1, rows.size()).forEach(this::lock);
+            held.subList(1, held.size()).forEach(this::lock);
             return waiting;
           });
       HttpResponse<String> response = reset.get(1, TimeUnit.MINUTES);
@@ -386,11 +403,82 @@ class SpacesResetIntegrationTest {
       // Assert
       assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
       assertThat(listSpaces().size()).isZero();
+    } finally {
+      leaveTheInstallEmpty(admin);
+    }
+  }
+
+  static Stream<Arguments>
+      givenACreateHoldingTheNamesLock_whenAWriterAndTheResetWaitBehindIt_thenAllThreeComplete() {
+    return Stream.of(
+        arguments(
+            named(
+                "a build",
+                (Writer)
+                    (lab, airlock) ->
+                        lab.build(lab.guest, BuildLab.SPACE_ID, BuildLab.form(airlock, BUILT))),
+            201),
+        arguments(
+            named(
+                "a deploy of a new version",
+                (Writer)
+                    (lab, airlock) ->
+                        lab.deploy(
+                            BuildLab.SPACE_ID,
+                            BuildLab.PROJECT.formatted(airlock, "v2", "granite", "mistral"),
+                            lab.jasmine)),
+            200));
+  }
+
+  // The names lock comes before every row: the old order, a build's space or a deploy's airlock
+  // first, then the names lock to create, made a ring of three with the reset and any create.
+  @ParameterizedTest(name = "{0}")
+  @Order(9)
+  @MethodSource
+  void givenACreateHoldingTheNamesLock_whenAWriterAndTheResetWaitBehindIt_thenAllThreeComplete(
+      Writer writer, int writes) throws Exception {
+    // Arrange: build-lab, guest its builder, with an airlock opened for building; and a space
+    // whose id sorts before build-lab's, into which the create inserts its airlock
+    lab.created(
+        lab.andrew,
+        "/v1/spaces",
+        BuildLab.A_SPACE.formatted(BuildLab.SPACE_ID, "\"" + BuildLab.GUEST + "\"")
+            + lab.dataSource(BuildLab.SPACE_ID)
+            + "}");
+    String airlock = lab.openedAirlock();
+    create("/spaces", "{\"id\":\"" + FIRST + "\",\"name\":\"First lab\"}");
+    AirlockFormDTO created =
+        JSON.readValue("{\"id\":\"first-assistant\",\"name\":\"First\"}", AirlockFormDTO.class);
+    ExecutorService callers = Executors.newFixedThreadPool(2);
+    try {
+
+      // Act: the create holds the names lock; the writer, then the admin's reset, start and wait;
+      // the create then inserts its airlock and commits. Its own waits are bounded
+      List<Future<HttpResponse<String>>> answers =
+          transactions.execute(create -> {
+            db.sql("SET LOCAL lock_timeout = '5s'").update();
+            spaces.lockNames();
+            Future<HttpResponse<String>> written = callers.submit(() -> writer.write(lab, airlock));
+            lab.awaitWaitingForARow(1);
+            Future<HttpResponse<String>> reset = callers.submit(() -> deleteAllSpaces(rita));
+            lab.awaitWaitingForARow(2);
+            airlockService.createAirlock(FIRST, created, new Creator("andrew", "Andrew"));
+            return List.of(written, reset);
+          });
+      HttpResponse<String> written = answers.get(0).get(1, TimeUnit.MINUTES);
+      HttpResponse<String> reset = answers.get(1).get(1, TimeUnit.MINUTES);
+
+      // Assert: the writer, then the reset, each in its turn
+      assertThat(written.statusCode()).as(written.body()).isEqualTo(writes);
+      assertThat(reset.statusCode()).as(reset.body()).isEqualTo(200);
+      assertThat(listSpaces().size()).isZero();
+    } finally {
+      leaveTheInstallEmpty(callers);
     }
   }
 
   @Test
-  @Order(9)
+  @Order(10)
   void givenAirlockPodOutlivingTheWait_whenCleared_thenPodsNotGoneWithoutProblem() {
     // Arrange: the mock has no garbage collector, so this pod stays
     pod("reset-lab-reset-assistant-airlock-0", "airlock");
@@ -404,7 +492,7 @@ class SpacesResetIntegrationTest {
   }
 
   @Test
-  @Order(10)
+  @Order(11)
   void givenApiServerGone_whenAllSpacesDeleted_thenRowsGoneAndProblemReported() {
     // Arrange: the database is the source of truth; the cluster is reported, never required
     create(
@@ -442,6 +530,16 @@ class SpacesResetIntegrationTest {
     HttpResponse<String> deployed =
         Http.send(Http.bearer(Http.multipart(request, "POST", parts), jasmine).build());
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  /**
+   * After a row, whatever became of it: a call still under way is interrupted, never waited for
+   * without a limit, and the install is emptied, so a row that fails fails alone and the tests
+   * after it start from an empty install.
+   */
+  private void leaveTheInstallEmpty(ExecutorService callers) {
+    callers.shutdownNow();
+    deleteAllSpaces(rita);
   }
 
   /** A row of the reset lab a writer locks: its space's, its airlock's, or a version's by name. */
