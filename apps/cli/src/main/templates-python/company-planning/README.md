@@ -54,7 +54,7 @@ an aggregate may return. `finance.budgets.json` holds two rules: the role `emplo
 whose `visibility` is `all-staff` (`visibility == 'all-staff'`), the role `ceo` reads every row,
 the ones marked `leadership` included. Any other role gets zero rows from the tool, whatever it
 asks. The rules govern this airlock's budgets alone: the contracts' terms are read under the HR
-airlock's rules. The build copies `rules/` to `aisolate/rules/`.
+airlock's rules. The build puts `rules/` into the artifact as it is.
 A rule set has `entity`, `classification` and `rules`, nothing else.
 
 ## Borrowing

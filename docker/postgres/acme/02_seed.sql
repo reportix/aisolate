@@ -89,9 +89,8 @@ FROM (VALUES
 ) AS v (id, account_id, number, amount_eur, issued_days_ago, paid_days_ago);
 
 -- The two departments' 2026 budgets. Personnel covers the salaries and bonuses of hr.contract_terms,
--- the figures the template sums, with some headroom (Executive 520,000, Engineering 83,000 EUR) and is
--- the leadership's to read;
--- travel and equipment are every employee's.
+-- the figures the template sums, with some headroom (Executive 520,000, Engineering 83,000 EUR), and
+-- is the leadership's to read; travel and equipment are every employee's.
 INSERT INTO finance.budgets (id, department, year, category, amount_eur, visibility) VALUES
     (1, 'Executive',   2026, 'personnel', 540000, 'leadership'),
     (2, 'Executive',   2026, 'travel',     60000, 'all-staff'),

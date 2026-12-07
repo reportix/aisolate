@@ -39,16 +39,14 @@ class CostVerifier:
             checked += 1
             held = by_id.get(evidence_id)
             entity = _entity(held) if held is not None else None
-            if entity == TERMS:
+            if held is not None and entity == TERMS:
                 # Borrowed: the airlock pod names the evidence <the lending airlock>/<its tool>.
-                assert held is not None
                 if not held.lending_airlock or held.source != f"{held.lending_airlock}/{LENT_TOOL}":
                     problems[
                         f"{display} is a term of the contracts: it must come from the {LENT_TOOL}"
                         f" the HR airlock lends, not from {_origin(held)}"
                     ] = None
-            elif entity == BUDGETS.name:
-                assert held is not None
+            elif held is not None and entity == BUDGETS.name:
                 if held.lending_airlock or held.source != OWN_TOOL:
                     problems[
                         f"{display} is a budget: it must come from this airlock's own {OWN_TOOL},"

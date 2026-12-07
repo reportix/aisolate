@@ -81,9 +81,8 @@ class CostVerifierTest {
   }
 
   // Borrowed is told by lendingAirlock, never by a tool's name: an own tool named like the lent
-  // one,
-  // either way the airlock pod writes a borrowed name, is no borrowed evidence; nor is another tool
-  // of the HR airlock.
+  // one, either way the airlock pod writes a borrowed name, is no borrowed evidence; nor is another
+  // tool of the HR airlock.
   static Stream<Arguments> notTheLentTerms() {
     return Stream.of(
         argumentSet(
