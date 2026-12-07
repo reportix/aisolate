@@ -46,10 +46,10 @@ class ContractTermsVerifier:
             return Verdict.fail(f"nothing of {' and '.join(strangers)} was read, so the answer had to be I don't know")
         if not answer.grounding_json:
             return Verdict.pass_("no figure to check")
-        grounding = json.loads(answer.grounding_json)
-        mismatched = [f for f in grounding["figures"] if f.get("status") == "mismatch"]
+        grounding = _object(json.loads(answer.grounding_json))
+        mismatched = [f for f in map(_object, _array(grounding.get("figures"))) if f.get("status") == "mismatch"]
         if mismatched:
-            return Verdict.fail("; ".join(f"{f['display']} is not what the answer claims: {f.get('reason') or 'its row says otherwise'}" for f in mismatched))
+            return Verdict.fail("; ".join(f"{_text(f.get('display'))} is not what the answer claims: {_reason(f)}" for f in mismatched))
         # A tool result is a JSON object, the evidence of passages a list.
         results = {e.id: json.loads(e.content_json) for e in evidence if e.content_json.startswith("{")}
         contracts: dict[str, list[Section] | None] = {}
@@ -64,21 +64,27 @@ class ContractTermsVerifier:
                 contracts[employee] = _read_contract(employee, aisolate)
             sections = contracts[employee]
             if sections is None:
-                problems.append(f"{employee}'s contract could not be read: {display} is unchecked")
+                problems.append(f"{employee}'s contract could not be read: {_text(display)} is unchecked")
                 continue
             stated = _stated(column, sections)
-            unit = ((results[source["evidence"]].get("labels") or {}).get("units") or {}).get(column, "")
+            unit = ((results[source.get("evidence")].get("labels") or {}).get("units") or {}).get(column, "")
             if stated is None:
-                problems.append(f"{display} is not in {employee}'s contract: no section states it")
+                problems.append(f"{_text(display)} is not in {employee}'s contract: no section states it")
             elif stated[1] != value:
-                problems.append(f"{display} is not in {employee}'s contract: {stated[0]} says {_show(stated[1], unit)}")
+                problems.append(f"{_text(display)} is not in {employee}'s contract: {stated[0]} says {_show(stated[1], unit)}")
             else:
-                checked.append(f"{display} is in {employee}'s contract: {stated[0]}")
+                checked.append(f"{_text(display)} is in {employee}'s contract: {stated[0]}")
         if problems:
             return Verdict.warn("; ".join(problems))
         if not checked:
             return Verdict.pass_("no figure to check")
         return Verdict.pass_(checked[0] if len(checked) == 1 else "every figure is in the contract")
+
+
+def _reason(figure: dict[str, Any]) -> str:
+    """Why a figure is a mismatch: its reason when that is a non-empty text, else the row says otherwise."""
+    reason = figure.get("reason")
+    return reason if isinstance(reason, str) and reason else "its row says otherwise"
 
 
 def _strangers(answer: Answer, evidence: Sequence[Evidence], aisolate: AIsolateManager) -> list[str]:
@@ -109,8 +115,11 @@ def _employees(aisolate: AIsolateManager) -> list[str]:
 def _term(source: dict[str, Any], results: dict[str, dict[str, Any]]) -> tuple[str, str, float] | None:
     """The employee, column and value of a cell cited from the HR system's terms; None for anything else: a
     passage, another entity, an aggregate, a column not compared, or a row or value the result does not hold."""
-    result = results.get(source.get("evidence"))
-    column = source.get("column")
+    evidence_id, column = source.get("evidence"), source.get("column")
+    # Only a string can name a tool result or a column: a number or a list in the grounding names none.
+    result = results.get(evidence_id) if isinstance(evidence_id, str) else None
+    if not isinstance(column, str):
+        return None
     # The salary comes from fetch_salary's entity (the same table, the salary alone) or from the terms.
     if result is None or result.get("entity") not in (TERMS.name, SALARY.name) or column not in STATED:
         return None
@@ -171,20 +180,40 @@ def _show(number: float, unit: str) -> str:
     return f"{text} {unit}" if unit else text
 
 
-def _sources(grounding: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+def _sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Each source the answer cites, with the display it is shown under: a figure's, its computation's
     operands, ranked rows and row, a table cell's. Any status counts: grounding keeps the source of a
     flagged figure, and its flag says nothing of the contract. A null is left out of the grounding, so a
     source may be missing."""
-    for figure in grounding["figures"]:
-        computed = figure.get("computed") or {}
-        yield figure["display"], figure.get("source") or {}
-        for operand in computed.get("of") or ():
-            yield operand["display"], operand
-        for ranked in computed.get("rows") or ():
-            yield ranked["display"], ranked
-        yield figure["display"], computed.get("row") or {}
-    for table in grounding["tables"]:
-        for row in table["rows"]:
-            for cell in row:
-                yield cell["display"], cell.get("source") or {}
+    for item in _array(grounding.get("figures")):
+        figure = _object(item)
+        computed = _object(figure.get("computed"))
+        yield figure.get("display"), _object(figure.get("source"))
+        for operand in _array(computed.get("of")):
+            yield _object(operand).get("display"), _object(operand)
+        for ranked in _array(computed.get("rows")):
+            yield _object(ranked).get("display"), _object(ranked)
+        yield figure.get("display"), _object(computed.get("row"))
+    for table in _array(grounding.get("tables")):
+        for row in _array(_object(table).get("rows")):
+            for item in _array(row):
+                cell = _object(item)
+                yield cell.get("display"), _object(cell.get("source"))
+
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []
+
+
+def _text(value: Any) -> str:
+    """A value as it joins a sentence: null reads "null", as Java concatenates it."""
+    if value is None:
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)

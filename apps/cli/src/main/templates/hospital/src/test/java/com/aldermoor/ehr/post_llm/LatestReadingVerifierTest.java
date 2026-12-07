@@ -890,4 +890,37 @@ class LatestReadingVerifierTest {
     return source(
         "ev-2", "psychiatry.sessions", "mood", String.valueOf(sessionId), JULIAN, date, null);
   }
+
+  // A grounding AIsolate would never write still gets a verdict: the Python twin gives the same.
+  static Stream<Arguments> malformedGroundings() {
+    return Stream.of(
+        argumentSet("not an object", "[]", Verdict.pass("no figure to check")),
+        argumentSet(
+            "figures that are no list", "{\"figures\": 3}", Verdict.pass("no figure to check")),
+        argumentSet(
+            "a figure without display citing evidence the exchange lacks",
+            "{\"figures\": [{\"source\": {\"evidence\": \"ev-9\"}}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "a table whose cell is a string",
+            "{\"tables\": [{\"rows\": [[\"cell\"]]}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "figures that cite nothing",
+            "{\"figures\": [3, {\"source\": \"x\"}, {\"source\": {\"evidence\": \"ev-9\"}}]}",
+            Verdict.pass("no figure to check")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedGroundings")
+  void givenAMalformedGrounding_whenVerified_thenAVerdict(String grounded, Verdict expected) {
+    // Arrange
+    Answer answer = new Answer("...", List.of(), LAST_TROPONIN, grounded);
+
+    // Act
+    Verdict verdict = verifier.verify(answer, List.of(PASSAGES, LABS), aisolate);
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
+  }
 }

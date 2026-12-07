@@ -427,4 +427,39 @@ class PatientVerifierTest {
   private static Map<String, Object> systolic(String vitalId, String patient, String measuredOn) {
     return source("ev-4", "cardiology.vitals", "systolic_bp", vitalId, patient, measuredOn, "mmHg");
   }
+
+  // A grounding AIsolate would never write still gets a verdict: the Python twin gives the same.
+  static Stream<Arguments> malformedGroundings() {
+    return Stream.of(
+        argumentSet("not an object", "[]", Verdict.pass("no figure to check")),
+        argumentSet(
+            "figures that are no list", "{\"figures\": 3}", Verdict.pass("no figure to check")),
+        argumentSet(
+            "a figure without display citing evidence the exchange lacks",
+            "{\"figures\": [{\"source\": {\"evidence\": \"ev-9\"}}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "a table whose cell is a string",
+            "{\"tables\": [{\"rows\": [[\"cell\"]]}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "a figure without display about another patient",
+            "{\"figures\": [{\"source\": {\"evidence\": \"ev-4\", \"subject\": \"Amira"
+                + " Haddad\"}}]}",
+            Verdict.fail(
+                "the figure null is about Amira Haddad; the question asks about Julian Marek")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedGroundings")
+  void givenAMalformedGrounding_whenVerified_thenAVerdict(String grounded, Verdict expected) {
+    // Arrange
+    Answer answer = new Answer("...", List.of(), "What was Julian's blood pressure?", grounded);
+
+    // Act
+    Verdict verdict = verifier.verify(answer, EVIDENCE, noah);
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
+  }
 }

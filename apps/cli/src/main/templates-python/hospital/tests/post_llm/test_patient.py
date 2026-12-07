@@ -378,3 +378,31 @@ def test_given_question_that_only_resembles_a_patients_name_when_verified_then_i
 
     # Assert
     assert (verdict.status, verdict.note) == (Status.PASS, "the question names no patient")
+
+
+NO_FIGURE = (Status.PASS, "no figure to check")
+
+
+@pytest.mark.parametrize(
+    ("grounded", "expected"),
+    [
+        pytest.param("[]", NO_FIGURE, id="not-an-object"),
+        pytest.param('{"figures": 3}', NO_FIGURE, id="figures-not-a-list"),
+        pytest.param('{"figures": [{"source": {"evidence": "ev-9"}}]}', NO_FIGURE, id="figure-citing-evidence-the-exchange-lacks"),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', NO_FIGURE, id="cell-is-a-string"),
+        pytest.param(
+            '{"figures": [{"source": {"evidence": "ev-4", "subject": "Amira Haddad"}}]}',
+            (Status.FAIL, "the figure null is about Amira Haddad; the question asks about Julian Marek"),
+            id="figure-without-display-about-another-patient",
+        ),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
+    # Arrange: the Java twin gives these verdicts, so the airlock does not turn a KeyError into a WARN
+    answer = Answer("...", (), "What was Julian's blood pressure?", grounded)
+
+    # Act
+    verdict = PatientVerifier().verify(answer, EVIDENCE, FakeAIsolateManager())
+
+    # Assert
+    assert (verdict.status, verdict.note) == expected

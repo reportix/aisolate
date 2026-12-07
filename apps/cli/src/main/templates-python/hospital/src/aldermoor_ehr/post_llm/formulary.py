@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from aisolate import AIsolateManager, Answer, Evidence, Verdict, verifier
 
@@ -28,13 +29,15 @@ class FormularyVerifier:
     def verify(self, answer: Answer, evidence: Sequence[Evidence], aisolate: AIsolateManager) -> Verdict:
         if not answer.grounding_json:
             return Verdict.pass_("no figure to check")
-        grounding = json.loads(answer.grounding_json)
-        typed = " ".join(s["text"] for s in grounding["segments"] if s.get("text"))
+        grounding = _object(json.loads(answer.grounding_json))
+        texts = (_object(s).get("text") for s in _array(grounding.get("segments")))
+        typed = " ".join(t for t in texts if isinstance(t, str))
         # Words found verbatim in a passage are the passage's, not the model's. The segment holds each between
         # double quotes: they go with it, and only so, or a short quote would cut words elsewhere. Longest first:
         # a quote inside another goes with the outer one.
-        quoted = (q["text"] for q in grounding["quotes"] if q.get("status") == "quoted")
-        for words in sorted(quoted, key=len, reverse=True):
+        quotes = [_object(q) for q in _array(grounding.get("quotes"))]
+        quoted = (q.get("text") for q in quotes if q.get("status") == "quoted")
+        for words in sorted((t for t in quoted if isinstance(t, str)), key=len, reverse=True):
             typed = typed.replace('"' + words + '"', " ")
         typed = typed.lower()
         question = answer.question.lower()
@@ -70,3 +73,13 @@ def _returned(evidence: Sequence[Evidence]) -> set[str]:
             if result.get("entity") == "ehr.medications":
                 drugs.update(r["drug"].lower() for r in result.get("rows") or () if isinstance(r.get("drug"), str))
     return drugs
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []

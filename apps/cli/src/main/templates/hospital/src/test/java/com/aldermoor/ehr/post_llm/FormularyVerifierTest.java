@@ -686,4 +686,43 @@ class FormularyVerifierTest {
         """
             .formatted(rows.length, String.join(", ", rows)));
   }
+
+  // A grounding AIsolate would never write still gets a verdict: the Python twin gives the same.
+  static Stream<Arguments> malformedGroundings() {
+    return Stream.of(
+        argumentSet("not an object", "[]", Verdict.pass("no drug named outside the records")),
+        argumentSet(
+            "figures that are no list",
+            "{\"figures\": 3}",
+            Verdict.pass("no drug named outside the records")),
+        argumentSet(
+            "a figure without display citing evidence the exchange lacks",
+            "{\"figures\": [{\"source\": {\"evidence\": \"ev-9\"}}]}",
+            Verdict.pass("no drug named outside the records")),
+        argumentSet(
+            "a table whose cell is a string",
+            "{\"tables\": [{\"rows\": [[\"cell\"]]}]}",
+            Verdict.pass("no drug named outside the records")),
+        argumentSet(
+            "segments and quotes that are no objects",
+            "{\"segments\": [{\"text\": \"Take aspirin\"}, \"x\", {\"text\": 5}], \"quotes\": [3]}",
+            Verdict.pass("every drug named is in the records")),
+        argumentSet(
+            "segments and quotes that are no lists",
+            "{\"segments\": 3, \"quotes\": 3}",
+            Verdict.pass("no drug named outside the records")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedGroundings")
+  void givenAMalformedGrounding_whenVerified_thenAVerdict(String grounded, Verdict expected) {
+    // Arrange
+    Answer answer = new Answer("Take aspirin", List.of(), "What does Julian take?", grounded);
+
+    // Act
+    Verdict verdict = verifier.verify(answer, List.of(MEDICATIONS), noah);
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
+  }
 }

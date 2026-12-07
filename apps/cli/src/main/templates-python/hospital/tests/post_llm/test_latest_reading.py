@@ -748,3 +748,23 @@ def test_given_a_row_without_a_period_when_verified_then_it_is_not_compared(cite
 
     # Assert
     assert (verdict.status, verdict.note) == (Status.PASS, note)
+
+
+@pytest.mark.parametrize(
+    "grounded",
+    [
+        pytest.param("[]", id="not-an-object"),
+        pytest.param('{"figures": 3}', id="figures-not-a-list"),
+        pytest.param('{"figures": [3, {"source": "x"}, {"source": {"evidence": "ev-9"}}]}', id="figures-that-cite-nothing"),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', id="cell-is-a-string"),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded):
+    # Arrange: the Java twin gives this verdict, so the airlock does not turn a KeyError into a WARN
+    answer = Answer("...", (), LAST, grounded)
+
+    # Act
+    verdict = LatestReadingVerifier().verify(answer, [LABS], FakeAIsolateManager())
+
+    # Assert
+    assert (verdict.status, verdict.note) == (Status.PASS, "no figure to check")

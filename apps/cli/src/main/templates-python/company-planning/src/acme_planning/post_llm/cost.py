@@ -31,7 +31,7 @@ class CostVerifier:
         # A dict: a cell cited twice, as a figure and in a table, is one problem, in the order met.
         problems: dict[str, None] = {}
         checked = 0
-        for display, source in _sources(json.loads(answer.grounding_json)):
+        for display, source in _sources(_object(json.loads(answer.grounding_json))):
             # A figure the model typed cites no evidence: grounding flags it as unsourced itself.
             evidence_id = source.get("evidence")
             if not isinstance(evidence_id, str):
@@ -43,17 +43,17 @@ class CostVerifier:
                 # Borrowed: the airlock pod names the evidence <the lending airlock>/<its tool>.
                 if not held.lending_airlock or held.source != f"{held.lending_airlock}/{LENT_TOOL}":
                     problems[
-                        f"{display} is a term of the contracts: it must come from the {LENT_TOOL}"
+                        f"{_text(display)} is a term of the contracts: it must come from the {LENT_TOOL}"
                         f" the HR airlock lends, not from {_origin(held)}"
                     ] = None
             elif held is not None and entity == BUDGETS.name:
                 if held.lending_airlock or held.source != OWN_TOOL:
                     problems[
-                        f"{display} is a budget: it must come from this airlock's own {OWN_TOOL},"
+                        f"{_text(display)} is a budget: it must come from this airlock's own {OWN_TOOL},"
                         f" not from {_origin(held)}"
                     ] = None
             else:
-                problems[f"{display} comes from {evidence_id}, which holds neither the contracts' terms nor a budget"] = None
+                problems[f"{_text(display)} comes from {evidence_id}, which holds neither the contracts' terms nor a budget"] = None
         if problems:
             return Verdict.fail("; ".join(problems))
         if not checked:
@@ -76,19 +76,38 @@ def _origin(evidence: Evidence) -> str:
     return evidence.source if evidence.lending_airlock else f"this airlock's own {evidence.source}"
 
 
-def _sources(grounding: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+def _sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Each source the answer cites, with the display it is shown under: a figure's, its computation's
     operands, ranked rows and row, a table cell's. Any status counts: a mismatch keeps its source, and where
     it comes from is checked all the same. A null is left out of the grounding, so a source may be missing."""
-    for figure in grounding["figures"]:
-        computed = figure.get("computed") or {}
-        yield figure["display"], figure.get("source") or {}
-        for operand in computed.get("of") or ():
-            yield operand["display"], operand
-        for ranked in computed.get("rows") or ():
-            yield ranked["display"], ranked
-        yield figure["display"], computed.get("row") or {}
-    for table in grounding["tables"]:
-        for row in table["rows"]:
-            for cell in row:
-                yield cell["display"], cell.get("source") or {}
+    for item in _array(grounding.get("figures")):
+        figure = _object(item)
+        computed = _object(figure.get("computed"))
+        yield figure.get("display"), _object(figure.get("source"))
+        for operand in _array(computed.get("of")):
+            yield _object(operand).get("display"), _object(operand)
+        for ranked in _array(computed.get("rows")):
+            yield _object(ranked).get("display"), _object(ranked)
+        yield figure.get("display"), _object(computed.get("row"))
+    for table in _array(grounding.get("tables")):
+        for row in _array(_object(table).get("rows")):
+            for item in _array(row):
+                cell = _object(item)
+                yield cell.get("display"), _object(cell.get("source"))
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []
+
+
+def _text(value: Any) -> str:
+    """A value as it joins a sentence: null reads "null", as Java concatenates it."""
+    if value is None:
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)

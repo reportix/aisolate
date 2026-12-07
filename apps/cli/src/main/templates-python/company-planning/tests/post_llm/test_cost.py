@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from aisolate import Answer, Evidence, Verdict
+from aisolate import Answer, Evidence, Status, Verdict
 from support import FakeAIsolateManager
 
 from acme_planning.post_llm.cost import CostVerifier
@@ -271,3 +271,31 @@ def test_given_a_figure_from_evidence_of_neither_kind_when_verified_then_fail_na
 
     # Assert
     assert verdict == Verdict.fail("45,000 EUR comes from ev-3, which holds neither the contracts' terms nor a budget")
+
+
+# What the Java twin answers for a grounding AIsolate would never write, so the airlock gives a verdict, not a WARN.
+NO_FIGURE = (Status.PASS, "no figure to check")
+
+
+@pytest.mark.parametrize(
+    ("grounded", "expected"),
+    [
+        pytest.param("[]", NO_FIGURE, id="not-an-object"),
+        pytest.param('{"figures": 3}', NO_FIGURE, id="figures-not-a-list"),
+        pytest.param(
+            '{"figures": [{"source": {"evidence": "ev-9"}}]}',
+            (Status.FAIL, "null comes from ev-9, which holds neither the contracts' terms nor a budget"),
+            id="figure-without-display-citing-evidence-the-exchange-lacks",
+        ),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', NO_FIGURE, id="cell-is-a-string"),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
+    # Arrange
+    evidence = [Evidence.borrowed("ev-1", LENT_TERMS, terms())]
+
+    # Act
+    verdict = verify(grounded, *evidence)
+
+    # Assert
+    assert (verdict.status, verdict.note) == expected

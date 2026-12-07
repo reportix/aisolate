@@ -29,7 +29,7 @@ class PeriodVerifier:
             return Verdict.pass_("the question names no period")
         # Only a tool result can be cited; passages are a JSON list.
         results = {item.id for item in evidence if item.content_json.startswith("{")}
-        grounding = json.loads(answer.grounding_json)
+        grounding = _object(json.loads(answer.grounding_json))
         spanned = set(filter(None, (year_of(cell, results) for cell in operands(grounding))))
         expected = spanned.union(asked)
         years = ", ".join(asked)
@@ -39,35 +39,60 @@ class PeriodVerifier:
             if year is None:
                 continue
             if year not in expected:
-                return Verdict.fail(f"the figure {display} is for {source['period']}; the question asks about {years}")
+                return Verdict.fail(f"the figure {_text(display)} is for {source['period']}; the question asks about {years}")
             judged = True
         return Verdict.pass_(f"every figure is for {years}" if judged else "no figure to check")
 
 
 def year_of(source: dict[str, Any], results: set[str]) -> str | None:
     """The first year in the period of a source cited from a tool result of the exchange; None for any other."""
-    found = YEAR.search(source.get("period") or "")
-    return found.group() if found and source.get("evidence") in results else None
+    period, evidence_id = source.get("period"), source.get("evidence")
+    # Only a string can be a period or name a tool result: anything else in the grounding is no source.
+    if not isinstance(period, str) or not isinstance(evidence_id, str) or evidence_id not in results:
+        return None
+    found = YEAR.search(period)
+    return found.group() if found else None
 
 
 def operands(grounding: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """The cells the computations of the answer are made of."""
-    for figure in grounding["figures"]:
-        yield from figure.get("computed", {}).get("of", ())
+    for figure in _array(grounding.get("figures")):
+        for operand in _array(_object(_object(figure).get("computed")).get("of")):
+            yield _object(operand)
 
 
-def sources(grounding: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+def sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Each source the answer judges, with the display it is shown under: a figure's, its computation's
     ranked rows and row, a table cell's; not the cells a computation is made of. Any status counts: grounding
     keeps the source of a flagged figure, and its flag says nothing of the period. A null is left out of
     the grounding, so a source may be missing."""
-    for figure in grounding["figures"]:
-        computed = figure.get("computed", {})
-        yield figure["display"], figure.get("source", {})
-        for ranked in computed.get("rows", ()):
-            yield ranked["display"], ranked
-        yield figure["display"], computed.get("row", {})
-    for table in grounding["tables"]:
-        for row in table["rows"]:
-            for cell in row:
-                yield cell["display"], cell.get("source", {})
+    for item in _array(grounding.get("figures")):
+        figure = _object(item)
+        computed = _object(figure.get("computed"))
+        yield figure.get("display"), _object(figure.get("source"))
+        for ranked in _array(computed.get("rows")):
+            yield _object(ranked).get("display"), _object(ranked)
+        yield figure.get("display"), _object(computed.get("row"))
+    for table in _array(grounding.get("tables")):
+        for row in _array(_object(table).get("rows")):
+            for item in _array(row):
+                cell = _object(item)
+                yield cell.get("display"), _object(cell.get("source"))
+
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []
+
+
+def _text(value: Any) -> str:
+    """A value as it joins a sentence: null reads "null", as Java concatenates it."""
+    if value is None:
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)
