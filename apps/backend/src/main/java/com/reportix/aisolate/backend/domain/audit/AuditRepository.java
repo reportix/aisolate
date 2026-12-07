@@ -1,6 +1,8 @@
 package com.reportix.aisolate.backend.domain.audit;
 
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.lending.LendingDTO;
+import com.reportix.aisolate.config.BorrowedTool;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -9,10 +11,12 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -336,6 +340,59 @@ public class AuditRepository {
                 rs.getLong("calls"),
                 rs.getLong("people")))
         .list();
+  }
+
+  /**
+   * The errors of a version's borrowed tools, from its own {@code exchange} lines: each {@code
+   * tools} entry that names a {@code lender} and an {@code error}, by the lender's airlock, and
+   * each {@code unavailable} entry, a borrowed tool it could not offer, by the airlock its name
+   * names. An entry without an error word, or one whose airlock cannot be read, says no error of a
+   * lending airlock and is not counted. The body holds them alone, so it is read as JSON. Numbers
+   * and error words only: the borrowing team's own lines, telling no more of a lending airlock than
+   * its pod logged. Run inside {@link #becomeWriter}'s transaction, as {@link #countsOf} is.
+   *
+   * @param since the lines received from then on, so the trail's partitions before it are not read
+   * @return by lending airlock, each with the count of each error word, both in their natural
+   *     order; an airlock without an error is absent
+   */
+  public List<AirlockVersion.BorrowedErrors> borrowedErrors(
+      String space, String airlock, String version, Instant since) {
+    Map<String, Map<String, Long>> byLender = new TreeMap<>();
+    // The lines are read once, then their two lists: a borrowed call's lender is in the entry, an
+    // unavailable tool's only in its name, parsed below as every borrowed name is parsed.
+    db.sql(
+            "WITH lines AS (SELECT e.body::jsonb AS body FROM audit_events e WHERE e.space = ? AND"
+                + " e.airlock = ? AND e.version = ? AND e.event = 'exchange' AND e.received_at >="
+                + " ?) SELECT t -> 'lender' ->> 'airlock' AS lender, NULL::text AS name, t ->>"
+                + " 'error' AS error, count(*) AS n FROM lines CROSS JOIN LATERAL"
+                + " jsonb_array_elements(CASE WHEN jsonb_typeof(body -> 'tools') = 'array' THEN"
+                + " body -> 'tools' ELSE '[]'::jsonb END) t WHERE jsonb_typeof(t -> 'lender' ->"
+                + " 'airlock') = 'string' AND jsonb_typeof(t -> 'error') = 'string' GROUP BY 1, 2,"
+                + " 3 UNION ALL SELECT NULL::text, u ->> 'name', u ->> 'error', count(*) FROM lines"
+                + " CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(body ->"
+                + " 'unavailable') = 'array' THEN body -> 'unavailable' ELSE '[]'::jsonb END) u"
+                + " WHERE jsonb_typeof(u -> 'name') = 'string' AND jsonb_typeof(u -> 'error') ="
+                + " 'string' GROUP BY 1, 2, 3")
+        .params(space, airlock, version, Timestamp.from(since))
+        .query(
+            (RowCallbackHandler)
+                rs -> {
+                  String lender = rs.getString("lender");
+                  if (lender == null) {
+                    BorrowedTool tool = BorrowedTool.parse(rs.getString("name"));
+                    lender = tool == null ? null : tool.airlock();
+                  }
+                  if (lender != null) {
+                    byLender
+                        .computeIfAbsent(lender, named -> new TreeMap<>())
+                        .merge(rs.getString("error"), rs.getLong("n"), Long::sum);
+                  }
+                });
+    return byLender.entrySet().stream()
+        .map(lender ->
+            new AirlockVersion.BorrowedErrors(
+                lender.getKey(), Collections.unmodifiableMap(lender.getValue())))
+        .toList();
   }
 
   /**

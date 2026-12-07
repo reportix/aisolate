@@ -20,6 +20,7 @@ import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Names;
 import com.reportix.aisolate.identity.Emails;
@@ -479,15 +480,31 @@ public class BuildService {
         properties.maxPromptChars());
   }
 
-  /** The tools the version lists, in its order, as its code publishes them. */
+  /**
+   * The tools the version lists, in its order: its own as its code publishes them, a borrowed one
+   * ({@link BorrowedTool}) by its name and its lending airlock alone. Nothing else is said of a
+   * borrowed tool: neither the lending airlock nor its code is read, and whether it is lent is the
+   * version's page's to tell its developers.
+   */
   private static List<OpenedVersionDTO.Tool> toolsListed(
       VersionFormDTO form, JarInspector.Contents jar) {
-    if (jar == null) {
-      return List.of();
+    List<OpenedVersionDTO.Tool> listed = new ArrayList<>();
+    for (String name : form.tools()) {
+      if (BorrowedTool.isBorrowed(name)) {
+        // A name with a / that is no borrowed tool names nothing; the version's form refuses it.
+        BorrowedTool borrowed = BorrowedTool.parse(name);
+        if (borrowed != null) {
+          listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
+        }
+      } else if (jar != null) {
+        jar.tools().stream()
+            .filter(tool -> tool.name().equals(name))
+            .findFirst()
+            .map(tool ->
+                new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource(), null))
+            .ifPresent(listed::add);
+      }
     }
-    return form.tools().stream()
-        .flatMap(name -> jar.tools().stream().filter(tool -> tool.name().equals(name)).limit(1))
-        .map(tool -> new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource()))
-        .toList();
+    return List.copyOf(listed);
   }
 }

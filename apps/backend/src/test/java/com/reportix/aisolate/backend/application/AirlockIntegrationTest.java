@@ -7,6 +7,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.PluginJars;
@@ -16,10 +17,15 @@ import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -89,6 +95,9 @@ class AirlockIntegrationTest {
   private static final String NOT_LENT =
       "{\"detail\":\"invalid form\",\"status\":400,\"title\":\"Bad Request\","
           + "\"errors\":[\"tools: X is not lent to this airlock\"]}";
+
+  /** A borrowed tool of an airlock that exists nowhere: the face every other is compared with. */
+  private static final String NOTHING_OF_THAT_ID = "ghost/read_records";
 
   /** lab-contracts' v1 as a deploy writes it: both HR tools. */
   private static final String LAB_VERSION =
@@ -1476,6 +1485,312 @@ class AirlockIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
     assertThat(errors(response))
         .containsExactly("tools: a gateway runs no tool; its callers send their own");
+  }
+
+  static Stream<Arguments>
+      givenABorrowedToolThatIsNotLent_whenTheVersionIsRead_thenLentFalseWhateverTheReason() {
+    return Stream.of(
+        arguments(named("no airlock of that id anywhere", NOTHING_OF_THAT_ID)),
+        arguments(named("no such tool of the airlock", "lab-payroll/no_such_tool")),
+        arguments(named("lent to another airlock alone", "lab-lender/aggregate_records")),
+        arguments(
+            named("lent to an airlock of that id in another space", "lab-lender/read_records")),
+        arguments(named("lent, its lending version a built draft", "lab-drafts/read_records")),
+        arguments(
+            named(
+                "lent, its lending version a stopped built version", "lab-stopped/read_records")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(48)
+  @MethodSource
+  void givenABorrowedToolThatIsNotLent_whenTheVersionIsRead_thenLentFalseWhateverTheReason(
+      String name) {
+    // Arrange: lab-borrower's faces lists the tool as a version saved before the lending changed,
+    // written in the database since a save refuses it today; and the same version as it reads
+    // listing a tool of an airlock that exists nowhere, which every face is compared with
+    lentLab();
+    String nothing = readFacesListing(NOTHING_OF_THAT_ID);
+    facesListing(name);
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions/faces");
+
+    // Assert: the name, its airlock and lent false, and nothing else; and the whole answer, every
+    // field of it, tells this face from the one where nothing exists by the name alone
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    String airlock = BorrowedTool.parse(name).airlock();
+    assertThat(JSON.readTree(response.body()).path("borrowed"))
+        .isEqualTo(
+            JSON.readTree(
+                "[{\"name\":\"" + name + "\",\"airlock\":\"" + airlock + "\",\"lent\":false}]"));
+    assertThat(masked(response.body(), name)).isEqualTo(masked(nothing, NOTHING_OF_THAT_ID));
+  }
+
+  @Test
+  @Order(49)
+  void givenALentTool_whenTheVersionIsRead_thenLentTrue() {
+    // Arrange: lab-payroll lends read_records to lab-borrower, whose version lent lists it
+    lentLab();
+    HttpResponse<String> saved =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"lent\",\"llm\":\"granite\",\"tools\":[\"lab-payroll/read_records\"]}");
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions/lent");
+
+    // Assert: the save's answer says it too; no call of the last day failed
+    JsonNode lent =
+        JSON.readTree(
+            "[{\"name\":\"lab-payroll/read_records\",\"airlock\":\"lab-payroll\",\"lent\":true}]");
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+    assertThat(JSON.readTree(saved.body()).path("borrowed")).isEqualTo(lent);
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode read = JSON.readTree(response.body());
+    assertThat(read.path("borrowed")).isEqualTo(lent);
+    assertThat(read.path("borrowed_errors")).isEqualTo(JSON.readTree("[]"));
+  }
+
+  @Test
+  @Order(50)
+  void
+      givenBorrowedCallsThatFailedAndUnavailableTools_whenTheVersionIsRead_thenErrorsOfTheLastDayByLendingAirlock() {
+    // Arrange: lab-borrower's calls borrows lab-payroll's read_records. Its exchange lines of the
+    // last day hold borrowed calls that failed and one that answered, a call of a tool of its own
+    // that failed, and borrowed tools it could not offer. Not counted: its line of 25 hours ago, a
+    // line of its v1, and a line of it that is no exchange
+    lentLab();
+    HttpResponse<String> saved =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"calls\",\"llm\":\"granite\",\"tools\":[\"lab-payroll/read_records\"]}");
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+    Instant now = Instant.now();
+    borrowerLine(
+        "calls",
+        "exchange",
+        now.minus(1, ChronoUnit.HOURS),
+        List.of(ownCall("failed"), payrollCall("failed"), payrollCall(null)),
+        List.of(unavailable("lab-lender/aggregate_records", "not_lent")));
+    borrowerLine(
+        "calls",
+        "exchange",
+        now,
+        List.of(payrollCall("limit"), payrollCall("failed")),
+        List.of(
+            unavailable("lab-lender/aggregate_records", "not_lent"),
+            unavailable("lab-payroll/read_records", "lender_unreachable")));
+    for (String[] uncounted :
+        new String[][] {
+          {"calls", "exchange", "25"}, {"v1", "exchange", "0"}, {"calls", "refusal", "0"}
+        }) {
+      borrowerLine(
+          uncounted[0],
+          uncounted[1],
+          now.minus(Long.parseLong(uncounted[2]), ChronoUnit.HOURS),
+          List.of(payrollCall("failed")),
+          List.of(unavailable("lab-lender/aggregate_records", "not_lent")));
+    }
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions/calls");
+
+    // Assert: by lending airlock, each error word counted
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(JSON.readTree(response.body()).path("borrowed_errors"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"airlock":"lab-lender","errors":{"not_lent":2}},
+                 {"airlock":"lab-payroll","errors":{"failed":2,"lender_unreachable":1,"limit":1}}]
+                """));
+  }
+
+  @Test
+  @Order(51)
+  void givenTheVersionList_whenRead_thenBorrowedWithoutErrors() {
+    // Arrange: lab-borrower's listed borrows lab-payroll's read_records, and a call of it failed in
+    // the last hour
+    lentLab();
+    HttpResponse<String> saved =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"listed\",\"llm\":\"granite\",\"tools\":[\"lab-payroll/read_records\"]}");
+    assertThat(saved.statusCode()).as(saved.body()).isEqualTo(201);
+    borrowerLine("listed", "exchange", Instant.now(), List.of(payrollCall("failed")), List.of());
+
+    // Act
+    HttpResponse<String> response = get(jasmine, LAB_BORROWER + "/versions");
+
+    // Assert: each version with its borrowed tools, and errors as null: the single version's answer
+    // alone carries them
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    Map<String, JsonNode> byName = new LinkedHashMap<>();
+    JSON.readTree(response.body())
+        .valueStream()
+        .forEach(version -> byName.put(version.path("version").asString(), version));
+    assertThat(byName.get("listed").path("borrowed"))
+        .isEqualTo(
+            JSON.readTree(
+                "[{\"name\":\"lab-payroll/read_records\",\"airlock\":\"lab-payroll\","
+                    + "\"lent\":true}]"));
+    assertThat(byName.get("v1").path("borrowed")).isEqualTo(JSON.readTree("[]"));
+    assertThat(byName.values())
+        .allSatisfy(version -> {
+          assertThat(version.has("borrowed_errors")).isTrue();
+          assertThat(version.path("borrowed_errors").isNull()).isTrue();
+        });
+    assertThat(
+            JSON.readTree(get(jasmine, LAB_BORROWER + "/versions/listed").body())
+                .path("borrowed_errors"))
+        .isEqualTo(JSON.readTree("[{\"airlock\":\"lab-payroll\",\"errors\":{\"failed\":1}}]"));
+  }
+
+  /**
+   * {@link #borrowingLab}, and the airlocks of lending-lab that lend lab-borrower read_records, or
+   * seem to: lab-payroll by its v1; lab-drafts and lab-stopped by b1, a built version that lends
+   * nothing, a draft and a stopped one. And lab-borrower's faces, listing no tool.
+   */
+  private void lentLab() {
+    borrowingLab();
+    if (get(rita, LENDING_LAB + "/airlocks/lab-payroll").statusCode() == 200) {
+      return;
+    }
+    String toBorrower = "{space: lending-lab, airlock: lab-borrower, tools: [read_records]}";
+    deployLender("lab-payroll", "{version: v1, to: [" + toBorrower + "]}");
+    for (String lender : List.of("lab-drafts", "lab-stopped")) {
+      deployLender(lender, null);
+      // As a builder leaves it once stopped: a stopped version keeps its testers for a restart.
+      db.sql(
+              "INSERT INTO airlock_versions (airlock_id, version, definition, built_from, built_by,"
+                  + " state, testers, running_since) VALUES (?, 'b1', '{\"llm\":\"granite\","
+                  + "\"tools\":[\"read_records\"]}'::jsonb, 'v1', 'builder@example.com',"
+                  + " 'stopped', '[\"builder@example.com\"]'::jsonb, now())")
+          .param(lender)
+          .update();
+      // A lending may name a stopped built version, which lends nothing while it runs nothing.
+      deployLender(lender, "{version: b1, to: [" + toBorrower + "]}");
+    }
+    // Restarted, it is its builder's draft again, which answers its testers alone.
+    db.sql(
+            "UPDATE airlock_versions SET state = 'draft', running_since = now()"
+                + " WHERE airlock_id = 'lab-drafts' AND version = 'b1'")
+        .update();
+    HttpResponse<String> faces =
+        post(
+            jasmine,
+            LAB_BORROWER + "/versions",
+            "{\"version\":\"faces\",\"llm\":\"granite\",\"tools\":[]}");
+    assertThat(faces.statusCode()).as(faces.body()).isEqualTo(201);
+  }
+
+  /** A lending airlock of lending-lab deployed with its v1 and this block, or with none. */
+  private void deployLender(String airlock, String lending) {
+    HttpResponse<String> deployed =
+        deployLab(
+            "apiVersion: aisolate.dev/v1\nkind: Airlock\nmetadata: {name: "
+                + airlock
+                + "}\nspec:\n"
+                + (lending == null ? "" : "  lending: " + lending + "\n")
+                + "---\n"
+                + LAB_VERSION.replace("lab-contracts", airlock));
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  /**
+   * lab-borrower's faces listing that tool alone, written in the database: its revision and its
+   * {@code updated_at} stay, so a read tells one listing from another by the tool alone.
+   */
+  private void facesListing(String tool) {
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET definition = jsonb_set(definition, '{tools}',"
+                    + " CAST(? AS jsonb)) WHERE airlock_id = 'lab-borrower' AND version = 'faces'")
+            .param(JSON.writeValueAsString(List.of(tool)))
+            .update();
+    assertThat(updated).isEqualTo(1);
+  }
+
+  /** lab-borrower's faces as its developer reads it, listing that tool alone. */
+  private String readFacesListing(String tool) {
+    facesListing(tool);
+    HttpResponse<String> read = get(jasmine, LAB_BORROWER + "/versions/faces");
+    assertThat(read.statusCode()).as(read.body()).isEqualTo(200);
+    return read.body();
+  }
+
+  /** The answer with the borrowed tool's name read as {@code X} and its airlock as {@code A}. */
+  private static JsonNode masked(String answer, String name) {
+    String airlock = BorrowedTool.parse(name).airlock();
+    return JSON.readTree(
+        answer.replace(name, "X").replace("\"airlock\":\"" + airlock + "\"", "\"airlock\":\"A\""));
+  }
+
+  /**
+   * One line of lab-borrower's trail, as the ingest would store it: written here, since the ingest
+   * takes every line as received now.
+   *
+   * @param tools its calls, as its pod writes them
+   * @param unavailable the borrowed tools it could not offer, each with its error word
+   */
+  private void borrowerLine(
+      String version,
+      String event,
+      Instant received,
+      List<Map<String, Object>> tools,
+      List<Map<String, Object>> unavailable) {
+    db.sql("SELECT audit_events_partition(CAST(? AS date))")
+        .param(received.atZone(ZoneOffset.UTC).toLocalDate())
+        .query()
+        .listOfRows();
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("ts", received.toString());
+    body.put("event", event);
+    body.put("space", "lending-lab");
+    body.put("airlock", "lab-borrower");
+    body.put("version", version);
+    body.put("tools", tools);
+    body.put("unavailable", unavailable);
+    db.sql(
+            "INSERT INTO audit_events (received_at, ts, space, airlock, version, event,"
+                + " user_email, client, outcome, text_mode, body, digest, prev_hash, hash) VALUES"
+                + " (?, ?, 'lending-lab', 'lab-borrower', ?, ?, 'eric@example.com',"
+                + " 'workforce-chat', 'answered', 'clear', ?, ?, '', '')")
+        .params(
+            Timestamp.from(received),
+            Timestamp.from(received),
+            version,
+            event,
+            JSON.writeValueAsString(body),
+            UUID.randomUUID().toString())
+        .update();
+  }
+
+  /** A call of lab-payroll's read_records as the line holds it; null for one that answered. */
+  private static Map<String, Object> payrollCall(String error) {
+    Map<String, Object> call = new LinkedHashMap<>();
+    call.put("name", "lab-payroll/read_records");
+    call.put("lender", Map.of("space", "lending-lab", "airlock", "lab-payroll", "version", "v1"));
+    call.put("rows", error == null ? 1 : null);
+    call.put("error", error);
+    return call;
+  }
+
+  /** A call of a tool of the version's own, which names no lender. */
+  private static Map<String, Object> ownCall(String error) {
+    Map<String, Object> call = new LinkedHashMap<>();
+    call.put("name", "estimate_cost");
+    call.put("rows", null);
+    call.put("error", error);
+    return call;
+  }
+
+  private static Map<String, Object> unavailable(String name, String error) {
+    return Map.of("name", name, "error", error);
   }
 
   /**

@@ -25,6 +25,11 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param builtBy its builder's e-mail
  * @param state where it stands between draft and withdrawn
  * @param invalidReason why it no longer fits the version it follows; null while it fits
+ * @param borrowed each borrowed tool its tools list, in their order, with whether it is lent to its
+ *     airlock now; empty when it borrows none
+ * @param borrowedErrors the errors of its borrowed tools over the last day, by lending airlock;
+ *     empty when there were none. Null in a list of versions: the single version's answer alone
+ *     reads the audit for them.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(
@@ -45,7 +50,57 @@ public record AirlockVersion(
     String builtFrom,
     String builtBy,
     AirlockVersionRepository.Built.State state,
-    String invalidReason) {
+    String invalidReason,
+    List<Borrowed> borrowed,
+    List<BorrowedErrors> borrowedErrors) {
+
+  /**
+   * A borrowed tool the version lists ({@code BorrowedTool}), and whether the airlock it names
+   * lends it to this version's airlock now. Lent is worked out from the lending side's rows alone
+   * ({@code LendingState#lentTo}), so it is false alike whether that airlock does not exist, has no
+   * such tool, lends it to someone else or names a lending version that cannot lend: the version's
+   * page tells a developer nothing more of another team's airlock than whether it lends.
+   *
+   * @param name as the version lists it, {@code <airlock>/<tool>}
+   * @param airlock the lending airlock's id, as the name gives it
+   */
+  public record Borrowed(String name, String airlock, boolean lent) {}
+
+  /**
+   * The errors of the version's borrowed tools over the last day, of one lending airlock: its
+   * borrowed calls that failed and the tools it could not offer, as its own exchange lines record
+   * them ({@code AuditRepository#borrowedErrors}). The borrowing team's own lines, which say no
+   * more of the lending side than its own pod logged.
+   *
+   * @param airlock the lending airlock's id
+   * @param errors the count of each error word, such as {@code not_lent} or {@code failed}, by word
+   */
+  public record BorrowedErrors(String airlock, Map<String, Long> errors) {}
+
+  /** The same version with these errors of its borrowed tools ({@link #borrowedErrors}). */
+  public AirlockVersion withBorrowedErrors(List<BorrowedErrors> errors) {
+    return new AirlockVersion(
+        airlockId,
+        version,
+        description,
+        revision,
+        endpoint,
+        createdBy,
+        createdByName,
+        createdAt,
+        updatedAt,
+        form,
+        mainLlm,
+        gatewayModels,
+        jar,
+        opened,
+        builtFrom,
+        builtBy,
+        state,
+        invalidReason,
+        borrowed,
+        errors);
+  }
 
   /**
    * @param from where it is defined: {@code version}, {@code airlock}, {@code space} or {@code

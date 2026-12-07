@@ -313,9 +313,9 @@ class BuildIntegrationTest {
                  "prompt":"You are the HR assistant.",
                  "tools":[{"name":"read_records",
                            "description":"Reads the rows of an entity the user may see.",
-                           "data_source":"acme_hr"},
+                           "data_source":"acme_hr","lender":null},
                           {"name":"export_payslips","description":"Exports the user's payslips.",
-                           "data_source":"acme_hr"}],
+                           "data_source":"acme_hr","lender":null}],
                  "models":[{"id":"qwen","model":"qwen3.6:27b-q4_K_M"},
                            {"id":"granite","model":"granite4.1:3b"},
                            {"id":"gemma","model":"gemma3:4b"},
@@ -328,6 +328,70 @@ class BuildIntegrationTest {
         .doesNotContain("\"url\"")
         .doesNotContain("\"provider\"")
         .doesNotContain("\"secret_ref\"");
+  }
+
+  @Test
+  void givenAnOpenedVersionThatBorrows_whenListedForBuilders_thenItsBorrowedToolsWithTheirLender() {
+    // Arrange: v1 lists read_records, the read_records another airlock of build-lab lends it, and
+    // export_payslips
+    Borrowing airlocks = openedBorrowing();
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, OPENED);
+
+    // Assert: in v1's order; the borrowed tool by its name, with its lending airlock and nothing
+    // that airlock's code says of it, which is read nowhere; an own tool has no lender. Whether it
+    // is lent is not said: a builder chooses among what the version lists
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(opened(response, airlocks.borrower()).path("tools"))
+        .isEqualTo(
+            JSON.readTree(
+                """
+                [{"name":"read_records",
+                  "description":"Reads the rows of an entity the user may see.",
+                  "data_source":"acme_hr","lender":null},
+                 {"name":"%1$s/read_records","description":"","data_source":null,
+                  "lender":"%1$s"},
+                 {"name":"export_payslips","description":"Exports the user's payslips.",
+                  "data_source":"acme_hr","lender":null}]
+                """
+                    .formatted(airlocks.lender())));
+    assertThat(response.body()).doesNotContain("\"lent\"");
+  }
+
+  @Test
+  void givenABuildChoosingABorrowedTool_whenBuilt_thenTheDraftListsIt() {
+    // Arrange: a build from that v1 choosing the borrowed tool before an own one
+    Borrowing airlocks = openedBorrowing();
+    String borrowed = airlocks.lender() + "/read_records";
+    BuildFormDTO form =
+        new BuildFormDTO(
+            airlocks.borrower(),
+            "v1",
+            "summer",
+            "Summer contracts.",
+            "qwen",
+            "You answer about summer contracts.",
+            List.of(borrowed, "read_records"),
+            List.of("eric@example.com"));
+
+    // Act
+    HttpResponse<String> response = lab.build(guest, SPACE_ID, form);
+
+    // Assert: taken as any tool the opened version lists, and the draft's page says it is lent
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+    JsonNode chosen = JSON.readTree("[\"" + borrowed + "\",\"read_records\"]");
+    assertThat(JSON.readTree(response.body()).path("tools")).isEqualTo(chosen);
+    JsonNode draft = lab.version(airlocks.borrower(), "summer");
+    assertThat(draft.path("form").path("tools")).isEqualTo(chosen);
+    assertThat(draft.path("borrowed"))
+        .isEqualTo(
+            JSON.readTree(
+                "[{\"name\":\""
+                    + borrowed
+                    + "\",\"airlock\":\""
+                    + airlocks.lender()
+                    + "\",\"lent\":true}]"));
   }
 
   @Test
@@ -1433,6 +1497,62 @@ class BuildIntegrationTest {
   /** The record of a version of the airlock in build-lab, newest first. */
   private List<VersionEvent> events(String airlock, String version) {
     return events.list(SPACE_ID, airlock, version, null, null);
+  }
+
+  /**
+   * An airlock of build-lab and the airlock of build-lab that lends to it.
+   *
+   * @param borrower its v1, deployed and opened, borrows the lender's read_records
+   */
+  private record Borrowing(String borrower, String lender) {}
+
+  /**
+   * Two airlocks of their own in build-lab: the lender, its v1 deployed lending read_records to the
+   * borrower, and the borrower, its v1 deployed and opened listing read_records, the lender's
+   * read_records and export_payslips, in that order.
+   */
+  private Borrowing openedBorrowing() {
+    String borrower = unique();
+    String lender = unique();
+    HttpResponse<String> lent =
+        lab.deploy(
+            SPACE_ID,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: Airlock
+            metadata: {name: %1$s}
+            spec:
+              lending:
+                version: v1
+                to:
+                  - {space: build-lab, airlock: %2$s, tools: [read_records]}
+            ---
+            """
+                    .formatted(lender, borrower)
+                + PROJECT.formatted(lender, "v1", "granite", "mistral"),
+            jasmine);
+    assertThat(lent.statusCode()).as(lent.body()).isEqualTo(200);
+    lab.created(jasmine, SPACE + "/airlocks", AIRLOCK.formatted(borrower));
+    HttpResponse<String> borrows =
+        lab.deploy(
+            SPACE_ID,
+            """
+            apiVersion: aisolate.dev/v1
+            kind: AirlockVersion
+            metadata: {name: %1$s-v1}
+            spec:
+              airlock: %1$s
+              version: v1
+              description: Answers HR questions.
+              llm: granite
+              prompt: You are the HR assistant.
+              tools: [read_records, %2$s/read_records, export_payslips]
+            """
+                .formatted(borrower, lender),
+            jasmine);
+    assertThat(borrows.statusCode()).as(borrows.body()).isEqualTo(200);
+    assertThat(lab.setOpened(SPACE_ID, borrower, true).statusCode()).isEqualTo(200);
+    return new Borrowing(borrower, lender);
   }
 
   /** The one opened version of the airlock in the list. */
