@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronRightIcon, Muted, Section, Table, Td, Th, Tr } from "@aisolate/ui";
+import { BorrowedTools } from "@/components/BorrowedTools";
 import { leadOf } from "@/lib/text";
 import { useVersion } from "@/lib/useVersion";
 import { NO_CODE } from "@/lib/version";
@@ -25,7 +26,7 @@ function Description({ text }: { text: string }) {
 
 /** The Tools tab: the tools the version offers the model. */
 export default function VersionToolsPage() {
-  const { jar: code, form } = useVersion().version;
+  const { jar: code, form, borrowed, borrowed_errors } = useVersion().version;
   // Only what the version lists is callable; the code's other tools stay unmentioned.
   const offered = (code?.tools.filter((t) => form.tools.includes(t.name)) ?? []).sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -63,6 +64,7 @@ export default function VersionToolsPage() {
           empty
         )}
       </Section>
+      <BorrowedTools borrowed={borrowed} errors={borrowed_errors} />
     </div>
   );
 }

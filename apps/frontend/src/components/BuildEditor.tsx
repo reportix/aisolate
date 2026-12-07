@@ -77,7 +77,12 @@ export function BuildEditor({
     ...opened.tools.map((t) => ({
       name: t.name,
       about: t.description,
-      reads: t.data_source ? `reads ${t.data_source}` : "reads no data source",
+      // A borrowed tool says who lends it, never whether it is lent: that is for its lender to say.
+      reads: t.lender
+        ? `lent by the airlock ${t.lender}`
+        : t.data_source
+          ? `reads ${t.data_source}`
+          : "reads no data source",
     })),
     ...gone.map((name) => ({ name, about: NOT_OFFERED, reads: null })),
   ];

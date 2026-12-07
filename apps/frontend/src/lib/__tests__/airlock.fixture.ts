@@ -57,6 +57,8 @@ export const versionOf = (over: Partial<AirlockVersion> = {}): AirlockVersion =>
   main_llm: null,
   gateway_models: null,
   jar: null,
+  borrowed: [],
+  borrowed_errors: null,
   opened: false,
   built_from: null,
   built_by: null,
@@ -74,8 +76,18 @@ export const openedOf = (over: Partial<OpenedVersion> = {}): OpenedVersion => ({
   llm: "granite",
   prompt: "Answer from the contracts alone.",
   tools: [
-    { name: "contracts", description: "Finds the contract of an employee.", data_source: "hr" },
-    { name: "holidays", description: "Counts the days of leave left.", data_source: null },
+    {
+      name: "contracts",
+      description: "Finds the contract of an employee.",
+      data_source: "hr",
+      lender: null,
+    },
+    {
+      name: "holidays",
+      description: "Counts the days of leave left.",
+      data_source: null,
+      lender: null,
+    },
   ],
   models: [
     { id: "granite", model: "granite4.1:8b" },

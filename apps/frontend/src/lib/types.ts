@@ -266,6 +266,17 @@ export type AirlockVersion = {
   gateway_models: GatewayModel[] | null;
   /** Its code (the wire's name for it); null until `aisolate deploy` brings it. */
   jar: Code | null;
+  /**
+   * One entry for each borrowed name its tools list, in order; none when it borrows nothing.
+   * `lent` is whether the tool is lent to its airlock now, and false whatever the reason: the
+   * page says no more than that.
+   */
+  borrowed: Borrowed[];
+  /**
+   * The last 24 hours' failed borrowed calls and unavailable tools, by lending airlock; `[]` when
+   * there are none, null on a list's version.
+   */
+  borrowed_errors: BorrowedErrors[] | null;
   /** Whether a developer opened it for building: its space's builders build versions from it. */
   opened: boolean;
   /**
@@ -301,7 +312,14 @@ export type OpenedVersion = {
   llm: string;
   prompt: string;
   /** The tools it lists, in its order; not every tool its code publishes. */
-  tools: { name: string; description: string; data_source: string | null }[];
+  tools: {
+    name: string;
+    /** Empty for a borrowed name. */
+    description: string;
+    data_source: string | null;
+    /** The airlock that lends a borrowed tool; null for the version's own. Never whether it is lent. */
+    lender: string | null;
+  }[];
   /** What a version built from it may pick: its airlock's, space's and AIsolate's; not its own. */
   models: { id: string; model: string }[];
   /** The longest prompt a builder may write, in characters. */
@@ -413,6 +431,15 @@ export type VersionEvent = {
   /** The version built from, a request's or refusal's note, why Invalid, how long idle; or null. */
   note: string | null;
 };
+
+/** A tool the version borrows, by its full name `<airlock>/<tool>`, and whether it is lent now. */
+export type Borrowed = { name: string; airlock: string; lent: boolean };
+
+/** The failed borrowed calls and unavailable tools of one lending airlock: each error word with its count. */
+export type BorrowedErrors = { airlock: string; errors: Record<string, number> };
+
+/** The airlock that lends a borrowed tool: its id, with the space it lends from when the line names it. */
+export type Lender = { space?: string; airlock: string };
 
 /** A borrowing airlock, with its space: an id can be freed and taken by another team. */
 export type Borrower = { space: string; airlock: string };

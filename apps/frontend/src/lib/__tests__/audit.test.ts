@@ -14,6 +14,7 @@ import {
   outcomeLabel,
   outcomeOf,
   pairOf,
+  toolErrorWords,
   traceLink,
 } from "../audit";
 import {
@@ -428,4 +429,25 @@ describe("a refusal with no question: at the door, or at a gateway", () => {
       expect(door).toBe(true);
     },
   );
+});
+
+describe("toolErrorWords", () => {
+  // The chat's words (apps/chat/src/lib/provenance.ts), so both UIs say the same.
+  it.each<[string, string]>([
+    ["failed", "did not complete"],
+    ["not_lent", "is not available to this assistant right now"],
+    ["lender_unreachable", "could not be reached through its airlock"],
+    ["limit", "reached the limit of calls you may make in a minute"],
+    ["login_refused", "the login was refused"],
+    ["unreachable", "could not be reached"],
+    // A word a newer backend adds, and one the object inherits, read as a failure.
+    ["something_new", "did not complete"],
+    ["constructor", "did not complete"],
+  ])("givenEachToolErrorWord_whenNamed_thenItsWords_%s", (word, words) => {
+    // Arrange / Act
+    const said = toolErrorWords(word);
+
+    // Assert
+    expect(said).toBe(words);
+  });
 });

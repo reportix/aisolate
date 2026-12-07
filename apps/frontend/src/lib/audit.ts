@@ -1,6 +1,7 @@
 import type { Grounding } from "@aisolate/ui";
 import { PERIODS, type Period, periodOf } from "./period";
 import { number } from "./text";
+import type { Borrower, Lender } from "./types";
 
 // The shapes of the backend's audit endpoints (docs/api.md, The audit endpoints).
 
@@ -115,9 +116,35 @@ export type AuditTool = {
    * when the call failed or its tool server sent none, and absent on a line written before it.
    */
   obligations_hash?: string | null;
-  /** Why a call read nothing; null or absent when it read its data. */
-  error?: "login_refused" | "unreachable" | "failed" | null;
+  /**
+   * Why a call read nothing; null or absent when it read its data. A word is one of `TOOL_ERRORS`;
+   * `toolErrorWords` reads one a newer backend adds as a failure.
+   */
+  error?: string | null;
+  /** The airlock that lent the tool, on a borrowed call of an exchange; absent on an own one. */
+  lender?: Lender | null;
 };
+
+/** A borrowed tool the exchange did not offer the model, and why. */
+export type Unavailable = { name: string; error: string };
+
+/**
+ * Why a call failed, or a borrowed tool was not offered, in words, about whatever it talked to (a
+ * tool need not read data). The chat's words (apps/chat/src/lib/provenance.ts), so both say alike.
+ */
+const TOOL_ERRORS: Record<string, string> = {
+  login_refused: "the login was refused",
+  unreachable: "could not be reached",
+  failed: "did not complete",
+  not_lent: "is not available to this assistant right now",
+  lender_unreachable: "could not be reached through its airlock",
+  limit: "reached the limit of calls you may make in a minute",
+};
+
+/** The words of an error word; a word this build does not know reads as `failed`. */
+export const toolErrorWords = (error: string): string =>
+  // Own keys alone: a word such as "constructor" would otherwise read as what the object inherits.
+  Object.hasOwn(TOOL_ERRORS, error) ? TOOL_ERRORS[error] : TOOL_ERRORS.failed;
 
 /** A data source the airlock's newest exchange that called a tool could not read. */
 export type DataError = {
@@ -166,6 +193,13 @@ export type AuditLine = Omit<
   question?: string | null;
   answer?: string | null;
   tools: AuditTool[];
+  /**
+   * The airlock that borrowed, on a lending airlock's `tool_call` and `refusal` lines for a call
+   * that came through its lending entry; absent on any other line.
+   */
+  borrower?: Borrower | null;
+  /** The borrowed tools an exchange did not offer; absent on a line with none and on other lines. */
+  unavailable?: Unavailable[];
   /** Absent on a `tool_call` line, which has no model, evidence or verdicts. */
   evidence?: string[];
   verifiers?: { name: string; verdict: "PASS" | "WARN" | "FAIL" }[];
