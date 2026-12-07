@@ -400,9 +400,10 @@ NO_FIGURE = (Status.PASS, "no figure to check")
 )
 def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
     # Arrange: the Java twin gives these verdicts, so the airlock does not turn a KeyError into a WARN
+    evidence = passages(JOHN, JOHN_COMPENSATION)
 
     # Act
-    verdict = verify(grounded, passages(JOHN, JOHN_COMPENSATION))
+    verdict = verify(grounded, evidence)
 
     # Assert
     assert (verdict.status, verdict.note) == expected

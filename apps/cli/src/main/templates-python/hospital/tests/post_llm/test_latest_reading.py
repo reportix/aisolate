@@ -755,8 +755,9 @@ def test_given_a_row_without_a_period_when_verified_then_it_is_not_compared(cite
     [
         pytest.param("[]", id="not-an-object"),
         pytest.param('{"figures": 3}', id="figures-not-a-list"),
-        pytest.param('{"figures": [3, {"source": "x"}, {"source": {"evidence": "ev-9"}}]}', id="figures-that-cite-nothing"),
+        pytest.param('{"figures": [{"source": {"evidence": "ev-9"}}]}', id="figure-citing-evidence-the-exchange-lacks"),
         pytest.param('{"tables": [{"rows": [["cell"]]}]}', id="cell-is-a-string"),
+        pytest.param('{"figures": [3, {"source": "x"}, {"source": {"evidence": "ev-9"}}]}', id="figures-that-cite-nothing"),
     ],
 )
 def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded):

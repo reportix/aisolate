@@ -28,10 +28,10 @@ class PatientVerifier:
         pairs = _sources(_object(json.loads(answer.grounding_json)))
         # Only a tool result of this exchange is a record of it, and an aggregate's source has no subject.
         cited = [
-            (display, source["subject"])
+            (display, source.get("subject"))
             for display, source in pairs
             if isinstance(source.get("evidence"), str)
-            and source["evidence"] in results
+            and source.get("evidence") in results
             and isinstance(source.get("subject"), str)
         ]
         if not cited:
@@ -78,7 +78,6 @@ def _sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
             for item in _array(row):
                 cell = _object(item)
                 yield cell.get("display"), _object(cell.get("source"))
-
 
 
 def _object(value: Any) -> dict[str, Any]:

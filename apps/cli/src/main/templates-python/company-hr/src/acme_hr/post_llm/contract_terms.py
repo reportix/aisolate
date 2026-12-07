@@ -201,7 +201,6 @@ def _sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
                 yield cell.get("display"), _object(cell.get("source"))
 
 
-
 def _object(value: Any) -> dict[str, Any]:
     """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
     return value if isinstance(value, dict) else {}

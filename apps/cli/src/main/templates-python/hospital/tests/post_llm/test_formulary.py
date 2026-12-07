@@ -514,6 +514,7 @@ def test_given_the_formulary_unreadable_once_when_verified_again_then_it_is_read
     ("grounded", "expected"),
     [
         pytest.param("[]", (Status.PASS, "no drug named outside the records"), id="not-an-object"),
+        pytest.param('{"figures": 3}', (Status.PASS, "no drug named outside the records"), id="figures-that-are-no-list"),
         pytest.param('{"segments": 3, "quotes": 3}', (Status.PASS, "no drug named outside the records"), id="neither-a-list"),
         pytest.param(
             '{"segments": [{"text": "Take aspirin"}, "x", {"text": 5}], "quotes": [3]}',

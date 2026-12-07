@@ -24,7 +24,9 @@ class CustomerVerifier:
         if not asked:
             return Verdict.pass_("the question names no customer")
         pairs = sources(_object(json.loads(answer.grounding_json)))
-        cited = [(display, source["subject"]) for display, source in pairs if isinstance(source.get("subject"), str)]
+        cited = [
+            (display, source.get("subject")) for display, source in pairs if isinstance(source.get("subject"), str)
+        ]
         if not cited:
             return Verdict.pass_("no figure to check")
         names = ", ".join(asked)
@@ -71,7 +73,6 @@ def sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
             for item in _array(row):
                 cell = _object(item)
                 yield cell.get("display"), _object(cell.get("source"))
-
 
 
 def _object(value: Any) -> dict[str, Any]:

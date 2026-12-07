@@ -39,7 +39,7 @@ class PeriodVerifier:
             if year is None:
                 continue
             if year not in expected:
-                return Verdict.fail(f"the figure {_text(display)} is for {source['period']}; the question asks about {years}")
+                return Verdict.fail(f"the figure {_text(display)} is for {source.get('period')}; the question asks about {years}")
             judged = True
         return Verdict.pass_(f"every figure is for {years}" if judged else "no figure to check")
 
@@ -78,7 +78,6 @@ def sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
             for item in _array(row):
                 cell = _object(item)
                 yield cell.get("display"), _object(cell.get("source"))
-
 
 
 def _object(value: Any) -> dict[str, Any]:
