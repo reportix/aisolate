@@ -1449,7 +1449,8 @@ or a development install's) the question, the answer and the arguments, come fro
 goes into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when nothing is left
 to show, because the store no longer holds the trace (Jaeger keeps traces for a while only) or holds no span of it that
 the caller may be shown, the two looking alike; or `unavailable` when the store did not answer. A trace that holds more
-than 2,000 spans is answered `gone`, never cut short; an exchange has tens.
+than 2,000 spans, whose answer from the store passes 8 MiB, or whose tree of the spans the caller is shown is deeper
+than 200 levels is answered `gone`, never cut short; an exchange has tens of spans, a few levels deep.
 
 An exchange of an airlock that borrows tools joins the lending pod's spans to its trace, and the two airlocks may be in
 two spaces. The page reads at most 8 audit lines of the trace among the spaces the caller reads, and shows the

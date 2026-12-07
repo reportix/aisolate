@@ -1162,8 +1162,9 @@ An exchange that borrows joins the lending pod's spans to its trace. The trace p
 spaces it reads and nothing of the others' (`GET /v1/traces/{trace_id}`, [Observability, A borrowing
 exchange](observability.md#a-borrowing-exchange)). A span's space is its own `aisolate.space`, else the space of the
 tagged spans that first meet it from below within its own pod, else its parent's; what that does not settle is shown
-only to a reader of every space in the trace, and a trace that holds more than 2,000 spans shows its audit line and none
-of its spans. The rule is Security's, not Observability's: it is what keeps one team's steps, its tool and data-source
+only to a reader of every space in the trace, and a trace that holds more than 2,000 spans, whose answer from the store
+passes 8 MiB, or whose tree of the spans the caller is shown is deeper than 200 levels shows its audit line and none of
+its spans. The rule is Security's, not Observability's: it is what keeps one team's steps, its tool and data-source
 names, its row counts and its timings from the other. Spans hold no argument, no SQL and no row.
 
 ## Residual risks
