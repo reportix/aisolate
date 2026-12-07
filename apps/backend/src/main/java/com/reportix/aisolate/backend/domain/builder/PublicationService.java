@@ -35,7 +35,10 @@ import org.springframework.transaction.support.TransactionOperations;
  * <p>Rows are locked in the order every writer of them takes: the space's, the airlock's, the row
  * of the version followed, the built version's. {@code approve} takes the airlock's first, for its
  * count, and {@code restart} the space's and the followed version's; the other steps lock the built
- * version's row alone.
+ * version's row alone. A deploy takes the airlock's, then its version's. The install's reset takes
+ * them in that order too: every space's row, then every airlock's, then the versions ({@code
+ * SpaceService#deleteAll}), so it waits for a step under way at the first row they share, and the
+ * two never wait for each other.
  *
  * <p>Who takes which step: {@code ask}, {@code stop} and {@code restart} are its builder's alone,
  * and anyone else, a developer and the admin included, is answered as for a version that does not

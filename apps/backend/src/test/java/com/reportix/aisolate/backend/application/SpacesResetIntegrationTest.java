@@ -1,17 +1,23 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
+import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.audit.AuditService;
 import com.reportix.aisolate.backend.domain.conversation.ConversationRepository;
 import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Counts;
 import com.reportix.aisolate.backend.domain.conversation.ConversationRepository.Slot;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
+import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.domain.space.SpacesDeletedDTO;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.BuildLab;
 import com.reportix.aisolate.backend.support.OwnDatabase;
 import com.reportix.aisolate.backend.support.SealedLines;
 import com.reportix.aisolate.config.AuditIngestToken;
@@ -41,11 +47,18 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -112,6 +125,14 @@ class SpacesResetIntegrationTest {
   static final JsonMapper JSON = JsonMapper.builder().build();
   static final String DB = "jdbc:postgresql://acme-db:5432/acme_hr";
 
+  /** The rows a writer locks, as {@link #lock} names them, besides the versions by name. */
+  static final String SPACE = "space";
+
+  static final String AIRLOCK = "airlock";
+
+  /** The draft built from the reset lab's v1. */
+  static final String BUILT = "summer";
+
   /** A data source with its login on the space and on the airlock's deploy: one Secret each. */
   static final String SPACE_FORM =
       """
@@ -161,6 +182,10 @@ class SpacesResetIntegrationTest {
   @Autowired ConversationRepository conversations;
   @Autowired TransactionOperations transactions;
   @Autowired JdbcClient db;
+  @Autowired SpaceRepository spaces;
+  @Autowired AirlockRepository airlocks;
+  @Autowired AirlockVersionRepository versions;
+  private final BuildLab lab = new BuildLab(() -> port, () -> db, true);
 
   @ParameterizedTest
   @Order(1)
@@ -324,8 +349,48 @@ class SpacesResetIntegrationTest {
     assertThat(auditRows.countAll()).isZero();
   }
 
-  @Test
+  static Stream<Arguments>
+      givenRowsLockedInTheWritersOrder_whenTheInstallIsResetMeanwhile_thenNeitherDeadlocks() {
+    return Stream.of(
+        arguments(named("approve's: the airlock, then the built version", List.of(AIRLOCK, BUILT))),
+        arguments(
+            named(
+                "restart's: the space, the version followed, then the built version",
+                List.of(SPACE, "v1", BUILT))),
+        arguments(named("a deploy's: the airlock, then its version", List.of(AIRLOCK, "v1"))));
+  }
+
+  @ParameterizedTest(name = "{0}")
   @Order(8)
+  @MethodSource
+  void givenRowsLockedInTheWritersOrder_whenTheInstallIsResetMeanwhile_thenNeitherDeadlocks(
+      List<String> rows) throws Exception {
+    // Arrange: the reset lab deployed, and a draft built from its v1
+    setUpResetLab();
+    lab.builtRow("reset-assistant", BUILT, "v1", "guest@example.com", "draft");
+    try (ExecutorService admin = Executors.newSingleThreadExecutor()) {
+
+      // Act: a writer holds its first row when the admin resets, and takes the others once the
+      // reset waits for it. Its own waits are bounded: a deadlock fails the test, never hangs it
+      Future<HttpResponse<String>> reset =
+          transactions.execute(writer -> {
+            db.sql("SET LOCAL lock_timeout = '5s'").update();
+            lock(rows.getFirst());
+            Future<HttpResponse<String>> waiting = admin.submit(() -> deleteAllSpaces(rita));
+            lab.awaitWaitingForARow(1);
+            rows.subList(1, rows.size()).forEach(this::lock);
+            return waiting;
+          });
+      HttpResponse<String> response = reset.get(1, TimeUnit.MINUTES);
+
+      // Assert
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+      assertThat(listSpaces().size()).isZero();
+    }
+  }
+
+  @Test
+  @Order(9)
   void givenAirlockPodOutlivingTheWait_whenCleared_thenPodsNotGoneWithoutProblem() {
     // Arrange: the mock has no garbage collector, so this pod stays
     pod("reset-lab-reset-assistant-airlock-0", "airlock");
@@ -339,7 +404,7 @@ class SpacesResetIntegrationTest {
   }
 
   @Test
-  @Order(9)
+  @Order(10)
   void givenApiServerGone_whenAllSpacesDeleted_thenRowsGoneAndProblemReported() {
     // Arrange: the database is the source of truth; the cluster is reported, never required
     create(
@@ -377,6 +442,15 @@ class SpacesResetIntegrationTest {
     HttpResponse<String> deployed =
         Http.send(Http.bearer(Http.multipart(request, "POST", parts), jasmine).build());
     assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  /** A row of the reset lab a writer locks: its space's, its airlock's, or a version's by name. */
+  private void lock(String row) {
+    switch (row) {
+      case SPACE -> spaces.lock("reset-lab");
+      case AIRLOCK -> airlocks.lock("reset-lab", "reset-assistant");
+      default -> assertThat(versions.lock("reset-assistant", row)).as(row).isPresent();
+    }
   }
 
   /** A person's conversation of the reset lab's airlock, with that many exchanges. */

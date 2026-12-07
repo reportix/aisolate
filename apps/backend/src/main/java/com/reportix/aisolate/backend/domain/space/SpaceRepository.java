@@ -71,6 +71,16 @@ public class SpaceRepository {
         .orElseThrow(() -> new SpaceNotFoundException(id));
   }
 
+  /**
+   * Every space's row, by id, locked until the caller's transaction ends: the reset's first lock,
+   * as a space's row is every writer's first ({@code SpaceService#deleteAll}). {@code FOR UPDATE},
+   * the lock the delete that follows takes, so that no airlock is created in a space meanwhile: a
+   * weaker lock would let the create in, and the delete would then wait for it.
+   */
+  public void lockAll() {
+    db.sql("SELECT id FROM spaces ORDER BY id FOR UPDATE").query().listOfRows();
+  }
+
   public Space insert(SpaceFormDTO form, Creator creator) {
     db.sql(
             "INSERT INTO spaces (id, name, description, definition, created_by, created_by_name)"

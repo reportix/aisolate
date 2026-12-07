@@ -120,6 +120,14 @@ public class DeployService {
     }
   }
 
+  /**
+   * The deploy's transaction. A stored airlock is read under its row's lock once it is known to be
+   * this space's, and the fields the file does not write are kept from that read: a save of the
+   * airlock that commits meanwhile is waited for and kept, never written back over, and a save that
+   * comes after waits for the deploy. Rows are locked in the order every writer takes them ({@code
+   * PublicationService}): the airlock's, then its version's, then the versions built from it
+   * ({@link AirlockService#updateVersion}).
+   */
   private DeployResultDTO save(
       String spaceId,
       Path file,
@@ -140,10 +148,11 @@ public class DeployService {
               + spaceId
               + ": add its Airlock document to aisolate.yaml, or create it in the AIsolate UI");
     }
-    if (found.isPresent()) {
+    Airlock airlock = found.isPresent() ? airlocks.lock(spaceId, project.airlock()) : null;
+    if (airlock != null) {
       // Before the airlock's save, so nothing of the deploy is stored.
       versions
-          .find(found.get().id(), project.version())
+          .find(airlock.id(), project.version())
           .filter(stored -> VersionFormDTO.from(stored, json).isGateway())
           .ifPresent(gateway -> {
             throw prefixed(
@@ -152,7 +161,6 @@ public class DeployService {
                     List.of("version: " + gateway.label() + " is a gateway, which takes no code")));
           });
     }
-    Airlock airlock = found.orElse(null);
     boolean airlockCreated = false;
     boolean airlockUpdated = false;
     if (project.airlockDocument() != null) {
