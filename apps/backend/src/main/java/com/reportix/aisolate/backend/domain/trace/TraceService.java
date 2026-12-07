@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -30,6 +31,7 @@ import tools.jackson.databind.node.MissingNode;
  * both airlocks' pods. Each caller is shown the lines of the spaces it reads, chosen here, and the
  * spans of those spaces, which {@link SpanSpaces} tells, and nothing of the others.
  */
+@Slf4j
 @Service
 public class TraceService {
 
@@ -154,7 +156,15 @@ public class TraceService {
     }
     if (spans == null) return new Trace(event, answer, "gone", null);
     // A tree deeper than the page is answered with is refused whole, as one over the span cap is
-    List<TraceTree.Step> steps = TraceTree.of(SpanSpaces.shown(spans, spaces)).orElse(List.of());
+    List<TraceTree.Span> shown = SpanSpaces.shown(spans, spaces);
+    List<TraceTree.Step> steps = TraceTree.of(shown).orElse(null);
+    if (steps == null) {
+      log.warn(
+          "trace {}: its spans nest deeper than the {} levels the page shows: shown as gone",
+          traceId,
+          TraceTree.MAX_DEPTH);
+      return new Trace(event, answer, "gone", null);
+    }
     // None of it is the caller's: a line naming another space's trace id gets no span of it
     if (steps.isEmpty()) return new Trace(event, answer, "gone", null);
     return new Trace(event, answer, "held", steps);

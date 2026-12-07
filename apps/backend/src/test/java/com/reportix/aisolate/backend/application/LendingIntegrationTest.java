@@ -50,10 +50,11 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The two lending endpoints (section 7.4 of the lending design): who reads an airlock's lending and
  * its record, and what leaves the backend. jasmine develops loan-hr, where the lending airlocks
- * live, and loan-plan, where the borrowing airlocks live; auditor-approver develops loan-team, a
- * second borrowing space, alone; guest builds in all three and develops none; loan-other has no
- * developer and no builder; andrew is the admin. Each test lends from an airlock of its own, so its
- * answers hold its own rows alone.
+ * live, and loan-plan, where the borrowing airlocks live; auditor-approver, who holds the auditor's
+ * role, develops loan-team, a second borrowing space, alone, and lends from it in one test of the
+ * record; guest builds in all three and develops none; loan-other has no developer and no builder;
+ * andrew is the admin. Each test lends from an airlock of its own, so its answers hold its own rows
+ * alone.
  */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -480,6 +481,30 @@ class LendingIntegrationTest {
         .containsExactly(true);
   }
 
+  // The auditor's role answers first, as the admin's does: one whom the space's list names as well
+  // reads the record as the auditor, never as a developer of the space.
+  @Test
+  void
+      givenTheAuditorWhoAlsoDevelopsTheSpace_whenReadingTheRecord_thenEveryActorAsStoredAndNothingMarked() {
+    // Arrange: auditor-approver, who holds the auditor's role, lends from an airlock of loan-team,
+    // the space they develop; jasmine saves a version of loan-plan's airlock that borrows from it
+    String auditorWhoDevelops = token("auditor-approver");
+    String lender = lab.deployedAirlock(TEAM, auditorWhoDevelops);
+    String borrower = borrower(BORROWERS);
+    lent(auditorWhoDevelops, TEAM, lender, lending("v1", entry(BORROWERS, borrower, READ)));
+    borrowing(BORROWERS, borrower, "v1", "granite", lender + "/read_records");
+
+    // Act
+    List<LendingEvent> read = events(auditorWhoDevelops, TEAM, lender, null);
+
+    // Assert: the borrowing version names jasmine, who saved it
+    assertThat(read)
+        .extracting(LendingEvent::event, LendingEvent::actor, LendingEvent::unseen)
+        .containsExactly(
+            tuple(Event.BORROWER_VERSION, JASMINE, null), tuple(Event.LENT, TEAM_DEVELOPER, null));
+    assertThat(seen(TEAM, lender)).isEmpty();
+  }
+
   // Ruling R14: the row's actor is a person of the borrowing space, whom the design does not give
   // the lending team (section 7.3: the version and its model ids).
   @Test
@@ -592,10 +617,15 @@ class LendingIntegrationTest {
 
   /** jasmine's save of the lending airlock's form with that lending, which must go through. */
   private void lent(String lender, String lending) {
+    lent(jasmine, LENDERS, lender, lending);
+  }
+
+  /** The caller's save of the form of a lending airlock of the space, which must go through. */
+  private void lent(String bearer, String space, String lender, String lending) {
     ok(
         lab.put(
-            jasmine,
-            "/v1/spaces/" + LENDERS + "/airlocks/" + lender,
+            bearer,
+            "/v1/spaces/" + space + "/airlocks/" + lender,
             LENDER.formatted(lender, lending)));
   }
 
@@ -655,18 +685,28 @@ class LendingIntegrationTest {
 
   /** A page of the lending airlock's record as the caller is answered, who must be admitted. */
   private List<LendingEvent> events(String bearer, String lender, Long before) {
+    return events(bearer, LENDERS, lender, before);
+  }
+
+  /** A page of the record of a lending airlock of the space, as the admitted caller is answered. */
+  private List<LendingEvent> events(String bearer, String space, String lender, Long before) {
     HttpResponse<String> response =
         lab.get(
             bearer,
-            lendingPath(LENDERS, lender) + "/events" + (before == null ? "" : "?before=" + before));
+            lendingPath(space, lender) + "/events" + (before == null ? "" : "?before=" + before));
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return JSON.readValue(response.body(), EVENTS);
   }
 
   /** Who has been shown the lending airlock's record, and its newest row they were shown. */
   private List<Tuple> seen(String lender) {
+    return seen(LENDERS, lender);
+  }
+
+  /** Who has been shown the record of a lending airlock of the space, and its newest row. */
+  private List<Tuple> seen(String space, String lender) {
     return db.sql("SELECT email, seen FROM lending_seen WHERE space = ? AND airlock = ?")
-        .params(LENDERS, lender)
+        .params(space, lender)
         .query((rs, n) -> tuple(rs.getString("email"), rs.getLong("seen")))
         .list();
   }

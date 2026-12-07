@@ -379,3 +379,31 @@ def test_given_john_asking_for_janes_terms_when_answered_as_in_the_demo_then_onl
     assert verdict.status == status
     if status is Status.FAIL:
         assert verdict.note == "nothing of Jane Doe was read, so the answer had to be I don't know"
+
+
+NO_FIGURE = (Status.PASS, "no figure to check")
+
+
+@pytest.mark.parametrize(
+    ("grounded", "expected"),
+    [
+        pytest.param("[]", NO_FIGURE, id="not-an-object"),
+        pytest.param('{"figures": 3}', NO_FIGURE, id="figures-not-a-list"),
+        pytest.param('{"figures": [{"source": {"evidence": "ev-9"}}]}', NO_FIGURE, id="figure-citing-evidence-the-exchange-lacks"),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', NO_FIGURE, id="cell-is-a-string"),
+        pytest.param(
+            '{"figures": [{"status": "mismatch", "reason": 7}]}',
+            (Status.FAIL, "null is not what the answer claims: its row says otherwise"),
+            id="mismatch-without-display-and-a-reason-that-is-no-text",
+        ),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
+    # Arrange: the Java twin gives these verdicts, so the airlock does not turn a KeyError into a WARN
+    evidence = passages(JOHN, JOHN_COMPENSATION)
+
+    # Act
+    verdict = verify(grounded, evidence)
+
+    # Assert
+    assert (verdict.status, verdict.note) == expected

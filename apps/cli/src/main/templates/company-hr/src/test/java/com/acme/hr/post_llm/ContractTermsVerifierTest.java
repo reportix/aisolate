@@ -603,4 +603,37 @@ class ContractTermsVerifierTest {
       case null, default -> String.valueOf(value);
     };
   }
+
+  // A grounding AIsolate would never write still gets a verdict: the Python twin gives the same.
+  static Stream<Arguments> malformedGroundings() {
+    return Stream.of(
+        argumentSet("not an object", "[]", Verdict.pass("no figure to check")),
+        argumentSet(
+            "figures that are no list", "{\"figures\": 3}", Verdict.pass("no figure to check")),
+        argumentSet(
+            "a figure without display citing evidence the exchange lacks",
+            "{\"figures\": [{\"source\": {\"evidence\": \"ev-9\"}}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "a table whose cell is a string",
+            "{\"tables\": [{\"rows\": [[\"cell\"]]}]}",
+            Verdict.pass("no figure to check")),
+        argumentSet(
+            "a mismatch without display and a reason that is no text",
+            "{\"figures\": [{\"status\": \"mismatch\", \"reason\": 7}]}",
+            Verdict.fail("null is not what the answer claims: its row says otherwise")));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedGroundings")
+  void givenAMalformedGrounding_whenVerified_thenAVerdict(String grounded, Verdict expected) {
+    // Arrange
+    Evidence passages = passages(JOHN, JOHN_COMPENSATION);
+
+    // Act
+    Verdict verdict = verify(grounded, passages);
+
+    // Assert
+    assertThat(verdict).isEqualTo(expected);
+  }
 }

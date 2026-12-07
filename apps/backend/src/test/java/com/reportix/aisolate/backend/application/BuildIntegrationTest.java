@@ -360,6 +360,36 @@ class BuildIntegrationTest {
   }
 
   @Test
+  void givenANameWithTwoSlashes_whenTheOpenedVersionIsListed_thenItIsNotOffered() {
+    // Arrange: an opened v1 listing a/b/c between its own tools, written in the database since a
+    // save refuses it
+    String airlock = lab.deployedAirlock(SPACE_ID, jasmine);
+    assertThat(lab.setOpened(SPACE_ID, airlock, true).statusCode()).isEqualTo(200);
+    int updated =
+        db.sql(
+                "UPDATE airlock_versions SET definition = jsonb_set(definition, '{tools}',"
+                    + " '[\"read_records\", \"a/b/c\", \"export_payslips\"]'::jsonb)"
+                    + " WHERE airlock_id = ? AND version = 'v1'")
+            .param(airlock)
+            .update();
+    assertThat(updated).isEqualTo(1);
+
+    // Act
+    HttpResponse<String> response = lab.get(guest, OPENED);
+
+    // Assert: a name with a / is no tool of its code, and one that is no borrowed tool names
+    // nothing: the builder is offered its own tools alone
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    assertThat(
+            opened(response, airlock)
+                .path("tools")
+                .valueStream()
+                .map(tool -> tool.path("name").asString())
+                .toList())
+        .containsExactly("read_records", "export_payslips");
+  }
+
+  @Test
   void givenABuildChoosingABorrowedTool_whenBuilt_thenTheDraftListsIt() {
     // Arrange: a build from that v1 choosing the borrowed tool before an own one
     Borrowing airlocks = openedBorrowing();

@@ -473,3 +473,31 @@ def test_given_a_source_citing_no_tool_result_when_verified_then_it_is_not_count
 
     # Assert
     assert (verdict.status, verdict.note) == (Status.PASS, "no figure to check")
+
+
+NO_FIGURE = (Status.PASS, "no figure to check")
+
+
+@pytest.mark.parametrize(
+    ("grounded", "expected"),
+    [
+        pytest.param("[]", NO_FIGURE, id="not-an-object"),
+        pytest.param('{"figures": 3}', NO_FIGURE, id="figures-not-a-list"),
+        pytest.param('{"figures": [{"source": {"evidence": "ev-9"}}]}', NO_FIGURE, id="figure-citing-evidence-the-exchange-lacks"),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', NO_FIGURE, id="cell-is-a-string"),
+        pytest.param(
+            '{"figures": [{"source": {"evidence": "ev-3", "period": "2023"}}]}',
+            (Status.FAIL, "the figure null is for 2023; the question asks about 2025"),
+            id="figure-without-display-for-another-year",
+        ),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
+    # Arrange: the Java twin gives these verdicts, so the airlock does not turn a KeyError into a WARN
+    answer = Answer("...", (), QUESTION_2025, grounded)
+
+    # Act
+    verdict = PeriodVerifier().verify(answer, EVIDENCE, FakeAIsolateManager())
+
+    # Assert
+    assert (verdict.status, verdict.note) == expected

@@ -49,6 +49,140 @@ public record LendingEvent(
     String why,
     Boolean unseen) {
 
+  // The rows LendingRecord appends, each with only its event's fields, so that none breaks V11's
+  // CHECKs. The id and the instant are the table's to give, and unseen is no column.
+
+  /** An entry that lends anew: its borrower is lent {@code tools} from {@code version}. */
+  static LendingEvent lent(
+      String actor,
+      String space,
+      String airlock,
+      String version,
+      Borrower borrower,
+      List<String> tools) {
+    return new LendingEvent(
+        0,
+        null,
+        actor,
+        LendingEvents.Event.LENT,
+        space,
+        airlock,
+        version,
+        borrower,
+        tools,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  /** An entry that lends other tools: {@code tools} now, {@code before} until now. */
+  static LendingEvent toolsChanged(
+      String actor,
+      String space,
+      String airlock,
+      String version,
+      Borrower borrower,
+      List<String> tools,
+      List<String> before) {
+    return new LendingEvent(
+        0,
+        null,
+        actor,
+        LendingEvents.Event.TOOLS_CHANGED,
+        space,
+        airlock,
+        version,
+        borrower,
+        tools,
+        before,
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  /** The lending airlock's block names {@code version} in place of {@code before}; no borrower. */
+  static LendingEvent versionMoved(
+      String actor, String space, String airlock, String version, String before) {
+    return new LendingEvent(
+        0,
+        null,
+        actor,
+        LendingEvents.Event.VERSION_MOVED,
+        space,
+        airlock,
+        version,
+        null,
+        null,
+        null,
+        before,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  /**
+   * An entry that lends no more: what it lent, and why ({@code removed}, {@code version} or {@code
+   * deleted}).
+   */
+  static LendingEvent withdrawn(
+      String actor,
+      String space,
+      String airlock,
+      String version,
+      Borrower borrower,
+      List<String> tools,
+      String why) {
+    return new LendingEvent(
+        0,
+        null,
+        actor,
+        LendingEvents.Event.WITHDRAWN,
+        space,
+        airlock,
+        version,
+        borrower,
+        tools,
+        null,
+        null,
+        null,
+        null,
+        why,
+        null);
+  }
+
+  /** A version borrowing from the entry, {@code borrowingVersion}, answers with {@code models}. */
+  static LendingEvent borrowerVersion(
+      String actor,
+      String space,
+      String airlock,
+      String version,
+      Borrower borrower,
+      String borrowingVersion,
+      List<Model> models) {
+    return new LendingEvent(
+        0,
+        null,
+        actor,
+        LendingEvents.Event.BORROWER_VERSION,
+        space,
+        airlock,
+        version,
+        borrower,
+        null,
+        null,
+        null,
+        borrowingVersion,
+        models,
+        null,
+        null);
+  }
+
   /** The same row, naming that actor; null names nobody. */
   public LendingEvent withActor(String actor) {
     return new LendingEvent(

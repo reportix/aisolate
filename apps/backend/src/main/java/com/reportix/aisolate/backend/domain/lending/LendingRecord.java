@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.domain.lending;
 
+import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
@@ -21,7 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,9 +46,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @RequiredArgsConstructor
 public class LendingRecord {
 
-  /** Who the record names for the backend's own reconciliation, and for a save nobody signed. */
-  static final String ACTOR = "aisolate";
-
   /** Why an entry stopped lending: its block no longer names it. */
   static final String REMOVED = "removed";
 
@@ -57,9 +54,6 @@ public class LendingRecord {
 
   /** The lending airlock is gone. */
   static final String DELETED = "deleted";
-
-  /** The advisory lock of every reconciliation: "LENDINGS", apart from every other one. */
-  private static final long LOCK = 0x4C454E44494E4753L;
 
   /** Bound for as long as a transaction is marked: one reconciliation per transaction. */
   private static final Object MARK = new Object();
@@ -74,7 +68,6 @@ public class LendingRecord {
   private final SpaceRepository spaces;
   private final GlobalRepository globals;
   private final Access access;
-  private final JdbcClient db;
   private final TransactionOperations transactions;
 
   /**
@@ -111,7 +104,7 @@ public class LendingRecord {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public void reconcile(String actor) {
-    db.sql("SELECT pg_advisory_xact_lock(?)").param(LOCK).query().listOfRows();
+    events.lockForReconciliation();
     Now now = now();
     Recorded recorded = recorded();
     Set<Lender> lenders = new TreeSet<>(BY_NAME);
@@ -128,7 +121,7 @@ public class LendingRecord {
       initialDelayString = "${aisolate.cluster.resync:PT5M}",
       fixedDelayString = "${aisolate.cluster.resync:PT5M}")
   public void reconcileAll() {
-    transactions.executeWithoutResult(status -> reconcile(ACTOR));
+    transactions.executeWithoutResult(status -> reconcile(Creator.BACKEND));
   }
 
   /** What one lending airlock's record lacks, in the order {@link #reconcile} appends it. */
@@ -149,20 +142,37 @@ public class LendingRecord {
         && !block.version().isBlank()
         && version != null
         && !block.version().equals(version)) {
-      rows.add(Rows.moved(actor, lender, block.version(), version));
+      rows.add(
+          LendingEvent.versionMoved(
+              actor, lender.space(), lender.airlock(), block.version(), version));
       version = block.version();
     }
     for (Map.Entry<Entry, List<String>> then : lendingThen.entrySet()) {
       if (!lendingNow.containsKey(then.getKey())) {
+        Entry entry = then.getKey();
         rows.add(
-            Rows.withdrawn(
-                actor, then.getKey(), version, then.getValue(), why(lender, block, then.getKey())));
+            LendingEvent.withdrawn(
+                actor,
+                entry.space(),
+                entry.airlock(),
+                version,
+                entry.borrowing(),
+                then.getValue(),
+                why(lender, block, entry)));
       }
     }
     Set<Entry> lentAnew = new HashSet<>();
     for (Map.Entry<Entry, Lent> lent : lendingNow.entrySet()) {
       if (!lendingThen.containsKey(lent.getKey())) {
-        rows.add(Rows.lent(actor, lent.getKey(), lent.getValue()));
+        Entry entry = lent.getKey();
+        rows.add(
+            LendingEvent.lent(
+                actor,
+                entry.space(),
+                entry.airlock(),
+                lent.getValue().version(),
+                entry.borrowing(),
+                lent.getValue().tools()));
         lentAnew.add(lent.getKey());
       }
     }
@@ -171,7 +181,16 @@ public class LendingRecord {
       // The block's order is how it was written, not what is lent: the same tools in another
       // order are no change.
       if (before != null && !Set.copyOf(before).equals(Set.copyOf(lent.getValue().tools()))) {
-        rows.add(Rows.toolsChanged(actor, lent.getKey(), lent.getValue(), before));
+        Entry entry = lent.getKey();
+        rows.add(
+            LendingEvent.toolsChanged(
+                actor,
+                entry.space(),
+                entry.airlock(),
+                lent.getValue().version(),
+                entry.borrowing(),
+                lent.getValue().tools(),
+                before));
       }
     }
     for (Map.Entry<Entry, Lent> lent : lendingNow.entrySet()) {
@@ -181,7 +200,16 @@ public class LendingRecord {
               : recorded.models().getOrDefault(lent.getKey(), Map.of());
       for (BorrowingVersion borrowing : now.borrowing().getOrDefault(lent.getKey(), List.of())) {
         if (!borrowing.models().equals(written.get(borrowing.version()))) {
-          rows.add(Rows.borrowerVersion(actor, lent.getKey(), lent.getValue(), borrowing));
+          Entry entry = lent.getKey();
+          rows.add(
+              LendingEvent.borrowerVersion(
+                  actor,
+                  entry.space(),
+                  entry.airlock(),
+                  lent.getValue().version(),
+                  entry.borrowing(),
+                  borrowing.version(),
+                  borrowing.models()));
         }
       }
     }
@@ -267,7 +295,7 @@ public class LendingRecord {
     @Override
     public void beforeCommit(boolean readOnly) {
       String actor = access.actor();
-      reconcile(actor == null ? ACTOR : actor);
+      reconcile(actor == null ? Creator.BACKEND : actor);
     }
 
     @Override
@@ -320,107 +348,4 @@ public class LendingRecord {
       Map<Lender, String> versions,
       Map<Lender, Map<Entry, List<String>>> lending,
       Map<Entry, Map<String, List<Model>>> models) {}
-
-  /** The rows of the record, as {@link #difference} appends them. */
-  private static final class Rows {
-
-    private Rows() {}
-
-    static LendingEvent moved(String actor, Lender lender, String version, String before) {
-      return new LendingEvent(
-          0,
-          null,
-          actor,
-          Event.VERSION_MOVED,
-          lender.space(),
-          lender.airlock(),
-          version,
-          null,
-          null,
-          null,
-          before,
-          null,
-          null,
-          null,
-          null);
-    }
-
-    static LendingEvent withdrawn(
-        String actor, Entry entry, String version, List<String> tools, String why) {
-      return new LendingEvent(
-          0,
-          null,
-          actor,
-          Event.WITHDRAWN,
-          entry.space(),
-          entry.airlock(),
-          version,
-          entry.borrowing(),
-          tools,
-          null,
-          null,
-          null,
-          null,
-          why,
-          null);
-    }
-
-    static LendingEvent lent(String actor, Entry entry, Lent lent) {
-      return new LendingEvent(
-          0,
-          null,
-          actor,
-          Event.LENT,
-          entry.space(),
-          entry.airlock(),
-          lent.version(),
-          entry.borrowing(),
-          lent.tools(),
-          null,
-          null,
-          null,
-          null,
-          null,
-          null);
-    }
-
-    static LendingEvent toolsChanged(String actor, Entry entry, Lent lent, List<String> before) {
-      return new LendingEvent(
-          0,
-          null,
-          actor,
-          Event.TOOLS_CHANGED,
-          entry.space(),
-          entry.airlock(),
-          lent.version(),
-          entry.borrowing(),
-          lent.tools(),
-          before,
-          null,
-          null,
-          null,
-          null,
-          null);
-    }
-
-    static LendingEvent borrowerVersion(
-        String actor, Entry entry, Lent lent, BorrowingVersion borrowing) {
-      return new LendingEvent(
-          0,
-          null,
-          actor,
-          Event.BORROWER_VERSION,
-          entry.space(),
-          entry.airlock(),
-          lent.version(),
-          entry.borrowing(),
-          null,
-          null,
-          null,
-          borrowing.version(),
-          borrowing.models(),
-          null,
-          null);
-    }
-  }
 }

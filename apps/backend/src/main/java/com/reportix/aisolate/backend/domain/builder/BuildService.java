@@ -113,8 +113,10 @@ public class BuildService {
    * caller's: its builder is the caller's e-mail, who is its first tester. It holds what the form
    * sent and no code: it follows the opened version.
    *
-   * <p>The space's row is locked first, so two builds in one space count the builder's running
-   * drafts one after the other and the limit holds when both come at once.
+   * <p>The names lock first, as every create of the install takes it, before any row ({@code
+   * PublicationService}): a build creates a version. Then the space's row, so two builds in one
+   * space count the builder's running drafts one after the other and the limit holds when both come
+   * at once; then the version followed.
    *
    * @throws InvalidFormException the caller's token carries no e-mail; the form breaks a rule; or
    *     {@code from} names nothing the caller may build from ({@link #followed})
@@ -128,6 +130,9 @@ public class BuildService {
       throw new InvalidFormException(List.of("your token carries no e-mail"));
     }
     return transactions.execute(status -> {
+      // Before any row: taken after the space's, it closed a ring with the reset, which holds the
+      // spaces, and a create, which holds the names lock and waits for one of them.
+      spaces.lockNames();
       Space space = spaces.lock(spaceId);
       List<String> testers = form.testersWith(builder);
       List<String> errors = new ArrayList<>(form.validate(properties.maxPromptChars()));
@@ -156,9 +161,6 @@ public class BuildService {
       }
       BuildRules.requireRoomForADraft(
           versions.countRunningDrafts(spaceId, builder), properties.maxDrafts());
-      // After the count, which the space's lock alone orders: every create of the install waits
-      // here.
-      spaces.lockNames();
       requireNameFree(space, airlock.id(), form.version());
       Row built =
           versions.insertBuilt(
@@ -490,13 +492,12 @@ public class BuildService {
       VersionFormDTO form, JarInspector.Contents jar) {
     List<OpenedVersionDTO.Tool> listed = new ArrayList<>();
     for (String name : form.tools()) {
-      if (BorrowedTool.isBorrowed(name)) {
-        // A name with a / that is no borrowed tool names nothing; the version's form refuses it.
-        BorrowedTool borrowed = BorrowedTool.parse(name);
-        if (borrowed != null) {
-          listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
-        }
-      } else if (jar != null) {
+      BorrowedTool borrowed = BorrowedTool.parse(name);
+      if (borrowed != null) {
+        listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
+      } else if (jar != null && !BorrowedTool.isBorrowed(name)) {
+        // A name with a / is never the code's; one that is no borrowed tool names nothing, and the
+        // version's form refuses it.
         jar.tools().stream()
             .filter(tool -> tool.name().equals(name))
             .findFirst()

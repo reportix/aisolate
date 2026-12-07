@@ -19,6 +19,7 @@ import com.reportix.aisolate.backend.domain.space.NotBuilderException;
 import com.reportix.aisolate.backend.domain.space.NotDeveloperException;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -472,6 +473,70 @@ class AccessTest {
     // Assert
     assertThat(auditor).isEqualTo(expected);
     verifyNoInteractions(spaces);
+  }
+
+  // Who is told what of a lending's record they have not seen yet, and has it kept under their
+  // e-mail: a developer of the space with an e-mail. The admin's role and the auditor's answer
+  // first, even where the space's list names them, and each reads the record as stored.
+  @ParameterizedTest(name = "{0}: {5}")
+  @CsvSource({
+    "a developer with an e-mail,          dora@example.com, false, false, true,  true",
+    "the admin who develops,              dora@example.com, true,  false, true,  false",
+    "the auditor who develops,            dora@example.com, false, true,  true,  false",
+    "a developer without an e-mail,       '',               false, false, true,  false",
+    "someone the list does not name,      nora@example.com, false, false, false, false"
+  })
+  void givenACaller_whenReadsAsDeveloper_thenOnlyADeveloperOfTheSpaceWithAnEmailAndNeitherRole(
+      String caller,
+      String email,
+      boolean admin,
+      boolean auditor,
+      boolean develops,
+      boolean expected) {
+    // Arrange: hr-acme's list names an empty e-mail too, which the admin's form refuses, so a
+    // token whose e-mail is empty is on it, and only the want of an e-mail refuses that row
+    Space listing =
+        new Space(
+            "hr-acme",
+            "hr-acme",
+            "",
+            List.of(DEVELOPER, ""),
+            List.of(BUILDER),
+            List.of(),
+            List.of(),
+            List.of(),
+            "jasmine",
+            null,
+            null,
+            null,
+            null);
+    List<String> authorities = new ArrayList<>();
+    if (admin) {
+      authorities.add(ADMIN_AUTHORITY);
+    }
+    if (auditor) {
+      authorities.add(AUDITOR_AUTHORITY);
+    }
+    signIn(Map.of("email", email), authorities.toArray(String[]::new));
+    when(spaces.find("hr-acme")).thenReturn(Optional.of(listing));
+
+    // Act
+    boolean developer = passesTheDeveloperCheck("hr-acme");
+    boolean readsAsDeveloper = access.readsAsDeveloper("hr-acme");
+
+    // Assert: each but the one the list does not name passes the space's developer check, the one
+    // without an e-mail by the list
+    assertThat(developer).isEqualTo(develops);
+    assertThat(readsAsDeveloper).isEqualTo(expected);
+  }
+
+  /** {@link Access#developer}, which refuses by throwing, as true or false. */
+  private boolean passesTheDeveloperCheck(String spaceId) {
+    try {
+      return access.developer(spaceId);
+    } catch (NotDeveloperException refused) {
+      return false;
+    }
   }
 
   /** Whether each may request an opening, decide one, and read openings and their record. */

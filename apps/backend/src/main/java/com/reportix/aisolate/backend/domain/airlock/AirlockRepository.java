@@ -59,6 +59,17 @@ public class AirlockRepository {
         .orElseThrow(() -> new AirlockNotFoundException(id));
   }
 
+  /**
+   * Every airlock's row, by id, locked until the caller's transaction ends: the reset's lock after
+   * the spaces' and before the versions', the order every writer takes them in ({@code
+   * SpaceService#deleteAll}). {@code FOR UPDATE} is the lock the delete that follows takes, so the
+   * reset needs no upgrade. No version is created in an airlock meanwhile: the names lock, taken
+   * first, keeps every create out.
+   */
+  public void lockAll() {
+    db.sql("SELECT id FROM airlocks ORDER BY id FOR UPDATE").query().listOfRows();
+  }
+
   /** The airlock whose cluster objects are named {@code <space>-<airlock>-…} with this prefix. */
   public Optional<Airlock> findByClusterName(String name) {
     return db.sql(SELECT + " WHERE a.space_id || '-' || a.id = ? LIMIT 1")

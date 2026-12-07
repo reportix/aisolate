@@ -95,22 +95,33 @@ public class LendingService {
   }
 
   /**
-   * A page of the airlock's record, newest first ({@link LendingEvents#list}). For a developer of
-   * the space each row says whether it is new to them, against the newest row they were shown
-   * before this read; the newest page then records its newest row as shown, and an older page
-   * records nothing ({@link Access#readsAsDeveloper}). A caller the route admits as the admin or
-   * the auditor is told nothing of it ({@code unseen} null), and nothing is written for them. The
-   * rows are the path's space's alone, and an airlock that is gone keeps its record.
+   * A page of the airlock's record, newest first ({@link LendingEvents#list}), as the caller's
+   * roles alone decide. The rows are the path's space's alone, and an airlock that is gone keeps
+   * its record.
    *
-   * <p>A developer reads no {@code actor} on a {@code borrower_version} row: it names a person of
-   * the borrowing space, of whom the lending team is told nothing ({@link LendingEvent}). The
-   * stored row keeps it, and the admin and the auditor read it.
+   * <p>The admin and the auditor read every row as stored, {@code unseen} null, and nothing is
+   * written for them: their role answers first, even where the space's list names them.
+   *
+   * <p>Anyone else the route admits ({@link Access#LENDING_READER}) is a developer of the space,
+   * and reads no {@code actor} on a {@code borrower_version} row, whether or not their token
+   * carries an e-mail: it names a person of the borrowing space, of whom the lending team is told
+   * nothing ({@link LendingEvent}). The stored row keeps it.
+   *
+   * <p>A developer whose token carries an e-mail ({@link Access#readsAsDeveloper}) is also told of
+   * each row whether it is new to them, against the newest row they were shown before this read;
+   * the newest page then records its newest row as shown, and an older page records nothing. A
+   * developer without one is told {@code unseen} null, and nothing is written for them.
    *
    * @param before only the rows older than the one of this id; null for the newest page
    */
   public List<LendingEvent> events(String spaceId, String airlockId, Long before) {
-    if (!access.readsAsDeveloper(spaceId)) {
+    if (access.admin() || access.auditor()) {
       return events.list(spaceId, airlockId, before);
+    }
+    if (!access.readsAsDeveloper(spaceId)) {
+      return events.list(spaceId, airlockId, before).stream()
+          .map(LendingService::asDeveloperReadsIt)
+          .toList();
     }
     String email = access.callerEmail();
     long seen = events.seen(spaceId, airlockId, email);
@@ -118,18 +129,12 @@ public class LendingService {
     if (before == null && !rows.isEmpty()) {
       events.markSeen(spaceId, airlockId, email, rows.getFirst().id());
     }
-    return rows.stream().map(row -> asDeveloperReadsIt(row, seen)).toList();
+    return rows.stream().map(row -> asDeveloperReadsIt(row.withUnseen(row.id() > seen))).toList();
   }
 
-  /**
-   * A row as a developer of the lending space reads it: whether it is new to them, and no person of
-   * the borrowing space.
-   *
-   * @param seen the newest row they were shown before this read
-   */
-  private static LendingEvent asDeveloperReadsIt(LendingEvent row, long seen) {
-    LendingEvent shown = row.withUnseen(row.id() > seen);
-    return row.event() == LendingEvents.Event.BORROWER_VERSION ? shown.withActor(null) : shown;
+  /** A row as a developer of the lending space reads it: with no person of the borrowing space. */
+  private static LendingEvent asDeveloperReadsIt(LendingEvent row) {
+    return row.event() == LendingEvents.Event.BORROWER_VERSION ? row.withActor(null) : row;
   }
 
   /**

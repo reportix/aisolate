@@ -36,8 +36,8 @@ class LatestReadingVerifier:
         # Per series, in the order the answer first cites it: the latest period it cites, the latest period of the
         # series and what to call it.
         series: dict[tuple[Any, ...], tuple[str, str, str]] = {}
-        for figure in json.loads(answer.grounding_json)["figures"]:
-            reading = _reading(figure.get("source") or {}, results)
+        for figure in _array(_object(json.loads(answer.grounding_json)).get("figures")):
+            reading = _reading(_object(_object(figure).get("source")), results)
             if reading is not None:
                 key, cited_period, latest, name = reading
                 series[key] = (max(cited_period, series[key][0]) if key in series else cited_period, latest, name)
@@ -55,7 +55,9 @@ def _reading(
     """The series a cited cell belongs to, the period of its row, the latest period of the series and what the
     series is of ("Troponin T", else the entity's name); None when there is nothing to judge: no tool result of
     the exchange, no reading entity, no period labelled, an aggregate, or no row or no period to compare."""
-    result = results.get(source.get("evidence"))
+    evidence_id = source.get("evidence")
+    # Only a string can name a tool result: anything else in the grounding names none.
+    result = results.get(evidence_id) if isinstance(evidence_id, str) else None
     if result is None:
         return None
     labels, entity = result.get("labels") or {}, result.get("entity")
@@ -74,4 +76,14 @@ def _reading(
     )
     concept_value = row.get(concept) if concept else None
     name = concept_value if isinstance(concept_value, str) and concept_value else entity.rsplit(".", 1)[-1]
-    return (source["evidence"], *(row.get(c) for c in same)), row[period], latest, name
+    return (evidence_id, *(row.get(c) for c in same)), row[period], latest, name
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []

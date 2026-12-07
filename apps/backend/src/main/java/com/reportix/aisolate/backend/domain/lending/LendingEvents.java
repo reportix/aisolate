@@ -52,11 +52,46 @@ public class LendingEvents {
           + " tools, tools_before::text AS tools_before, version_before, borrowing_version,"
           + " models::text AS models, why";
 
+  /** {@link #lastOfEachEntry}'s scan. */
+  static final String LAST_OF_EACH_ENTRY =
+      "SELECT DISTINCT ON (space, airlock, borrower_space, borrower) "
+          + COLUMNS
+          + " FROM lending_events WHERE event IN ('lent', 'tools_changed', 'withdrawn')"
+          + " ORDER BY space, airlock, borrower_space, borrower, id DESC";
+
+  /**
+   * {@link #modelsSinceLent}'s scan. Its subquery, run for each {@code borrower_version} row, finds
+   * the entry's last {@code lent} row with one lookup in {@code lending_events_entry} (V12). The
+   * outer columns are e's, its one table; the subquery names each of its own.
+   */
+  static final String MODELS_SINCE_LENT =
+      "SELECT DISTINCT ON (space, airlock, borrower_space, borrower, borrowing_version) "
+          + COLUMNS
+          + " FROM lending_events e WHERE event = 'borrower_version' AND id > COALESCE(("
+          + "SELECT max(l.id) FROM lending_events l WHERE l.event = 'lent' AND l.space ="
+          + " e.space AND l.airlock = e.airlock AND l.borrower_space = e.borrower_space AND"
+          + " l.borrower = e.borrower), 0)"
+          + " ORDER BY space, airlock, borrower_space, borrower, borrowing_version, id DESC";
+
+  /** The advisory lock of every reconciliation: "LENDINGS", apart from every other one. */
+  private static final long LOCK = 0x4C454E44494E4753L;
+
   private static final TypeReference<List<String>> TOOLS = new TypeReference<>() {};
   private static final TypeReference<List<LendingEvent.Model>> MODELS = new TypeReference<>() {};
 
   private final JdbcClient db;
   private final JsonMapper json;
+
+  /**
+   * The reconciliation's one lock for the install, held to the transaction's end: two transactions
+   * that compare the record with the rows at once would append the same change twice.
+   *
+   * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  void lockForReconciliation() {
+    db.sql("SELECT pg_advisory_xact_lock(?)").param(LOCK).query().listOfRows();
+  }
 
   /**
    * One row, in the caller's transaction, as {@code VersionEvents.record} writes one: never in a
@@ -152,13 +187,7 @@ public class LendingEvents {
    * withdrawn}: whether the record says it lends, and what.
    */
   List<LendingEvent> lastOfEachEntry() {
-    return db.sql(
-            "SELECT DISTINCT ON (space, airlock, borrower_space, borrower) "
-                + COLUMNS
-                + " FROM lending_events WHERE event IN ('lent', 'tools_changed', 'withdrawn')"
-                + " ORDER BY space, airlock, borrower_space, borrower, id DESC")
-        .query(this::readRow)
-        .list();
+    return db.sql(LAST_OF_EACH_ENTRY).query(this::readRow).list();
   }
 
   /** For each lending airlock the record names, its last row: the version the record holds. */
@@ -177,17 +206,7 @@ public class LendingEvents {
    * written again.
    */
   List<LendingEvent> modelsSinceLent() {
-    // The outer columns are e's, its one table; the subquery names each of its own.
-    return db.sql(
-            "SELECT DISTINCT ON (space, airlock, borrower_space, borrower, borrowing_version) "
-                + COLUMNS
-                + " FROM lending_events e WHERE event = 'borrower_version' AND id > COALESCE(("
-                + "SELECT max(l.id) FROM lending_events l WHERE l.event = 'lent' AND l.space ="
-                + " e.space AND l.airlock = e.airlock AND l.borrower_space = e.borrower_space AND"
-                + " l.borrower = e.borrower), 0)"
-                + " ORDER BY space, airlock, borrower_space, borrower, borrowing_version, id DESC")
-        .query(this::readRow)
-        .list();
+    return db.sql(MODELS_SINCE_LENT).query(this::readRow).list();
   }
 
   private String toJson(List<?> list) {

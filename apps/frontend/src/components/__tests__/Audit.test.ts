@@ -1252,6 +1252,100 @@ describe("an event of a lending", () => {
     expect(htmlRefused).not.toContain("Refused at the tools'");
   });
 
+  it("givenALentCallWithItsBorrowersVersion_whenShown_thenLentToNamesItAsStated", () => {
+    // Arrange
+    const lent = door(
+      { event: "tool_call", outcome: "answered", borrower: { ...borrower, version: "v1" } },
+      [call],
+    );
+
+    // Act
+    const html = read(view(intact, lent));
+
+    // Assert: the borrowing pod states the version and nothing proves it, so the page says so
+    expect(html).toContain("planning/workforce-cost/v1");
+    expect(html).toContain("version as the borrowing airlock states it");
+  });
+
+  it("givenARefusalWithTheBorrowersVersion_whenShown_thenTheSentenceNamesItAsStated", () => {
+    // Arrange
+    const refused = door(
+      {
+        event: "refusal",
+        outcome: "refused",
+        reason: "role",
+        borrower: { ...borrower, version: "v1" },
+      },
+      [call],
+    );
+
+    // Act
+    const html = read(view(intact, refused));
+
+    // Assert
+    expect(html).toContain("for a call from planning/workforce-cost/v1 (version as the borrowing");
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    // `hr-contracts/v2` would read as `<space>/<airlock>`
+    ["NoSpace", { airlock: "hr-contracts", version: "v2" }, "lent by hr-contracts<"],
+    [
+      "AnEmptySpace",
+      { space: "", airlock: "hr-contracts", version: "v2" },
+      "lent by hr-contracts<",
+    ],
+    // An airlock that is no string: the row pins the version left out, not how that value reads
+    ["NoAirlock", { space: "planning", airlock: null, version: "v2" }, "lent by planning/"],
+  ])("givenALenderVersionWith%s_whenShown_thenNoVersion", (_, lender, said) => {
+    // Arrange
+    const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
+      { ...call, name: "hr-contracts/read_headcount", lender: lender as never },
+    ]);
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain(said);
+    expect(html).not.toContain("v2");
+  });
+
+  it("givenABorrowedCallWithTheLendingVersion_whenShown_thenLentByNamesIt", () => {
+    // Arrange
+    const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
+      {
+        ...call,
+        name: "hr-contracts/read_headcount",
+        lender: { space: "hr-acme", airlock: "hr-contracts", version: "v2" },
+      },
+    ]);
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain("lent by hr-acme/hr-contracts/v2");
+  });
+
+  it("givenALineWithoutVersions_whenShown_thenTheAirlocksAlone", () => {
+    // Arrange
+    const lent = door({ event: "tool_call", outcome: "answered", borrower }, [call]);
+    const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
+      { ...call, name: "hr-contracts/read_headcount", lender: { airlock: "hr-contracts" } },
+    ]);
+
+    // Act
+    const htmlLent = read(view(intact, lent));
+    const htmlExchange = read(view(intact, exchange));
+
+    // Assert
+    expect(htmlLent).toContain("planning/workforce-cost");
+    expect(htmlLent).not.toContain("planning/workforce-cost/");
+    expect(htmlLent).not.toContain("states it");
+    expect(htmlExchange).toContain("lent by hr-contracts");
+    expect(htmlExchange).not.toContain("lent by hr-contracts/");
+  });
+
   it("givenAnExchangeWithABorrowedCall_whenShown_thenLentByAndItsError", () => {
     // Arrange
     const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [

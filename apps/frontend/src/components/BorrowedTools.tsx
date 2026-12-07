@@ -14,8 +14,8 @@ function countsOf(airlock: string, errors: BorrowedErrors[]): string | null {
  * The tools the version borrows, each with its lending airlock and whether it is lent now; nothing
  * for a version that borrows none. A tool that is not lent reads "no" and no more: the page never
  * says why, nor looks the airlock up. The errors are counted per lending airlock, not per tool, so
- * each tool of an airlock shows that airlock's. Errors the backend could not read (null) are
- * "unknown", never "none", which would say that nothing failed.
+ * a second table gives each lending airlock one row rather than repeating it on every tool. Errors
+ * the backend could not read (null) are "unknown", never "none", which would say that nothing failed.
  */
 export function BorrowedTools({
   borrowed,
@@ -25,37 +25,55 @@ export function BorrowedTools({
   errors: BorrowedErrors[] | null;
 }) {
   if (borrowed.length === 0) return null;
+  const airlocks = [...new Set(borrowed.map((b) => b.airlock))];
   return (
     <Section
       title="Borrowed tools"
-      description="Tools other airlocks lend this one, which the version lists as <airlock>/<tool>. The errors are counted for each lending airlock, not for each tool."
+      description="Tools other airlocks lend this one, which the version lists as <airlock>/<tool>."
     >
       <Table>
         <thead>
           <tr>
             <Th className="w-60">Tool</Th>
             <Th className="w-50">From</Th>
-            <Th className="w-32">Lent now</Th>
-            <Th>Tool errors in the last day</Th>
+            <Th>Lent now</Th>
           </tr>
         </thead>
         <tbody>
-          {borrowed.map((b) => {
-            const counts = errors === null ? null : countsOf(b.airlock, errors);
-            return (
-              <Tr key={b.name}>
-                {/* The name is `<airlock>/<tool>`: the tool is what follows the airlock's own id */}
-                <Td>{b.name.slice(b.airlock.length + 1)}</Td>
-                <Td>{b.airlock}</Td>
-                <Td>{b.lent ? "yes" : "no"}</Td>
-                <Td className="whitespace-normal!">
-                  {counts ?? <Muted>{errors === null ? "unknown" : "none"}</Muted>}
-                </Td>
-              </Tr>
-            );
-          })}
+          {borrowed.map((b) => (
+            <Tr key={b.name}>
+              {/* The name is `<airlock>/<tool>`: the tool is what follows the airlock's own id */}
+              <Td>{b.name.slice(b.airlock.length + 1)}</Td>
+              <Td>{b.airlock}</Td>
+              <Td>{b.lent ? "yes" : "no"}</Td>
+            </Tr>
+          ))}
         </tbody>
       </Table>
+      <div className="mt-6 grid gap-2">
+        <h3 className="px-4 text-sm font-medium">Tool errors in the last day</h3>
+        <Table>
+          <thead>
+            <tr>
+              <Th className="w-60">Lending airlock</Th>
+              <Th>Errors</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {airlocks.map((airlock) => {
+              const counts = errors === null ? null : countsOf(airlock, errors);
+              return (
+                <Tr key={airlock}>
+                  <Td>{airlock}</Td>
+                  <Td className="whitespace-normal!">
+                    {counts ?? <Muted>{errors === null ? "unknown" : "none"}</Muted>}
+                  </Td>
+                </Tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      </div>
     </Section>
   );
 }

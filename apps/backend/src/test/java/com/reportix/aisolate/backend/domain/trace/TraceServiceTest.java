@@ -16,14 +16,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What TraceIntegrationTest cannot reach with its trace store: none, a path smuggled in, what a
  * list reads of each line, and spans forged into a trace in shapes no recorded trace has.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class TraceServiceTest {
 
   @Test
@@ -211,6 +215,40 @@ class TraceServiceTest {
     // Assert
     assertThat(trace.spansStatus()).isEqualTo(spansStatus);
     assertThat(trace.steps() == null ? 0 : depth(trace.steps())).isEqualTo(depth);
+  }
+
+  /**
+   * The page refuses a trace deeper than its levels whole, and says so as the store's other caps
+   * are: a trace none of whose spans is the caller's, however deep, is not a refusal, and is not
+   * logged. The two rows differ in the spans' space alone.
+   */
+  @ParameterizedTest
+  @CsvSource({"201, planning, 1", "201, other, 0"})
+  void givenATraceThePageCannotShow_whenRead_thenGoneAndAWarningOnlyForTheDepthCap(
+      int chain, String spanSpace, int warnings, CapturedOutput output) {
+    // Arrange: read as planning, so a chain of other's spans is none of the caller's
+    List<TraceTree.Span> spans = new ArrayList<>();
+    for (int i = 0; i < chain; i++) {
+      spans.add(span("d" + i, i == 0 ? null : "d" + (i - 1), "step " + i, "p1", spanSpace));
+    }
+    TraceService service = service(spans);
+
+    // Act
+    TraceService.Trace trace = service.get(TRACE_ID, List.of("planning"));
+
+    // Assert
+    assertThat(trace.spansStatus()).isEqualTo("gone");
+    assertThat(
+            output
+                .getAll()
+                .lines()
+                .filter(line ->
+                    line.contains(
+                        "trace "
+                            + TRACE_ID
+                            + ": its spans nest deeper than the 200 levels the page shows:"
+                            + " shown as gone")))
+        .hasSize(warnings);
   }
 
   /** The levels of a tree whose roots each have one child at most, as a chain's has. */

@@ -508,3 +508,30 @@ def test_given_the_formulary_unreadable_once_when_verified_again_then_it_is_read
 
     # Assert
     assert (verdict.status, verdict.note) == (Status.FAIL, "names a drug the returned records do not hold: Metformin")
+
+
+@pytest.mark.parametrize(
+    ("grounded", "expected"),
+    [
+        pytest.param("[]", (Status.PASS, "no drug named outside the records"), id="not-an-object"),
+        pytest.param('{"figures": 3}', (Status.PASS, "no drug named outside the records"), id="figures-that-are-no-list"),
+        pytest.param('{"segments": 3, "quotes": 3}', (Status.PASS, "no drug named outside the records"), id="neither-a-list"),
+        pytest.param(
+            '{"segments": [{"text": "Take aspirin"}, "x", {"text": 5}], "quotes": [3]}',
+            (Status.PASS, "every drug named is in the records"),
+            id="segments-and-quotes-that-are-no-objects",
+        ),
+        pytest.param('{"figures": [{"source": {"evidence": "ev-9"}}]}', (Status.PASS, "no drug named outside the records"), id="figure"),
+        pytest.param('{"tables": [{"rows": [["cell"]]}]}', (Status.PASS, "no drug named outside the records"), id="cell-is-a-string"),
+    ],
+)
+def test_given_a_malformed_grounding_when_verified_then_the_java_verdict(grounded, expected):
+    # Arrange: the Java twin gives these verdicts, so the airlock does not turn a KeyError into a WARN
+    answer = Answer("Take aspirin", (), QUESTION, grounded)
+    aisolate = FakeAIsolateManager(ehr=RecordingConnection(FORMULARY))
+
+    # Act
+    verdict = FormularyVerifier().verify(answer, [MEDICATIONS], aisolate)
+
+    # Assert
+    assert (verdict.status, verdict.note) == expected

@@ -158,7 +158,18 @@ public class SpaceService {
         .withMonitoring(clearMonitoring());
   }
 
+  /**
+   * The reset's locks, taken in the backend's one order ({@code PublicationService}): the names
+   * lock, every space's row, every airlock's, every developer's version, the built versions it
+   * ends, then the rest as the deletes reach them, and the lending record's lock as it commits.
+   * Every other transaction takes its own locks in that order, so the reset waits for one under way
+   * at the first lock they share, and holds nothing then that the other waits for.
+   */
   private SpacesDeletedDTO deleteRows(List<CredentialRepository.Row> gone) {
+    spaces.lockNames();
+    spaces.lockAll();
+    airlocks.lockAll();
+    versions.lockNotBuilt();
     gone.addAll(rows.deleteSpacesAndAirlocks());
     // The record outlives the rows: without these, a version the reset ended would stand there as
     // still running.

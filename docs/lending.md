@@ -165,8 +165,9 @@ auditor), once the airlock has lent or been borrowed from. It shows numbers and 
   them for a version that runs nothing) and which it lists with another input schema, and who borrows them. Input
   schemas are compared only when both versions' code carries them: code deployed before this release has none.
 - **The record** of [lending events](#the-lending-record), newest first, with the rows a developer has not seen yet
-  marked: a developer's first read of the record marks its newest row seen. The admin and the auditor see no marks and
-  mark nothing.
+  marked: every read of the record's newest page by a developer whose token carries an e-mail records its newest row as
+  seen (of it and the row recorded before, the newer is kept), and a read of an older page records nothing. The admin,
+  the auditor and a developer without an e-mail see no marks and mark nothing.
 
 The two endpoints behind it, for the admin, the auditor and a developer of the space and for no one else, a builder
 alone included: `GET /v1/spaces/{space}/airlocks/{airlock}/lending` and `GET …/lending/events`
@@ -175,11 +176,13 @@ alone included: `GET /v1/spaces/{space}/airlocks/{airlock}/lending` and `GET …
 ### The borrowing team
 
 The version's **Tools** page has a **Borrowed tools** section: each borrowed tool, the airlock it comes from, whether it
-is lent at this moment, and the tool errors of the last 24 hours by lending airlock, each error by a short label with
-its count (`lending airlock unreachable: 3, call limit reached: 1`; the labels are the audit page's,
-[Audit](audit.md#reading-it)). It says "none" when nothing failed, and "unknown" when the backend could not read the
-errors. The same answer carries them: `borrowed` on every version and `borrowed_errors` on the single version.
-`lent: false` is the same for every reason, as the deploy's sentence is.
+is lent at this moment. Below it, a table **Tool errors in the last day** has one row per lending airlock, in the order
+the version's tools first name them, with the errors of the last 24 hours, each by a short label with its count
+(`lending airlock unreachable: 3, call limit reached: 1`; the labels are the audit page's,
+[Audit](audit.md#reading-it)). A row says "none" when nothing failed, and "unknown" when the backend could not read the
+errors. The count starts at the later of 24 hours ago and the version's creation, so a version created again under a
+name shows none of the former one's errors. The same answer carries them: `borrowed` on every version and
+`borrowed_errors` on the single version. `lent: false` is the same for every reason, as the deploy's sentence is.
 
 ### The lending record
 
@@ -201,7 +204,9 @@ stops and runs again with the same model writes no row; one whose model changed 
 it runs again. The lending team is told the version and its models and never who saved it: the record answers
 `actor: null` on these rows to a developer of the lending space, since the lending team is not told which person of
 the borrowing space saved the borrowing version (the lending airlock's own audit lines name every person who asks
-through the borrowing airlock). The admin and the auditor read it as stored.
+through the borrowing airlock). The admin and the auditor read every `actor` as stored, an auditor who also develops
+the space included, since the auditor's role answers first; a developer reads `null` on `borrower_version` whatever
+their token carries.
 
 How the record is written: a reconciliation compares what the rows say now with what the record last wrote and appends
 the difference, just before each save of an airlock, a version, a space's or the global models, a build or a

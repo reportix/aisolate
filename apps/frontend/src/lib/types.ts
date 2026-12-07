@@ -273,8 +273,9 @@ export type AirlockVersion = {
    */
   borrowed: Borrowed[];
   /**
-   * The last 24 hours' failed borrowed calls and unavailable tools, by lending airlock; `[]` when
-   * there are none, null on a list's version and when the backend could not read them.
+   * The failed borrowed calls and unavailable tools of the last 24 hours, none from before the
+   * version was created, by lending airlock; `[]` when there are none, null on a list's version
+   * and when the backend could not read them.
    */
   borrowed_errors: BorrowedErrors[] | null;
   /** Whether a developer opened it for building: its space's builders build versions from it. */
@@ -438,11 +439,17 @@ export type Borrowed = { name: string; airlock: string; lent: boolean };
 /** The failed borrowed calls and unavailable tools of one lending airlock: each error word with its count. */
 export type BorrowedErrors = { airlock: string; errors: Record<string, number> };
 
-/** The airlock that lends a borrowed tool: its id, with the space it lends from when the line names it. */
-export type Lender = { space?: string; airlock: string };
+/**
+ * The airlock that lends a borrowed tool: its id, with the space it lends from when the line names
+ * it, and the version that served the call when it is a string.
+ */
+export type Lender = { space?: string; airlock: string; version?: string };
 
-/** A borrowing airlock, with its space: an id can be freed and taken by another team. */
-export type Borrower = { space: string; airlock: string };
+/**
+ * A borrowing airlock, with its space: an id can be freed and taken by another team. A line of the
+ * audit log adds the version, as the borrowing pod stated it: nothing proves it.
+ */
+export type Borrower = { space: string; airlock: string; version?: string };
 
 /** A model as the lending record names it: the id a version names, and what it resolved to. */
 export type LendingModel = { id: string; provider: string; model: string };
@@ -510,6 +517,9 @@ export type LendingEvent = {
   models: LendingModel[] | null;
   /** On `withdrawn` only. */
   why: "removed" | "version" | "deleted" | null;
-  /** For a developer of the space, whether the row is new to them; null for the admin and the auditor. */
+  /**
+   * Whether the row is new to a developer whose token carries an e-mail; null for the admin,
+   * the auditor (even one who develops the space) and a developer without an e-mail.
+   */
   unseen: boolean | null;
 };

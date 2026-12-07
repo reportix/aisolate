@@ -25,19 +25,21 @@ class PatientVerifier:
         asked = sorted({name for name in _patients(results.values()) if _first_word(name) in words})
         if not asked:
             return Verdict.pass_("the question names no patient")
-        pairs = _sources(json.loads(answer.grounding_json))
+        pairs = _sources(_object(json.loads(answer.grounding_json)))
         # Only a tool result of this exchange is a record of it, and an aggregate's source has no subject.
         cited = [
-            (display, source["subject"])
+            (display, source.get("subject"))
             for display, source in pairs
-            if source.get("evidence") in results and source.get("subject") is not None
+            if isinstance(source.get("evidence"), str)
+            and source.get("evidence") in results
+            and isinstance(source.get("subject"), str)
         ]
         if not cited:
             return Verdict.pass_("no figure to check")
         names = ", ".join(asked)
         for display, subject in cited:
             if subject not in asked:
-                return Verdict.fail(f"the figure {display} is about {subject}; the question asks about {names}")
+                return Verdict.fail(f"the figure {_text(display)} is about {subject}; the question asks about {names}")
         return Verdict.pass_(f"every figure is about {names}")
 
 
@@ -57,20 +59,39 @@ def _first_word(name: str) -> str | None:
     return word.group() if word else None
 
 
-def _sources(grounding: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+def _sources(grounding: dict[str, Any]) -> Iterator[tuple[Any, dict[str, Any]]]:
     """Each source the answer cites, with the display it is shown under: a figure's, its computation's
     operands, ranked rows and row, a table cell's. Any status counts: grounding keeps the source of a
     flagged figure, and its flag says nothing of the patient. A null is left out of the grounding, so a
     source may be missing."""
-    for figure in grounding["figures"]:
-        computed = figure.get("computed") or {}
-        yield figure["display"], figure.get("source") or {}
-        for operand in computed.get("of") or ():
-            yield operand["display"], operand
-        for ranked in computed.get("rows") or ():
-            yield ranked["display"], ranked
-        yield figure["display"], computed.get("row") or {}
-    for table in grounding["tables"]:
-        for row in table["rows"]:
-            for cell in row:
-                yield cell["display"], cell.get("source") or {}
+    for item in _array(grounding.get("figures")):
+        figure = _object(item)
+        computed = _object(figure.get("computed"))
+        yield figure.get("display"), _object(figure.get("source"))
+        for operand in _array(computed.get("of")):
+            yield _object(operand).get("display"), _object(operand)
+        for ranked in _array(computed.get("rows")):
+            yield _object(ranked).get("display"), _object(ranked)
+        yield figure.get("display"), _object(computed.get("row"))
+    for table in _array(grounding.get("tables")):
+        for row in _array(_object(table).get("rows")):
+            for item in _array(row):
+                cell = _object(item)
+                yield cell.get("display"), _object(cell.get("source"))
+
+
+def _object(value: Any) -> dict[str, Any]:
+    """A parsed JSON object, else empty: the grounding is read as tolerantly as the Java twin reads it."""
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    """A parsed JSON array, else empty."""
+    return value if isinstance(value, list) else []
+
+
+def _text(value: Any) -> str:
+    """A value as it joins a sentence: null reads "null", as Java concatenates it."""
+    if value is None:
+        return "null"
+    return value if isinstance(value, str) else json.dumps(value)

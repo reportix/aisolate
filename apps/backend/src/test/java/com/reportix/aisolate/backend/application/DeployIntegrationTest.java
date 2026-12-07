@@ -5,8 +5,14 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
+import com.reportix.aisolate.backend.domain.Creator;
+import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.AirlockService;
+import com.reportix.aisolate.backend.domain.deploy.DeployService;
 import com.reportix.aisolate.backend.domain.deploy.PythonArtifacts;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
+import com.reportix.aisolate.backend.support.BuildLab;
+import com.reportix.aisolate.backend.support.ToolJars;
 import com.reportix.aisolate.identity.testing.Http;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.plugins.testing.HandlerJars;
@@ -19,6 +25,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -34,9 +44,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * A project's jar and its {@code aisolate.yaml}, one AirlockVersion and at most its Airlock,
@@ -115,15 +128,14 @@ class DeployIntegrationTest {
 
   /** The lending airlocks' code: the contract tools, and the names the models cannot take. */
   private static final byte[] CONTRACTS_JAR =
-      PluginJars.buildPluginJar(
-          plugin(
-              "ContractTools",
-              List.of("read_contract_terms", "fetch_salary", LONGEST, TOO_LONG, DOTTED)));
+      ToolJars.publishing(
+          "ContractTools",
+          List.of("read_contract_terms", "fetch_salary", LONGEST, TOO_LONG, DOTTED));
 
   /** workforce-cost's code: its own tool, and one named as the model would see one borrowed. */
   private static final byte[] COST_JAR =
-      PluginJars.buildPluginJar(
-          plugin("CostTools", List.of("estimate_cost", "hr-contracts__read_contract_terms")));
+      ToolJars.publishing(
+          "CostTools", List.of("estimate_cost", "hr-contracts__read_contract_terms"));
 
   /**
    * Every face of a tool that is not lent answers this, the name read as {@code X}: the whole body,
@@ -134,6 +146,15 @@ class DeployIntegrationTest {
           + COST_V1
           + "spec.tools X is not lent to this airlock\"]}";
 
+  /** The name a deploy gives an airlock while a save of it is under way. */
+  private static final String RENAMED = "Renamed by the deploy";
+
+  /** What that save lends: v1's fetch_salary, to planning's workforce-cost. */
+  private static final String SAVED_LENDING =
+      """
+      {"version":"v1","to":[{"space":"planning","airlock":"workforce-cost","tools":["fetch_salary"]}]}
+      """;
+
   private final String jasmine = Tokens.forOperator("jasmine", "password");
   private final String rita = Tokens.forOperator("andrew", "password");
 
@@ -142,6 +163,10 @@ class DeployIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired JdbcClient db;
+  @Autowired TransactionOperations transactions;
+  @Autowired AirlockService airlockService;
+  @Autowired DeployService deployService;
+  private final BuildLab lab = new BuildLab(() -> port, () -> db);
 
   /**
    * The AIsolate UI's part, the admin's: the spaces with their roles, jasmine the developer of
@@ -933,6 +958,82 @@ class DeployIntegrationTest {
         .isEqualTo(versionBefore);
   }
 
+  static Stream<Arguments>
+      givenASaveOfTheAirlockAndADeployAtOnce_whenBothCommit_thenTheLendingIsTheLastWritersAndNothingIsDropped() {
+    return Stream.of(
+        // The deploy, whose file names no lending, keeps the one the save wrote.
+        arguments(named("the save holds the row first", true), true, 200, true),
+        // The save, read before the deploy, waits behind it and is refused: it lends nothing.
+        arguments(named("the deploy commits first", false), true, 409, false),
+        // A deploy that changes nothing of the airlock still holds its row: the save waits for
+        // it, then finds the airlock as it read it, and commits.
+        arguments(
+            named("a deploy leaving the airlock as it was commits first", false),
+            false,
+            200,
+            true));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(35)
+  @MethodSource
+  void
+      givenASaveOfTheAirlockAndADeployAtOnce_whenBothCommit_thenTheLendingIsTheLastWritersAndNothingIsDropped(
+          boolean saveFirst, boolean renames, int secondAnswers, boolean saveStands)
+          throws Exception {
+    // Arrange: an airlock lending v1's read_contract_terms, as the AIsolate UI reads it, and the
+    // save it makes of it: the same form, lending v1's fetch_salary instead. The deploy renames
+    // the airlock and saves v1, or names no Airlock and creates v2
+    String airlock = BuildLab.unique();
+    lend(airlock, "v1", lendsToCost("v1", "read_contract_terms"));
+    String path = SPACE + "/airlocks/" + airlock;
+    JsonNode read = JSON.readTree(get(jasmine, path).body());
+    assertThat(read.path("lending").isObject()).as(read.toString()).isTrue();
+    String ifMatch = "\"" + read.path("updated_at").asString() + "\"";
+    ObjectNode saved = (ObjectNode) read.deepCopy();
+    saved.set("lending", JSON.readTree(SAVED_LENDING));
+    AirlockFormDTO form = JSON.treeToValue(saved, AirlockFormDTO.class);
+    String project = renames ? renamedProject(airlock) : lenderVersion(airlock, "v2");
+    ExecutorService other = Executors.newSingleThreadExecutor();
+    try {
+
+      // Act: the first writer holds the airlock's row, uncommitted, until the second waits for it
+      Future<HttpResponse<String>> second =
+          transactions.execute(first -> {
+            db.sql("SET LOCAL lock_timeout = '5s'").update();
+            Future<HttpResponse<String>> waiting;
+            if (saveFirst) {
+              airlockService.updateAirlock("deploy-lab", airlock, form, ifMatch);
+              waiting = other.submit(() -> deploy(jasmine, DEPLOY, CONTRACTS_JAR, project));
+            } else {
+              deployService.deploy(
+                  "deploy-lab",
+                  new MockMultipartFile("jar", "project.jar", null, CONTRACTS_JAR),
+                  null,
+                  project,
+                  null,
+                  new Creator("jasmine", "Jasmine"));
+              waiting =
+                  other.submit(() -> putIfMatch(path, JSON.writeValueAsString(saved), ifMatch));
+            }
+            lab.awaitWaitingForARow(1);
+            return waiting;
+          });
+      HttpResponse<String> answered = second.get(1, TimeUnit.MINUTES);
+
+      // Assert: the airlock is the last writer's, and nothing of the other's that it kept is lost
+      JsonNode stored = JSON.readTree(get(jasmine, path).body());
+      assertThat(answered.statusCode()).as(answered.body()).isEqualTo(secondAnswers);
+      assertThat(stored.path("name").asString())
+          .isEqualTo(renames ? RENAMED : read.path("name").asString());
+      assertThat(stored.path("lending"))
+          .isEqualTo(saveStands ? saved.path("lending") : read.path("lending"));
+    } finally {
+      // A call still under way is interrupted, never waited for without a limit.
+      other.shutdownNow();
+    }
+  }
+
   /**
    * planning and its workforce-cost, and the airlocks of deploy-lab that lend to it, or seem to:
    * hr-contracts lends v3's read_contract_terms and the names the models cannot take to it, and
@@ -1012,18 +1113,31 @@ class DeployIntegrationTest {
    */
   private static String lenderProject(String airlock, String version, String lending) {
     return airlockOf(airlock, lending == null ? "" : "  lending: " + lending + "\n")
-        + """
-        apiVersion: aisolate.dev/v1
-        kind: AirlockVersion
-        metadata: {name: %1$s-%2$s}
-        spec:
-          airlock: %1$s
-          version: %2$s
-          llm: granite
-          prompt: Answer from the contracts.
-          tools: [read_contract_terms, fetch_salary, %3$s]
-        """
-            .formatted(airlock, version, String.join(", ", LONGEST, TOO_LONG, DOTTED));
+        + lenderVersion(airlock, version);
+  }
+
+  /**
+   * A lending airlock's v1 under another name, its Airlock saying nothing of its lending, which the
+   * deploy then keeps as stored.
+   */
+  private static String renamedProject(String airlock) {
+    return airlockOf(airlock, "  displayName: " + RENAMED + "\n") + lenderVersion(airlock, "v1");
+  }
+
+  /** A lending airlock's version listing every contract tool. */
+  private static String lenderVersion(String airlock, String version) {
+    return """
+    apiVersion: aisolate.dev/v1
+    kind: AirlockVersion
+    metadata: {name: %1$s-%2$s}
+    spec:
+      airlock: %1$s
+      version: %2$s
+      llm: granite
+      prompt: Answer from the contracts.
+      tools: [read_contract_terms, fetch_salary, %3$s]
+    """
+        .formatted(airlock, version, String.join(", ", LONGEST, TOO_LONG, DOTTED));
   }
 
   /** jasmine's deploy of workforce-cost's version in planning, listing these tools. */
@@ -1042,48 +1156,6 @@ class DeployIntegrationTest {
         """
             .formatted(version, String.join(", ", tools));
     return deploy(jasmine, PLANNING + "/deploy", COST_JAR, documents);
-  }
-
-  /** A plugin publishing these tools, which read acme_hr as the HR tools do. */
-  private static PluginJars.Plugin plugin(String className, List<String> tools) {
-    StringBuilder published = new StringBuilder();
-    for (String tool : tools) {
-      published
-          .append(published.isEmpty() ? "" : ",\n")
-          .append("new Tool(\"")
-          .append(tool)
-          .append("\", \"The ")
-          .append(tool)
-          .append(" tool.\", Map.of(), null)");
-    }
-    return new PluginJars.Plugin(
-        "com.example.lending." + className,
-        """
-        package com.example.lending;
-
-        import com.reportix.aisolate.sdk.*;
-        import java.util.List;
-        import java.util.Map;
-
-        public class %1$s implements ToolPlugin {
-          public String name() {
-            return "%1$s";
-          }
-
-          public String dataSource() {
-            return "acme_hr";
-          }
-
-          public List<Entity> entities() {
-            return List.of();
-          }
-
-          public List<Tool> tools() {
-            return List.of(%2$s);
-          }
-        }
-        """
-            .formatted(className, published));
   }
 
   /** hr-contracts' Airlock lending v2's {@code tool} to planning's workforce-cost, and its v2. */
@@ -1159,6 +1231,16 @@ class DeployIntegrationTest {
       parts.put("variables", variables);
     }
     return send(Http.multipart(HttpRequest.newBuilder(uri(path)), "POST", parts), bearer);
+  }
+
+  /** jasmine's save of a form as the AIsolate UI sends it, with the page it was read at. */
+  private HttpResponse<String> putIfMatch(String path, String body, String ifMatch) {
+    return send(
+        HttpRequest.newBuilder(uri(path))
+            .header("Content-Type", "application/json")
+            .header("If-Match", ifMatch)
+            .PUT(HttpRequest.BodyPublishers.ofString(body)),
+        jasmine);
   }
 
   /** v1's revision. */

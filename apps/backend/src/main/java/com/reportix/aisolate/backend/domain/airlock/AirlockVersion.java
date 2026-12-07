@@ -27,9 +27,9 @@ import tools.jackson.databind.annotation.JsonNaming;
  * @param invalidReason why it no longer fits the version it follows; null while it fits
  * @param borrowed each borrowed tool its tools list, in their order, with whether it is lent to its
  *     airlock now; empty when it borrows none
- * @param borrowedErrors the errors of its borrowed tools over the last day, by lending airlock;
- *     empty when there were none. Null in a list of versions: the single version's answer alone
- *     reads the audit for them; null on it too when that read failed.
+ * @param borrowedErrors the errors of its borrowed tools since it was created, over the last day at
+ *     most, by lending airlock; empty when there were none. Null in a list of versions: the single
+ *     version's answer alone reads the audit for them; null on it too when that read failed.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(
@@ -67,10 +67,10 @@ public record AirlockVersion(
   public record Borrowed(String name, String airlock, boolean lent) {}
 
   /**
-   * The errors of the version's borrowed tools over the last day, of one lending airlock: its
-   * borrowed calls that failed and the tools it could not offer, as its own exchange lines record
-   * them ({@code AuditRepository#borrowedErrors}). The borrowing team's own lines, which say no
-   * more of the lending side than its own pod logged.
+   * The errors of the version's borrowed tools since it was created, over the last day at most, of
+   * one lending airlock: its borrowed calls that failed and the tools it could not offer, as its
+   * own exchange lines record them ({@code AuditRepository#borrowedErrors}). The borrowing team's
+   * own lines, which say no more of the lending side than its own pod logged.
    *
    * @param airlock the lending airlock's id
    * @param errors the count of each error word, such as {@code not_lent} or {@code failed}, by word
