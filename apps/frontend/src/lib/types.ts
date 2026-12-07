@@ -438,11 +438,17 @@ export type Borrowed = { name: string; airlock: string; lent: boolean };
 /** The failed borrowed calls and unavailable tools of one lending airlock: each error word with its count. */
 export type BorrowedErrors = { airlock: string; errors: Record<string, number> };
 
-/** The airlock that lends a borrowed tool: its id, with the space it lends from when the line names it. */
-export type Lender = { space?: string; airlock: string };
+/**
+ * The airlock that lends a borrowed tool: its id, with the space it lends from when the line names
+ * it, and the version that served the call when it is a string.
+ */
+export type Lender = { space?: string; airlock: string; version?: string };
 
-/** A borrowing airlock, with its space: an id can be freed and taken by another team. */
-export type Borrower = { space: string; airlock: string };
+/**
+ * A borrowing airlock, with its space: an id can be freed and taken by another team. A line of the
+ * audit log adds the version, as the borrowing pod stated it: nothing proves it.
+ */
+export type Borrower = { space: string; airlock: string; version?: string };
 
 /** A model as the lending record names it: the id a version names, and what it resolved to. */
 export type LendingModel = { id: string; provider: string; model: string };

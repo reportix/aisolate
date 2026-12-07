@@ -116,7 +116,14 @@ function AirlockEventView({
             </DefinitionRow>
             {e.borrower && (
               <DefinitionRow label="Lent to">
-                <Mono value={`${e.borrower.space}/${e.borrower.airlock}`} />
+                <Mono
+                  value={`${e.borrower.space}/${e.borrower.airlock}${typeof e.borrower.version === "string" ? `/${e.borrower.version}` : ""}`}
+                />
+                {typeof e.borrower.version === "string" && (
+                  <span className="block text-xs text-ink-tertiary">
+                    version as the borrowing airlock states it
+                  </span>
+                )}
               </DefinitionRow>
             )}
             <DefinitionRow label="Data source">
@@ -219,7 +226,7 @@ function AirlockEventView({
                     {callOf(t, sealed)}
                     {t.lender && (
                       <span className="block text-xs text-ink-tertiary">
-                        {`lent by ${t.lender.space ? `${t.lender.space}/` : ""}${t.lender.airlock}`}
+                        {`lent by ${t.lender.space ? `${t.lender.space}/` : ""}${t.lender.airlock}${typeof t.lender.version === "string" ? `/${t.lender.version}` : ""}`}
                       </span>
                     )}
                     {t.lender && t.error && (
