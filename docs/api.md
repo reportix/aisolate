@@ -1458,11 +1458,12 @@ An exchange of an airlock that borrows tools joins the lending pod's spans to it
 two spaces. The page reads at most 8 audit lines of the trace among the spaces the caller reads, and shows the
 exchange's line, else the gateway request's, else the newest, which for a developer of the lending space alone is its
 newest lent call's. Each team is shown the spans of its own spaces and nothing of the others'. A span's space is its own
-`aisolate.space`; else the space of the tagged spans of its own pod that first meet it from below, walking down only
-through untagged spans of the same process; else its parent's. A span whose tagged descendants of its process disagree,
-and an untagged span with no process in a trace of more than one space, are shown only to a reader of every space in the
-trace. A kept span whose parent was dropped is a root ([Observability](observability.md#a-borrowing-exchange)). `steps`
-is `null` unless `held`.
+`aisolate.space`; else, when its process names its instance (`service.instance.id`), the space of the tagged spans of
+that process that first meet it from below, walking down only through untagged spans of the same process; else, when
+its process names its instance, its parent's. A span whose tagged descendants of its process disagree, and an untagged
+span with no process, or whose process names no instance, in a trace of more than one space, are shown only to a reader
+of every space in the trace. A kept span whose parent was dropped is a root
+([Observability](observability.md#a-borrowing-exchange)). `steps` is `null` unless `held`.
 
 A step is a span: `kind` one of `exchange`, `door`, `lending` (a lent call at the lending airlock's pod), `borrowed`
 (the borrowing exchange's lists of its lending airlocks' tools), `admission`, `handler`, `verifier`, `embedding`,

@@ -20,6 +20,9 @@ answer still carry a `trace_id`, but they go nowhere.
 
 Every exchange is a trace: sampling is 1.0.
 
+Each pod names a random instance of its own, `service.instance.id`, made once per process, in the resource of its
+spans. So the trace store keeps each pod's spans in a process of their own, and the trace page can tell the pods apart.
+
 ### What one trace shows
 
 An auditor's question to the `northbeck` airlock of the `auditor` template (21 spans):
@@ -117,10 +120,11 @@ no team is shown the other's: a span is shown to a caller who reads its space.
   exchange's line when it is among them, else the gateway request's, else the newest. A developer of the lending space
   alone, who reads no exchange line, is shown the lending airlock's newest lent call's.
 - **A span's space** is its own `aisolate.space`; else the space of the tagged spans that first meet it from below
-  within its own process, walking down only through untagged spans of the same process (an airlock pod's HTTP span,
-  which is untagged, takes its `exchange`, `lending` or `door` span's); else its parent's space (the tool server's
-  spans, which carry no tag). A span whose tagged descendants of its own process disagree, and an untagged span with no
-  process in a trace of more than one space, fail closed: they are shown only to a reader of every space in the trace.
+  within its own process, when that process names its instance, walking down only through untagged spans of the same
+  process (an airlock pod's HTTP span, which is untagged, takes its `exchange`, `lending` or `door` span's); else, when
+  its process names its instance, its parent's space (the tool server's spans, which carry no tag). A span whose tagged
+  descendants of its own process disagree, and an untagged span with no process, or whose process names no instance,
+  in a trace of more than one space, fail closed: they are shown only to a reader of every space in the trace.
 - **What each team sees.** The caller is shown the spans of the spaces it reads and nothing of the others. A kept span
   whose parent was dropped is a root of the tree.
 - **`gone`** means nothing is left to show for the caller or the store no longer holds the trace; the two look alike.
@@ -129,9 +133,10 @@ no team is shown the other's: a span is shown to a caller who reads its space.
   log naming the trace; the depth cap's reads `trace <id>: its spans nest deeper than the 200 levels the page shows:
   shown as gone`. Real exchanges have tens of spans, a few levels deep.
 
-The rule rests on the pod: Java pods set no `service.instance.id`, so Jaeger may merge every Java airlock pod of a trace
-into one process, and then a span's space is met at the first tagged span below it, and span ids are not known outside
-their pod ([Security, Residual risks](security.md#residual-risks)).
+The rule rests on separate processes: each pod's instance id is random and leaves the pod only for the collector and
+the trace store. It also rests on span ids, which are not known outside their pod ([Security, Residual
+risks](security.md#residual-risks)). A joined trace recorded before 0.1.56 names no instance for its Java pods, so it
+shows a reader of one space its tagged spans and what they place.
 
 The Tracing tab names the two kinds of span lending adds: the lending airlock's root, `lending <space>/<airlock>`, as
 kind `lending` ("Lending entry · <space>/<airlock>"), and the borrowing exchange's `borrowed tools` span, as kind

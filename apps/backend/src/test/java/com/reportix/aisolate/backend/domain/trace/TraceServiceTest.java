@@ -265,7 +265,9 @@ class TraceServiceTest {
   private static TraceTree.Span span(
       String id, String parent, String name, String process, String space) {
     Map<String, Object> tags = space == null ? Map.of() : Map.of("aisolate.space", space);
-    return new TraceTree.Span(id, parent, name, "aisolate-airlock", process, 1_000, 50, tags);
+    String instance = process == null ? null : "instance-" + process;
+    return new TraceTree.Span(
+        id, parent, name, "aisolate-airlock", process, instance, 1_000, 50, tags);
   }
 
   private static List<String> names(List<TraceTree.Step> steps) {

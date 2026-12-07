@@ -11,10 +11,15 @@ import io.micrometer.tracing.handler.PropagatingReceiverTracingObservationHandle
 import io.micrometer.tracing.handler.PropagatingSenderTracingObservationHandler;
 import io.micrometer.tracing.otel.bridge.OtelSpan;
 import io.micrometer.tracing.propagation.Propagator;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.sdk.resources.Resource;
+import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.micrometer.tracing.autoconfigure.MicrometerTracingAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SdkTracerProviderBuilderCustomizer;
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.otlp.OtlpTracingConnectionDetails;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
@@ -41,6 +46,12 @@ public class TracingConfig {
 
   public static final String ENDPOINT = "MANAGEMENT_OTLP_TRACING_ENDPOINT";
 
+  /**
+   * Spelled here: the incubating semantic-conventions module that names it would be a new
+   * dependency for one string.
+   */
+  public static final AttributeKey<String> INSTANCE = AttributeKey.stringKey("service.instance.id");
+
   /** The collector's OTLP/HTTP base URL, as for any OTLP exporter; the traces path is added. */
   @Bean
   @Conditional(EndpointSet.class)
@@ -61,6 +72,18 @@ public class TracingConfig {
       String endpoint = context.getEnvironment().getProperty(ENDPOINT);
       return endpoint != null && !endpoint.isBlank();
     }
+  }
+
+  /**
+   * The trace store merges pods whose resources are alike into one process, and the backend counts
+   * a process as one pod's only when it names an instance. The id is random, not the pod's name,
+   * which other pods' code can learn. It is added after Boot's own resource, so no setting replaces
+   * it.
+   */
+  @Bean
+  SdkTracerProviderBuilderCustomizer instanceOfThisProcess() {
+    Resource instance = Resource.create(Attributes.of(INSTANCE, UUID.randomUUID().toString()));
+    return builder -> builder.addResource(instance);
   }
 
   /**

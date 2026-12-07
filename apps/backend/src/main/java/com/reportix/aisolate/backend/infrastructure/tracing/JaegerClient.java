@@ -39,7 +39,7 @@ public class JaegerClient {
    * proportion. A trace over the cap is refused whole, never cut short: a cut could drop a tagged
    * span and leave an untagged one to its parent's space, another space's.
    */
-  private static final int MAX_SPANS = 2000;
+  static final int MAX_SPANS = 2000;
 
   /**
    * The most bytes of the store's answer the backend reads. A recorded span takes about 1.3 KB as
@@ -124,11 +124,13 @@ public class JaegerClient {
       return Optional.empty();
     }
     JsonNode processes = trace.path("processes");
+    Map<String, String> instances = instances(processes);
     return Optional.of(
-        trace.path("spans").valueStream().map(span -> span(span, processes)).toList());
+        trace.path("spans").valueStream().map(span -> span(span, processes, instances)).toList());
   }
 
-  private static TraceTree.Span span(JsonNode span, JsonNode processes) {
+  private static TraceTree.Span span(
+      JsonNode span, JsonNode processes, Map<String, String> instances) {
     Map<String, Object> tags = new HashMap<>();
     span.path("tags").forEach(tag -> tags.put(tag.path("key").asString(""), value(tag)));
     JsonNode parent = span.path("references").path(0);
@@ -139,9 +141,41 @@ public class JaegerClient {
         span.path("operationName").asString(""),
         processes.path(process).path("serviceName").asString(null),
         process.isEmpty() ? null : process,
+        instances.get(process),
         span.path("startTime").asLong(0),
         span.path("duration").asLong(0),
         tags);
+  }
+
+  /**
+   * Each process's {@code service.instance.id}, by process id, for those that name one. Read once
+   * per trace: a forged process may hold as many tags as the byte limit leaves room for, and every
+   * span names its process, so a read per span would cost the spans times the tags.
+   */
+  private static Map<String, String> instances(JsonNode processes) {
+    Map<String, String> instances = new HashMap<>();
+    processes
+        .properties()
+        .forEach(process -> {
+          String instance = instance(process.getValue());
+          if (instance != null) instances.put(process.getKey(), instance);
+        });
+    return instances;
+  }
+
+  /**
+   * The process's {@code service.instance.id}; null unless it is a non-blank string. A forged
+   * process may give any value or type, and one that names nothing is as no process to the trace
+   * page ({@link TraceTree.Span}). It stays out of the span's tags, so the page never shows it.
+   */
+  private static String instance(JsonNode process) {
+    for (JsonNode tag : process.path("tags")) {
+      if (tag.path("key").asString("").equals("service.instance.id")) {
+        JsonNode v = tag.path("value");
+        return v.isString() && !v.stringValue().isBlank() ? v.stringValue() : null;
+      }
+    }
+    return null;
   }
 
   /** As Jaeger types it: string, bool, int64 or float64. */
