@@ -56,6 +56,9 @@ borrowing exchange), `docs/security.md` (The trace page of a joined trace; Resid
 3. Merging: merge the merge request once its pipeline is green and the whole-branch review is clean, or ask first.
 4. The execution method: subagent-driven (recommended) or native.
 
+**Answered on 2026-12-07 at approval, each as recommended:** the walk down with the instance gate; no cluster run;
+merge on green once the whole-branch review is clean; subagent-driven execution.
+
 ## Review Focus
 
 1. **Mid-upgrade: a Java tool server that names its instance, under a lending pod that names none.** Expected: the
