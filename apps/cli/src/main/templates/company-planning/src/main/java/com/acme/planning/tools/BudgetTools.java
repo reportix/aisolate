@@ -18,9 +18,9 @@ import java.util.Map;
 public final class BudgetTools implements ToolPlugin {
 
   // One row per department, year and category. The department is named as in the HR airlock's
-  // contracts, so a question joins the two by it; visibility is what the rules filter on. The amount
-  // is published as budget_eur: a figure the model calls a "travel budget" holds its word, which
-  // AIsolate's grounding checks.
+  // contracts, so a question joins the two by it; visibility is what the rules filter on. The
+  // amount is published as budget_eur: a figure the model calls a "travel budget" holds its word,
+  // which AIsolate's grounding checks.
   public static final Entity BUDGETS =
       new Entity(
               "finance.budgets",

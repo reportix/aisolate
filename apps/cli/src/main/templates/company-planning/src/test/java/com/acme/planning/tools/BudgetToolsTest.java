@@ -105,8 +105,8 @@ class BudgetToolsTest {
 
   @Test
   void givenTheBudgets_whenRead_thenTheAmountIsPublishedAsBudgetEurFromTheTablesAmountEur() {
-    // Arrange: AIsolate's grounding takes a claim such as "travel budget" when it holds the column's
-    // word
+    // Arrange: AIsolate's grounding takes a claim such as "travel budget" when it holds the
+    // column's word
     Entity budgets = BudgetTools.BUDGETS;
 
     // Act
