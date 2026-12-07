@@ -1374,11 +1374,11 @@ names, its row counts and its timings from the other. Spans hold no argument, no
   each of their hosts. A beaten airlock pod can query the tools' tables as their read-only role, outside the
   rules.
 - Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster, and so is the
-  borrowing pod's call to the lending pod on 8082, which carries the person's token and the lending's secret, and so is
-  the pod's call to the backend's ingest port, which carries a person's token and their questions, and where it asks a
-  person's public key: nothing authenticates the backend to the pod, so something that can answer in its place could
-  hand the pod a key of its own and read the lines sealed with it. TLS there is the organisation's service mesh or
-  certificates.
+  borrowing pod's call to the lending pod on 8082, which carries the person's token and the lending's secret and whose
+  answer carries the lent rows in clear, and so is the pod's call to the backend's ingest port, which carries a person's
+  token and their questions, and where it asks a person's public key: nothing authenticates the backend to the pod, so
+  something that can answer in its place could hand the pod a key of its own and read the lines sealed with it. TLS
+  there is the organisation's service mesh or certificates.
 - DNS tunnelling through kube-dns stays open; only Cilium's DNS rules or a CoreDNS without upstream forwarding
   close it.
 - Admission trusts the token's `email` as the identity provider issues it
