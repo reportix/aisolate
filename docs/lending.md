@@ -213,10 +213,9 @@ as `aisolate`.
 
 ### On the lending side
 
-- **Moving the lending version** moves every borrower once the pods have read the change, within about a minute and a
-  half. Until then a borrowed call is served by the version that lent before, or fails as a tool error. A lending that
-  names a tool the new version lacks cannot be saved, so the section above shows first which borrowers the move would
-  break.
+- **Moving the lending version** moves every borrower once the pods have read the change, within about 90 seconds. Until
+  then a borrowed call is served by the version that lent before, or fails as a tool error. A lending that names a tool
+  the new version lacks cannot be saved, so the section above shows first which borrowers the move would break.
 - **A lending version that stops lending** because it runs nothing (Invalid, stopped, withdrawn) lends nothing, and the
   record writes `withdrawn`, why `version`. A published built version cannot be stopped by its builder; a restart makes
   a draft.

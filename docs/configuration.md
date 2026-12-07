@@ -253,7 +253,7 @@ and at which address comes from the Airlocks and versions; a lending Secret give
 
 Making, changing or withdrawing a lending restarts no pod of either airlock and changes no Deployment, no ConfigMap and
 no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
-change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
+change). The kubelet refreshes a mounted Secret in place, so the files change within about 90 seconds, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
 ([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082
 (above); the borrowing airlock's pod calls it ([The borrowing side](#the-borrowing-side)).
@@ -263,7 +263,7 @@ What a lending leaves out is told in the `status.problems` of the lending Airloc
 The airlock pod of a chat version that lists a borrowed tool in its `spec.tools`
 ([Documents, A borrowed tool](documents.md#a-borrowed-tool)) reads `borrowed.json` at each exchange, once, as the
 exchange starts, and keeps nothing of it, of a list or of an answer for the next: a lending made, moved or withdrawn
-holds at the next exchange, and the kubelet's refresh of the Secret (about a minute) is the only delay. A version that
+holds at the next exchange, and the kubelet's refresh of the Secret (about 90 seconds) is the only delay. A version that
 lists no borrowed tool never reads the file. The file is read whole or not at all: it is the controller's, or the pod
 borrows nothing. Among what the reader checks, each entry's `url` must equal, exactly, the address its own `space`,
 `airlock` and `version` give, `http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`. A file that names any other
