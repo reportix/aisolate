@@ -51,28 +51,28 @@ export function BorrowedTools({
         </tbody>
       </Table>
       <div className="mt-6 grid gap-2">
-      <h3 className="px-4 text-sm font-medium">Tool errors in the last day</h3>
-      <Table>
-        <thead>
-          <tr>
-            <Th className="w-60">Lending airlock</Th>
-            <Th>Errors</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {airlocks.map((airlock) => {
-            const counts = errors === null ? null : countsOf(airlock, errors);
-            return (
-              <Tr key={airlock}>
-                <Td>{airlock}</Td>
-                <Td className="whitespace-normal!">
-                  {counts ?? <Muted>{errors === null ? "unknown" : "none"}</Muted>}
-                </Td>
-              </Tr>
-            );
-          })}
-        </tbody>
-      </Table>
+        <h3 className="px-4 text-sm font-medium">Tool errors in the last day</h3>
+        <Table>
+          <thead>
+            <tr>
+              <Th className="w-60">Lending airlock</Th>
+              <Th>Errors</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {airlocks.map((airlock) => {
+              const counts = errors === null ? null : countsOf(airlock, errors);
+              return (
+                <Tr key={airlock}>
+                  <Td>{airlock}</Td>
+                  <Td className="whitespace-normal!">
+                    {counts ?? <Muted>{errors === null ? "unknown" : "none"}</Muted>}
+                  </Td>
+                </Tr>
+              );
+            })}
+          </tbody>
+        </Table>
       </div>
     </Section>
   );

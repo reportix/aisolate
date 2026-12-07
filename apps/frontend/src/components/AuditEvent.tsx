@@ -57,23 +57,26 @@ const GATEWAY_SEALED = {
     "Sealed with the asker's key. The answer is read only within an approved opening.",
 };
 
-/**
- * A gateway line's other line, found by its trace id: the line's summary, null when its trace holds
- * none, "failed" when the list could not be read; undefined while it is looked for.
- */
-
 /** The note under a borrower's version: the borrowing pod states it and nothing proves it. */
 const STATED = "version as the borrowing airlock states it";
 
 type Side = { space?: string; airlock: string; version?: string };
 
-/** The version is shown only with its space and airlock, all strings, as the PDF export does. */
+/** The version is shown only with a non-empty space, an airlock and a version, all strings, as the PDF export does. */
 const versionShown = (s: Side): boolean =>
-  typeof s.space === "string" && typeof s.version === "string";
+  typeof s.space === "string" &&
+  s.space !== "" &&
+  typeof s.airlock === "string" &&
+  typeof s.version === "string";
 
 /** `<space>/<airlock>/<version>` when all three are strings, else the airlock with its space if any. */
 const airlockOf = (s: Side): string =>
   `${s.space ? `${s.space}/` : ""}${s.airlock}${versionShown(s) ? `/${s.version}` : ""}`;
+
+/**
+ * A gateway line's other line, found by its trace id: the line's summary, null when its trace holds
+ * none, "failed" when the list could not be read; undefined while it is looked for.
+ */
 
 export type Pair = AuditSummary | null | "failed";
 

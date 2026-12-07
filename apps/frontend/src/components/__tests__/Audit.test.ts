@@ -1286,21 +1286,26 @@ describe("an event of a lending", () => {
     expect(html).toContain("for a call from planning/workforce-cost/v1 (version as the borrowing");
   });
 
-  it("givenALenderVersionWithoutItsSpace_whenShown_thenTheAirlockAlone", () => {
-    // Arrange: `hr-contracts/v2` would read as `<space>/<airlock>`
+  it.each<[string, Record<string, unknown>, string]>([
+    // `hr-contracts/v2` would read as `<space>/<airlock>`
+    ["NoSpace", { airlock: "hr-contracts", version: "v2" }, "lent by hr-contracts<"],
+    [
+      "AnEmptySpace",
+      { space: "", airlock: "hr-contracts", version: "v2" },
+      "lent by hr-contracts<",
+    ],
+    ["NoAirlock", { space: "planning", airlock: null, version: "v2" }, "lent by planning/null<"],
+  ])("givenALenderVersionWith%s_whenShown_thenNoVersion", (_, lender, said) => {
+    // Arrange
     const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
-      {
-        ...call,
-        name: "hr-contracts/read_headcount",
-        lender: { airlock: "hr-contracts", version: "v2" },
-      },
+      { ...call, name: "hr-contracts/read_headcount", lender: lender as never },
     ]);
 
     // Act
     const html = read(view(intact, exchange));
 
     // Assert
-    expect(html).toContain("lent by hr-contracts<");
+    expect(html).toContain(said);
     expect(html).not.toContain("v2");
   });
 
