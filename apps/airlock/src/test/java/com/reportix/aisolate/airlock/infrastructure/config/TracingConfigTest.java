@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.reportix.aisolate.identity.TracingConfig;
 import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
+import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import java.util.ArrayList;
@@ -20,7 +21,9 @@ import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.o
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.otlp.OtlpTracingConnectionDetails;
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.otlp.Transport;
 import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetrySdkAutoConfiguration;
+import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.ContextConsumer;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -105,13 +108,20 @@ class TracingConfigTest {
             ? exporting
             : exporting.withPropertyValues(
                 "management.opentelemetry.resource-attributes.service.instance.id=" + configured);
+    List<String> inBootsResource = new ArrayList<>();
     List<String> instances = new ArrayList<>();
+    ContextConsumer<AssertableApplicationContext> start =
+        started -> {
+          inBootsResource.add(started.getBean(Resource.class).getAttribute(TracingConfig.INSTANCE));
+          instances.add(instanceOfOneSpan(started));
+        };
 
     // Act
-    pod.run(started -> instances.add(instanceOfOneSpan(started)));
-    pod.run(started -> instances.add(instanceOfOneSpan(started)));
+    pod.run(start);
+    pod.run(start);
 
-    // Assert
+    // Assert: Boot's own resource names what was configured, and the spans' random id wins over it
+    assertThat(inBootsResource).containsExactly(configured, configured);
     assertThat(instances).hasSize(2).doesNotContainNull().doesNotHaveDuplicates();
     assertThat(instances)
         .allSatisfy(id -> {
@@ -124,7 +134,9 @@ class TracingConfigTest {
   private static String instanceOfOneSpan(ApplicationContext started) {
     SdkTracerProvider tracerProvider = started.getBean(SdkTracerProvider.class);
     tracerProvider.get("test").spanBuilder("one").startSpan().end();
-    tracerProvider.forceFlush().join(10, TimeUnit.SECONDS);
+    assertThat(tracerProvider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess())
+        .as("flushed within 10 s")
+        .isTrue();
     return started
         .getBean(InMemorySpanExporter.class)
         .getFinishedSpanItems()
