@@ -29,7 +29,7 @@ import tools.jackson.databind.annotation.JsonNaming;
  *     airlock now; empty when it borrows none
  * @param borrowedErrors the errors of its borrowed tools over the last day, by lending airlock;
  *     empty when there were none. Null in a list of versions: the single version's answer alone
- *     reads the audit for them.
+ *     reads the audit for them; null on it too when that read failed.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 public record AirlockVersion(

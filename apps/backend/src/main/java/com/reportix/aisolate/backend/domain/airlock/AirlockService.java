@@ -34,6 +34,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -54,6 +55,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AirlockService {
 
   /** How far back the errors of a version's borrowed tools are counted: the last day. */
@@ -768,6 +770,9 @@ public class AirlockService {
    * day ({@link AuditRepository#borrowedErrors}), read as the audit's writer, as every count of the
    * audit is, in a transaction of its own.
    *
+   * <p>A read that fails answers the errors as null, never an error: a save calls it once its own
+   * transaction has committed, so the save took effect, and a create sent again would meet 409.
+   *
    * @throws IllegalStateException inside a transaction, which would hold the audit's role to its
    *     end
    */
@@ -778,11 +783,23 @@ public class AirlockService {
               + " hold the audit's role to its end");
     }
     Instant since = clock.instant().minus(BORROWED_ERRORS);
-    return version.withBorrowedErrors(
-        transactions.execute(status -> {
-          audit.becomeWriter();
-          return audit.borrowedErrors(spaceId, version.airlockId(), version.version(), since);
-        }));
+    List<AirlockVersion.BorrowedErrors> errors;
+    try {
+      errors =
+          transactions.execute(status -> {
+            audit.becomeWriter();
+            return audit.borrowedErrors(spaceId, version.airlockId(), version.version(), since);
+          });
+    } catch (RuntimeException e) {
+      log.warn(
+          "the errors of version {}/{}/{}'s borrowed tools could not be read: answered as null",
+          spaceId,
+          version.airlockId(),
+          version.version(),
+          e);
+      errors = null;
+    }
+    return version.withBorrowedErrors(errors);
   }
 
   /**
