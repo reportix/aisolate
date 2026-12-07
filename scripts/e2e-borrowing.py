@@ -11,7 +11,10 @@
 #   1. The person asks b l's question on the streaming chat endpoint, at most three times until a tool_call names
 #      <l>/<tool>, its evidence frame names that tool and the done frame sources a figure or a table from that
 #      evidence: an ask whose model did not call the tool, or did not cite its rows, is asked again, since the model's
-#      choices are not what the run proves; the step's line says how many asks it took.
+#      choices are not what the run proves; the step's line says how many asks it took. A lending failure is none of
+#      the model's choices, and no ask again mends it: judged before them (scripts/lending_e2e.py, lending_failures),
+#      a tool_error of <l>/<tool> (told before the model was asked, or of a call), a call of it with neither an
+#      evidence nor a tool_error, or an error frame of the stream ends the step at once, never asked again.
 #   2. As the auditor, filtered by the run's start: b's exchange line of that ask has the call, named <l>/<tool>, with
 #      lender l's space, airlock and version, the rows the evidence counted and a rows_hash H; l's tool_call lines of
 #      the same trace_id (the join of the two records) name b as their borrower and hold H, through the client the
@@ -146,7 +149,6 @@ import shutil
 import subprocess
 import sys
 import time
-import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -156,15 +158,21 @@ import lending_e2e
 from lending_e2e import (
     HIDDEN,
     KUBELET,
-    LOG,
     REFRESH,
+    Asked,
     Dropped,
     Failed,
     Kube,
     Lendings,
     Precondition,
+    Stop,
+    cited,
+    claims_of,
     described_lending,
     entry_for,
+    frames,
+    instant,
+    lending_failures,
     lending_of,
     lending_patch,
     lends,
@@ -172,6 +180,8 @@ from lending_e2e import (
     log,
     scrub,
     short,
+    step,
+    told,
 )
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -211,14 +221,6 @@ class Version(lending_e2e.Version):
 
 
 @dataclass
-class Asked:
-    """One question asked: when, and the stream's events or the JSON answer."""
-    began: datetime
-    events: list = field(default_factory=list)
-    answer: dict = field(default_factory=dict)
-
-
-@dataclass
 class Pairing:
     """What step 1 found, for the steps after it."""
     began: datetime | None = None
@@ -231,76 +233,10 @@ class Pairing:
     rows_hash: str = ""
 
 
-class Stop(Exception):
-    """A step failed, and its FAIL line and output are printed."""
-
-
-def claims_of(token: str) -> dict:
-    payload = token.split(".")[1]
-    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-
-
-def instant(ts: str) -> datetime:
-    return datetime.fromisoformat(ts)
-
-
-def frames(text: str) -> list[dict]:
-    """The stream's events in order, each its data object, which names its type."""
-    events = []
-    for block in re.split(r"\r?\n\r?\n", text):
-        data = [line[5:].removeprefix(" ") for line in block.splitlines() if line.startswith("data:")]
-        if data:
-            event = json.loads("\n".join(data))
-            if isinstance(event, dict):
-                events.append(event)
-    return events
-
-
-def cited(done: dict) -> set[str]:
-    """The evidence ids the answer's sourced or computed figures and its sourced tables are drawn from."""
-    found: set[str] = set()
-
-    def walk(value) -> None:
-        if isinstance(value, dict):
-            for key, inner in value.items():
-                if key == "evidence" and isinstance(inner, str):
-                    found.add(inner)
-                else:
-                    walk(inner)
-        elif isinstance(value, list):
-            for inner in value:
-                walk(inner)
-
-    for item in [*(done.get("figures") or []), *(done.get("tables") or [])]:
-        if isinstance(item, dict) and item.get("status") in ("sourced", "computed"):
-            walk({k: v for k, v in item.items() if k in ("source", "computed", "evidence", "rows")})
-    return found
-
-
 def holds(asked: Asked, l: Version, word: str) -> str:
     """The tool error a JSON answer must hold for a borrowed tool that was not offered, as JSON; "" when it lacks it."""
     wanted = {"call_id": None, "tool": l.borrowed, "error": word}
     return json.dumps(wanted) if wanted in (asked.answer.get("tool_errors") or []) else ""
-
-
-def told(events: list[dict]) -> str:
-    """An ask's stream in brief, for a log: each event's type and tool, never rows (no event holds any)."""
-    said = []
-    for event in events:
-        kind = event.get("type")
-        if kind == "tool_call":
-            said.append(f"tool_call {event.get('tool')} {json.dumps(event.get('args'), ensure_ascii=False)}")
-        elif kind == "tool_error":
-            said.append(f"tool_error {event.get('tool')} {event.get('error')} (call {event.get('call_id')})")
-        elif kind == "evidence":
-            said.append(f"evidence {event.get('id')} of {event.get('tool')}: {event.get('row_count')} rows")
-        elif kind == "done":
-            said.append(f"done: {json.dumps(event.get('answer'), ensure_ascii=False)}, figures "
-                        f"{json.dumps(event.get('figures'), ensure_ascii=False)}, tables "
-                        f"{json.dumps(event.get('tables'), ensure_ascii=False)}")
-        elif kind == "error":
-            said.append(f"error: {event.get('message')}")
-    return "; ".join(said)
 
 
 @dataclass
@@ -603,6 +539,13 @@ class Run:
             asked, first = await self.lent(lambda: self.ask(b, "person", l.question, stream=True))
             again += first
             events = asked.events
+            # The lendings stood throughout the ask (lent), so a lending failure is the lending's own: judged before
+            # the model's choices, since an ask again is for those alone. The pairing's lending: the other lender's
+            # tool is no part of this question, and its pairing's step 1 judges it.
+            failures = lending_failures(events, None, {l.borrowed})
+            if failures:
+                raise Failed(f"ask {n}: a lending failed, which no ask again mends: {'; '.join(failures)}"
+                             + (f"; asks before: {' | '.join(tries)}" if tries else ""))
             calls = [e for e in events if e.get("type") == "tool_call" and e.get("tool") == l.borrowed]
             evidence = {e.get("call_id"): e for e in events
                         if e.get("type") == "evidence" and e.get("tool") == l.borrowed}
@@ -917,25 +860,6 @@ class Run:
         # A hung API server must not hang a FAIL's diagnosis: the first call it leaves unanswered is the last made
         except subprocess.TimeoutExpired:
             print("--- kubectl gave no answer in 120 s: the diagnosis ends here")
-
-
-async def step(run: Run, title: str, work, versions: list[Version]) -> None:
-    """One PASS or FAIL line; the step's log only when it fails."""
-    LOG.clear()
-    started = time.monotonic()
-    try:
-        detail = await work()
-    # Whatever stopped the step is its FAIL, shown with what it said: an assertion's sentence, else the trace.
-    except Exception as failure:
-        print(f"FAIL {title} ({time.monotonic() - started:.0f}s)")
-        print(scrub("\n".join(LOG)))
-        if isinstance(failure, Failed):
-            print(scrub(f"{datetime.now(UTC):%H:%M:%S} {failure}"))
-        else:
-            print(scrub("".join(traceback.format_exception(failure))))
-        run.diagnose(versions)
-        raise Stop from failure
-    print(scrub(f"PASS {title}: {detail} ({time.monotonic() - started:.0f}s)"), flush=True)
 
 
 def versions_of(option: str, values: list[str] | None) -> list[Version]:

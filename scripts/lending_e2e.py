@@ -17,7 +17,19 @@
 #
 # Every token the run holds goes into HIDDEN, and whatever a run prints goes through scrub(), which also replaces
 # anything of a lending secret's form: no token and no secret is printed. LOG holds what a step did, printed only when
-# it fails.
+# it fails, and step() prints a step's one PASS or FAIL line.
+#
+# The asks. scripts/e2e-borrowing.py and scripts/e2e-lending.py ask a borrowing version's chat, streamed (frames reads
+# the stream, told sums it up for the log, cited names the evidence the done frame draws on), several times if the
+# model's choices need it. lending_failures judges an ask before any of those choices: a lending failure is none of the
+# model's, and no ask again mends it, so it ends the step at once, never asked again. A lending failed when the ask has
+# a tool_error of a borrowed tool (of a call, or told before the model was asked), a call of one with neither an
+# evidence nor a tool_error, an error frame, or, in its exchange line, an entry of a borrowed tool with an error or a
+# borrowed tool among its unavailable. Only the model's own choices are asked again: a tool it did not call, a call of
+# its own tool that failed on the arguments it chose, rows it did not cite.
+#
+# The standard library alone, so that scripts/test_lending_e2e.py runs under libs/sdk-python's environment (the
+# pythonTest task): each script brings its own packages in its inline metadata.
 # Checked with uvx ruff@0.17.6 check scripts/.
 import asyncio
 import base64
@@ -26,7 +38,8 @@ import json
 import re
 import subprocess
 import time
-from dataclasses import dataclass
+import traceback
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -438,3 +451,135 @@ class Lendings:
                 return time.monotonic() - started
             log("the lending Secrets changed while the pods read them: waited for again")
         raise Failed(f"the lending Secrets did not hold still over {SETTLES} waits of {KUBELET} s")
+
+
+# The asks
+def claims_of(token: str) -> dict:
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def instant(ts: str) -> datetime:
+    return datetime.fromisoformat(ts)
+
+
+def frames(text: str) -> list[dict]:
+    """The stream's events in order, each its data object, which names its type."""
+    events = []
+    for block in re.split(r"\r?\n\r?\n", text):
+        data = [line[5:].removeprefix(" ") for line in block.splitlines() if line.startswith("data:")]
+        if data:
+            event = json.loads("\n".join(data))
+            if isinstance(event, dict):
+                events.append(event)
+    return events
+
+
+def cited(done: dict) -> set[str]:
+    """The evidence ids the answer's sourced or computed figures and its sourced tables are drawn from."""
+    found: set[str] = set()
+
+    def walk(value) -> None:
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if key == "evidence" and isinstance(inner, str):
+                    found.add(inner)
+                else:
+                    walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    for item in [*(done.get("figures") or []), *(done.get("tables") or [])]:
+        if isinstance(item, dict) and item.get("status") in ("sourced", "computed"):
+            walk({k: v for k, v in item.items() if k in ("source", "computed", "evidence", "rows", "cell")})
+    return found
+
+
+def told(events: list[dict]) -> str:
+    """An ask's stream in brief, for a log: each event's type and tool, never rows (no event holds any). A call and
+    its evidence by their ids, so that the log pairs them, and the done frame's figures and tables, either of which a
+    step may find its rows cited in."""
+    said = []
+    for event in events:
+        kind = event.get("type")
+        if kind == "tool_call":
+            said.append(f"tool_call {event.get('id')} {event.get('tool')} "
+                        f"{json.dumps(event.get('args'), ensure_ascii=False)}")
+        elif kind == "tool_error":
+            said.append(f"tool_error {event.get('tool')} {event.get('error')} (call {event.get('call_id')})")
+        elif kind == "evidence":
+            said.append(f"evidence {event.get('id')} of {event.get('tool')} (call {event.get('call_id')}): "
+                        f"{event.get('row_count')} rows")
+        elif kind == "done":
+            said.append(f"done: {json.dumps(event.get('answer'), ensure_ascii=False)}, figures "
+                        f"{json.dumps(event.get('figures'), ensure_ascii=False)}, tables "
+                        f"{json.dumps(event.get('tables'), ensure_ascii=False)}")
+        elif kind == "error":
+            said.append(f"error: {event.get('message')}")
+    return "; ".join(said)
+
+
+@dataclass
+class Asked:
+    """One question asked: when, and the stream's events or the JSON answer."""
+    began: datetime
+    events: list = field(default_factory=list)
+    answer: dict = field(default_factory=dict)
+
+
+def lending_failures(events: list[dict], line: dict | None, borrowed: set[str]) -> list[str]:
+    """Why the ask's lending failed, one sentence each; [] when nothing of a lending failed (Decision 14).
+    Judged before any of the model's choices, whatever the order of the tools a step needs.
+
+    ``events`` are the ask's stream, ``line`` its exchange line (None before it is read), ``borrowed`` the borrowed
+    tools as the stream and the line name them, <lending airlock>/<tool>. A borrowed tool not offered to the model is
+    told in the stream as a tool_error whose call_id is null, and on the line among its unavailable."""
+    failures = []
+    answered = {e.get("call_id") for e in events if e.get("type") in ("evidence", "tool_error")}
+    lent_calls = []
+    for event in events:
+        kind, tool = event.get("type"), event.get("tool")
+        if kind == "tool_error" and tool in borrowed:
+            call_id = event.get("call_id")
+            failures.append(f"the stream's tool_error {event.get('error')} of {tool} "
+                            + (f"(call {call_id})" if call_id is not None else "(told before the model was asked)"))
+        elif kind == "tool_call" and tool in borrowed:
+            lent_calls.append(f"the call {event.get('id')} of {tool}")
+            # Neither answered nor refused in words: it crashed on the way to the lender, which the model only called
+            if event.get("id") not in answered:
+                failures.append(f"the call {event.get('id')} of {tool} has neither an evidence nor a tool_error")
+        elif kind == "error":
+            failures.append(f"the stream ended in the error {event.get('message')!r}, "
+                            + (f"after {', '.join(lent_calls)}" if lent_calls else "before any borrowed call"))
+    for entry in (line or {}).get("tools") or []:
+        if isinstance(entry, dict) and entry.get("name") in borrowed and entry.get("error") is not None:
+            failures.append(f"the exchange line's entry of {entry['name']} holds the error {entry['error']}")
+    for entry in (line or {}).get("unavailable") or []:
+        if isinstance(entry, dict) and entry.get("name") in borrowed:
+            failures.append(f"the exchange line names {entry['name']} unavailable: {entry.get('error')}")
+    return failures
+
+
+class Stop(Exception):
+    """A step failed, and its FAIL line and output are printed."""
+
+
+async def step(run, title: str, work, versions: list[Version]) -> None:
+    """One PASS or FAIL line; the step's log only when it fails. ``run`` is the script's, whose diagnose(versions)
+    prints what the cluster says of the versions at a FAIL."""
+    LOG.clear()
+    started = time.monotonic()
+    try:
+        detail = await work()
+    # Whatever stopped the step is its FAIL, shown with what it said: an assertion's sentence, else the trace.
+    except Exception as failure:
+        print(f"FAIL {title} ({time.monotonic() - started:.0f}s)")
+        print(scrub("\n".join(LOG)))
+        if isinstance(failure, Failed):
+            print(scrub(f"{datetime.now(UTC):%H:%M:%S} {failure}"))
+        else:
+            print(scrub("".join(traceback.format_exception(failure))))
+        run.diagnose(versions)
+        raise Stop from failure
+    print(scrub(f"PASS {title}: {detail} ({time.monotonic() - started:.0f}s)"), flush=True)
