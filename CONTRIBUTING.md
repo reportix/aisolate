@@ -8,7 +8,7 @@ change to behaviour updates the page in `docs/` that describes it, in the same p
 
 ## Run it locally
 
-The compose stack brings the customer database `acme` with its `hr` and `clients` schemas, seed and roles,
+The compose stack brings the customer database `acme` with its `hr`, `clients` and `finance` schemas, seed and roles,
 AIsolate's own PostgreSQL, and Keycloak (login themes under `docker/keycloak/themes`) with two realms:
 `aisolate` (`docker/keycloak/realm-aisolate.json`), AIsolate's own, where the operators sign in to the UI and the CLI
 (`andrew` and `nora` admins, `auditor`, `approver` who decides requests to read a person's audit text,
@@ -41,10 +41,10 @@ AISOLATE_CONFIG_DIR=<documents> ./gradlew :apps:tool-server:bootRun
 ```
 
 Actuator answers on 9464 (`MANAGEMENT_SERVER_PORT`); the tool server's `bootRun` moves it to 9465, so both run
-side by side. Both `bootRun` tasks set two data sources on the compose stack's `acme`, as `AISOLATE_DATASOURCE_<i>_ID`,
-`_URL`, `_USERNAME` and `_PASSWORD`: `hr` as `aisolate_hr` (the `hr` schema) and `clients` as
-`aisolate_clients` (the `clients` schema), what the two templates read; on this stack each role's password is its
-name.
+side by side. Both `bootRun` tasks set three data sources on the compose stack's `acme`, as
+`AISOLATE_DATASOURCE_<i>_ID`, `_URL`, `_USERNAME` and `_PASSWORD`: `hr` as `aisolate_hr` (the `hr` schema), `clients` as
+`aisolate_clients` (the `clients` schema) and `finance` as `aisolate_finance` (the `finance` schema), what the
+templates read; on this stack each role's password is its name.
 Both pods take `AISOLATE_PLUGINS_DIR` and `AISOLATE_PLUGIN_DIGESTS` for a version's code.
 `<documents>` is a directory of the document kinds, for example the Space, Airlock and AirlockVersion of the
 [example documents](docs/documents.md#example-documents), whose version is `hr-contracts/v1`. Ollama must serve
@@ -152,6 +152,34 @@ demo users realm needs `agents`, a person whose e-mail is a row of the template'
 `eric@example.com` with the role `employee`, and an outsider with a role the borrowing airlocks' space lists and no
 lending airlock does. No token, and no lending's secret, is on a command line or in its output. Lint the scripts with
 `uvx ruff@0.17.6 check scripts/`.
+
+`scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend
+([Lending tools between airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces,
+a Java one that lends through its airlock's `PUT` and a Python one that lends through a deploy of its project with a
+`lending` block, and one borrowing airlock with Python code in a third space, the `company-planning` template's, every
+write made through the backend's API as a developer makes it. Before any lending, the borrower's deploy is refused three
+times with the one sentence `spec.tools <airlock>/<tool> is not lent to this airlock`, the same bytes for an airlock
+that does not exist, a tool that is not lent and a lending not yet made; then each lending endpoint holds the entry and
+each record a `lent` row; the borrower's deploy writes one `borrower_version` at each lender with its model, and one
+more each time its model changes; the person's answer cites both lenders' rows and the borrower's own budget, the
+exchange line names each `lender` with a `rows_hash` and each lender's `tool_call` line of the trace names the
+`borrower` with the same hash; the lending endpoints count the day's calls and people and list the borrowing version
+with its model, and the version's answer says each borrowed tool `lent`; a move of the lending version to one that
+lacks the tool is refused in the design's words, a move to one that has it is a `version_moved` and the next lent call
+that version's; a withdrawn entry is `withdrawn`, `not_lent` in the answer and `unavailable` on its line, `lent: false`
+on the version's answer and one more `not_lent` among its last day's errors; and each lending airlock's record since
+the run began is exactly the sequence the run wrote. `--setup` first readies the install (a lending version missing is
+deployed from its project, and each lending block names its version and no entry for the borrower) and `--withdraw`
+removes at the end the entry the run made. The run waits on the versions' lending Secrets and the kubelet's time as
+`scripts/e2e-borrowing.py` does, with the reading and the waiting in `scripts/lending_e2e.py`; a lending the backend
+holds survives its resync, so the run needs no start after one. It needs an install with the chart that seals and
+passes `platform.lending.maxAirlocks` to the backend, `kubectl` on its namespace, the three projects built
+(`aisolate build`), and a model that calls tools, so CI does not run it; its header names its options, the person, the
+developer and the auditor it signs in as, and what it leaves behind. The person must be a user whose e-mail is a row of
+the `company-hr` template's database with a role the three airlocks admit, such as `eric@example.com` with the role
+`employee`, who reads the budgets marked `all-staff`; the borrower's data source `finance` is the template database's
+`finance` schema, opened as `aisolate_finance`. No token, and no lending's secret, is on a command line or in its
+output.
 
 The gateway has two opt-in proofs of its own, neither run in CI:
 

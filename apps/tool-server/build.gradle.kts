@@ -54,6 +54,10 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     dev("AISOLATE_DATASOURCE_1_URL", "jdbc:postgresql://localhost:5433/acme")
     dev("AISOLATE_DATASOURCE_1_USERNAME", "aisolate_clients")
     dev("AISOLATE_DATASOURCE_1_PASSWORD", "aisolate_clients")
+    dev("AISOLATE_DATASOURCE_2_ID", "finance")
+    dev("AISOLATE_DATASOURCE_2_URL", "jdbc:postgresql://localhost:5433/acme")
+    dev("AISOLATE_DATASOURCE_2_USERNAME", "aisolate_finance")
+    dev("AISOLATE_DATASOURCE_2_PASSWORD", "aisolate_finance")
     // Beside the airlock's bootRun, which keeps actuator on 9464.
     dev("MANAGEMENT_SERVER_PORT", "9465")
 }
