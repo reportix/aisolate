@@ -81,7 +81,9 @@ final class SpanSpaces {
   /**
    * One trace's spans by id and by parent id. Each span is kept by identity, as a record's hash
    * would read all its attributes, and a forged trace may hold two spans of one id. Each step below
-   * is one pass over the spans, so a trace of n spans costs about n, whatever its shape.
+   * is one pass over the spans, so a trace of n spans costs about n, whatever its shape, but for
+   * namesakes: k spans that bear one id each look at the m spans under it, k times m, which only a
+   * forged trace has and JaegerClient's cap of 2000 spans bounds, to a million at most.
    */
   private static final class Spans {
 
