@@ -141,6 +141,9 @@ One per item of !67's list, in its order. **Two are to confirm at approval.**
 3. Decision 16: the cluster run.
 4. The execution method.
 
+**Answered on 2026-12-07 at approval, each as recommended:** all seven Python verifiers; merge on green once the
+whole-branch review is clean; both runs on a kind cluster; subagent-driven execution.
+
 ## Review Focus
 
 1. **A deploy while the admin resets the install.** Expected: the reset waits for the deploy's airlock row, then
