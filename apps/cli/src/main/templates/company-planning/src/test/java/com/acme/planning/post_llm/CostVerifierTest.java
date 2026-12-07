@@ -80,6 +80,46 @@ class CostVerifierTest {
                     + " the HR airlock lends, not from this airlock's own read_contract_terms"));
   }
 
+  // Borrowed is told by lendingAirlock, never by a tool's name: an own tool named like the lent
+  // one,
+  // either way the airlock pod writes a borrowed name, is no borrowed evidence; nor is another tool
+  // of the HR airlock.
+  static Stream<Arguments> notTheLentTerms() {
+    return Stream.of(
+        argumentSet(
+            "an own tool named as the borrowed one",
+            new Evidence("ev-1", LENT_TERMS, terms()),
+            "this airlock's own hr-contracts/read_contract_terms"),
+        argumentSet(
+            "an own tool named as the model is offered the borrowed one",
+            new Evidence("ev-1", "hr-contracts__read_contract_terms", terms()),
+            "this airlock's own hr-contracts__read_contract_terms"),
+        argumentSet(
+            "a borrowed tool of another name",
+            Evidence.borrowed("ev-1", "hr-contracts/read_payroll", terms()),
+            "hr-contracts/read_payroll"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("notTheLentTerms")
+  void givenSalaryEvidenceNotFromTheLentTool_whenVerified_thenFail(Evidence terms, String origin) {
+    // Arrange
+    String grounded =
+        grounding(
+            List.of(figure("f1", term("235,000 EUR", "ev-1", NORA, "salary_eur"))), List.of());
+
+    // Act
+    Verdict verdict = verify(grounded, terms);
+
+    // Assert
+    assertThat(verdict)
+        .isEqualTo(
+            Verdict.fail(
+                "235,000 EUR is a term of the contracts: it must come from the read_contract_terms"
+                    + " the HR airlock lends, not from "
+                    + origin));
+  }
+
   // The budget's cell wherever the answer cites it: as a figure, as an operand of one, in a table.
   static Stream<Arguments> borrowedBudgets() {
     Map<String, Object> borrowed = budget("540,000 EUR", "ev-2");
