@@ -162,8 +162,11 @@ parse, gets the server's own 400 on every port, before any secret or token is re
 header value, a folded line included, is no part of the value (RFC 9110), so a secret sent with a space or a tab
 around it is the secret; a value that holds any character outside the secret's alphabet, padding, 42 or 44 characters,
 the header twice, and the secret's hash sent in its place are no secret. `lent.json` is read at each request, so a
-lending withdrawn is the 404 at the first request after the kubelet syncs the Secret into the pod (about 90 seconds), and
-one made anew is served from then on, with no restart.
+lending withdrawn is the 404 at the first request after the kubelet syncs the version's lending Secret, `s-a-v-lending`,
+which holds `lent.json` ([Configuration, Lending](configuration.md#lending)), into the airlock pod (about 90 seconds),
+with no restart. One made anew passes the gate from then on, but its calls read nothing until the kubelet has synced
+that Secret into the MCP server's pod as well, whose own copy of `lent.json` admits the borrower: until then each call
+answers empty, with no error ([Lending](lending.md#a-new-lending-is-served-empty-at-first)).
 
 **The secret goes nowhere.** It reaches no log line, span, exception message, request attribute or audit line, and the
 gate keeps the entry it proves, never the value. The Java airlock holds the connector's request-parsing logger
