@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.config.Lent;
+import com.reportix.aisolate.identity.TracingConfig;
 import com.reportix.aisolate.identity.testing.Keycloak;
 import com.reportix.aisolate.identity.testing.Tokens;
 import com.reportix.aisolate.toolserver.ToolServerApplication;
@@ -214,6 +215,31 @@ class GovernedToolsIntegrationTest {
                 .doesNotContain("Lindholm")
                 .doesNotContain("78000")
                 .doesNotContain("eric@"));
+  }
+
+  @Test
+  void givenAQuery_whenItsSpansAreExported_thenEachNamesThisPodsOneInstance() {
+    // Arrange: the airlock's tool span, as its client sends it, in a trace of its own to read
+    String traceId = UUID.randomUUID().toString().replace("-", "");
+    Map<String, String> traceparent =
+        Map.of("traceparent", "00-" + traceId + "-00f067aa0ba902b7-01");
+    Map<String, Object> meta = pin("hr-assistant");
+
+    // Act
+    HttpResponse<String> response = mcp.callTool(eric, "read_records", Map.of(), meta, traceparent);
+    tracerProvider.forceFlush().join(10, TimeUnit.SECONDS);
+
+    // Assert: the trace store sees one process of this pod's alone, whichever span it reads
+    assertThat(response.statusCode()).isEqualTo(200);
+    List<String> instances =
+        spans.getFinishedSpanItems().stream()
+            .filter(span -> span.getTraceId().equals(traceId))
+            .map(span -> span.getResource().getAttribute(TracingConfig.INSTANCE))
+            .toList();
+    assertThat(instances).isNotEmpty().doesNotContainNull();
+    assertThat(Set.copyOf(instances))
+        .singleElement()
+        .satisfies(id -> assertThat(UUID.fromString(id).version()).isEqualTo(4));
   }
 
   /** Everything a span carries to the collector besides its name. */

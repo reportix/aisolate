@@ -30,6 +30,7 @@ import com.reportix.aisolate.config.AirlockDocument;
 import com.reportix.aisolate.config.AirlockVersionDocument;
 import com.reportix.aisolate.config.DiscoveredAirlock;
 import com.reportix.aisolate.config.Lent;
+import com.reportix.aisolate.identity.TracingConfig;
 import com.reportix.aisolate.identity.testing.Http;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -54,6 +55,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -776,6 +778,31 @@ class LendingEntryIntegrationTest {
     assertThat(root.getAttributes().get(AttributeKey.stringKey("aisolate.borrower")))
         .isEqualTo("workforce-cost");
     assertThat(trace).extracting(SpanData::getName).contains("admission", "tool read_records");
+  }
+
+  @Test
+  void givenALentCall_whenItsSpansAreExported_thenEachNamesThisPodsOneInstance() {
+    // Arrange: the borrowing exchange's trace, so the call's spans are the ones read
+    HttpRequest.Builder request =
+        entryRequest(eric, SECRET, call("read_records", "{}"))
+            .header(LendingGate.VERSION_HEADER, "v1")
+            .header("traceparent", "00-" + TRACE + "-00f067aa0ba902b7-01");
+
+    // Act
+    HttpResponse<String> response = Http.send(request.build());
+    tracerProvider.forceFlush().join(10, TimeUnit.SECONDS);
+
+    // Assert: the trace store sees one process of this pod's alone, whichever span it reads
+    assertThat(response.statusCode()).isEqualTo(200);
+    List<String> instances =
+        spans.getFinishedSpanItems().stream()
+            .filter(span -> span.getTraceId().equals(TRACE))
+            .map(span -> span.getResource().getAttribute(TracingConfig.INSTANCE))
+            .toList();
+    assertThat(instances).isNotEmpty().doesNotContainNull();
+    assertThat(Set.copyOf(instances))
+        .singleElement()
+        .satisfies(id -> assertThat(UUID.fromString(id).version()).isEqualTo(4));
   }
 
   static Stream<Arguments> podsThatLendFromNoVersion() {
