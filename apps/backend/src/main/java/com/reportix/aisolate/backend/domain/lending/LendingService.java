@@ -164,10 +164,12 @@ public class LendingService {
 
   /** The calls lent over {@link #CALLS}, read as the audit's writer, as every count of it is. */
   private List<DayCount> calls(String spaceId, String airlockId) {
-    Instant since = clock.instant().minus(CALLS);
+    // One instant for both ends of the window, so its days are 30 whatever the clocks say.
+    Instant now = clock.instant();
+    Instant since = now.minus(CALLS);
     return transactions.execute(status -> {
       audit.becomeWriter();
-      return audit.lentCallsByDay(spaceId, airlockId, since);
+      return audit.lentCallsByDay(spaceId, airlockId, since, now);
     });
   }
 

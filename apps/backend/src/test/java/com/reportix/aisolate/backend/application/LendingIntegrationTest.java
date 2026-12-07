@@ -315,18 +315,21 @@ class LendingIntegrationTest {
 
   @Test
   void givenLentCallsOnTwoDays_whenRead_thenCallsAndPeoplePerBorrowerPerDay() {
-    // Arrange: workforce-cost's calls on two days, by eric and ivy; budget's by a machine client,
+    // Arrange: workforce-cost's calls on two days, by eric and ivy, one of them received a minute
+    // before midnight and dated by a pod whose clock leads by two; budget's by a machine client,
     // which names no person; and lines that are no lent call of the 30 whole days ending today: a
     // refusal, a call through the airlock's own door, a call received 31 days ago, and two
     // received now that a pod dated on the part of a day 30 days back and tomorrow
     String lender = lender();
     Instant now = Instant.now();
     Instant yesterday = now.minus(1, ChronoUnit.DAYS);
+    Instant midnight = now.truncatedTo(ChronoUnit.DAYS);
     Borrower wc = new Borrower(BORROWERS, "workforce-cost");
     Borrower budget = new Borrower(BORROWERS, "budget");
     line(lender, "tool_call", now, now, ERIC, wc);
     line(lender, "tool_call", now, now, ERIC, wc);
     line(lender, "tool_call", now, now, IVY, wc);
+    line(lender, "tool_call", midnight.minusSeconds(60), midnight.plusSeconds(60), ERIC, wc);
     line(lender, "tool_call", yesterday, yesterday, ERIC, wc);
     line(lender, "tool_call", now, now, null, budget);
     line(lender, "refusal", now, now, ERIC, wc);
@@ -339,14 +342,15 @@ class LendingIntegrationTest {
     // Act
     HttpResponse<String> response = lab.get(jasmine, lendingPath(LENDERS, lender));
 
-    // Assert: numbers, and no person's e-mail
+    // Assert: numbers, and no person's e-mail; the line its pod dated ahead counts on the day it
+    // was dated, once that day has come, and is not lost for having been received the day before
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     LocalDate today = now.atZone(ZoneOffset.UTC).toLocalDate();
     assertThat(JSON.readValue(response.body(), LendingDTO.class).calls())
         .containsExactly(
             new DayCount(BORROWERS, "budget", today, 1, 0),
             new DayCount(BORROWERS, "workforce-cost", today.minusDays(1), 1, 1),
-            new DayCount(BORROWERS, "workforce-cost", today, 3, 2));
+            new DayCount(BORROWERS, "workforce-cost", today, 4, 2));
     assertThat(response.body()).doesNotContain(ERIC).doesNotContain(IVY);
   }
 

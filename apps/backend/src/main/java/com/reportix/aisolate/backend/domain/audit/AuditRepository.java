@@ -301,12 +301,16 @@ public class AuditRepository {
    *
    * @param since the lines received from then on, so the trail's partitions before it are not read.
    *     Each line counts on the UTC day its pod dated it, if that day is after the one {@code
-   *     since} falls in and not after the day the line was received: whole days only, and a pod's
-   *     clock adds none. With {@code since} N days back from now, the days are the N ending today,
-   *     and a borrower has at most N rows.
+   *     since} falls in and not after the one {@code now} falls in: whole days only, and a pod's
+   *     clock adds none. With {@code since} N days back from {@code now}, the days are the N ending
+   *     today, and a borrower has at most N rows.
+   * @param now the instant {@code since} was worked out from, by the backend's clock, which alone
+   *     sets both ends: a line its pod dated ahead of that clock waits until its day comes, then
+   *     counts, whenever the trail received it
    * @return by the borrower's space, its id, then the day
    */
-  public List<LendingDTO.DayCount> lentCallsByDay(String space, String airlock, Instant since) {
+  public List<LendingDTO.DayCount> lentCallsByDay(
+      String space, String airlock, Instant since, Instant now) {
     // ?? is the driver's escape for jsonb's key operator ?, which would read as a parameter.
     return db.sql(
             "SELECT b.borrower ->> 'space' AS borrower_space, b.borrower ->> 'airlock' AS"
@@ -315,14 +319,15 @@ public class AuditRepository {
                 + " (SELECT e.body::jsonb -> 'borrower' AS borrower) b WHERE e.event = 'tool_call'"
                 + " AND e.space = ? AND e.airlock = ? AND e.received_at >= ? AND e.body::jsonb ??"
                 + " 'borrower' AND (e.ts AT TIME ZONE 'UTC')::date > ? AND (e.ts AT TIME ZONE"
-                + " 'UTC')::date <= (e.received_at AT TIME ZONE 'UTC')::date GROUP BY 1, 2, 3"
-                + " ORDER BY 1, 2, 3")
+                + " 'UTC')::date <= ? GROUP BY 1, 2, 3 ORDER BY 1, 2, 3")
         .params(
             space,
             airlock,
             Timestamp.from(since),
-            // Its UTC day, worked out here: a timestamp parameter's zone is the driver's to choose.
-            since.atOffset(ZoneOffset.UTC).toLocalDate())
+            // Their UTC days, worked out here: a timestamp parameter's zone is the driver's to
+            // choose.
+            since.atOffset(ZoneOffset.UTC).toLocalDate(),
+            now.atOffset(ZoneOffset.UTC).toLocalDate())
         .query((rs, n) ->
             new LendingDTO.DayCount(
                 rs.getString("borrower_space"),
