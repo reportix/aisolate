@@ -98,6 +98,17 @@ export type SpaceForm = Omit<
 export type Conversations = { keep: boolean; retention_days: number | null };
 
 /**
+ * What an airlock lends to other teams' airlocks: the version whose tools are lent, and for each
+ * borrowing airlock, with its space, the tools lent to it, by the names that version lists.
+ */
+export type Lending = {
+  /** A chat version of the airlock that is no draft; a gateway runs no tool. */
+  version: string;
+  /** One entry per borrowing airlock; none lends nothing. */
+  to: { space: string; airlock: string; tools: string[] }[];
+};
+
+/**
  * An airlock: its name, which roles may ask it, the LLMs and data sources it defines over the
  * space's for its versions, and how many versions it has. It runs nothing itself: each version
  * does, on its own endpoint. A save from the UI sends the identity, roles and catalogs
@@ -121,6 +132,11 @@ export type Airlock = {
   tool_callers: string[];
   /** Whether it keeps conversations; a save that leaves it out switches them off. */
   conversations: Conversations;
+  /**
+   * The tools it lends; null when it has no lending. A save that leaves it out, or sends null,
+   * withdraws every entry, so every save from the UI sends it back ({@link AirlockForm}).
+   */
+  lending: Lending | null;
   llms: Llm[];
   data_sources: DataSource[];
   /** Counts its saves, the UI's and the deploys'. */
@@ -156,8 +172,17 @@ export type Code = {
   size: number;
   /** The code's language, python or java. */
   language: string;
-  /** Each tool with the plugin that publishes it and the data source that plugin reads. */
-  tools: { name: string; description: string; plugin: string; data_source: string }[];
+  /**
+   * Each tool with the plugin that publishes it and the data source that plugin reads, and the
+   * input it takes as a JSON schema: null when the code does not say, as code deployed before it did.
+   */
+  tools: {
+    name: string;
+    description: string;
+    plugin: string;
+    data_source: string;
+    input_schema?: Record<string, unknown> | null;
+  }[];
   /**
    * A handler's `description` is its annotation's plain words, null when it gives none; its
    * `data_sources` the ids it says it reads, empty when it names none.
@@ -387,4 +412,77 @@ export type VersionEvent = {
   built_by: string | null;
   /** The version built from, a request's or refusal's note, why Invalid, how long idle; or null. */
   note: string | null;
+};
+
+/** A borrowing airlock, with its space: an id can be freed and taken by another team. */
+export type Borrower = { space: string; airlock: string };
+
+/** A model as the lending record names it: the id a version names, and what it resolved to. */
+export type LendingModel = { id: string; provider: string; model: string };
+
+/**
+ * A version the lending could be moved to, and what moving it there would take from whom: the lent
+ * tools it does not list (every one when it runs nothing), and those it lists with another input
+ * schema than the lending version's, where both codes say.
+ */
+export type Move = {
+  version: string;
+  lacks: { tool: string; borrowers: Borrower[] }[];
+  changed: { tool: string; borrowers: Borrower[] }[];
+};
+
+/**
+ * What the lending team reads of its airlock's lending: names of airlocks, versions and models,
+ * and numbers; no text a person wrote and no person's e-mail.
+ */
+export type LendingOverview = {
+  lending: Lending | null;
+  /**
+   * One per entry, in the block's order. `lends` is false while its lending version cannot lend or
+   * the airlock is not in that space; `versions` are the borrowing airlock's versions that run and
+   * list a tool the entry lends, each with the model that answers it.
+   */
+  borrowers: (Borrower & {
+    tools: string[];
+    lends: boolean;
+    versions: { version: string; models: LendingModel[] }[];
+  })[];
+  /** The calls lent to each borrowing airlock by UTC day (`YYYY-MM-DD`), the last 30 days. */
+  calls: (Borrower & { day: string; calls: number; people: number })[];
+  /** One per other chat version of the airlock that is no draft. */
+  moves: Move[];
+};
+
+/**
+ * One row of the lending record: a change of what an airlock lends, or of the models a borrowing
+ * version answers with, who caused it and when. Named as they were then; the record outlives them.
+ */
+export type LendingEvent = {
+  /** The next page is the rows before the oldest one's id. */
+  id: number;
+  at: string;
+  /**
+   * Whose save caused it; `aisolate` for the backend's own. Null on a `borrower_version` row for a
+   * developer of the lending space: a person of the borrowing space is not shown.
+   */
+  actor: string | null;
+  event: "lent" | "tools_changed" | "version_moved" | "withdrawn" | "borrower_version";
+  space: string;
+  airlock: string;
+  /** The lending version; on `version_moved` the new one. */
+  version: string;
+  /** Null on `version_moved`. */
+  borrower: Borrower | null;
+  /** What is lent on `lent` and after a `tools_changed`, what was lent on `withdrawn`; else null. */
+  tools: string[] | null;
+  tools_before: string[] | null;
+  version_before: string | null;
+  /** The borrowing airlock's version a `borrower_version` is about. */
+  borrowing_version: string | null;
+  /** The model that answers that version, empty when none resolves; null on the other events. */
+  models: LendingModel[] | null;
+  /** On `withdrawn` only. */
+  why: "removed" | "version" | "deleted" | null;
+  /** For a developer of the space, whether the row is new to them; null for the admin and the auditor. */
+  unseen: boolean | null;
 };

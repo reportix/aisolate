@@ -16,8 +16,16 @@ type Problems = ReturnType<typeof useProblems>;
 const NONE: ReadonlySet<string> = new Set();
 const unique = <T,>(items: T[]) => [...new Set(items)];
 
-/** The field of a "field: message" error. */
-function fieldOf(message: string): string {
+/**
+ * The field of a "field: message" error. A block's errors, the airlock's `lending`, name a place
+ * inside it with no colon after it, `lending.to[0].tools x is a borrowed tool: …`: one starting
+ * with a block's name is that block's, whatever its colons.
+ */
+function fieldOf(message: string, blocks: readonly string[]): string {
+  const block = blocks.find(
+    (b) => message.startsWith(b) && /^(?:$|[.[:\s])/.test(message.slice(b.length)),
+  );
+  if (block) return block;
   const colon = message.indexOf(":");
   return colon < 0 ? "" : message.slice(0, colon).trim();
 }
@@ -33,9 +41,16 @@ function focusFirst(labels: Labels, fields: string[]) {
 /**
  * The problems a form shows: `found` (validate.ts over the current values) for the fields the user
  * has left, all of them once a submit was tried, and the server's `errors` until their field is
- * edited. `labels` orders the summary and picks the field a refused submit focuses.
+ * edited. `labels` orders the summary and picks the field a refused submit focuses; `blocks` are
+ * the fields among them whose errors go by their prefix ({@link fieldOf}).
  */
-export function useProblems(labels: Labels, found: string[], server: string[]) {
+export function useProblems(
+  labels: Labels,
+  found: string[],
+  server: string[],
+  blocks: readonly string[] = [],
+) {
+  const fieldIn = (message: string) => fieldOf(message, blocks);
   const [touched, setTouched] = useState(NONE);
   const [submitted, setSubmitted] = useState(false);
   // Built against one server answer; the next answer starts with nothing edited.
@@ -43,24 +58,24 @@ export function useProblems(labels: Labels, found: string[], server: string[]) {
   const changed = edited.of === server ? edited.fields : NONE;
 
   // Once per server answer, not per render: forms build `labels` anew on every render.
-  const focusServer = useEffectEvent(() => focusFirst(labels, server.map(fieldOf)));
+  const focusServer = useEffectEvent(() => focusFirst(labels, server.map(fieldIn)));
   useEffect(() => {
     if (server.length > 0) focusServer();
   }, [server]);
 
   const shown = unique([
-    ...found.filter((e) => submitted || touched.has(fieldOf(e))),
-    ...server.filter((e) => !changed.has(fieldOf(e))),
+    ...found.filter((e) => submitted || touched.has(fieldIn(e))),
+    ...server.filter((e) => !changed.has(fieldIn(e))),
   ]);
-  const fields = unique(shown.map(fieldOf));
-  const errorsFor = (field: string) => shown.filter((e) => fieldOf(e) === field);
+  const fields = unique(shown.map(fieldIn));
+  const errorsFor = (field: string) => shown.filter((e) => fieldIn(e) === field);
 
   const list: Problem[] = [
     ...Object.keys(labels)
       .filter((f) => fields.includes(f))
       .map((f) => ({ field: f, label: labels[f] })),
     ...shown
-      .filter((e) => !Object.hasOwn(labels, fieldOf(e)))
+      .filter((e) => !Object.hasOwn(labels, fieldIn(e)))
       .map((e) => ({ field: "", label: e })),
   ];
 
@@ -84,7 +99,7 @@ export function useProblems(labels: Labels, found: string[], server: string[]) {
     /** The form's onSubmit: sends only without problems, else shows them and focuses the first. */
     submit: (send: () => void) => (e: FormEvent) => {
       e.preventDefault();
-      const invalid = unique(found.map(fieldOf));
+      const invalid = unique(found.map(fieldIn));
       if (invalid.length === 0) return send();
       // Commit the errors first, so the focused field is announced with its error.
       flushSync(() => setSubmitted(true));

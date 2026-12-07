@@ -1,7 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { Lending } from "@/lib/types";
 import { IdentityForm, type Identity } from "../IdentityForm";
+import type { LendingOption } from "../LendingFields";
 
 // A static render keeps no handlers: the column's props hold the submit the form would run. The
 // real column still renders, so every test here sees the form as it is.
@@ -351,5 +353,92 @@ describe("IdentityForm of an airlock's tool callers", () => {
     const identity = onSubmit.mock.calls[0][0] as Identity;
     expect(identity.tool_callers).toEqual(sent);
     expect("tool_callers" in identity).toBe(sent !== undefined);
+  });
+});
+
+describe("IdentityForm of an airlock's lending", () => {
+  const LENDING: Lending = {
+    version: "v1",
+    to: [
+      { space: "finance", airlock: "workforce-cost", tools: ["read_contract_terms"] },
+      { space: "ops", airlock: "planner", tools: ["read_contract_terms", "read_leave"] },
+    ],
+  };
+  const OPTION: LendingOption = {
+    versions: [{ version: "v1", tools: ["read_contract_terms", "read_leave"] }],
+    moves: [],
+  };
+  const render = (
+    lending: LendingOption | undefined,
+    errors: string[] = [],
+    onSubmit = vi.fn(),
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(IdentityForm, {
+        initial: { id: "hr", name: "HR", description: "", roles: ["staff"], lending: LENDING },
+        id: "fixed",
+        url: { label: "Airlock URL", path: "/spaces/acme/airlocks/" },
+        lists: ["roles"],
+        lending,
+        label: "Save",
+        errors,
+        busy: false,
+        onSubmit,
+        onCancel: () => undefined,
+      }),
+    );
+    return { html, onSubmit };
+  };
+
+  it.each([
+    ["Shown", OPTION, LENDING],
+    // A form without the fields must not send the key: the save spreads it over the airlock's own
+    // block (airlockFormOf), and null would withdraw every entry.
+    ["NotShown", undefined, undefined],
+  ])("givenTheLendingOption%s_whenSubmitted_thenTheSaveSendsLendingOnlyThen", (_, option, sent) => {
+    // Arrange
+    const { onSubmit } = render(option);
+
+    // Act
+    columns.at(-1)!.onSubmit();
+
+    // Assert
+    const identity = onSubmit.mock.calls[0][0] as Identity;
+    expect(identity.lending).toStrictEqual(sent);
+    expect("lending" in identity).toBe(sent !== undefined);
+  });
+
+  it.each([
+    "lending.version is required",
+    "lending.version v9 is no version of this airlock",
+    "lending.to[0].tools hr-contracts/read is a borrowed tool: no tool is lent onward",
+    "lending.to[1].tools read_payroll is not a tool of version v2",
+    "lending.to lists planner twice",
+  ])("givenAServerErrorStartingWithLending_whenShown_thenUnderTheLendingFields: %s", (error) => {
+    // Arrange: some hold no colon, others one late in the sentence: the text before the first
+    // colon names no field
+
+    // Act
+    const { html } = render(OPTION, [error]);
+
+    // Assert: whole, once, inside the lending's fieldset, and counted as its problem
+    const fields = html.indexOf("<legend");
+    expect(fields).toBeGreaterThan(-1);
+    expect(html.split(error)).toHaveLength(2);
+    expect(html.indexOf(error)).toBeGreaterThan(fields);
+    expect(html.indexOf(error)).toBeLessThan(html.indexOf("</fieldset>"));
+    expect(html).toContain(">1 problem<");
+  });
+
+  it("givenAServerErrorOfAnotherField_whenShown_thenItStaysUnderItsOwnField", () => {
+    // Arrange: the lending's prefix rule leaves every other field to the colon
+
+    // Act
+    const { html } = render(OPTION, ["name: is already taken"]);
+
+    // Assert
+    const name = html.indexOf('id="field-name-error"');
+    expect(html.indexOf("is already taken")).toBeGreaterThan(name);
+    expect(html.indexOf("is already taken")).toBeLessThan(html.indexOf("<legend"));
   });
 });

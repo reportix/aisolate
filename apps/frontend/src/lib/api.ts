@@ -46,6 +46,8 @@ import type {
   DataSource,
   DataSourceInput,
   Global,
+  LendingEvent,
+  LendingOverview,
   Llm,
   LlmInput,
   OpenedVersion,
@@ -360,6 +362,22 @@ export const api = {
       call<Airlock>(t, "POST", `${space(spaceId)}/airlocks`, { ...bodyOf(form), id: undefined }),
     update: (t: string, spaceId: string, form: AirlockForm, readAt: string) =>
       call<Airlock>(t, "PUT", airlock(spaceId, form.id), bodyOf(form), ifMatch(readAt)),
+  },
+  /**
+   * What an airlock lends, read by the admin, the auditor and a developer of its space; its block
+   * itself is the airlock's `lending`, saved with the airlock.
+   */
+  lending: {
+    /** The block, its borrowers and their versions' models, the calls by day, and the moves. */
+    get: (t: string, spaceId: string, airlockId: string) =>
+      call<LendingOverview>(t, "GET", `${airlock(spaceId, airlockId)}/lending`),
+    /** The record, newest first: `before`, the oldest row's id, pages on. */
+    events: (t: string, spaceId: string, airlockId: string, before?: number) =>
+      call<LendingEvent[]>(
+        t,
+        "GET",
+        `${airlock(spaceId, airlockId)}/lending/events${filtersQuery({ before })}`,
+      ),
   },
   versions: {
     list: (t: string, spaceId: string, airlockId: string) =>

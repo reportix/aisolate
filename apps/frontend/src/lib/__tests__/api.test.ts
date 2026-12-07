@@ -7,7 +7,14 @@ import type { ExportFormat } from "../audit";
 import { DRAFTS_KEPT_OUT, notTakenNotice } from "../build";
 import { NOT_APPLIED } from "../notice";
 import type { OpeningForm } from "../openings";
-import type { AirlockForm, BuildForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
+import type {
+  AirlockForm,
+  BuildForm,
+  DataSourceInput,
+  Lending,
+  SpaceForm,
+  VersionInput,
+} from "../types";
 import { emptyVersionForm } from "../version";
 import { approved } from "./openings.fixture";
 
@@ -62,6 +69,7 @@ const airlock: AirlockForm = {
   clients: [],
   tool_callers: [],
   conversations: { keep: false, retention_days: null },
+  lending: null,
   llms: [],
   data_sources: [],
 };
@@ -129,6 +137,27 @@ describe("call", () => {
       () => api.airlocks.get("token", "hr-acme", "hr-assistant"),
       "GET",
       "/spaces/hr-acme/airlocks/hr-assistant",
+      undefined,
+    ],
+    [
+      "ALendingRead",
+      () => api.lending.get("token", "hr-acme", "hr-assistant"),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending",
+      undefined,
+    ],
+    [
+      "ALendingRecordRead",
+      () => api.lending.events("token", "hr-acme", "hr-assistant"),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending/events",
+      undefined,
+    ],
+    [
+      "ALendingRecordPageBeforeARow",
+      () => api.lending.events("token", "hr-acme", "hr-assistant", 42),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending/events?before=42",
       undefined,
     ],
     [
@@ -614,6 +643,24 @@ describe("what a write the cluster did not take says", () => {
       expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(NOT_APPLIED);
     },
   );
+});
+
+describe("an airlock's lending", () => {
+  it("givenALending_whenTheAirlockIsSaved_thenItIsInTheBody", async () => {
+    // Arrange: the PUT reads a body without it as lending nothing
+    const call = stubFetch();
+    const lending: Lending = {
+      version: "v2",
+      to: [{ space: "finance", airlock: "workforce-cost", tools: ["read_contract_terms"] }],
+    };
+
+    // Act
+    await api.airlocks.update("token", "hr-acme", { ...airlock, lending }, READ_AT);
+
+    // Assert
+    const [, init] = call();
+    expect(JSON.parse(init.body as string).lending).toStrictEqual(lending);
+  });
 });
 
 describe("a space's models", () => {

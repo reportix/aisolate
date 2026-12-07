@@ -1,10 +1,11 @@
 "use client";
 
-import { Banner, Button, Tabs } from "@aisolate/ui";
+import { Banner, Button, Skeleton, Tabs } from "@aisolate/ui";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { IdentityForm } from "@/components/IdentityForm";
+import { lendingVersionsOf } from "@/components/LendingFields";
 import { EntityLoading, PageHeader } from "@/components/PageHeader";
 import { SaveBanner } from "@/components/SaveBanner";
 import { api } from "@/lib/api";
@@ -39,6 +40,15 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
       return { space, airlock, versions, dataError };
     },
     "Could not load the airlock",
+  );
+  // What moving the lending would take from whom, read when Edit opens rather than on every visit:
+  // the answer counts a month of calls. Unread, the form shows no lending fields, and its save
+  // sends the airlock's block back as read (airlockFormOf), so nothing is withdrawn.
+  const { data: lent } = useLoad(
+    editing ? `${spaceId}/${id}/lending/${saves}` : "",
+    async (t) =>
+      editing ? { overview: await api.lending.get(t, spaceId, id).catch(() => null) } : null,
+    "Could not load what this airlock lends",
   );
   const { errors, setErrors, busy, save } = useSave(setBanner);
 
@@ -79,8 +89,15 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
       {banner && <SaveBanner message={banner} />}
       {dataError && <Banner message={dataErrorMessage(dataError, clock(dataError.ts))} />}
 
+      {editing && lent && !lent.overview && (
+        <Banner message="What this airlock lends could not be read: saving leaves its lending as it is." />
+      )}
+
       {/* Editing hides the tabs, so the form's save stays the page's one primary action. */}
-      {editing ? (
+      {editing && !lent ? (
+        // The form waits for the lending: its fields start from what the form first holds.
+        <Skeleton className="h-64 max-w-2xl" />
+      ) : editing ? (
         <IdentityForm
           initial={{
             id: airlock.id,
@@ -89,8 +106,14 @@ export default function AirlockLayout({ children }: { children: ReactNode }) {
             roles: airlock.roles,
             tool_callers: airlock.tool_callers,
             conversations: airlock.conversations,
+            lending: airlock.lending,
           }}
           lists={["roles", "toolCallers"]}
+          lending={
+            lent?.overview
+              ? { versions: lendingVersionsOf(data.versions), moves: lent.overview.moves }
+              : undefined
+          }
           id="fixed"
           url={{ label: "Airlock URL", path: `/spaces/${space.id}/airlocks/` }}
           label="Save"

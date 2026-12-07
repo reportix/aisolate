@@ -2,7 +2,7 @@
 
 import { Field, cx, fieldClass } from "@aisolate/ui";
 import { useState, useSyncExternalStore } from "react";
-import type { Conversations, Llm } from "@/lib/types";
+import type { Conversations, Lending, Llm } from "@/lib/types";
 import { conversationsOf } from "@/lib/scope";
 import {
   validateMainLlm,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/validate";
 import { RoleList, clientProblem, roleProblem } from "./RoleList";
 import { FormColumn, useProblems, type Labels } from "./FormProblems";
+import { LendingFields, type LendingOption, draftOf, lendingOf } from "./LendingFields";
 
 export type Identity = {
   id?: string;
@@ -33,6 +34,11 @@ export type Identity = {
   tool_callers?: string[];
   /** An airlock's conversations setting; given, the form shows its two fields, and a space's has none. */
   conversations?: Conversations;
+  /**
+   * An airlock's lending as saved, null for none. Sent only by a form given the `lending` option;
+   * named as the API names it, so a save spreads into the airlock's form.
+   */
+  lending?: Lending | null;
 };
 
 const emailProblem = (e: string) =>
@@ -49,7 +55,11 @@ const FIELDS: Labels = {
   tool_callers: "Tool callers",
   "conversations.keep": "Keep conversations",
   "conversations.retention_days": "Remove after idle days",
+  lending: "Lending",
 };
+
+/** The fields whose problems go by their prefix: a lending's problems name a place inside it. */
+const BLOCKS = ["lending"];
 
 type Props = {
   initial: Identity;
@@ -71,6 +81,12 @@ type Props = {
    * airlock roles and tool callers.
    */
   lists?: ("developers" | "builders" | "roles" | "toolCallers")[];
+  /**
+   * An airlock's lending fields: the versions it may name and what moving it to each would take.
+   * Given, the form shows them and the save sends `lending`; absent (a create, a space, a version)
+   * the save sends no `lending`, so the airlock's stored block goes back as read (airlockFormOf).
+   */
+  lending?: LendingOption;
   /** The primary's words: "Save space" on a new one, "Save" in place. */
   label: string;
   errors: string[];
@@ -92,6 +108,7 @@ export function IdentityForm({
   versionName,
   llms,
   lists = [],
+  lending,
   label,
   errors,
   busy,
@@ -109,6 +126,7 @@ export function IdentityForm({
     toolCallers: initial.tool_callers ?? [],
     keep: initial.conversations?.keep ?? false,
     days: initial.conversations?.retention_days?.toString() ?? "",
+    lending: draftOf(initial.lending ?? null, lending?.versions ?? []),
   });
   const showsConversations = initial.conversations !== undefined;
   // The host is the browser's; the server renders none, so hydration matches.
@@ -123,7 +141,7 @@ export function IdentityForm({
         ...validateName(draft.name),
         ...(showsConversations ? validateRetentionDays(draft.keep, draft.days) : []),
       ];
-  const problems = useProblems(url ? { ...FIELDS, id: url.label } : FIELDS, found, errors);
+  const problems = useProblems(url ? { ...FIELDS, id: url.label } : FIELDS, found, errors, BLOCKS);
 
   return (
     <FormColumn
@@ -138,6 +156,7 @@ export function IdentityForm({
           ...(lists.includes("roles") && { roles: draft.roles }),
           ...(lists.includes("toolCallers") && { tool_callers: draft.toolCallers }),
           ...(showsConversations && { conversations: conversationsOf(draft.keep, draft.days) }),
+          ...(lending && { lending: lendingOf(draft.lending) }),
         })
       }
       busy={busy}
@@ -307,6 +326,16 @@ export function IdentityForm({
             />
           </Field>
         </>
+      )}
+      {lending && (
+        <LendingFields
+          option={lending}
+          stored={initial.lending ?? null}
+          value={draft.lending}
+          onChange={(next) => setDraft({ ...draft, lending: next })}
+          control={problems.control("lending")}
+          errors={problems.field("lending").errors}
+        />
       )}
     </FormColumn>
   );

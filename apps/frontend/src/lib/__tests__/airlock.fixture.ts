@@ -30,6 +30,7 @@ export const airlockOf = (over: Partial<Airlock> = {}): Airlock => ({
   clients: [],
   tool_callers: [],
   conversations: { keep: false, retention_days: null },
+  lending: null,
   llms: [],
   data_sources: [],
   revision: 1,
