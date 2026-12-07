@@ -165,8 +165,9 @@ auditor), once the airlock has lent or been borrowed from. It shows numbers and 
   them for a version that runs nothing) and which it lists with another input schema, and who borrows them. Input
   schemas are compared only when both versions' code carries them: code deployed before this release has none.
 - **The record** of [lending events](#the-lending-record), newest first, with the rows a developer has not seen yet
-  marked: the first read of the record by a developer whose token carries an e-mail marks its newest row seen. The
-  admin, the auditor and a developer without an e-mail see no marks and mark nothing.
+  marked: every read of the record's newest page by a developer whose token carries an e-mail records its newest row as
+  seen (of it and the row recorded before, the newer is kept), and a read of an older page records nothing. The admin,
+  the auditor and a developer without an e-mail see no marks and mark nothing.
 
 The two endpoints behind it, for the admin, the auditor and a developer of the space and for no one else, a builder
 alone included: `GET /v1/spaces/{space}/airlocks/{airlock}/lending` and `GET …/lending/events`
