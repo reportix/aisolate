@@ -66,9 +66,11 @@ One per item of !67's list, in its order. **Two are to confirm at approval.**
    runs instead of repeating it. `Borrowers` already left `LendingRecord` in plan P's Task 6, so nothing is left of
    that item.
 3. **The reconciliation's scans get an index:** `lending_events_entry` on
-   `(space, airlock, borrower_space, borrower, id DESC)`, in V12. The order matches `lastOfEachEntry`'s `DISTINCT ON`,
-   and the index serves `modelsSinceLent`'s `max(id)` of an entry's `lent`. The existing `lending_events_airlock` index
-   already serves `lastOfEachAirlock`.
+   `(space, airlock, borrower_space, borrower, event, id DESC)`, in V12. With `event` before `id`,
+   `modelsSinceLent`'s `max(id)` of an entry's `lent` is one lookup per row. `lastOfEachEntry` reads the index by its
+   entry and its events. The existing `lending_events_airlock` index already serves `lastOfEachAirlock`. *(Amended
+   during execution, ruling R6: the first text named five columns ending in `id DESC`, which made the per-row
+   `max(id)` walk the entry's rows. The test now sets up and analyses its own representative record.)*
 4. **Who reads a record row's `actor`, and who marks rows seen.** This is R14, now resting on roles alone:
    - The admin and the auditor read every row as stored and mark nothing. That holds for an auditor who also develops
      the space: the auditor's role answers first, as the admin's does.
@@ -232,7 +234,7 @@ names the step's caller as actor.
 
 ```sql
 -- The reconciliation's scans of each entry's rows, newest first (LendingEvents.lastOfEachEntry, modelsSinceLent).
-CREATE INDEX lending_events_entry ON lending_events (space, airlock, borrower_space, borrower, id DESC);
+CREATE INDEX lending_events_entry ON lending_events (space, airlock, borrower_space, borrower, event, id DESC);
 ```
 
 - [ ] **Step 1: Write the test** `givenTheReconciliationsScans_whenPlannedWithoutSequentialScans_thenTheEntryIndexServesThem`.
