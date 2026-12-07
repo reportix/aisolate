@@ -62,14 +62,14 @@ const STATED = "version as the borrowing airlock states it";
 
 type Side = { space?: string; airlock: string; version?: string };
 
-/** The version is shown only with a non-empty space, an airlock and a version, all strings, as the PDF export does. */
+/** The version is shown only with a non-empty space, an airlock and a version, all strings. The PDF export takes an empty space too, and prints `/<airlock>/<version>`. */
 const versionShown = (s: Side): boolean =>
   typeof s.space === "string" &&
   s.space !== "" &&
   typeof s.airlock === "string" &&
   typeof s.version === "string";
 
-/** `<space>/<airlock>/<version>` when all three are strings, else the airlock with its space if any. */
+/** `<space>/<airlock>/<version>` with a non-empty space, the airlock and the version, all strings; else the airlock with its space if any. */
 const airlockOf = (s: Side): string =>
   `${s.space ? `${s.space}/` : ""}${s.airlock}${versionShown(s) ? `/${s.version}` : ""}`;
 

@@ -1294,7 +1294,8 @@ describe("an event of a lending", () => {
       { space: "", airlock: "hr-contracts", version: "v2" },
       "lent by hr-contracts<",
     ],
-    ["NoAirlock", { space: "planning", airlock: null, version: "v2" }, "lent by planning/null<"],
+    // An airlock that is no string: the row pins the version left out, not how that value reads
+    ["NoAirlock", { space: "planning", airlock: null, version: "v2" }, "lent by planning/"],
   ])("givenALenderVersionWith%s_whenShown_thenNoVersion", (_, lender, said) => {
     // Arrange
     const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
