@@ -366,7 +366,8 @@ is install-wide, not per airlock: with the default of 30, more than 30 airlock r
 not any airlock opens a door, and an install that needs more replicas raises the limit. The chart refuses it at render
 too.
 `lending.maxAirlocks`, the chart's `platform.lending.maxAirlocks` (default 8, at least 1): the most airlocks one
-version borrows tools from; the backend reads the same value as `AISOLATE_LENDING_MAX_AIRLOCKS` ([Backend](#backend)). The tools of the airlocks past it, counted in the order the version's `spec.tools` first
+version borrows tools from; the backend reads the same value as `AISOLATE_LENDING_MAX_AIRLOCKS`
+([Backend](#backend)). The tools of the airlocks past it, counted in the order the version's `spec.tools` first
 names them, are left out and told in the version's `status.problems`, and the others stay; a value below 1 refuses to
 bind and the controller does not start (`platform.lending.maxAirlocks is at least 1, not 0`); [Lending](#lending).
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest

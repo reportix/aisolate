@@ -116,7 +116,8 @@ no team is shown the other's: a span is shown to a caller who reads its space.
 - **The audit lines.** The page reads at most 8 lines of the trace among the spaces the caller reads, and shows the
   exchange's line when it is among them, else the gateway request's, else the newest. A developer of the lending space
   alone, who reads no exchange line, is shown the lending airlock's newest lent call's.
-- **A span's space** is its own `aisolate.space`; else the space of the tagged spans that first meet it from below within
+- **A span's space** is its own `aisolate.space`; else the space of the tagged spans that first meet it from below
+  within
   its own process, walking down only through untagged spans of the same process (an airlock pod's HTTP span, which is
   untagged, takes its `exchange`, `lending` or `door` span's); else its parent's space (the tool server's spans, which
   carry no tag). A span whose tagged descendants of its own process disagree, and an untagged span with no process in a

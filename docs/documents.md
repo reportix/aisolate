@@ -399,7 +399,8 @@ spec:
 - A borrowed tool is not lent onward: no `lending` block may name one.
 
 With the backend, a deploy refuses what the controller would leave out, before the version is saved
-([A deploy's refusals](#a-deploys-refusals)). The loader checks the shape of the name alone. A name with a `/` that is not one `/` between an airlock id and a tool
+([A deploy's refusals](#a-deploys-refusals)). The loader checks the shape of the name alone. A name with a `/` that
+is not one `/` between an airlock id and a tool
 is refused: `AirlockVersion <name>: spec.tools hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`
 (the cases are `conformance/cases/documents/borrowed-tools.json`). The form of a version in the AIsolate UI checks
 the shape the same way and keeps the name as written. Whether the other airlock exists, lends that tool and lends it

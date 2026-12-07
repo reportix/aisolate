@@ -59,7 +59,7 @@ from your workflow](integrate.md).
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
 | `GET /spaces/{space}/airlocks/{airlock}/conversations/stats` | backend | admin, developer of the space | An airlock's conversations counted, numbers alone: `{retention_days, conversations, people, exchanges, oldest}` ([below](#get-v1spacesspaceidairlocksairlockidconversationsstats)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
-| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `lending` (`{version, to: [{space, airlock, tools}]}`, `null` for an airlock that lends nothing), `conversations`, own `llms` and `data_sources` |
+| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `lending` (`{version, to: [{space, airlock, tools}]}`, `null` for an airlock with no block; a stored `{version, to: []}` comes back as written), `conversations`, own `llms` and `data_sources` |
 | `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, lending, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them. `lending` is held to the rules in [Documents](documents.md#an-airlocks-lending), each refusal a 400 with its sentence; an edit without `lending`, or with `null`, withdraws every entry, so a client sends the block it read back ([Lending](lending.md#lend-a-tool)) |
 | `GET /spaces/{space}/airlocks/{airlock}/lending`, `GET …/lending/events` | backend | admin, auditor, developer of the space | An airlock's lending as its lending team reads it, and the record of it ([The lending endpoints](#the-lending-endpoints)) |
 | `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code; each of the code's `tools` carries its `input_schema`, the JSON Schema of its arguments as the model sees it, `null` for code deployed before this release and for a plugin that gives none. Every version carries `borrowed`, `[{name, airlock, lent}]`: each borrowed tool its `tools` list (`hr-contracts/read_contract_terms`), the lending airlock's id and whether the tool is lent to this version's airlock now, `[]` for a version that borrows none; `lent` is `false` alike whether the other airlock does not exist, has no such tool, lends it to another airlock or names a version that cannot lend. The single version's answer also carries `borrowed_errors`, `[{airlock, errors: {<word>: <count>}}]`, the tool errors of the last 24 hours by lending airlock and error word (`not_lent`, `lender_unreachable`, `limit`, `failed`), read from its own exchange lines; it is `null` in a list of versions. A gateway's `form` holds `gateway: {models, on_behalf_of}` (`null` on a chat version) and none of the chat fields, its `main_llm` is `null`, and it carries `gateway_models`, each model as the controller resolves it (`{id, provider, url, model, from}`, in the gateway's order, the id alone when no level defines it); its `endpoint` is the OpenAI base URL. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
@@ -319,13 +319,15 @@ endpoint marks what a developer has read. What each shows the lending team: [Len
 }
 ```
 
-- `lending` is the block as saved, `null` for an airlock that lends nothing.
+- `lending` is the block as saved, `null` for an airlock with no block (a stored `{version, to: []}` comes back as
+  written).
 - `borrowers` has one entry per entry of the block, in its order. `lends` is true only when the entry lends now and its
   airlock exists in that space; an entry that lends nothing has no `versions`. A borrowing `version` is a running chat
   version that lists a tool the entry lends, with `models`: the model that answers it as `{id, provider, model}`, `[]`
   when none resolves.
 - `calls` are the lent calls to each borrowing airlock by UTC date, over the last 30 dates, today included: numbers
-  alone, `people` the distinct people among them (a machine client's call counts as a call and names no one).
+  alone, `people` the distinct people among them (a machine client's call, whose line names its token's `sub` as the
+  user, counts as one person).
 - `moves` has one entry per other chat version of the airlock that is no draft: the lent tools it `lacks` (all of them
   for a version that runs nothing) and those it lists with another input schema (`changed`), each with the borrowers
   for which `lends` is true. Input schemas are compared only when both versions' code carries them.
@@ -345,7 +347,8 @@ asks for the page after it.
 `event` is `lent`, `tools_changed`, `version_moved`, `withdrawn` or `borrower_version`, each with the fields
 [Lending](lending.md#the-lending-record) lists, the others `null`; `borrower` is `null` on `version_moved`. `actor` is
 `aisolate` for the backend's own and for a change the schedule found, and `null` on a `borrower_version` row for a
-developer of the lending space: a person of the borrowing space is not shown to the lending team. The admin and the
+developer of the lending space: the lending team is told the version and its models, never who of the borrowing team
+saved it (the lending airlock's own audit lines do name every person who asks). The admin and the
 auditor read it as stored, and read the record of an airlock that is gone, which outlives it; a developer reads it
 while the space exists.
 
@@ -1443,7 +1446,8 @@ none is stored; the trace page shows them side by side. A call whose request lin
 `null`: the trace page shows that line as the answer, with **No request recorded**. `event` is the audit line as `GET
 /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line in clear (stored before sealing, or a
 development install's) the question, the answer and the arguments, come from it, never from a span ([What never goes
-into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when nothing is left to show, because the store no longer
+into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when nothing is left to
+show, because the store no longer
 holds the trace (Jaeger keeps traces for a while only) or holds no span of it that the caller may be shown, the two
 looking alike; or `unavailable` when the store did not answer. A trace that holds more than 2,000 spans is answered
 `gone`, never cut short; an exchange has tens.
@@ -1455,11 +1459,15 @@ its newest lent call's. Each team is shown the spans of its own spaces and nothi
 is its own `aisolate.space`; else the space of the tagged spans of its own pod that first meet it from below, walking
 down only through untagged spans of the same process; else its parent's. A span whose tagged descendants of its process
 disagree, and an untagged span with no process in a trace of more than one space, are shown only to a reader of every
-space in the trace. A kept span whose parent was dropped is a root ([Observability](observability.md#a-borrowing-exchange)). `steps` is `null` unless `held`.
+space in the trace. A kept span whose parent was dropped is a root
+([Observability](observability.md#a-borrowing-exchange)). `steps` is `null` unless `held`.
 
-A step is a span: `kind` one of `exchange`, `door`, `lending` (a lent call at the lending airlock's pod), `borrowed` (the
+A step is a span: `kind` one of `exchange`, `door`, `lending` (a lent call at the lending airlock's pod), `borrowed`
+(the
 borrowing exchange's lists of its lending airlocks' tools), `admission`, `handler`, `verifier`, `embedding`, `model`,
-`tool`, `mcp`, `query`, `sql`, `http` or `other`, read from its name and attributes ([Observability](observability.md#what-one-trace-shows)); `start_us` microseconds after the trace's first span, `duration_us` its own; `error` when its status is
+`tool`, `mcp`, `query`, `sql`, `http` or `other`, read from its name and attributes
+([Observability](observability.md#what-one-trace-shows)); `start_us` microseconds after the trace's first span,
+`duration_us` its own; `error` when its status is
 ERROR, `error_type` the exception's class. `attributes` are the span's, without the space, airlock and version every span repeats,
 the exporter's bookkeeping, a status description or an exception attribute. Children are ordered by start; a span
 whose parent the trace lacks is a root. A trace id that no line of the caller's spaces names, or that is not 32

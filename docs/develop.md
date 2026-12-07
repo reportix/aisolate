@@ -4,7 +4,8 @@ A project is one version of an airlock: its code (tools, handlers and rule sets)
 `AirlockVersion` and, the templates' way, its `Airlock`. The space exists first, created in the AIsolate UI: it
 lists the roles that may ask every airlock of it, and the LLM and the data sources its airlocks share are set
 there too. Every deploy creates the airlock from the file's `Airlock`, or updates each field the document
-writes, `lending` too ([Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
+writes, `lending` too ([Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the
+templates, or updates it
 in place; a project that names another version runs beside the first. The `aisolate` CLI creates the project from a
 template and deploys it into that airlock, in a cluster installed with the AIsolate UI (`headless=false`).
 A version runs only as a pod: the deploy becomes a pod pair there, and a chat such as
@@ -230,11 +231,13 @@ and deploy again: the first keeps answering at its own endpoint.
 and the deploy does not look for one: the tool is the lending airlock's. The `Airlock` document declares nothing for
 borrowing; the lending team writes its own `lending` block, on its `Airlock` in its project or in the AIsolate UI. A
 deploy is refused until that block names your airlock and its space, and the tool, in one sentence that is the same
-whatever the reason: `aisolate.yaml: AirlockVersion workforce-cost-v1: spec.tools hr-contracts/read_contract_terms is not
+whatever the reason:
+`aisolate.yaml: AirlockVersion workforce-cost-v1: spec.tools hr-contracts/read_contract_terms is not
 lent to this airlock`. It also refuses a name the models cannot take (`<airlock>__<tool>` over 64 characters, or a
 character outside `A-Z a-z 0-9 _ -`), a name that is another tool of the version, and a version that borrows from more
 than `platform.lending.maxAirlocks` airlocks ([Documents, A deploy's refusals](documents.md#a-deploys-refusals)). To
-lend, write `lending` under `spec` of the `Airlock`: the version whose tools are lent and, for each borrowing airlock, its
+lend, write `lending` under `spec` of the `Airlock`: the version whose tools are lent and, for each borrowing
+airlock, its
 space, its id and the tools; a deploy with the block replaces the stored one whole, one without it keeps it
 ([Lending](lending.md#lend-a-tool)).
 
@@ -351,7 +354,11 @@ What follows is your side.
 **Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers. Open
 a version and the space's builders can build from its prompt and the tools it lists, with any model the airlock sees:
 those defined for all of AIsolate, on the space and on the airlock, never one the version defines for itself. A tool
-your code publishes and the version does not list is not offered. A version without code, and a built version, cannot be
+your code publishes and the version does not list is not offered. A tool the version borrows from another team's
+airlock is offered as the version lists it, with its lending airlock and never whether it is lent now: opening a
+version that borrows hands the space's builders that other team's tools, for the person asking and under the lending
+airlock's rules, for as long as it lends them ([Lending](lending.md#borrow-a-tool)). A version without code, and a
+built version, cannot be
 opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
 version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
 

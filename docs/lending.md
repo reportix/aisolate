@@ -13,7 +13,9 @@ a team writes, what it sees and what happens when a lending changes.
   exchange. Its model writes the answer, and its grounding and verifiers check every figure. Nothing asks the lending
   airlock a question.
 - **Each call runs at the lending airlock,** under its rules, for the person asking. Through a lent tool a person
-  reads exactly the rows they read by asking the lending airlock. Combining never widens what a person sees.
+  reads exactly the rows they read by asking the lending airlock. Combining never widens what a person sees, row by
+  row; rows that are harmless apart reach one answer together, which nothing here judges ([Security, Residual
+  risks](security.md#residual-risks)).
 - **No lending onward.** A borrowed tool goes no further than the airlock that borrowed it: it is not offered at that
   airlock's door and no lending can name it.
 - **Both sides admit the person.** A person needs a role at the borrowing airlock to ask, and a role at the lending
@@ -157,7 +159,8 @@ auditor), once the airlock has lent or been borrowed from. It shows numbers and 
   its airlock, its space and the global models, so an id redefined to name another model shows. Models a handler
   names at run time (`aisolate.llm("…")`) are not known to AIsolate, and so are not shown.
 - **Calls and people per borrowing airlock, by day,** for the last 30 UTC days, today included, as numbers alone. A
-  machine client's call counts as a call and names no person.
+  machine client's call counts as a person too, under its token's `sub`, which a line without an e-mail names as its
+  user.
 - **Before the version is moved:** for each other chat version that is no draft, which lent tools it lacks (all of
   them for a version that runs nothing) and which it lists with another input schema, and who borrows them. Input
   schemas are compared only when both versions' code carries them: code deployed before this release has none.
@@ -178,7 +181,8 @@ every reason, as the deploy's sentence is.
 
 ### The lending record
 
-`lending_events` is an append-only table, as the record of building is: triggers refuse UPDATE, DELETE and TRUNCATE, and a
+`lending_events` is an append-only table, as the record of building is: triggers refuse UPDATE, DELETE and TRUNCATE,
+and a
 row joins the transaction of its step, so the record never names a step that did not happen. Every event names the
 airlocks and versions as they were when it was written, and outlives them.
 
@@ -194,8 +198,9 @@ airlocks and versions as they were when it was written, and outlives them.
 it: the version's own, its airlock's, its space's, the global models', a build, or the lending made anew. A version that
 stops and runs again with the same model writes no row; one whose model changed while it was stopped writes one when
 it runs again. The lending team is told the version and its models and never who saved it: the record answers
-`actor: null` on these rows to a developer of the lending space, since a person of the borrowing space is not shown to
-the lending team. The admin and the auditor read it as stored.
+`actor: null` on these rows to a developer of the lending space, since the lending team is not told which person of
+the borrowing space saved the borrowing version (the lending airlock's own audit lines name every person who asks
+through the borrowing airlock). The admin and the auditor read it as stored.
 
 How the record is written: a reconciliation compares what the rows say now with what the record last wrote and appends
 the difference, just before each save of an airlock, a version, a space's or the global models, a build or a
@@ -214,8 +219,12 @@ as `aisolate`.
 - **A lending version that stops lending** because it runs nothing (Invalid, stopped, withdrawn) lends nothing, and the
   record writes `withdrawn`, why `version`. A published built version cannot be stopped by its builder; a restart makes
   a draft.
-- **Withdrawing a tool or an airlock** deletes the lending's Secret and closes the network path at the next
-  reconciliation. A lending that is made again gets a new Secret.
+- **Taking a whole entry or the whole block out,** or deleting either airlock, deletes the lending's Secret and closes
+  the network path at the next reconciliation. A lending that is made again gets a new Secret.
+- **Taking one tool out of an entry** closes nothing: the Secret and the network rule exist once for each pair of
+  lending and borrowing airlock, and both stay. The tool is refused once the lending pod and its MCP server have read
+  the refreshed `lent.json`, about 90 seconds after the save. Until then the borrowing airlock can still be offered the
+  tool and served it, while the backend already shows it as not lent.
 - **A tightened rule** reaches every borrower as it reaches the lending airlock's own askers: when the lending version
   is deployed again with it, or when `lending.version` moves to a version that carries it.
 - **A withdrawal reads `lender_unreachable` before `not_lent`.** For up to about 90 seconds after a withdrawal, the
@@ -224,9 +233,11 @@ as `aisolate`.
   `borrowed.json` follows with the kubelet's sync of the mounted Secret. From then on the pod does not offer the tool at
   all and says `not_lent`.
 
-Both windows, this one and [the empty answer of a new lending](#a-new-lending-is-served-empty-at-first), pass once the
-lending pod's copies are read: the kubelet's sync of a mounted Secret, about 90 seconds. The backend's "lent now" is
-worked out from the stored rows, so it leads the pods by that long.
+Each window is the kubelet's sync of a mounted Secret, about 90 seconds. [The empty answer of a new
+lending](#a-new-lending-is-served-empty-at-first) passes once the lending pod's copies are read. The withdrawal's
+`lender_unreachable` passes once the borrowing pod reads its `borrowed.json`. A tool taken out of an entry is served
+until the lending pod reads its copy. The backend's "lent now" is worked out from the stored rows, so it leads the pods
+by that long.
 
 ### In the borrowing airlock
 
@@ -262,7 +273,9 @@ One question leaves two records, joined by the trace id of the exchange ([Audit]
 - **The Audit page** names the borrower on a lending airlock's line and the lender on a borrowing airlock's tool, and
   lists the tools an exchange could not offer with a word each.
 - **The trace page** reads both lines and both teams' spans of a joined trace, and shows each team the spans of its own
-  spaces and nothing of the other's ([Observability](observability.md#a-borrowing-exchange)).
+  spaces and not the other's, with the exceptions of a fail-closed rule and a residual risk
+  ([Observability](observability.md#a-borrowing-exchange),
+  [Security, Residual risks](security.md#residual-risks)).
 
 ## Settings
 

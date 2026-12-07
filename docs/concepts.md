@@ -14,7 +14,7 @@ the lending airlock's rules ([Lending](lending.md)).
 | Identity | who may ask an airlock at all | the identity provider's admin (the accounts and their roles); the space's and the airlock's `access.roles`; the airlock's `access.callers` (OAuth clients), `access.clients` (machine clients) and `access.toolCallers` (the clients that may use its tools directly) | the airlock pod, and its tool server again |
 | Rules | which rows and columns of an entity a user reads, and which aggregates | the developer, as rule sets in the version's code | the MCP server, compiled into parameterised SQL |
 | Code | which tools, context preparators, memory handlers and verifiers exist | the developer, in the version's code and its `aisolate.yaml` | the version's two pods, which load only its code, pinned by digest |
-| Lending | which other airlocks may use which of an airlock's tools | the airlock's `lending` block: a developer of its space or the admin | the controller (a Secret and two network rules per lending) and the lending airlock's pod, which admits the person again |
+| Lending | which other airlocks may use which of an airlock's tools | the airlock's `lending` block: a developer of its space or the admin | the controller (a Secret per lending, an ingress rule at the lending version's airlock pod and an egress rule at each borrowing version's) and the lending airlock's pod, which admits the person again |
 | Network | what a pod can reach | the admin (`platform.egress.hosts`); the controller, from the documents and that map | one default-deny NetworkPolicy per pod |
 
 Identity decides which airlocks a user sees, the rules decide which rows, the code decides which tools run. A

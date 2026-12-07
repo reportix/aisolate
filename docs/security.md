@@ -13,9 +13,9 @@ One is partly built and one has a known limit; the table says which.
 | | Layer | Question | How AIsolate answers it | State |
 |---|---|---|---|---|
 | 1 | Access control | Who may ask, and what may they see? | The token is validated in the airlock pod and again in the MCP server; the space's and the airlock's roles admit the user; the rules are compiled into the SQL of every tool call ([The gates](#the-gates), [Rules become SQL](#rules-become-sql), [Deny is silent](#deny-is-silent)) | Built. Known limit: an aggregate's minimum group size holds per query, not across queries ([Residual risks](#residual-risks)) |
-| 2 | Isolation | What can the agent reach? | Each airlock is a pod pair of its own, the airlock pod and its MCP server, in a default-deny namespace with one NetworkPolicy per pod; neither pod holds a ServiceAccount token ([Pod isolation](#pod-isolation), [Network policies](#network-policies)). A lending the lending team writes adds one rule between two airlock pods and nothing else: the borrowing airlock's pod reaches the lending airlock's pod on 8082, and no pod reaches an MCP server but its own airlock pod ([Lending between airlocks](#lending-between-airlocks)) | Built |
-| 3 | Restriction | What crosses between the model and the data? | Only the tools the airlock lists run, with arguments validated against the catalog and at most three calls per exchange; an answer without evidence becomes "I don't know"; only text leaves the airlock to the person. Rows leave an airlock only through the door to its tools, to the clients its team names, and through a lending, to the airlocks its team names and the tools it lists there ([The gates](#the-gates), gates 3, 5 and 6; [Rows reach another team's airlock](#rows-reach-another-teams-airlock)) | Built |
-| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked, except in a development install, which seals nothing ([Sealed text](#sealed-text)) | Partly: the three hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
+| 2 | Isolation | What can the agent reach? | Each airlock is a pod pair of its own, the airlock pod and its MCP server, in a default-deny namespace with one NetworkPolicy per pod; neither pod holds a ServiceAccount token ([Pod isolation](#pod-isolation), [Network policies](#network-policies)). A lending the lending team writes adds one ingress rule to the policy of the lending version's airlock pod and one egress rule to that of each chat version of the borrowing airlock, on 8082 alone, and nothing else: no pod reaches an MCP server but its own airlock pod ([Lending between airlocks](#lending-between-airlocks)) | Built |
+| 3 | Restriction | What crosses between the model and the data? | Only the tools the airlock lists run, with arguments validated against the catalog and at most three calls per exchange; an answer without evidence becomes "I don't know"; only text leaves the airlock to the person. Besides its model, rows leave an airlock only through the door to its tools, to the clients its team names, and through a lending, to the airlocks its team names and the tools it lists there ([The gates](#the-gates), gates 3, 5 and 6; [Rows reach another team's airlock](#rows-reach-another-teams-airlock)) | Built |
+| 4 | Encryption | Who can read the data on the way and at rest? | With the AIsolate UI, credentials are sealed with AES-256-GCM in the backend's database; the pods get them as Secrets, never from a document ([Credentials](#credentials)); the text of every audit line is sealed with the public key of the person who asked, except in a development install, which seals nothing ([Sealed text](#sealed-text)) | Partly: the hops inside the cluster (chat to airlock pod, airlock pod to MCP server, the pods to the backend's ingest port, and with a lending the borrowing pod to the lending pod on 8082) are plain HTTP, and TLS there is the organisation's service mesh or certificates ([Residual risks](#residual-risks)) |
 | 5 | Entity protection | How exposed is each component? | Images are pinned by digest and hold no shell and no package manager; an airlock's pods run non-root, without capabilities and with a read-only root filesystem, under the restricted Pod Security Standard; an airlock's code is checked against its digest at every start; a sandbox runtime (gVisor, Kata) can be set for every pod ([Pod isolation](#pod-isolation), [Where an airlock's code comes from](#where-an-airlocks-code-comes-from)) | Built |
 | 6 | Secure management | Who can change what runs? | The documents come from a repository through the organisation's review, or from the AIsolate UI; no credential is in a document, and every store, reveal and delete of one is recorded ([Release](release.md), [Credentials](#credentials)) | Built |
 | 7 | Visibility | What happened? | One audit line per exchange, per refusal and per call the door to an airlock's tools or its lending entry relays (`tool_call`), append-only and chained per airlock, so a changed or removed line shows; every figure of an answer labelled with its source, and the verifiers' verdicts ([Verification](verification.md)); traces and metrics in open formats ([Audit trail](#audit-trail), [Audit](audit.md), [Observability](observability.md)) | Built |
@@ -413,7 +413,8 @@ The query runs on the data source the tool's plugin names, as its own role (SELE
 statement timeout).
 The MCP server's pool is read-only whatever the role allows. The tool returns an evidence document: entity, row
 count, columns, rows, rule version, matched rule names and a hash of the SQL shape. Rows travel to the model,
-never to the browser, and, through a lending, to the airlock pod of a borrowing airlock ([below](#rows-reach-another-teams-airlock)).
+never to the browser, and, through a lending, to the airlock pod of a borrowing airlock
+([below](#rows-reach-another-teams-airlock)).
 
 **Through the door, rows leave AIsolate.** The rows a person may see go to the calling agent, and from there to
 whatever model that agent uses. An admin or a developer of the space decides it per airlock, in the airlock's form or by a deploy, as for its callers and clients, by naming the client in `access.toolCallers`: an
@@ -432,7 +433,8 @@ default ([Lending](lending.md)).
   lending](documents.md#an-airlocks-lending)). A borrowing airlock declares nothing: whoever writes a version cannot
   lend another team's rows to themselves, and a deploy that names a tool not lent to its airlock is refused in one
   sentence that tells nothing of the other airlock ([Documents, A deploy's refusals](documents.md#a-deploys-refusals)).
-- **The person is admitted on both sides.** The borrowing airlock admits them to ask; the lending airlock admits them for
+- **The person is admitted on both sides.** The borrowing airlock admits them to ask; the lending airlock admits them
+  for
   each call, by its own roles, at its entry ([The gates](#the-gates)). The rows are the ones the person reads by asking
   the lending airlock, under its rules; deny stays silent.
 - **The borrowing team's code sees the rows.** Its handlers, its verifiers and its model receive them, and can write
@@ -1155,10 +1157,13 @@ does not know the models a handler names at run time (`aisolate.llm("…")`), on
 
 An exchange that borrows joins the lending pod's spans to its trace. The trace page shows each team the spans of the
 spaces it reads and nothing of the others' (`GET /v1/traces/{trace_id}`, [Observability, A borrowing
-exchange](observability.md#a-borrowing-exchange)). A span's space is its own `aisolate.space`, else the space of the tagged
+exchange](observability.md#a-borrowing-exchange)). A span's space is its own `aisolate.space`, else the space of the
+tagged
 spans that first meet it from below within its own pod, else its parent's; what that does not settle is shown only to
-a reader of every space in the trace, and a trace that holds more than 2,000 spans is not shown at all. The rule is
-Security's, not Observability's: it is what keeps one team's tool arguments and SQL shapes from the other.
+a reader of every space in the trace, and a trace that holds more than 2,000 spans shows its audit line and none of
+its spans. The rule is
+Security's, not Observability's: it is what keeps one team's steps, its tool and data-source names, its row counts
+and its timings from the other. Spans hold no argument, no SQL and no row.
 
 ## Residual risks
 
@@ -1169,8 +1174,12 @@ Security's, not Observability's: it is what keeps one team's tool arguments and 
 - **The backend's "lent now" leads the pods by up to about 90 seconds.** The Lending section's `lends`, a version's
   `borrowed[].lent` and the deploy's check are worked out from the backend's rows at once, while the pods read their
   Secrets after the kubelet's sync. A new lending is served empty (`row_count` 0, no error) until the lending pod's copy
-  is read, and a withdrawn one reads `lender_unreachable` before `not_lent`; neither lends anything that was not
-  lent, and neither shows a person rows they may not read ([Lending, Change and failure](lending.md#change-and-failure)).
+  is read, and a withdrawn entry reads `lender_unreachable` before `not_lent`; neither of those two lends anything that
+  was not lent, and neither shows a person rows they may not read. One window fails open: a tool taken out of an
+  entry that stays (the Secret and the network rule stay with it) is served until the lending pod and its MCP server
+  read the refreshed `lent.json`, so for up to about 90 seconds a borrower can still be offered it and served its rows,
+  for a person the lending airlock admits, while the backend already shows it as not lent. Taking out a whole entry
+  closes the path at once ([Lending, Change and failure](lending.md#change-and-failure)).
 - **The trace page's rule rests on a span's space being met below it.** Java airlock pods set no `service.instance.id`,
   so Jaeger may merge every Java airlock pod of a trace into one process. Then a span is placed by the first tagged
   span below it, and the rule relies on span ids not being known outside their pod, not on a separation of processes. A
