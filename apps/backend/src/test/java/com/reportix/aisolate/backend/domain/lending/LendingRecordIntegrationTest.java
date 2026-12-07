@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -79,6 +80,9 @@ class LendingRecordIntegrationTest {
 
   /** A borrowing airlock's own model. */
   private static final String QWEN = "qwen3.6:27b-q4_K_M";
+
+  /** The model a test gives that qwen in its place. */
+  private static final String OTHER_QWEN = "qwen3.6:35b";
 
   /** A space with jasmine its developer, guest its builder, two models and the tools' source. */
   private static final String SPACE =
@@ -153,6 +157,18 @@ class LendingRecordIntegrationTest {
       if (lab.get(andrew, "/v1/spaces/" + space).statusCode() == 404) {
         lab.created(andrew, "/v1/spaces", SPACE.formatted(space) + lab.dataSource(space) + "}");
       }
+    }
+  }
+
+  /**
+   * After each test. guest builds in both spaces, and the limit counts what a builder runs in a
+   * space: the tests that build in lend-plan leave three drafts running there, as many as guest may
+   * run, and a fourth such test could then be refused its build.
+   */
+  @AfterEach
+  void stopWhatRuns() {
+    for (String space : List.of(LENDERS, BORROWERS)) {
+      lab.stopWhatRunsIn(space);
     }
   }
 
@@ -291,7 +307,7 @@ class LendingRecordIntegrationTest {
     // Act: by its builder, whom the step admits beside a developer of the space and the admin
     ok(lab.step(guest, LENDERS, airlock, "p1", "withdraw", null));
 
-    // Assert: the block still names p1, which runs nothing any more
+    // Assert: the lending still names p1, which runs nothing any more, so why is version
     assertRecord(
         lender,
         lender.lent(JASMINE, "p1", wc(), PAYSLIPS),
@@ -467,7 +483,7 @@ class LendingRecordIntegrationTest {
         lab.put(
             jasmine,
             "/v1/spaces/" + BORROWERS + "/airlocks/" + wc,
-            BORROWER.formatted(wc, "qwen3.6:35b")));
+            BORROWER.formatted(wc, OTHER_QWEN)));
 
     // Assert
     Borrower borrower = new Borrower(BORROWERS, wc);
@@ -477,7 +493,7 @@ class LendingRecordIntegrationTest {
         lender.borrowerVersion(
             JASMINE, "v1", borrower, "v1", List.of(new Model("qwen", "ollama", QWEN))),
         lender.borrowerVersion(
-            JASMINE, "v1", borrower, "v1", List.of(new Model("qwen", "ollama", "qwen3.6:35b"))));
+            JASMINE, "v1", borrower, "v1", List.of(new Model("qwen", "ollama", OTHER_QWEN))));
   }
 
   // Review focus: the version borrows from two airlocks, and each of their records learns it.
@@ -659,7 +675,7 @@ class LendingRecordIntegrationTest {
         lab.put(
             jasmine,
             "/v1/spaces/" + BORROWERS + "/airlocks/" + wc,
-            BORROWER.formatted(wc, "qwen3.6:35b")));
+            BORROWER.formatted(wc, OTHER_QWEN)));
     Borrower borrower = new Borrower(BORROWERS, wc);
     LendingEvent lentRow = lender.lent(JASMINE, "v1", borrower, READ);
     LendingEvent deployedRow =
@@ -679,7 +695,7 @@ class LendingRecordIntegrationTest {
         deployedRow,
         builtRow,
         lender.borrowerVersion(
-            GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", "qwen3.6:35b"))));
+            GUEST, "v1", borrower, "d1", List.of(new Model("qwen", "ollama", OTHER_QWEN))));
   }
 
   @Test

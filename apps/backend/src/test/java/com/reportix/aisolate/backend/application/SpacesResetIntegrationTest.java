@@ -381,11 +381,12 @@ class SpacesResetIntegrationTest {
   @MethodSource
   void givenRowsLockedInTheWritersOrder_whenTheInstallIsResetMeanwhile_thenNeitherDeadlocks(
       List<String> held) throws Exception {
-    // Arrange: the reset lab deployed, and a draft built from its v1
-    setUpResetLab();
-    lab.builtRow("reset-assistant", BUILT, "v1", "guest@example.com", "draft");
+    // Arrange: the reset lab deployed, and a draft built from its v1; inside the try, so that a
+    // failure there leaves the install empty too
     ExecutorService admin = Executors.newSingleThreadExecutor();
     try {
+      setUpResetLab();
+      lab.builtRow("reset-assistant", BUILT, "v1", "guest@example.com", "draft");
 
       // Act: a writer holds its first row when the admin resets, and takes the others once the
       // reset waits for it. Its own waits are bounded: a deadlock fails the test, never hangs it
@@ -438,19 +439,20 @@ class SpacesResetIntegrationTest {
   void givenACreateHoldingTheNamesLock_whenAWriterAndTheResetWaitBehindIt_thenAllThreeComplete(
       Writer writer, int writes) throws Exception {
     // Arrange: build-lab, guest its builder, with an airlock opened for building; and a space
-    // whose id sorts before build-lab's, into which the create inserts its airlock
-    lab.created(
-        lab.andrew,
-        "/v1/spaces",
-        BuildLab.A_SPACE.formatted(BuildLab.SPACE_ID, "\"" + BuildLab.GUEST + "\"")
-            + lab.dataSource(BuildLab.SPACE_ID)
-            + "}");
-    String airlock = lab.openedAirlock();
-    create("/spaces", "{\"id\":\"" + FIRST + "\",\"name\":\"First lab\"}");
-    AirlockFormDTO created =
-        JSON.readValue("{\"id\":\"first-assistant\",\"name\":\"First\"}", AirlockFormDTO.class);
+    // whose id sorts before build-lab's, into which the create inserts its airlock. Inside the
+    // try, so that a failure there leaves the install empty too
     ExecutorService callers = Executors.newFixedThreadPool(2);
     try {
+      lab.created(
+          lab.andrew,
+          "/v1/spaces",
+          BuildLab.A_SPACE.formatted(BuildLab.SPACE_ID, "\"" + BuildLab.GUEST + "\"")
+              + lab.dataSource(BuildLab.SPACE_ID)
+              + "}");
+      String airlock = lab.openedAirlock();
+      create("/spaces", "{\"id\":\"" + FIRST + "\",\"name\":\"First lab\"}");
+      AirlockFormDTO created =
+          JSON.readValue("{\"id\":\"first-assistant\",\"name\":\"First\"}", AirlockFormDTO.class);
 
       // Act: the create holds the names lock; the writer, then the admin's reset, start and wait;
       // the create then inserts its airlock and commits. Its own waits are bounded
@@ -535,11 +537,12 @@ class SpacesResetIntegrationTest {
   /**
    * After a row, whatever became of it: a call still under way is interrupted, never waited for
    * without a limit, and the install is emptied, so a row that fails fails alone and the tests
-   * after it start from an empty install.
+   * after it start from an empty install. A reset that fails here fails the row.
    */
   private void leaveTheInstallEmpty(ExecutorService callers) {
     callers.shutdownNow();
-    deleteAllSpaces(rita);
+    HttpResponse<String> reset = deleteAllSpaces(rita);
+    assertThat(reset.statusCode()).as(reset.body()).isEqualTo(200);
   }
 
   /** A row of the reset lab a writer locks: its space's, its airlock's, or a version's by name. */

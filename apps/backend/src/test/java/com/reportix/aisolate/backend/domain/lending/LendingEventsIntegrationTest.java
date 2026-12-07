@@ -210,9 +210,10 @@ class LendingEventsIntegrationTest {
   // The reconciliation runs modelsSinceLent before each marked transaction commits, and its
   // subquery once for each borrower_version row: an entry's last lent row must be looked up in the
   // index, its event among the index's conditions, not sifted from the entry's rows in the table.
-  // No plan shows whether event comes before id, which makes the lookup one descent: V12 does.
-  // The record is the test's own, analysed in its transaction, so the plan rests on no other
-  // test's rows; with sequential scans priced out, its few thousand rows are not simply read whole.
+  // No plan's text shows whether event comes before id, which makes the lookup one descent: the
+  // index's definition does, and is asserted beside the plan.
+  // The record is the test's own, analysed in its transaction, so the plan does not depend on other
+  // tests' rows; with sequential scans priced out, its few thousand rows are not simply read whole.
   // lastOfEachEntry is not asserted: on this record alone the planner read it through
   // lending_events_airlock, by a small margin of cost.
   @Test
@@ -233,11 +234,17 @@ class LendingEventsIntegrationTest {
               .list();
         });
 
-    // Assert: the subquery's scan, the one that names the table l, and its index conditions
+    // Assert: the subquery's scan, the one that names the table l, and its index conditions; then
+    // the index's columns, event before id
     assertThat(String.join("\n", plan))
         .containsPattern(
             "using lending_events_entry on lending_events l\n"
                 + " +Index Cond: .*\\(event = 'lent'::text\\)");
+    assertThat(
+            db.sql("SELECT indexdef FROM pg_indexes WHERE indexname = 'lending_events_entry'")
+                .query(String.class)
+                .single())
+        .endsWith("(space, airlock, borrower_space, borrower, event, id DESC)");
   }
 
   private static LendingEvent lent(String space, String airlock, List<String> tools) {
@@ -270,12 +277,12 @@ class LendingEventsIntegrationTest {
     String everySecond = " WHERE b % 2 = 0";
     String lent =
         "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
-            + " borrower, tools) SELECT 'jasmine@example.com', 'lent', ?, 'lending-' || a, 'v1',"
+            + " borrower, tools) SELECT :actor, 'lent', :space, 'lending-' || a, 'v1',"
             + " 'planning', 'borrower-' || b, '[\"read_contract_terms\"]'::jsonb"
             + entries;
     String toolsChanged =
         "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
-            + " borrower, tools, tools_before) SELECT 'jasmine@example.com', 'tools_changed', ?,"
+            + " borrower, tools, tools_before) SELECT :actor, 'tools_changed', :space,"
             + " 'lending-' || a, 'v1', 'planning', 'borrower-' || b, '[\"read_contract_terms\","
             + " \"read_payroll\"]'::jsonb, '[\"read_contract_terms\"]'::jsonb"
             + entries
@@ -283,13 +290,13 @@ class LendingEventsIntegrationTest {
     // Ordered so that each round writes every borrowing version once, as models change over time
     String written =
         "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
-            + " borrower, borrowing_version, models) SELECT 'aisolate', 'borrower_version', ?,"
+            + " borrower, borrowing_version, models) SELECT 'aisolate', 'borrower_version', :space,"
             + " 'lending-' || a, 'v1', 'planning', 'borrower-' || b, 'v' || v, '[]'::jsonb"
             + entries
             + ", generate_series(1, 40) AS n, generate_series(1, 5) AS v";
     String withdrawn =
         "INSERT INTO lending_events (actor, event, space, airlock, version, borrower_space,"
-            + " borrower, tools, why) SELECT 'jasmine@example.com', 'withdrawn', ?, 'lending-' ||"
+            + " borrower, tools, why) SELECT :actor, 'withdrawn', :space, 'lending-' ||"
             + " a, 'v1', 'planning', 'borrower-' || b, '[\"read_contract_terms\","
             + " \"read_payroll\"]'::jsonb, 'removed'"
             + entries;
@@ -300,7 +307,7 @@ class LendingEventsIntegrationTest {
             withdrawn + everySecond,
             lent + everySecond,
             written + everySecond + " ORDER BY n, v")
-        .forEach(step -> db.sql(step).param(space).update());
+        .forEach(step -> db.sql(step).param("actor", JASMINE).param("space", space).update());
   }
 
   /** One row, committed by a transaction that holds nothing else. */

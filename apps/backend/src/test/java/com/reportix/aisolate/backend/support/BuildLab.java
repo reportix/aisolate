@@ -205,11 +205,16 @@ public final class BuildLab {
    * for nothing.
    */
   public void stopWhatRunsInTheSharedSpace() {
+    stopWhatRunsIn(SPACE_ID);
+  }
+
+  /** {@link #stopWhatRunsInTheSharedSpace}, in a space a test class shares among its tests. */
+  public void stopWhatRunsIn(String space) {
     db.get()
         .sql(
             "UPDATE airlock_versions v SET state = 'stopped' FROM airlocks a WHERE a.id ="
                 + " v.airlock_id AND a.space_id = ? AND v.state IN ('draft', 'awaiting_approval')")
-        .param(SPACE_ID)
+        .param(space)
         .update();
   }
 

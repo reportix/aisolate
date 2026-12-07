@@ -103,7 +103,9 @@ class LendingServiceTest {
     // Act
     List<LendingEvent> read = service.events(SPACE, AIRLOCK, null);
 
-    // Assert: the lending team's own person is named, as the stored row has it
+    // Assert: the borrower_version row's actor is null, and nothing is marked: no row is told
+    // unseen, and none is marked seen. The lending team's own person on the lent row is named, as
+    // the stored row has it
     assertThat(read)
         .extracting(LendingEvent::event, LendingEvent::actor, LendingEvent::unseen)
         .containsExactly(

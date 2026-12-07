@@ -219,10 +219,11 @@ class TraceServiceTest {
 
   /**
    * The page refuses a trace deeper than its levels whole, and says so as the store's other caps
-   * are: a trace none of whose spans is the caller's is not a refusal, and is not logged.
+   * are: a trace none of whose spans is the caller's, however deep, is not a refusal, and is not
+   * logged. The two rows differ in the spans' space alone.
    */
   @ParameterizedTest
-  @CsvSource({"201, planning, 1", "5, other, 0"})
+  @CsvSource({"201, planning, 1", "201, other, 0"})
   void givenATraceThePageCannotShow_whenRead_thenGoneAndAWarningOnlyForTheDepthCap(
       int chain, String spanSpace, int warnings, CapturedOutput output) {
     // Arrange: read as planning, so a chain of other's spans is none of the caller's
