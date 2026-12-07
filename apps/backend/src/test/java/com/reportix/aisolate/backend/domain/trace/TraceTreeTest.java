@@ -2,8 +2,11 @@ package com.reportix.aisolate.backend.domain.trace;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -16,6 +19,10 @@ class TraceTreeTest {
     "exchange hr-space/hr, , exchange",
     // A client's request at an airlock's door: the root its admission and its tool call nest under
     "door hr/x, , door",
+    // A lent call at the lending airlock's pod: the root its spans nest under in a joined trace
+    "lending hr-acme/hr-contracts, , lending",
+    // The borrowing exchange's lists of its lending airlocks' tools
+    "borrowed tools, , borrowed",
     "admission, , admission",
     "Read HR documents, aisolate.handler, handler",
     "Remember the conversation, aisolate.handler, handler",
@@ -53,7 +60,7 @@ class TraceTreeTest {
             span("orphan", "not-in-the-trace", "http post", 1_500, Map.of()));
 
     // Act
-    List<TraceTree.Step> roots = TraceTree.of(spans);
+    List<TraceTree.Step> roots = TraceTree.of(spans).orElseThrow();
 
     // Assert
     assertThat(roots).extracting(TraceTree.Step::id).containsExactly("exchange", "orphan");
@@ -66,6 +73,78 @@ class TraceTreeTest {
     assertThat(tool.children().getFirst().children())
         .extracting(TraceTree.Step::kind)
         .containsExactly("sql");
+  }
+
+  /**
+   * Two spans of one id, the second naming that id as its parent, as a forged trace may hold them:
+   * the second is the first's child, and so its own, without end were each span not placed once.
+   */
+  @Test
+  void givenASpanUnderAnIdItBearsItself_whenTreeBuilt_thenEachSpanPlacedOnce() {
+    // Arrange
+    List<TraceTree.Span> spans =
+        List.of(
+            span("x", null, "exchange hr/v1", 1_000, Map.of()),
+            span("x", "x", "forged", 1_100, Map.of()));
+
+    // Act
+    List<TraceTree.Step> roots = TraceTree.of(spans).orElseThrow();
+
+    // Assert
+    assertThat(roots).extracting(TraceTree.Step::name).containsExactly("exchange hr/v1");
+    assertThat(roots.getFirst().children())
+        .singleElement()
+        .satisfies(forged -> {
+          assertThat(forged.name()).isEqualTo("forged");
+          assertThat(forged.children()).isEmpty();
+        });
+  }
+
+  /**
+   * A chain of spans, each under the one before: built up to 200 levels, and refused beyond, the
+   * deepest trace the backend reads (JaegerClient's cap of 2000 spans) included. Built on a small
+   * stack, so a build that took a frame per level would fail here whatever the JVM's default stack
+   * size.
+   */
+  @ParameterizedTest
+  @CsvSource({"200, 200", "201, 0", "2000, 0"})
+  void givenAChainOfSomeDepth_whenTreeBuilt_thenBuiltUpToTwoHundredLevelsAndRefusedBeyond(
+      int spanCount, int depth) throws InterruptedException {
+    // Arrange
+    List<TraceTree.Span> spans = new ArrayList<>();
+    for (int i = 0; i < spanCount; i++) {
+      spans.add(span("s" + i, i == 0 ? null : "s" + (i - 1), "step " + i, i, Map.of()));
+    }
+    AtomicReference<Optional<List<TraceTree.Step>>> built = new AtomicReference<>();
+    AtomicReference<Throwable> failed = new AtomicReference<>();
+    Thread thread =
+        new Thread(
+            null,
+            () -> {
+              try {
+                built.set(TraceTree.of(spans));
+              } catch (StackOverflowError e) {
+                failed.set(e);
+              }
+            },
+            "deep-trace",
+            64 * 1024);
+
+    // Act
+    thread.start();
+    thread.join();
+
+    // Assert: one root, and each span one level below the one before; nothing beyond the cap
+    assertThat(failed.get()).isNull();
+    int levels = 0;
+    for (List<TraceTree.Step> level = built.get().orElse(List.of());
+        !level.isEmpty();
+        level = level.getFirst().children()) {
+      assertThat(level).hasSize(1);
+      levels++;
+    }
+    assertThat(levels).isEqualTo(depth);
+    assertThat(built.get().isPresent()).isEqualTo(depth > 0);
   }
 
   @Test
@@ -82,7 +161,7 @@ class TraceTreeTest {
 
     // Act
     TraceTree.Step step =
-        TraceTree.of(List.of(span("chat", null, "chat granite", 0, tags))).getFirst();
+        TraceTree.of(List.of(span("chat", null, "chat granite", 0, tags))).orElseThrow().getFirst();
 
     // Assert
     assertThat(step.error()).isTrue();
@@ -92,6 +171,6 @@ class TraceTreeTest {
 
   private static TraceTree.Span span(
       String id, String parent, String name, long start, Map<String, Object> tags) {
-    return new TraceTree.Span(id, parent, name, "aisolate-airlock", start, 50, tags);
+    return new TraceTree.Span(id, parent, name, "aisolate-airlock", "p1", start, 50, tags);
   }
 }

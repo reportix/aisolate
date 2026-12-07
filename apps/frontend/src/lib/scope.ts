@@ -45,9 +45,11 @@ export const emptySpaceForm = (): SpaceForm => ({
 });
 
 /**
- * A new airlock: no roles or machine clients of its own, no tool callers, and any client may call it.
- * Every key here is sent on a save, so the clients, the tool callers and the conversations setting
- * made by a deploy survive a save in the UI: a form without `conversations` reads as keeping none.
+ * A new airlock: no roles or machine clients of its own, no tool callers, no lending, and any client
+ * may call it. Every key here is sent on a save, so the clients, the tool callers, the
+ * conversations setting and the lending made by a deploy survive a save in the UI: a form without
+ * `conversations` reads as keeping none, one without `lending` as lending nothing, which withdraws
+ * every tool the airlock lends to another team.
  */
 export const emptyAirlockForm = (): AirlockForm => ({
   ...emptyParts(),
@@ -56,6 +58,7 @@ export const emptyAirlockForm = (): AirlockForm => ({
   clients: [],
   tool_callers: [],
   conversations: { keep: false, retention_days: null },
+  lending: null,
 });
 
 /** The airlock's header line when its tools are open: "Its tools are open to agents, reporting". */
@@ -137,7 +140,7 @@ type Route = { spaceId: string; airlockId?: string; space: Space | null; airlock
  * PUTs the whole owner the route names with `part` replaced: the airlock under airlocks/[id], else
  * the space, never the other one because it loaded first.
  */
-export function writeOwner(t: string, route: Route, part: Part) {
+export function writeOwner(t: string, route: Route, part: Part): Promise<Space | Airlock> {
   const { spaceId, airlockId, space, airlock } = route;
   if (airlockId) {
     if (!airlock) return Promise.reject(new Error("The airlock has not loaded yet"));

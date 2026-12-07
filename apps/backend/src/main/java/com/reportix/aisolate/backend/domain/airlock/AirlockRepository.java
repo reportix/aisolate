@@ -75,6 +75,16 @@ public class AirlockRepository {
         .list();
   }
 
+  /**
+   * Every airlock whose definition holds a lending block, across the install, by id: the lending
+   * side, from which alone what is lent is worked out. A form without a block stores it as null.
+   */
+  public List<Airlock> listLending() {
+    return db.sql(SELECT + " WHERE jsonb_typeof(a.definition->'lending') = 'object' ORDER BY a.id")
+        .query(this::readAirlock)
+        .list();
+  }
+
   /** A new airlock at revision 1, without versions. */
   public Airlock insert(String spaceId, AirlockFormDTO form, Creator creator) {
     db.sql(

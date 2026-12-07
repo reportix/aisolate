@@ -1,13 +1,27 @@
 import { ApiError, Unauthorized, Unreachable } from "@aisolate/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STALE, api, clusterReasonOfLastWrite, clusterTookLastWrite, onApiError } from "../api";
+import {
+  STALE,
+  api,
+  clusterReasonOfLastWrite,
+  clusterTookLastWrite,
+  onApiError,
+  orNullWhenRefused,
+} from "../api";
 import { forgetAndLogin } from "../auth";
 import { reportDown } from "../connection";
 import type { ExportFormat } from "../audit";
 import { DRAFTS_KEPT_OUT, notTakenNotice } from "../build";
 import { NOT_APPLIED } from "../notice";
 import type { OpeningForm } from "../openings";
-import type { AirlockForm, BuildForm, DataSourceInput, SpaceForm, VersionInput } from "../types";
+import type {
+  AirlockForm,
+  BuildForm,
+  DataSourceInput,
+  Lending,
+  SpaceForm,
+  VersionInput,
+} from "../types";
 import { emptyVersionForm } from "../version";
 import { approved } from "./openings.fixture";
 
@@ -62,6 +76,7 @@ const airlock: AirlockForm = {
   clients: [],
   tool_callers: [],
   conversations: { keep: false, retention_days: null },
+  lending: null,
   llms: [],
   data_sources: [],
 };
@@ -129,6 +144,27 @@ describe("call", () => {
       () => api.airlocks.get("token", "hr-acme", "hr-assistant"),
       "GET",
       "/spaces/hr-acme/airlocks/hr-assistant",
+      undefined,
+    ],
+    [
+      "ALendingRead",
+      () => api.lending.get("token", "hr-acme", "hr-assistant"),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending",
+      undefined,
+    ],
+    [
+      "ALendingRecordRead",
+      () => api.lending.events("token", "hr-acme", "hr-assistant"),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending/events",
+      undefined,
+    ],
+    [
+      "ALendingRecordPageBeforeARow",
+      () => api.lending.events("token", "hr-acme", "hr-assistant", 42),
+      "GET",
+      "/spaces/hr-acme/airlocks/hr-assistant/lending/events?before=42",
       undefined,
     ],
     [
@@ -614,6 +650,56 @@ describe("what a write the cluster did not take says", () => {
       expect(notTakenNotice(clusterReasonOfLastWrite())).toBe(NOT_APPLIED);
     },
   );
+});
+
+describe("an airlock's lending", () => {
+  it("givenALending_whenTheAirlockIsSaved_thenItIsInTheBody", async () => {
+    // Arrange: the PUT reads a body without it as lending nothing
+    const call = stubFetch();
+    const lending: Lending = {
+      version: "v2",
+      to: [{ space: "finance", airlock: "workforce-cost", tools: ["read_contract_terms"] }],
+    };
+
+    // Act
+    await api.airlocks.update("token", "hr-acme", { ...airlock, lending }, READ_AT);
+
+    // Assert
+    const [, init] = call();
+    expect(JSON.parse(init.body as string).lending).toStrictEqual(lending);
+  });
+});
+
+describe("orNullWhenRefused", () => {
+  it.each<[string, Error, "null" | "rejected"]>([
+    ["ARefusal", new ApiError(403, "Forbidden"), "null"],
+    ["AServerError", new ApiError(500, "Internal Server Error"), "null"],
+    // These two are ApiErrors too, and onApiError's to route: to sign-in and to the down page
+    ["ALostSignIn", new Unauthorized(), "rejected"],
+    ["AnOutage", new Unreachable("server"), "rejected"],
+    ["AnUnexpectedTypeError", new TypeError("boom"), "null"],
+    ["ABodyThatIsNotJson", new SyntaxError("Unexpected token <"), "null"],
+  ])("given%s_whenRead_thenNullExceptForALostSignInAndAnOutage", async (_, failure, outcome) => {
+    // Arrange
+    const read = Promise.reject(failure);
+
+    // Act
+    const result = orNullWhenRefused(read).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+
+    // Assert
+    expect(await result).toStrictEqual(outcome === "null" ? { value: null } : { error: failure });
+  });
+
+  it("givenARead_whenItAnswers_thenItsAnswer", async () => {
+    // Arrange / Act
+    const result = await orNullWhenRefused(Promise.resolve({ moves: [] }));
+
+    // Assert
+    expect(result).toStrictEqual({ moves: [] });
+  });
 });
 
 describe("a space's models", () => {

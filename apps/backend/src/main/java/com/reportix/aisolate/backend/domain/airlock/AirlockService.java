@@ -1,10 +1,14 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import com.reportix.aisolate.backend.domain.Creator;
+import com.reportix.aisolate.backend.domain.audit.AuditRepository;
 import com.reportix.aisolate.backend.domain.builder.BuiltVersionRecheck;
 import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingChecks;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
+import com.reportix.aisolate.backend.domain.lending.LendingState;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
@@ -14,6 +18,9 @@ import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Llm;
 import com.reportix.aisolate.config.Names;
 import com.reportix.aisolate.identity.IdentityProperties;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -27,19 +34,32 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Airlocks and their versions as the AIsolate UI edits them, always inside one space, and the
  * versions a deploy saves with their code. A save that brings data source credentials or a model's
  * API key stores them in one transaction with the row: the row, the Airlock resource, the Secrets,
- * then their names in the row ({@link DataSourceSecrets}). A version holds no credential.
+ * then their names in the row ({@link DataSourceSecrets}). A version holds no credential. Every
+ * save marks its transaction for the lending record ({@link LendingRecord#changed}), which compares
+ * what is lent, and the models of the versions that borrow, just before it commits.
+ *
+ * <p>Every version it answers says which of its borrowed tools are lent to its airlock now ({@link
+ * AirlockVersion#borrowed}), worked out from the lending side's rows alone ({@link
+ * LendingState#lentTo}): the airlock a borrowed name names is never looked up, so the answer is the
+ * same whether it exists or not.
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AirlockService {
+
+  /** How far back the errors of a version's borrowed tools are counted: the last day. */
+  static final Duration BORROWED_ERRORS = Duration.ofHours(24);
 
   private final SpaceRepository spaces;
   private final AirlockRepository airlocks;
@@ -50,7 +70,12 @@ public class AirlockService {
   private final ClusterSyncService clusterSync;
   private final DataSourceSecrets secrets;
   private final BuiltVersionRecheck builtVersions;
+  private final LendingChecks lendingChecks;
+  private final LendingRecord record;
+  private final LendingState lending;
+  private final AuditRepository audit;
   private final TransactionOperations transactions;
+  private final Clock clock;
 
   public List<Airlock> listAirlocks(String spaceId) {
     spaces.require(spaceId);
@@ -66,11 +91,23 @@ public class AirlockService {
    * ask it; it adds the roles the form names, none by default, and admits the callers the form
    * names, else any caller. Airlock ids are global, unique across the install. An id derived from
    * the name steps past a cluster name as past a taken id, since the form has no id field to fix it
-   * in.
+   * in. A lending is held to the airlock's versions ({@link LendingChecks#lendingProblems}): a new
+   * airlock has none, so it lends once a version is saved.
    *
    * @throws ConflictException the id is taken, or would collide
    */
   public Airlock createAirlock(String spaceId, AirlockFormDTO submitted, Creator actor) {
+    return createAirlock(spaceId, submitted, actor, true);
+  }
+
+  /**
+   * {@link #createAirlock(String, AirlockFormDTO, Creator)}, the lending checked or not.
+   *
+   * @param checkLending false for a deploy, which saves its version after the airlock and checks
+   *     the lending against it at the end of its own transaction
+   */
+  public Airlock createAirlock(
+      String spaceId, AirlockFormDTO submitted, Creator actor, boolean checkLending) {
     spaces.require(spaceId);
     return transactions.execute(status -> {
       spaces.lockNames();
@@ -105,7 +142,12 @@ public class AirlockService {
           .ifPresent(other -> {
             throw ConflictException.collision("id", "id", form.id(), other);
           });
-      return storeCredentials(airlocks.insert(spaceId, form, actor), form, owner);
+      Airlock inserted = airlocks.insert(spaceId, form, actor);
+      record.changed();
+      if (checkLending) {
+        requireLendingHolds(inserted);
+      }
+      return storeCredentials(inserted, form, owner);
     });
   }
 
@@ -142,13 +184,26 @@ public class AirlockService {
    * is refused, never widened. The stored row is read locked, so a concurrent save cannot keep a
    * Secret this one replaces. A save that would leave a version of it without what it resolves
    * today (its LLM, a data source its code reads) is refused ({@link
-   * #requireVersionsStillResolve}).
+   * #requireVersionsStillResolve}), and so is a lending that does not hold over its versions
+   * ({@link LendingChecks#lendingProblems}). The form's lending replaces the stored one whole: a
+   * form without one lends nothing.
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
    */
   public Airlock updateAirlock(
       String spaceId, String id, AirlockFormDTO submitted, String ifMatch) {
+    return updateAirlock(spaceId, id, submitted, ifMatch, true);
+  }
+
+  /**
+   * {@link #updateAirlock(String, String, AirlockFormDTO, String)}, the lending checked or not.
+   *
+   * @param checkLending false for a deploy, which saves its version after the airlock and checks
+   *     the lending against it at the end of its own transaction
+   */
+  public Airlock updateAirlock(
+      String spaceId, String id, AirlockFormDTO submitted, String ifMatch, boolean checkLending) {
     DataSourceSecrets.Owner owner = DataSourceSecrets.Owner.ofAirlock(spaceId, id);
     return transactions.execute(status -> {
       Airlock stored = airlocks.lock(spaceId, id);
@@ -166,8 +221,12 @@ public class AirlockService {
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
       Space space = spaces.require(spaceId);
       Airlock updated = airlocks.update(id, form);
+      record.changed();
       requireVersionsStillResolve(
           space, space, List.of(stored), airlock -> updated, "on the space", "space or version");
+      if (checkLending) {
+        requireLendingHolds(updated);
+      }
       Airlock saved = storeCredentials(updated, form, owner);
       secrets.publishReplaced(stored.dataSources(), saved.dataSources());
       secrets.publishReplaced(stored.llms(), saved.llms());
@@ -175,33 +234,55 @@ public class AirlockService {
     });
   }
 
+  /**
+   * The airlock's versions, each with its borrowed tools and whether each is lent, worked out once
+   * for them all; without the errors of the last day ({@link AirlockVersion#borrowedErrors} null),
+   * which the single version's answer alone reads.
+   */
   public List<AirlockVersion> listVersions(String spaceId, String airlockId) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
     Space space = spaces.require(spaceId);
     GlobalDocument global = globals.document();
-    return versions.list(airlockId).stream()
-        .map(row -> buildVersion(row, airlock, space, global))
-        .toList();
+    List<AirlockVersionRepository.Row> rows = versions.list(airlockId);
+    Map<String, List<String>> lent = lentTo(airlock, rows);
+    return rows.stream().map(row -> buildVersion(row, airlock, space, global, lent)).toList();
   }
 
+  /**
+   * One version, with its borrowed tools, whether each is lent, and their errors over the last day
+   * ({@link #withBorrowedErrors}).
+   */
   public AirlockVersion findVersion(String spaceId, String airlockId, String version) {
     Airlock airlock = airlocks.require(spaceId, airlockId);
-    return buildVersion(
-        requireVersion(airlockId, version), airlock, spaces.require(spaceId), globals.document());
+    AirlockVersionRepository.Row row = requireVersion(airlockId, version);
+    AirlockVersion found =
+        buildVersion(
+            row,
+            airlock,
+            spaces.require(spaceId),
+            globals.document(),
+            lentTo(airlock, List.of(row)));
+    return withBorrowedErrors(spaceId, found);
   }
 
-  /** A version saved in the AIsolate UI: no code until a deploy brings it. */
+  /**
+   * A version saved in the AIsolate UI: no code until a deploy brings it. Answered as {@link
+   * #findVersion} answers it, once saved.
+   */
   public AirlockVersion createVersion(
       String spaceId, String airlockId, VersionFormDTO form, Creator actor) {
-    return createVersion(spaceId, airlockId, form, null, actor);
+    return withBorrowedErrors(spaceId, createVersion(spaceId, airlockId, form, null, actor));
   }
 
   /**
    * A new version at revision 1, on its own endpoint, under a name no version of the install has. A
    * name and its LLM are enough for a chat version: no prompt is the default one ({@link
-   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models.
+   * VersionFormDTO#DEFAULT_PROMPT}). A gateway needs a name and its models. A chat version's
+   * borrowed tools are held to what is lent to the airlock ({@link LendingChecks#borrowing}).
    *
    * @param code what a deploy brings; null for none
+   * @return without the errors of its borrowed tools, which a deploy, saving it inside its own
+   *     transaction, has no use for
    * @throws ConflictException the name is taken on the airlock, or would collide
    */
   public AirlockVersion createVersion(
@@ -215,26 +296,32 @@ public class AirlockService {
     Space space = spaces.require(spaceId);
     GlobalDocument global = globals.document();
     List<String> errors =
-        validateVersion(global, space, airlock, form, code == null ? null : code.contents());
+        new ArrayList<>(
+            validateVersion(global, space, airlock, form, code == null ? null : code.contents()));
+    errors.addAll(borrowingProblems(airlock, form));
     if (!errors.isEmpty()) {
       throw new InvalidFormException(errors);
     }
     return transactions.execute(status -> {
       spaces.lockNames();
       requireNameFree(spaceId, airlockId, form.version());
-      return buildVersion(versions.insert(airlockId, form, code, actor), airlock, space, global);
+      AirlockVersionRepository.Row inserted = versions.insert(airlockId, form, code, actor);
+      record.changed();
+      return buildVersion(inserted, airlock, space, global, lentTo(airlock, List.of(inserted)));
     });
   }
 
   /**
-   * A version edited in the AIsolate UI: its code stays.
+   * A version edited in the AIsolate UI: its code stays. Answered as {@link #findVersion} answers
+   * it, once saved.
    *
    * @param ifMatch the {@code updated_at} the form was read at, or null ({@link
    *     ConflictException#requireUnchanged})
    */
   public AirlockVersion updateVersion(
       String spaceId, String airlockId, String version, VersionFormDTO form, String ifMatch) {
-    return updateVersion(spaceId, airlockId, version, form, null, ifMatch);
+    return withBorrowedErrors(
+        spaceId, updateVersion(spaceId, airlockId, version, form, null, ifMatch));
   }
 
   /**
@@ -248,7 +335,14 @@ public class AirlockService {
    * sync that follows the save renders what still fits with the new code and takes what does not
    * out of the cluster.
    *
+   * <p>A save of the airlock's lending version that leaves out a tool its lending lends is refused
+   * ({@link LendingChecks#droppedLentTools}): a tool leaves a borrower by the lending alone. So is
+   * a chat version's borrowed tool that is not lent to the airlock ({@link
+   * LendingChecks#borrowing}).
+   *
    * @param code what a deploy brings in place of the stored code; null keeps it
+   * @return without the errors of its borrowed tools, which a deploy, saving it inside its own
+   *     transaction, has no use for
    */
   public AirlockVersion updateVersion(
       String spaceId,
@@ -257,8 +351,14 @@ public class AirlockService {
       VersionFormDTO submitted,
       AirlockVersionRepository.Code code,
       String ifMatch) {
-    Airlock airlock = airlocks.require(spaceId, airlockId);
+    // Another space's airlock is a 404 before any lock, which would hold its row until then.
+    airlocks.require(spaceId, airlockId);
     return transactions.execute(status -> {
+      // Locked first, as the airlock's own save locks it before it reads the versions: a save of
+      // the lending and a save of its version run one after the other, so neither is checked
+      // against what the other is replacing. The airlock before the version, as every path that
+      // takes both locks.
+      Airlock airlock = airlocks.lock(spaceId, airlockId);
       AirlockVersionRepository.Row stored =
           versions
               .lock(airlockId, version)
@@ -276,15 +376,37 @@ public class AirlockService {
       Space space = spaces.require(spaceId);
       GlobalDocument global = globals.document();
       List<String> errors =
-          validateVersion(
-              global, space, airlock, form, code == null ? stored.jar() : code.contents());
+          new ArrayList<>(
+              validateVersion(
+                  global, space, airlock, form, code == null ? stored.jar() : code.contents()));
+      errors.addAll(lendingChecks.droppedLentTools(airlock, version, form.tools()));
+      errors.addAll(borrowingProblems(airlock, form));
       if (!errors.isEmpty()) {
         throw new InvalidFormException(errors);
       }
       AirlockVersionRepository.Row saved = versions.update(airlockId, form, code);
+      record.changed();
       builtVersions.recheck(spaceId, airlockId, version);
-      return buildVersion(saved, airlock, space, global);
+      return buildVersion(saved, airlock, space, global, lentTo(airlock, List.of(saved)));
     });
+  }
+
+  /**
+   * What section 4.3 of the lending design refuses of a chat version's borrowed tools ({@link
+   * LendingChecks#borrowing}), in the form's words: {@code tools: } where the deploy says {@code
+   * spec.tools }, and nothing else changed. A gateway runs no tool, so it borrows none, and its own
+   * rules refuse every tool it lists. A deploy reaches here having already refused, in the file's
+   * words ({@code DeployService}), what is not lent; a lending withdrawn by another transaction
+   * between the two reads makes this check answer in the form's words instead. Those words are the
+   * same whatever the reason, so the one sentence still holds.
+   */
+  private List<String> borrowingProblems(Airlock airlock, VersionFormDTO form) {
+    if (form.isGateway()) {
+      return List.of();
+    }
+    return lendingChecks.borrowing(airlock, form.tools()).stream()
+        .map(problem -> problem.replaceFirst("^spec\\.tools ", "tools: "))
+        .toList();
   }
 
   /**
@@ -357,7 +479,7 @@ public class AirlockService {
   public record Unresolved(String field, String lack, String ownError) {}
 
   /** A version's LLMs by level, nearest first, as {@link AirlockVersion.MainLlm#of} reads them. */
-  static Map<String, List<Llm>> llmLevels(
+  public static Map<String, List<Llm>> llmLevels(
       GlobalDocument global, Space space, Airlock airlock, VersionFormDTO form) {
     Map<String, List<Llm>> levels = new LinkedHashMap<>();
     levels.put("version", LlmFormDTO.toLlms(form.llms()));
@@ -568,6 +690,20 @@ public class AirlockService {
         });
   }
 
+  /**
+   * Refuses the airlock's lending when it does not hold over its versions. Called after the row is
+   * written and before its credentials are: the last check of the save, ahead of the cluster's
+   * Secrets, so a refusal leaves none behind.
+   *
+   * @throws InvalidFormException each sentence of {@link LendingChecks#lendingProblems}
+   */
+  private void requireLendingHolds(Airlock saved) {
+    List<String> problems = lendingChecks.lendingProblems(saved);
+    if (!problems.isEmpty()) {
+      throw new InvalidFormException(problems);
+    }
+  }
+
   private Airlock storeCredentials(
       Airlock airlock, AirlockFormDTO form, DataSourceSecrets.Owner owner) {
     Airlock withLogins =
@@ -593,11 +729,92 @@ public class AirlockService {
   }
 
   /**
+   * What is lent to the airlock now, by lending airlock ({@link LendingState#lentTo}), when one of
+   * the versions lists a borrowed tool; empty when none does. Called once per answer, a list's
+   * included: it reads every lending of the install, and never the airlock a borrowed name names.
+   */
+  private Map<String, List<String>> lentTo(
+      Airlock airlock, List<AirlockVersionRepository.Row> rows) {
+    boolean borrows =
+        rows.stream()
+            .flatMap(row -> VersionFormDTO.from(row, json).tools().stream())
+            .anyMatch(BorrowedTool::isBorrowed);
+    return borrows ? lending.lentTo(airlock.spaceId(), airlock.id()) : Map.of();
+  }
+
+  /**
+   * Each borrowed tool the form lists, in its order, lent when the airlock its name names lends
+   * that tool to this one now. A name with a {@code /} that is no borrowed tool names nothing; the
+   * form refuses it on a save.
+   *
+   * @param lent what is lent to the version's airlock ({@link #lentTo})
+   */
+  private static List<AirlockVersion.Borrowed> borrowed(
+      VersionFormDTO form, Map<String, List<String>> lent) {
+    List<AirlockVersion.Borrowed> borrowed = new ArrayList<>();
+    for (String name : form.tools()) {
+      BorrowedTool tool = BorrowedTool.parse(name);
+      if (tool != null) {
+        borrowed.add(
+            new AirlockVersion.Borrowed(
+                name,
+                tool.airlock(),
+                lent.getOrDefault(tool.airlock(), List.of()).contains(tool.tool())));
+      }
+    }
+    return List.copyOf(borrowed);
+  }
+
+  /**
+   * The version as its single answer gives it: with the errors of its borrowed tools over the last
+   * day ({@link AuditRepository#borrowedErrors}), read as the audit's writer, as every count of the
+   * audit is, in a transaction of its own.
+   *
+   * <p>A read that fails answers the errors as null, never an error: a save calls it once its own
+   * transaction has committed, so the save took effect, and a create sent again would meet 409.
+   *
+   * @throws IllegalStateException inside a transaction, which would hold the audit's role to its
+   *     end
+   */
+  private AirlockVersion withBorrowedErrors(String spaceId, AirlockVersion version) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "the errors of a version's borrowed tools are not read inside a transaction: it would"
+              + " hold the audit's role to its end");
+    }
+    Instant since = clock.instant().minus(BORROWED_ERRORS);
+    List<AirlockVersion.BorrowedErrors> errors;
+    try {
+      errors =
+          transactions.execute(status -> {
+            audit.becomeWriter();
+            return audit.borrowedErrors(spaceId, version.airlockId(), version.version(), since);
+          });
+    } catch (RuntimeException e) {
+      log.warn(
+          "the errors of version {}/{}/{}'s borrowed tools could not be read: answered as null",
+          spaceId,
+          version.airlockId(),
+          version.version(),
+          e);
+      errors = null;
+    }
+    return version.withBorrowedErrors(errors);
+  }
+
+  /**
    * The stored version with the LLM its {@code llm} names, or the models a gateway offers, as the
-   * controller resolves them.
+   * controller resolves them, and its borrowed tools; without the errors of the last day, which
+   * {@link #withBorrowedErrors} adds to a single version's answer.
+   *
+   * @param lent what is lent to the version's airlock ({@link #lentTo})
    */
   private AirlockVersion buildVersion(
-      AirlockVersionRepository.Row row, Airlock airlock, Space space, GlobalDocument global) {
+      AirlockVersionRepository.Row row,
+      Airlock airlock,
+      Space space,
+      GlobalDocument global,
+      Map<String, List<String>> lent) {
     VersionFormDTO form = VersionFormDTO.from(row, json);
     AirlockVersionRepository.Built built = row.built();
     Map<String, List<Llm>> levels = llmLevels(global, space, airlock, form);
@@ -628,6 +845,8 @@ public class AirlockService {
         built == null ? null : built.from(),
         built == null ? null : built.by(),
         built == null ? null : built.state(),
-        built == null ? null : built.invalidReason());
+        built == null ? null : built.invalidReason(),
+        borrowed(form, lent),
+        null);
   }
 }

@@ -14,6 +14,7 @@ import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.domain.conversation.ConversationRetention;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository;
 import com.reportix.aisolate.backend.domain.credential.CredentialRepository.Event;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.infrastructure.metrics.PrometheusClient;
@@ -50,6 +51,7 @@ public class SpaceService {
   private final ConversationRetention conversations;
   private final Optional<PrometheusClient> metrics;
   private final VersionEvents events;
+  private final LendingRecord record;
   private final Access access;
 
   public List<Space> listSpaces() {
@@ -117,6 +119,8 @@ public class SpaceService {
       errors.addAll(secrets.problems(owner, form.llms(), stored.llms()));
       secrets.requireValid(owner, errors, form.dataSources(), stored.dataSources());
       Space updated = spaces.update(id, form);
+      // Its models may answer a version that borrows, whose model the lending record follows.
+      record.changed();
       airlockService.requireVersionsStillResolve(
           stored,
           updated,
@@ -136,7 +140,8 @@ public class SpaceService {
    * everything applied there, once the delete committed. Then every conversation of everyone. Last,
    * Monitoring's stores: the audit trail (its Tracing list and the Audit page) and the product's
    * series in the metrics store. The record of building stays, and says, in the same transaction as
-   * the delete, that each built version not withdrawn already was withdrawn by the admin who reset.
+   * the delete, that each built version not withdrawn already was withdrawn by the admin who reset,
+   * and the lending record that each lending was withdrawn ({@link LendingRecord}).
    */
   public SpacesDeletedDTO deleteAll() {
     List<CredentialRepository.Row> gone = new ArrayList<>();
@@ -170,6 +175,8 @@ public class SpaceService {
     }
     int versionCount = versions.deleteAll();
     int airlockCount = airlocks.deleteAll();
+    // Every lending ends with its airlock: the record says so, in the same transaction.
+    record.changed();
     // conversations counted once the pods are gone (deleteAll)
     return new SpacesDeletedDTO(spaces.deleteAll(), airlockCount, versionCount, 0, null, null);
   }

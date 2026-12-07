@@ -1,0 +1,10 @@
+{
+  "entity": "finance.budgets",
+  "classification": "confidential",
+  "rules": [
+    {"name": "all-staff-budgets", "principals": {"role": "employee"}, "actions": ["read"], "effect": "allow",
+     "row_filter": "visibility == 'all-staff'"},
+    {"name": "ceo-all", "principals": {"role": "ceo"}, "actions": ["read"], "effect": "allow",
+     "row_filter": "true"}
+  ]
+}

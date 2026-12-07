@@ -39,6 +39,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,6 +57,7 @@ public final class ManifestReader {
   private static final Pattern RULE_FILE = Pattern.compile("rules/[^/]+\\.json");
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final Schema SCHEMA = loadSchema();
+  private static final TypeReference<Map<String, Object>> INPUT_SCHEMA = new TypeReference<>() {};
 
   /** The manifest's stages as {@link JarInspector.Handler#stage} stores them, in stage order. */
   private static final Map<String, String> STAGES =
@@ -274,18 +276,22 @@ public final class ManifestReader {
       List<Tool> own = new ArrayList<>();
       for (JsonNode tool : manifest.path("tools")) {
         if (tool.path("plugin").asString().equals(name)) {
+          // The schema requires it, an object: what a Java plugin's Tool gives the model.
+          Map<String, Object> inputSchema =
+              JSON.convertValue(tool.path("input_schema"), INPUT_SCHEMA);
           own.add(
               new Tool(
                   tool.path("name").asString(),
                   tool.path("description").asString(),
-                  JSON.convertValue(tool.path("input_schema"), Map.class),
+                  inputSchema,
                   null));
           tools.add(
               new JarInspector.Tool(
                   tool.path("name").asString(),
                   tool.path("description").asString(),
                   name,
-                  dataSource == null || dataSource.isBlank() ? null : dataSource));
+                  dataSource == null || dataSource.isBlank() ? null : dataSource,
+                  inputSchema));
         }
       }
       List<Entity> entities = new ArrayList<>();

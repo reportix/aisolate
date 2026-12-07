@@ -59,12 +59,13 @@ from your workflow](integrate.md).
 | `DELETE /conversations?subject=&space=&airlock=` | backend | admin | A person's conversations erased without reading them, all of theirs or those of a space or an airlock; the answer counts what went ([below](#delete-v1conversations)) |
 | `GET /spaces/{space}/airlocks/{airlock}/conversations/stats` | backend | admin, developer of the space | An airlock's conversations counted, numbers alone: `{retention_days, conversations, people, exchanges, oldest}` ([below](#get-v1spacesspaceidairlocksairlockidconversationsstats)) |
 | `POST /spaces/{space}/deploy` | backend | admin, developer of the space | The CLI's one call, below |
-| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `conversations`, own `llms` and `data_sources` |
-| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them |
-| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code. A gateway's `form` holds `gateway: {models, on_behalf_of}` (`null` on a chat version) and none of the chat fields, its `main_llm` is `null`, and it carries `gateway_models`, each model as the controller resolves it (`{id, provider, url, model, from}`, in the gateway's order, the id alone when no level defines it); its `endpoint` is the OpenAI base URL. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
+| `GET /spaces/{space}/airlocks`, `GET /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | The airlocks, by name, digit runs as numbers; each with its `versions` count, roles, callers, `clients` (its machine clients), `tool_callers` (the clients that may use its tools through the door), `lending` (`{version, to: [{space, airlock, tools}]}`, `null` for an airlock with no block; a stored `{version, to: []}` comes back as written), `conversations`, own `llms` and `data_sources` |
+| `POST /spaces/{space}/airlocks`, `PUT /spaces/{space}/airlocks/{airlock}` | backend | admin, developer of the space | Create an airlock with its name, description, roles, callers, clients, tool callers, lending, LLMs, data sources and whether it keeps conversations (the id is generated, or pinned with `id`); edit them. `lending` is held to the rules in [Documents](documents.md#an-airlocks-lending), each refusal a 400 with its sentence; an edit without `lending`, or with `null`, withdraws every entry, so a client sends the block it read back ([Lending](lending.md#lend-a-tool)) |
+| `GET /spaces/{space}/airlocks/{airlock}/lending`, `GET …/lending/events` | backend | admin, auditor, developer of the space | An airlock's lending as its lending team reads it, and the record of it ([The lending endpoints](#the-lending-endpoints)) |
+| `GET /spaces/{space}/airlocks/{airlock}/versions`, `GET …/versions/{version}` | backend | admin, developer of the space | The versions, by name, digit runs as numbers; one version with its endpoint, revision, form (`llm`, `prompt`, `context_preparators`, `memory_handlers`, `tools`, `verifiers`, `llms`), its `main_llm: {id, provider, url, model, from}` (`from` `version`, `airlock`, `space` or `global`; `null` when `llm` resolves to nothing) and code: `jar: {digest, size, tools, handlers, rules}`, `null` without code; each of the code's `tools` carries its `input_schema`, the JSON Schema of its arguments as the model sees it, `null` for code deployed before this release and for a plugin that gives none. Every version carries `borrowed`, `[{name, airlock, lent}]`: each borrowed tool its `tools` list (`hr-contracts/read_contract_terms`), the lending airlock's id and whether the tool is lent to this version's airlock now, `[]` for a version that borrows none; `lent` is `false` alike whether the other airlock does not exist, has no such tool, lends it to another airlock or names a version that cannot lend. The single version's answer also carries `borrowed_errors`, `[{airlock, errors: {<word>: <count>}}]`, the tool errors of the last 24 hours by lending airlock and error word (`not_lent`, `lender_unreachable`, `limit`, `failed`), read from its own exchange lines; it is `null` in a list of versions, and `null` when that read fails, which never makes an error of a save that took effect. A gateway's `form` holds `gateway: {models, on_behalf_of}` (`null` on a chat version) and none of the chat fields, its `main_llm` is `null`, and it carries `gateway_models`, each model as the controller resolves it (`{id, provider, url, model, from}`, in the gateway's order, the id alone when no level defines it); its `endpoint` is the OpenAI base URL. A version also carries `opened` (a developer opened it for building) and, when it was built in the AIsolate UI, `built_from`, `built_by`, `state` and `invalid_reason`, `null` on a developer's version |
 | `POST /spaces/{space}/airlocks/{airlock}/versions`, `PUT …/versions/{version}` | backend | admin, developer of the space | Create a version under the name and the description the form gives; edit one in place, which bumps its revision, one more on every save or deploy: a counter, not the release [revision](concepts.md#vocabulary) in `x-aisolate-revision`, twelve hex digits of the SHA-256 of its documents. The name, a [version name](documents.md#names-ids-and-revision), is fixed. A version made here has no code, so it lists no tools of its own and no handlers until a deploy brings them; it may list a tool another airlock lends, written `<airlock>/<tool>`, which the form checks for its shape alone (`tools: hr-contracts/ is no borrowed tool: write it as <airlock>/<tool>`) and keeps as written; a save keeps the code the last deploy brought. A built version is changed on the Build page alone: a `PUT` of one, and a deploy that names one, are 400 `version: a built version is changed on the Build page`. A form with a `gateway` block creates a gateway: the chat fields stay empty (`llm: a gateway names no model that answers; it offers gateway.models`, and likewise `prompt`, `tools`, `context_preparators`, `memory_handlers` and `verifiers`), `gateway.models` names at least one model its airlock sees (`gateway.models: name at least one model of the catalogue`; `gateway.models: no model named gpt in this airlock's space or globally`), and a version that has code cannot take the block (`gateway: this version has code, and a gateway takes none; create the gateway as a version of its own`). A gateway cannot be opened for building (`opened: a gateway cannot be opened for building`) |
 | `PUT /spaces/{space}/airlocks/{airlock}/versions/{version}/opened` | backend | admin, developer of the space | `{"opened": true}` opens the version for building, `false` closes it; the version as it is. No save: its revision and `updated_at` stay and nothing is applied to the cluster. 400 for a version without code or a built version, `opened: required, true or false` without the field |
-| `GET /spaces/{space}/build/opened` | backend | admin, developer or builder of the space | The versions opened for building: `[{airlock_id, airlock_name, version, description, llm, prompt, tools: [{name, description, data_source}], models: [{id, model}], max_prompt_chars}]`, by airlock then version. `tools` are those the version lists, `models` those a built version may choose, never with a URL, a provider or a secret |
+| `GET /spaces/{space}/build/opened` | backend | admin, developer or builder of the space | The versions opened for building: `[{airlock_id, airlock_name, version, description, llm, prompt, tools: [{name, description, data_source, lender}], models: [{id, model}], max_prompt_chars}]`, by airlock then version. `tools` are those the version lists, a borrowed tool among them with `lender`, its lending airlock's id (`null` for an own tool), and never whether it is lent, `models` those a built version may choose, never with a URL, a provider or a secret |
 | `GET /spaces/{space}/build/versions?airlock=&state=` | backend | admin, developer or builder of the space | The versions built in the space: every one for the admin and a developer, a builder's own alone. `state`: `draft`, `awaiting_approval`, `published`, `stopped` or `withdrawn` |
 | `POST /spaces/{space}/build/versions` | backend | admin, developer or builder of the space | Build a draft from an opened version: 201 with the version. The caller is its builder and first tester |
 | `GET`, `PUT /spaces/{space}/build/versions/{airlock}/{version}` | backend | admin, developer or builder of the space | One built version; edit a draft in place, by its builder alone, with `If-Match` |
@@ -296,6 +297,65 @@ U+2028 or U+2029. Each is a 400 naming its field, as `description: at most 2000 
   `repaired`. The admin and the auditor read it for a space that no longer exists, the record outliving it; a
   builder who is neither a developer nor the admin reads the rows of their own versions alone, so never the opening
   or closing of a developer's version.
+
+## The lending endpoints
+
+Two reads, under `/v1/spaces/{space}/airlocks/{airlock}/lending`, for the admin, the auditor and a developer of the
+space, and refused (403) as the airlock's page refuses anyone else, a builder alone included. The block is written
+with the airlock (`PUT …/airlocks/{airlock}`, [above](#endpoints)); these endpoints change no lending, but the events
+endpoint marks what a developer has read. What each shows the lending team: [Lending](lending.md#what-each-side-sees).
+
+### `GET /v1/spaces/{space}/airlocks/{airlock}/lending`
+
+```json
+{
+  "lending": {"version": "v2", "to": [{"space": "planning", "airlock": "workforce-cost", "tools": ["read_contract_terms"]}]},
+  "borrowers": [
+    {"space": "planning", "airlock": "workforce-cost", "tools": ["read_contract_terms"], "lends": true,
+     "versions": [{"version": "v1", "models": [{"id": "gpt", "provider": "openai", "model": "gpt-5.1"}]}]}
+  ],
+  "calls": [{"space": "planning", "airlock": "workforce-cost", "day": "2026-12-06", "calls": 14, "people": 3}],
+  "moves": [{"version": "v3", "lacks": [{"tool": "read_contract_terms", "borrowers": [{"space": "planning", "airlock": "workforce-cost"}]}], "changed": []}]
+}
+```
+
+- `lending` is the block as saved, `null` for an airlock with no block (a stored `{version, to: []}` comes back as
+  written).
+- `borrowers` has one entry per entry of the block, in its order. `lends` is true only when the entry lends now and its
+  airlock exists in that space; an entry that lends nothing has no `versions`. A borrowing `version` is a running chat
+  version that lists a tool the entry lends, with `models`: the model that answers it as `{id, provider, model}`, `[]`
+  when none resolves.
+- `calls` are the lent calls to each borrowing airlock by UTC date, over the last 30 dates, today included: numbers
+  alone, `people` the distinct people among them (a machine client's call, whose line names its token's `sub` as the
+  user, counts as one person).
+- `moves` has one entry per other chat version of the airlock that is no draft: the lent tools it `lacks` (all of them
+  for a version that runs nothing) and those it lists with another input schema (`changed`), each with the borrowers
+  for which `lends` is true. Input schemas are compared only when both versions' code carries them.
+
+### `GET /v1/spaces/{space}/airlocks/{airlock}/lending/events`
+
+The record of the lending, `lending_events`, newest first, 500 rows at most; `before`, the `id` of the oldest row read,
+asks for the page after it.
+
+```json
+[{"id": 41, "at": "2026-12-06T09:14:02Z", "actor": "jasmine@example.com", "event": "lent", "space": "acme",
+  "airlock": "hr-contracts", "version": "v2", "borrower": {"space": "planning", "airlock": "workforce-cost"},
+  "tools": ["read_contract_terms"], "tools_before": null, "version_before": null, "borrowing_version": null,
+  "models": null, "why": null, "unseen": true}]
+```
+
+`event` is `lent`, `tools_changed`, `version_moved`, `withdrawn` or `borrower_version`, each with the fields
+[Lending](lending.md#the-lending-record) lists, the others `null`; `borrower` is `null` on `version_moved`. `actor` is
+`aisolate` for the backend's own and for a change the schedule found, and `null` on a `borrower_version` row for a
+developer of the lending space: the lending team is told the version and its models, never who of the borrowing team
+saved it (the lending airlock's own audit lines do name every person who asks). The admin and the
+auditor read it as stored, and read the record of an airlock that is gone, which outlives it; a developer reads it
+while the space exists.
+
+`unseen` is, for a developer of the space, whether the row is newer than the newest one they have been shown, and the
+first page marks its newest row seen (the greater of the stored mark and the new one). The admin and the auditor get
+`unseen: null` and mark nothing. Under `next dev` (React's strict mode) the AIsolate UI's first read may mark rows seen
+before the page's second mount shows them; a production build is unaffected.
 
 ## The chat endpoint
 
@@ -1383,21 +1443,33 @@ One exchange: its audit line, and its spans as the trace store holds them, as a 
 For a gateway call `event` is the request line and `answer_event` (with `answer_event_id`) the answer line, `null` when
 none is stored; the trace page shows them side by side. A call whose request line is not stored (with
 `platform.audit.failClosed` off, a line the buffer did not keep) has its answer line as `event` and `answer_event`
-`null`: the trace page shows that line as the answer, with **No request recorded**. `event` is the audit line as `GET
-/v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line in clear (stored before sealing, or a
-development install's) the question, the answer and the arguments, come from it, never from a span ([What never goes
-into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when the store no longer
-holds the trace (Jaeger keeps traces for a while only) or its spans name another space than the line: the exchange of
-an airlock that borrows tools from another space joins the lending pod's spans to its trace, so its trace page is `gone`
-whatever the store holds, until a later release reads such a trace; or `unavailable`
-when the store did not answer. `steps` is `null` unless `held`.
+`null`: the trace page shows that line as the answer, with **No request recorded**. `event` is the audit line as
+`GET /v1/audit/events/{id}` gives it: the tools' names and row counts, and for a line in clear (stored before sealing,
+or a development install's) the question, the answer and the arguments, come from it, never from a span ([What never
+goes into a span](observability.md#what-never-goes-into-a-span)). `spans_status` is `held`; `gone` when nothing is left
+to show, because the store no longer holds the trace (Jaeger keeps traces for a while only) or holds no span of it that
+the caller may be shown, the two looking alike; or `unavailable` when the store did not answer. A trace that holds more
+than 2,000 spans, whose answer from the store passes 8 MiB, or whose tree of the spans the caller is shown is deeper
+than 200 levels is answered `gone`, never cut short; an exchange has tens of spans, a few levels deep.
 
-A step is a span: `kind` one of `exchange`, `admission`, `handler`, `verifier`, `embedding`, `model`, `tool`,
-`mcp`, `query`, `sql`, `http` or `other`, read from its name and attributes ([Observability](observability.md#what-one-trace-shows)); `start_us` microseconds after the trace's first span, `duration_us` its own; `error` when its status is
-ERROR, `error_type` the exception's class. `attributes` are the span's, without the space, airlock and version every span repeats,
-the exporter's bookkeeping, a status description or an exception attribute. Children are ordered by start; a span
-whose parent the trace lacks is a root. A trace id that no line of the caller's spaces names, or that is not 32
-hex digits, is 404 `unknown trace`.
+An exchange of an airlock that borrows tools joins the lending pod's spans to its trace, and the two airlocks may be in
+two spaces. The page reads at most 8 audit lines of the trace among the spaces the caller reads, and shows the
+exchange's line, else the gateway request's, else the newest, which for a developer of the lending space alone is its
+newest lent call's. Each team is shown the spans of its own spaces and nothing of the others'. A span's space is its own
+`aisolate.space`; else the space of the tagged spans of its own pod that first meet it from below, walking down only
+through untagged spans of the same process; else its parent's. A span whose tagged descendants of its process disagree,
+and an untagged span with no process in a trace of more than one space, are shown only to a reader of every space in the
+trace. A kept span whose parent was dropped is a root ([Observability](observability.md#a-borrowing-exchange)). `steps`
+is `null` unless `held`.
+
+A step is a span: `kind` one of `exchange`, `door`, `lending` (a lent call at the lending airlock's pod), `borrowed`
+(the borrowing exchange's lists of its lending airlocks' tools), `admission`, `handler`, `verifier`, `embedding`,
+`model`, `tool`, `mcp`, `query`, `sql`, `http` or `other`, read from its name and attributes
+([Observability](observability.md#what-one-trace-shows)); `start_us` microseconds after the trace's first span,
+`duration_us` its own; `error` when its status is ERROR, `error_type` the exception's class. `attributes` are the
+span's, without the space, airlock and version every span repeats, the exporter's bookkeeping, a status description or
+an exception attribute. Children are ordered by start; a span whose parent the trace lacks is a root. A trace id that no
+line of the caller's spaces names, or that is not 32 hex digits, is 404 `unknown trace`.
 
 ## The metrics endpoint
 
@@ -1487,9 +1559,17 @@ Then the file. It refuses (400):
 - `aisolate.yaml: AirlockVersion <name>: spec.airlock is required`; then, in the loader's words, a
   `spec.version` that breaks the [version name](documents.md#names-ids-and-revision) rule and
   `aisolate.yaml: AirlockVersion <name>: metadata.name must be hr-contracts-v1`;
-- a `lending` on the `Airlock`: a deploy does not write an airlock's lending, and reading it to drop it would let a
-  developer believe a lending made or withdrawn: `aisolate.yaml: Airlock <id>: spec.lending: a deploy does not write an
-  airlock's lending`;
+- a `lending` on the `Airlock` that breaks a rule of the block, in the loader's words
+  (`aisolate.yaml: Airlock hr-contracts: spec.lending.version is required`), or, once the version is saved, in these:
+  `Airlock hr-contracts: lending.to[0].tools read_payroll is not a tool of version v2`, `lending.version v3 is no
+  version of this airlock`, `…is a gateway: a gateway runs no tool and cannot lend`, `…is a draft: a draft answers its
+  testers alone and cannot lend`, and, for a version that drops a lent tool, `tools: <t> is lent by this airlock's
+  lending (lending.to[<i>]); take it out of the lending first` ([Documents](documents.md#an-airlocks-lending)). The
+  version and the airlock are saved together or not at all;
+- a borrowed tool of the version that is not lent to its airlock, or whose name the models cannot take, or past
+  `platform.lending.maxAirlocks`, each in its sentence after `aisolate.yaml: AirlockVersion <name>: `, the one about a
+  tool that is not lent the same for every reason: `aisolate.yaml: AirlockVersion workforce-cost-v1: spec.tools
+  hr-contracts/read_contract_terms is not lent to this airlock` ([Documents](documents.md#a-deploys-refusals));
 - an `access` or a `dataSources` on the version: who may ask and what the code reads are the airlock's, set on
   its `Airlock` or in the AIsolate UI; an `api_key` on a version's model, and a Bedrock model of the version's own,
   whose keys only a Secret holds: `aisolate.yaml: AirlockVersion <name>: llms[0].provider: a version's model takes no
@@ -1506,15 +1586,15 @@ Then the file. It refuses (400):
 An airlock the space does not have, with no `Airlock` in the file, is 404, `Airlock hr-contracts is not in space
 hr-space: add its Airlock document to aisolate.yaml, or create it in the AIsolate UI`; an airlock id another space
 holds is 409, `An airlock with the id hr-contracts already exists in space other.`; an unknown space is 404. Otherwise,
-in one transaction, the file's `Airlock` creates the airlock, or saves each field it writes over the stored one (all
-but `lending`, which it may not write; a field it leaves out keeps what the AIsolate UI set; nothing different, nothing
-saved; without the document the airlock stays as it is), and a new `spec.version` creates the version and an existing
-one, created in the AIsolate UI or by an earlier deploy, is updated in place with the new code, stages, prompt, main
-LLM and LLMs of the project and a new revision; its description becomes the project's `spec.description`, blank when
-the project has none, whatever the AIsolate UI saved; each data source's credentials become a Secret; a model the
-`Airlock` lists keeps the keys the AIsolate UI gave the airlock's model of its id while its provider and its URL stay
-(`Airlock hr-contracts: llms[0].access_key_id: required again with a new url` otherwise); the space is applied. Nothing
-is deleted: a project that names another version adds one beside the first.
+in one transaction, the file's `Airlock` creates the airlock, or saves each field it writes over the stored one (a field
+it leaves out keeps what the AIsolate UI set, and a file with `lending` replaces the block whole, `lending: {to: []}`
+withdrawing every entry; nothing different, nothing saved; without the document the airlock stays as it is), and a new
+`spec.version` creates the version and an existing one, created in the AIsolate UI or by an earlier deploy, is updated
+in place with the new code, stages, prompt, main LLM and LLMs of the project and a new revision; its description becomes
+the project's `spec.description`, blank when the project has none, whatever the AIsolate UI saved; each data source's
+credentials become a Secret; a model the `Airlock` lists keeps the keys the AIsolate UI gave the airlock's model of its
+id while its provider and its URL stay (`Airlock hr-contracts: llms[0].access_key_id: required again with a new url`
+otherwise); the space is applied. Nothing is deleted: a project that names another version adds one beside the first.
 
 The response carries `airlock: {id, name, created}`, `version: {version, created, revision, endpoint}`,
 `jar: {digest, tools, handlers}`, `warnings`, `notices` and `cluster: {applied, problem}`. A warning names what the code

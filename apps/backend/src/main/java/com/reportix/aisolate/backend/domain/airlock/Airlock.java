@@ -11,15 +11,16 @@ import tools.jackson.databind.annotation.JsonNaming;
  * One airlock as the AIsolate UI shows it: who may ask it besides its space's roles (its own roles,
  * the clients they may call from, and the machine clients it admits without an e-mail), the clients
  * that may call its versions' tools through their door, the LLMs and data sources its versions see
- * beside the space's and the global ones, whether it keeps conversations, how many versions it has,
- * and the form the UI edits. The airlock runs nothing itself; each of its versions does, on its own
- * endpoint. {@code revision} counts its saves.
+ * beside the space's and the global ones, whether it keeps conversations, what it lends to other
+ * airlocks, how many versions it has, and the form the UI edits. The airlock runs nothing itself;
+ * each of its versions does, on its own endpoint. {@code revision} counts its saves.
  *
  * <p>The {@code form} holds the name, description, roles, callers, clients, tool callers, LLMs,
- * data sources and conversations setting once; the record answers them from there ({@link #name()}
- * and the like; the id stays a record component beside {@code form.id()}) and the JSON repeats them
- * at the top level beside {@code form}, as the AIsolate UI reads them, in the order the UI has
- * always had, the tool callers after the clients.
+ * data sources, conversations setting and lending block once; the record answers them from there
+ * ({@link #name()} and the like; the id stays a record component beside {@code form.id()}) and the
+ * JSON repeats them at the top level beside {@code form}, as the AIsolate UI reads them, in the
+ * order the UI has always had, the tool callers after the clients and the lending after the
+ * conversations.
  */
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 @JsonPropertyOrder({
@@ -34,6 +35,7 @@ import tools.jackson.databind.annotation.JsonNaming;
   "llms",
   "data_sources",
   "conversations",
+  "lending",
   "revision",
   "versions",
   "created_by",
@@ -103,5 +105,14 @@ public record Airlock(
   @JsonProperty
   public ConversationsFormDTO conversations() {
     return form.conversations();
+  }
+
+  /**
+   * The tools of one of its versions it lends to other airlocks; null when it has no block. A block
+   * with no entry ({@code {version, to: []}}) is not null, and lends nothing all the same.
+   */
+  @JsonProperty
+  public LendingFormDTO lending() {
+    return form.lending();
   }
 }

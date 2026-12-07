@@ -7,7 +7,9 @@ import {
   spaceFormOf,
   toolsOpenLine,
   writeOwner,
+  type Part,
 } from "../scope";
+import type { Lending } from "../types";
 import { airlockOf, spaceOf } from "./airlock.fixture";
 
 const SPACE = spaceOf({
@@ -79,6 +81,7 @@ describe("writeOwner", () => {
       clients: ["acme-batch"],
       tool_callers: [],
       conversations: { keep: false, retention_days: null },
+      lending: null,
       llms: [],
       data_sources: [],
     });
@@ -116,6 +119,52 @@ describe("writeOwner", () => {
     const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(init.body as string).tool_callers).toStrictEqual(["agents"]);
   });
+
+  // The PUT reads a form without `lending`, or with null, as lending nothing: every tool this
+  // airlock lends to another team would be withdrawn by a save that only meant to rename it. This
+  // is the test that fails when a save stops carrying the block back.
+  const LENDING: Lending = {
+    version: "v2",
+    to: [
+      { space: "finance", airlock: "workforce-cost", tools: ["read_contract_terms"] },
+      { space: "ops", airlock: "planner", tools: ["read_contract_terms", "read_leave"] },
+    ],
+  };
+  it.each<[string, Part]>([
+    ["models", { llms: [SPACE.llms[0]] }],
+    [
+      "data sources",
+      { data_sources: [{ id: "hr", url: "jdbc:postgresql://db/hr", secret_ref: "" }] },
+    ],
+    // The airlock's Edit, which saves through writeOwner too: what IdentityForm sends there
+    // without the lending fields. Whether it sends no `lending` is IdentityForm.test.ts'.
+    [
+      "name",
+      {
+        name: "HR contracts",
+        description: "Answers on contracts.",
+        roles: ["hr-lead"],
+        tool_callers: ["agents"],
+        conversations: { keep: true, retention_days: 30 },
+      },
+    ],
+  ])(
+    "givenAnAirlockThatLends_whenItsModelsDataSourcesOrNameAreSaved_thenTheLendingGoesBackUnchanged: %s",
+    async (_, part) => {
+      // Arrange
+      const lends = airlockOf({ lending: LENDING });
+      const fetch = vi.fn(async () => Response.json(lends));
+      vi.stubGlobal("fetch", fetch);
+      const route = { spaceId: "acme", airlockId: "hr", space: SPACE, airlock: lends };
+
+      // Act
+      await writeOwner("token", route, part);
+
+      // Assert
+      const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(init.body as string).lending).toStrictEqual(LENDING);
+    },
+  );
 
   it("givenASpaceRoute_whenWriteItsLlms_thenTheWholeSpaceGoesBackWithTheLlmsReplaced", async () => {
     // Arrange
@@ -157,6 +206,16 @@ describe("the airlock's form", () => {
 
     // Assert
     expect(form.conversations).toStrictEqual({ keep: false, retention_days: null });
+  });
+
+  it("givenANewAirlock_whenEmptyAirlockForm_thenItLendsNothing", () => {
+    // Arrange: nothing
+
+    // Act
+    const form = emptyAirlockForm();
+
+    // Assert: a key, not a missing one, so airlockFormOf picks the airlock's block
+    expect(form).toHaveProperty("lending", null);
   });
 
   it("givenAnAirlockThatKeepsConversations_whenAirlockFormOf_thenTheFormCarriesTheSetting", () => {

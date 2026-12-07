@@ -32,7 +32,7 @@ services:
       retries: 30
 
   acme-db:
-    # PostgreSQL 18 with pgvector: the hr and clients schemas, their documents with the context preparators' vectors.
+    # PostgreSQL 18 with pgvector: the hr, clients and finance schemas, their documents with the context preparators' vectors.
     image: pgvector/pgvector:pg18
     environment:
       POSTGRES_DB: acme

@@ -32,6 +32,10 @@ import org.springframework.web.context.request.RequestContextHolder;
  * other check here asks who builds, so a builder who is no developer passes none of them, and
  * {@link #visible} shows them no space.
  *
+ * <p>An airlock's lending and the record of it are read by the admin, the auditor, who reads no
+ * airlock otherwise, and the space's developers ({@link #LENDING_READER}). A builder of the space
+ * is refused them, as any other caller is.
+ *
  * <p>The openings of a person's audit text ask for roles of their own, which the admin's does not
  * answer for: the auditor requests for any space and a space's developer for that space ({@link
  * #OPENING_REQUESTER}), the approver decides ({@link #APPROVER}) and reads no audit line, those two
@@ -70,6 +74,12 @@ public class Access {
 
   /** The record of the versions of the space {@code spaceId}: those, and the auditor. */
   public static final String RECORD_READER = "@access.recordReader(#spaceId)";
+
+  /**
+   * An airlock's lending and the record of it (section 7.4 of the lending design): the admin, the
+   * auditor and a developer of the space {@code spaceId}.
+   */
+  public static final String LENDING_READER = "@access.lendingReader(#spaceId)";
 
   /** Requests an opening: the auditor, for any space; a space's developer, for that space. */
   public static final String OPENING_REQUESTER = "@access.openingRequester()";
@@ -176,6 +186,31 @@ public class Access {
       return true;
     }
     throw new NotBuilderException(spaceId);
+  }
+
+  /**
+   * The admin, the auditor and a developer of the space; refused as developer refuses.
+   *
+   * @throws NotDeveloperException none of those, a space that does not exist included: the refusal
+   *     {@link #developer} gives the same caller, so it says nothing about which spaces exist, and
+   *     a builder of the space, who passes {@link #recordReader}, is refused here
+   */
+  public boolean lendingReader(String spaceId) {
+    if (admin() || auditor() || find(spaceId).map(this::develops).orElse(false)) {
+      return true;
+    }
+    throw new NotDeveloperException(spaceId);
+  }
+
+  /**
+   * Whether the caller reads the space as one of its developers: its list names them, they are not
+   * the admin, whom the AIsolate UI shows as admin in every space, and their token carries an
+   * e-mail ({@link #callerEmail}), under which what they were shown is kept. What a lending's
+   * record marks as not yet seen is a developer's alone; the admin and the auditor read it and mark
+   * nothing.
+   */
+  public boolean readsAsDeveloper(String spaceId) {
+    return !admin() && callerEmail() != null && find(spaceId).map(this::develops).orElse(false);
   }
 
   public boolean developerAnywhere() {

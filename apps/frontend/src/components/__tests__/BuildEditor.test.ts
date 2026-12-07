@@ -56,6 +56,29 @@ describe("BuildEditor", () => {
     expect(html.match(/type="checkbox"/g)).toHaveLength(2);
   });
 
+  it("givenABorrowedToolOffered_whenRendered_thenItSaysWhichAirlockLendsIt", () => {
+    // Arrange: a borrowed name comes with no description and a lender, never whether it is lent
+    const opened = openedOf({
+      tools: [
+        ...openedOf().tools,
+        {
+          name: "hr-contracts/read_headcount",
+          description: "",
+          data_source: null,
+          lender: "hr-contracts",
+        },
+      ],
+    });
+
+    // Act
+    const html = editor({ opened });
+
+    // Assert
+    expect(html).toMatch(/hr-contracts\/read_headcount[\s\S]*lent by the airlock hr-contracts/);
+    expect(html).not.toMatch(/not lent|is lent now/i);
+    expect(html.match(/lent by the airlock/g)).toHaveLength(1);
+  });
+
   it("given_prompt_over_the_limit_when_rendered_then_the_count_and_the_limit_shown", () => {
     // Arrange
     const initial = { ...formFrom(openedOf(), "nora@example.com"), prompt: "a".repeat(8001) };

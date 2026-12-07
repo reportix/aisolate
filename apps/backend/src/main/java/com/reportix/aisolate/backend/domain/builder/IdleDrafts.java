@@ -3,6 +3,7 @@ package com.reportix.aisolate.backend.domain.builder;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import java.time.Clock;
@@ -36,6 +37,7 @@ public class IdleDrafts {
 
   private final AirlockVersionRepository versions;
   private final VersionEvents events;
+  private final LendingRecord record;
   private final ClusterSyncService clusterSync;
   private final BuilderProperties properties;
   private final TransactionOperations transactions;
@@ -66,6 +68,11 @@ public class IdleDrafts {
     List<Row> stopped =
         transactions.execute(status -> {
           List<Row> idle = versions.stopIdle(cutoff);
+          // A stopped draft borrows no more. Nothing stopped is nothing for the record to compare,
+          // and this runs at every start and every hour.
+          if (!idle.isEmpty()) {
+            record.changed();
+          }
           for (Row row : idle) {
             events.record(
                 ACTOR,

@@ -14,11 +14,13 @@ import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
 import com.reportix.aisolate.backend.domain.deploy.JarInspector;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.security.Access;
 import com.reportix.aisolate.config.AirlockVersionDocument;
+import com.reportix.aisolate.config.BorrowedTool;
 import com.reportix.aisolate.config.GlobalDocument;
 import com.reportix.aisolate.config.Names;
 import com.reportix.aisolate.identity.Emails;
@@ -38,7 +40,9 @@ import tools.jackson.databind.json.JsonMapper;
  * Building versions from those a developer opened: the switch that opens a version for building,
  * what an opened version offers the builders of its space, and the versions built from it, which
  * their builders save and those who build in the space read as far as they are theirs to read.
- * Every step is recorded in {@link VersionEvents} in the transaction that takes it.
+ * Every step is recorded in {@link VersionEvents} in the transaction that takes it, and a build or
+ * a save marks it for the lending record ({@link LendingRecord#changed}): a built version may
+ * borrow.
  *
  * <p>Whose a built version is is told by its builder's e-mail alone. A builder who is no developer
  * of the space reaches only their own, and what is not theirs is answered as what does not exist
@@ -57,6 +61,7 @@ public class BuildService {
   private final GlobalRepository globals;
   private final AirlockService airlockService;
   private final VersionEvents events;
+  private final LendingRecord record;
   private final Access access;
   private final BuilderProperties properties;
   private final IdentityProperties identity;
@@ -163,6 +168,7 @@ public class BuildService {
               builder,
               testers,
               access.creator());
+      record.changed();
       events.record(
           access.actor(),
           Action.BUILT,
@@ -290,6 +296,7 @@ public class BuildService {
         throw new InvalidFormException(errors);
       }
       Row saved = versions.updateBuilt(airlockId, form.toDefinition(), testers);
+      record.changed();
       if (built.invalidReason() != null) {
         events.record(
             access.actor(), Action.REPAIRED, spaceId, airlockId, version, built.by(), null);
@@ -473,15 +480,31 @@ public class BuildService {
         properties.maxPromptChars());
   }
 
-  /** The tools the version lists, in its order, as its code publishes them. */
+  /**
+   * The tools the version lists, in its order: its own as its code publishes them, a borrowed one
+   * ({@link BorrowedTool}) by its name and its lending airlock alone. Nothing else is said of a
+   * borrowed tool: neither the lending airlock nor its code is read, and whether it is lent is the
+   * version's page's to tell its developers.
+   */
   private static List<OpenedVersionDTO.Tool> toolsListed(
       VersionFormDTO form, JarInspector.Contents jar) {
-    if (jar == null) {
-      return List.of();
+    List<OpenedVersionDTO.Tool> listed = new ArrayList<>();
+    for (String name : form.tools()) {
+      if (BorrowedTool.isBorrowed(name)) {
+        // A name with a / that is no borrowed tool names nothing; the version's form refuses it.
+        BorrowedTool borrowed = BorrowedTool.parse(name);
+        if (borrowed != null) {
+          listed.add(new OpenedVersionDTO.Tool(name, "", null, borrowed.airlock()));
+        }
+      } else if (jar != null) {
+        jar.tools().stream()
+            .filter(tool -> tool.name().equals(name))
+            .findFirst()
+            .map(tool ->
+                new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource(), null))
+            .ifPresent(listed::add);
+      }
     }
-    return form.tools().stream()
-        .flatMap(name -> jar.tools().stream().filter(tool -> tool.name().equals(name)).limit(1))
-        .map(tool -> new OpenedVersionDTO.Tool(tool.name(), tool.description(), tool.dataSource()))
-        .toList();
+    return List.copyOf(listed);
   }
 }

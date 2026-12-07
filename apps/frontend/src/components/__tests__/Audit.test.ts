@@ -1216,3 +1216,87 @@ describe("an event lists each call's rules and its obligations hash, and none fo
     expect(technical.split(">Obligations hashes</dt>")[1].split("</dd>")[0]).toContain(">none<");
   });
 });
+
+describe("an event of a lending", () => {
+  const door = (over: Record<string, unknown>, tools: Record<string, unknown>[] = []) =>
+    ({
+      ...detail,
+      event: { ...detail.event, question: null, answer: null, grounding: null, tools, ...over },
+    }) as unknown as AuditDetail;
+  const call = {
+    name: "read_headcount",
+    args: { entity: "hr.headcount" },
+    data_source: "hr",
+    rows: 1,
+    rule_version: null,
+    sql_hash: null,
+    rows_hash: null,
+  };
+  const borrower = { space: "planning", airlock: "workforce-cost" };
+
+  it("givenALentCallOrItsRefusal_whenShown_thenItsBorrower", () => {
+    // Arrange
+    const lent = door({ event: "tool_call", outcome: "answered", borrower }, [call]);
+    const refused = door({ event: "refusal", outcome: "refused", reason: "role", borrower }, [
+      call,
+    ]);
+
+    // Act
+    const htmlLent = read(view(intact, lent));
+    const htmlRefused = read(view(intact, refused));
+
+    // Assert: a refusal that names a borrower happened at the lending entry, not at the door
+    expect(htmlLent).toContain("planning/workforce-cost");
+    expect(htmlRefused).toContain("Refused at the lending entry");
+    expect(htmlRefused).toContain("planning/workforce-cost");
+    expect(htmlRefused).not.toContain("Refused at the tools'");
+  });
+
+  it("givenAnExchangeWithABorrowedCall_whenShown_thenLentByAndItsError", () => {
+    // Arrange
+    const exchange = door({ outcome: "answered", reason: null, question: "How many?" }, [
+      call,
+      {
+        ...call,
+        name: "hr-contracts/read_headcount",
+        lender: { space: "hr-acme", airlock: "hr-contracts" },
+      },
+      {
+        ...call,
+        name: "hr-contracts/read_salaries",
+        lender: { airlock: "hr-contracts" },
+        error: "lender_unreachable",
+        rows: null,
+      },
+    ]);
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain("lent by hr-acme/hr-contracts");
+    expect(html).toContain("lent by hr-contracts");
+    expect(html).toContain(">lending airlock unreachable<");
+    expect(html.match(/lent by/g)).toHaveLength(2);
+  });
+
+  it("givenAnExchangeWithUnavailableTools_whenShown_thenEachWithItsLabel", () => {
+    // Arrange
+    const exchange = door({
+      outcome: "answered",
+      reason: null,
+      question: "How many?",
+      unavailable: [
+        { name: "budget/read_budget", error: "not_lent" },
+        { name: "hr-contracts/read_salaries", error: "lender_unreachable" },
+      ],
+    });
+
+    // Act
+    const html = read(view(intact, exchange));
+
+    // Assert
+    expect(html).toContain(">budget/read_budget: not lent<");
+    expect(html).toContain(">hr-contracts/read_salaries: lending airlock unreachable<");
+  });
+});

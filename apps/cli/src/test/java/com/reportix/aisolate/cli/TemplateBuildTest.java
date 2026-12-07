@@ -55,8 +55,8 @@ class TemplateBuildTest {
    *
    * @param plugin the code's tool plugin, null when it has no tools
    * @param pluginTools the tools of the code
-   * @param tools the tools the version's {@code tools} offers
-   * @param retrieval the handler that reads the data source itself
+   * @param tools the tools the version's {@code tools} offers, its own and the borrowed ones
+   * @param retrieval the handler that reads the data source itself; null when only the tools do
    */
   record TemplateSpec(
       String template,
@@ -140,6 +140,21 @@ class TemplateBuildTest {
             "clients",
             "com.acme.sales.pre_llm.SalesDocumentsContextPreparator",
             List.of("clients.accounts", "clients.invoices")),
+        // It borrows the company-hr airlock's read_contract_terms: the version names it, its code
+        // does not have it.
+        new TemplateSpec(
+            "company-planning",
+            "workforce-cost",
+            "com.acme.planning.tools.BudgetTools",
+            List.of("read_budget"),
+            List.of("read_budget", "hr-contracts/read_contract_terms"),
+            List.of("com.acme.planning.post_llm.CostVerifier"),
+            List.of(),
+            List.of("CostVerifier"),
+            "You are the Acme workforce cost assistant.",
+            "finance",
+            null,
+            List.of("finance.budgets")),
         new TemplateSpec(
             "auditor",
             "northbeck",
@@ -311,7 +326,13 @@ class TemplateBuildTest {
     assertThat(v1.spec().description()).isNotBlank();
     assertThat(loaded.airlockOf(v1.name()).name()).isEqualTo(spec.airlock());
     assertThat(v1.contextPreparatorHandlers()).containsExactlyElementsOf(spec.contextPreparators());
-    assertThat(v1.memoryHandlers()).containsExactly("SessionMemory");
+    // Only a code with a SessionMemory remembers: company-planning answers each question alone.
+    assertThat(v1.memoryHandlers())
+        .containsExactlyElementsOf(
+            spec.handlers().stream()
+                .filter(handler -> handler.endsWith(".SessionMemory"))
+                .map(handler -> "SessionMemory")
+                .toList());
     assertThat(v1.spec().llm()).isEqualTo("gpt");
     assertThat(v1.spec().llms()).isEmpty();
     assertThat(loaded.mainLlmOf(v1.name()))
@@ -342,9 +363,11 @@ class TemplateBuildTest {
       assertThat(Files.readString(sources.resolve(spec.plugin().replace('.', '/') + ".java")))
           .contains("return \"" + spec.dataSource() + "\";");
     }
-    assertThat(Files.readString(sources.resolve(spec.retrieval().replace('.', '/') + ".java")))
-        .contains("aisolate.dataSource(\"" + spec.dataSource() + "\")")
-        .contains("aisolate.llm(\"gpt-embedding\").embed(");
+    if (spec.retrieval() != null) {
+      assertThat(Files.readString(sources.resolve(spec.retrieval().replace('.', '/') + ".java")))
+          .contains("aisolate.dataSource(\"" + spec.dataSource() + "\")")
+          .contains("aisolate.llm(\"gpt-embedding\").embed(");
+    }
   }
 
   @ParameterizedTest
@@ -394,6 +417,8 @@ class TemplateBuildTest {
     assumeTrue(spec.plugin() != null, "no tools, no labelled evidence");
     // company-hr's set is still over hr.compensation and hr.leave, entities it no longer has.
     assumeTrue(!spec.template().equals("company-hr"), "the golden set is of its earlier tools");
+    // company-planning has none: borrowing changes nothing of grounding, which the others pin.
+    assumeTrue(!spec.template().equals("company-planning"), "no golden set");
     JsonNode golden =
         JsonMapper.builder()
             .build()

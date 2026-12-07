@@ -500,3 +500,28 @@ describe("a door request's root step", () => {
     expect(rows.map((r) => r.label)).toEqual(["Door"]);
   });
 });
+
+describe("rowsOf of a lending airlock's trace", () => {
+  it("givenALendingRootAndABorrowedToolsSpan_whenLabelled_thenTheirWords", () => {
+    // Arrange
+    const steps = [
+      step("ex", "exchange planning/workforce-cost", "exchange", 0, [
+        step("b", "borrowed tools", "borrowed", 10),
+      ]),
+      step("l", "lending hr-acme/hr-contracts", "lending", 20, [
+        step("adm", "admission", "admission", 30),
+      ]),
+    ];
+
+    // Act
+    const rows = rowsOf(steps);
+
+    // Assert
+    expect(rows.map((r) => [r.depth, r.label, r.look])).toEqual([
+      [0, "Exchange planning/workforce-cost", "step"],
+      [1, "Borrowed tools", "step"],
+      [0, "Lending entry · hr-acme/hr-contracts", "step"],
+      [1, "Admission", "step"],
+    ]);
+  });
+});

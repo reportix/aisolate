@@ -1,6 +1,7 @@
--- Acme Financial Group's database: the customer's data. AIsolate connects with the two roles of
+-- Acme Financial Group's database: the customer's data. AIsolate connects with the roles of
 -- 03_role.sql and owns none of it. Schema hr: the people, their pay, leave, objectives and the HR
--- documents; schema clients: the client accounts, their invoices and the client contracts.
+-- documents; schema clients: the client accounts, their invoices and the client contracts; schema
+-- finance: the departments' budgets.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE SCHEMA hr;
@@ -119,4 +120,20 @@ CREATE TABLE clients.documents (
     section            text NOT NULL,
     body               text NOT NULL,
     embedding          vector
+);
+
+CREATE SCHEMA finance;
+
+-- One row per department, year and category, read by the company-planning template's tool. The
+-- departments are named as in hr.contract_terms, so a question joins a department's contracts with
+-- its budget; personnel is the salaries and bonuses of its contracts. visibility is what the
+-- template's rules filter on: every employee reads an all-staff row, the leadership every row.
+CREATE TABLE finance.budgets (
+    id         integer PRIMARY KEY,
+    department text    NOT NULL,
+    year       integer NOT NULL,
+    category   text    NOT NULL CHECK (category IN ('personnel', 'travel', 'equipment')),
+    amount_eur integer NOT NULL,
+    visibility text    NOT NULL CHECK (visibility IN ('all-staff', 'leadership')),
+    UNIQUE (department, year, category)
 );

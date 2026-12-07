@@ -1,9 +1,11 @@
 package com.reportix.aisolate.backend.domain.airlock;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.space.SpaceFormDTO;
+import com.reportix.aisolate.config.LendingRules;
 import com.reportix.aisolate.config.Names;
 import java.util.List;
 import java.util.Set;
@@ -56,12 +58,23 @@ class AirlockFormDTOTest {
 
   private static AirlockFormDTO form(
       String id, String name, String description, List<String> roles, List<String> callers) {
-    return new AirlockFormDTO(id, name, description, roles, callers, null, null, null, null, null);
+    return new AirlockFormDTO(
+        id, name, description, roles, callers, null, null, null, null, null, null);
   }
 
   private static AirlockFormDTO withClients(List<String> clients) {
     return new AirlockFormDTO(
-        "hr-app-1", "HR app 1", null, List.of(), List.of("*"), clients, null, null, null, null);
+        "hr-app-1",
+        "HR app 1",
+        null,
+        List.of(),
+        List.of("*"),
+        clients,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   @Test
@@ -106,6 +119,7 @@ class AirlockFormDTOTest {
                     null)),
             List.of(
                 new DataSourceFormDTO("acme_hr", "jdbc:postgresql://db/hr", null, "reader", null)),
+            null,
             null);
 
     // Act
@@ -284,6 +298,83 @@ class AirlockFormDTOTest {
     // Assert: one day is the least, and none is the install's
     assertThat(errors)
         .isEqualTo(refused ? List.of("conversations.retention_days: at least 1") : List.of());
+  }
+
+  static Stream<Arguments> givenALendingBlock_whenValidated_thenTheLoadersRulesInTheFormsWords() {
+    String entry =
+        "{\"space\":\"planning\",\"airlock\":\"workforce-cost\",\"tools\":[\"read_records\"]}";
+    return Stream.of(
+        arguments(
+            named("a missing version with entries", "{\"to\":[" + entry + "]}"),
+            "lending.version is required"),
+        arguments(
+            named(
+                "a lending to itself",
+                "{\"version\":\"v1\",\"to\":[{\"space\":\"hr-acme\",\"airlock\":\"hr-assistant\","
+                    + "\"tools\":[\"read_records\"]}]}"),
+            "lending.to[0].airlock hr-assistant is this airlock: an airlock cannot lend to itself"),
+        // In two spaces still: what an airlock is lent must not depend on which entry is read
+        arguments(
+            named(
+                "an airlock twice",
+                "{\"version\":\"v1\",\"to\":["
+                    + entry
+                    + ",{\"space\":\"sales\",\"airlock\":\"workforce-cost\","
+                    + "\"tools\":[\"read_records\"]}]}"),
+            "lending.to lists workforce-cost twice"),
+        arguments(
+            named(
+                "a borrowed tool",
+                "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                    + "\"tools\":[\"budget/read_budget\"]}]}"),
+            "lending.to[0].tools budget/read_budget is a borrowed tool: no tool is lent onward"),
+        arguments(
+            named(
+                "*",
+                "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                    + "\"tools\":[\"*\"]}]}"),
+            "lending.to[0].tools * is no wildcard: list each tool"),
+        arguments(
+            named(
+                "an entry without tools",
+                "{\"version\":\"v1\",\"to\":[{\"space\":\"planning\","
+                    + "\"airlock\":\"workforce-cost\"}]}"),
+            "lending.to[0].tools needs at least one tool"));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenALendingBlock_whenValidated_thenTheLoadersRulesInTheFormsWords(
+      String block, String expected) {
+    // Arrange: the block as the AIsolate UI sends it, on the airlock hr-assistant
+    ObjectNode node = (ObjectNode) JSON.readTree(VALID);
+    node.set("lending", JSON.readTree(block));
+    AirlockFormDTO form = JSON.treeToValue(node, AirlockFormDTO.class);
+
+    // Act
+    List<String> errors = form.validate();
+
+    // Assert: the loader's own sentences, so the AIsolate UI and the pods refuse one block alike
+    assertThat(errors).containsExactly(expected);
+    assertThat(errors)
+        .containsExactlyElementsOf(LendingRules.problems(form.id(), form.lending().toDocument()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void givenNoLending_whenRead_thenNull(boolean writtenNull) {
+    // Arrange: a definition stored before the block has no such key; a client may send a null
+    ObjectNode stored = (ObjectNode) JSON.readTree(VALID);
+    if (writtenNull) {
+      stored.putNull("lending");
+    }
+
+    // Act
+    AirlockFormDTO form = JSON.treeToValue(stored, AirlockFormDTO.class);
+
+    // Assert: it lends nothing, and nothing of the block is refused
+    assertThat(form.lending()).isNull();
+    assertThat(form.validate()).isEmpty();
   }
 
   @Test

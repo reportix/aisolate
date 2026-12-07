@@ -146,7 +146,8 @@ class ClusterSyncServiceTest {
         null,
         null,
         null,
-        new AirlockFormDTO(id, name, "", List.of(), List.of("*"), null, null, null, null, null));
+        new AirlockFormDTO(
+            id, name, "", List.of(), List.of("*"), null, null, null, null, null, null));
   }
 
   private static GenericKubernetesResource space(String resourceVersion) {
@@ -887,7 +888,7 @@ class ClusterSyncServiceTest {
         new JarInspector.Contents(
             "sha256:ab",
             10,
-            List.of(new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr")),
+            List.of(new JarInspector.Tool("read_records", "", "hr-tools", "acme_hr", null)),
             List.of(),
             List.of(),
             "java"),

@@ -1,12 +1,14 @@
 package com.reportix.aisolate.backend.domain.deploy;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.domain.airlock.Airlock;
 import com.reportix.aisolate.backend.domain.airlock.AirlockFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.ConversationsFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
+import com.reportix.aisolate.backend.domain.airlock.LendingFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.config.AirlockVersionDocument;
@@ -33,8 +35,8 @@ class DeployServiceTest {
           "sha256:ab",
           10,
           List.of(
-              new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr"),
-              new JarInspector.Tool("aggregate_records", "", "hr-acme-tools", "acme_hr")),
+              new JarInspector.Tool("read_records", "", "hr-acme-tools", "acme_hr", null),
+              new JarInspector.Tool("aggregate_records", "", "hr-acme-tools", "acme_hr", null)),
           List.of(
               new JarInspector.Handler(
                   "HrDocumentsContextPreparator", "context_prep", 1, null, List.of()),
@@ -284,6 +286,7 @@ class DeployServiceTest {
               List.of(
                   new DataSourceFormDTO(
                       "hr", "jdbc:postgresql://db:5432/hr", "acme-hr-ds-hr-ab12cd", null, null)),
+              null,
               null));
 
   @ParameterizedTest
@@ -332,5 +335,59 @@ class DeployServiceTest {
 
     // Assert
     assertThat(changes).isEqualTo(expected);
+  }
+
+  static Stream<Arguments> givenOnlyTheLendingChanges_whenCompared_thenTheAirlockChanges() {
+    LendingFormDTO lends =
+        new LendingFormDTO(
+            "v1",
+            List.of(
+                new LendingFormDTO.Borrower(
+                    "planning", "workforce-cost", List.of("read_records"))));
+    return Stream.of(
+        arguments(named("a lending made", null), lends),
+        arguments(named("a lending removed", lends), null),
+        arguments(named("every entry withdrawn", lends), new LendingFormDTO("v1", List.of())),
+        arguments(named("the version moved", lends), new LendingFormDTO("v2", lends.to())),
+        arguments(
+            named("a tool added", lends),
+            new LendingFormDTO(
+                "v1",
+                List.of(
+                    new LendingFormDTO.Borrower(
+                        "planning",
+                        "workforce-cost",
+                        List.of("read_records", "aggregate_records"))))),
+        arguments(
+            named("another borrower", lends),
+            new LendingFormDTO(
+                "v1",
+                List.of(
+                    new LendingFormDTO.Borrower(
+                        "sales", "workforce-cost", List.of("read_records"))))));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource
+  void givenOnlyTheLendingChanges_whenCompared_thenTheAirlockChanges(
+      LendingFormDTO stored, LendingFormDTO wanted) {
+    // Arrange: everything else the file writes is what the airlock already holds
+    Airlock airlock =
+        new Airlock(
+            STORED.id(),
+            STORED.spaceId(),
+            STORED.revision(),
+            STORED.versions(),
+            STORED.createdBy(),
+            STORED.createdByName(),
+            STORED.createdAt(),
+            STORED.updatedAt(),
+            STORED.form().withLending(stored));
+
+    // Act
+    boolean changes = DeployService.changes(airlock, STORED.form().withLending(wanted));
+
+    // Assert: saved, so the block reaches the airlock and the deploy reports it updated
+    assertThat(changes).isTrue();
   }
 }

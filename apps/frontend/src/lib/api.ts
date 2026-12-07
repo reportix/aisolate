@@ -46,6 +46,8 @@ import type {
   DataSource,
   DataSourceInput,
   Global,
+  LendingEvent,
+  LendingOverview,
   Llm,
   LlmInput,
   OpenedVersion,
@@ -199,6 +201,9 @@ const bodyOf = <T extends { llms: LlmInput[]; data_sources: DataSourceInput[] }>
 
 /** A version save: the form as the version page read it; its models go through llmBody too. */
 const versionBody = (form: VersionInput) => ({ ...form, llms: form.llms.map(llmBody) });
+
+/** Rows in a page of the lending record at most; mirrors the backend's page, which a full page reaches. */
+export const LENDING_PAGE = 500;
 
 export const api = {
   /** AIsolate's own, which every space sees: an admin changes them, a developer of any space reads them. */
@@ -361,6 +366,22 @@ export const api = {
     update: (t: string, spaceId: string, form: AirlockForm, readAt: string) =>
       call<Airlock>(t, "PUT", airlock(spaceId, form.id), bodyOf(form), ifMatch(readAt)),
   },
+  /**
+   * What an airlock lends, read by the admin, the auditor and a developer of its space; its block
+   * itself is the airlock's `lending`, saved with the airlock.
+   */
+  lending: {
+    /** The block, its borrowers and their versions' models, the calls by day, and the moves. */
+    get: (t: string, spaceId: string, airlockId: string) =>
+      call<LendingOverview>(t, "GET", `${airlock(spaceId, airlockId)}/lending`),
+    /** The record, newest first, at most {@link LENDING_PAGE} rows: `before`, the oldest row's id, pages on. */
+    events: (t: string, spaceId: string, airlockId: string, before?: number) =>
+      call<LendingEvent[]>(
+        t,
+        "GET",
+        `${airlock(spaceId, airlockId)}/lending/events${filtersQuery({ before })}`,
+      ),
+  },
   versions: {
     list: (t: string, spaceId: string, airlockId: string) =>
       call<AirlockVersion[]>(t, "GET", `${airlock(spaceId, airlockId)}/versions`),
@@ -451,6 +472,22 @@ export const api = {
       ),
   },
 };
+
+/**
+ * A read a page does without: null when it failed for any reason but a lost sign-in or an
+ * unreachable backend, which go on to onApiError, to the sign-in and to the down page, rather than
+ * leave a page that reads as if the backend had answered. A refusal, a server error and a 2xx body
+ * that is not JSON (a SyntaxError) all read as null: a rethrown one would leave the page on its
+ * skeleton with no message.
+ */
+export async function orNullWhenRefused<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (e) {
+    if (e instanceof Unauthorized || e instanceof Unreachable) throw e;
+    return null;
+  }
+}
 
 type Show = { banner: (message: string) => void; errors?: (errors: string[]) => void };
 

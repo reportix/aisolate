@@ -8,7 +8,7 @@ import pytest
 
 PYTHON = Path(__file__).parent
 JAVA = PYTHON.parent / "templates"
-TEMPLATES = ["company-hr", "company-sales", "auditor", "hospital"]
+TEMPLATES = ["company-hr", "company-sales", "company-planning", "auditor", "hospital"]
 
 # What only reads differently in Python: the API a comment names.
 PYTHON_NAMES = {

@@ -14,6 +14,7 @@ import {
   outcomeLabel,
   outcomeOf,
   pairOf,
+  toolErrorLabel,
   traceLink,
 } from "../audit";
 import {
@@ -428,4 +429,26 @@ describe("a refusal with no question: at the door, or at a gateway", () => {
       expect(door).toBe(true);
     },
   );
+});
+
+describe("toolErrorLabel", () => {
+  // The version's page and the audit page count or tell errors after the fact, so neither speaks
+  // to the asker as the chat does ("right now", "you may make"): a short past-tense label each.
+  it.each<[string, string]>([
+    ["failed", "failed"],
+    ["not_lent", "not lent"],
+    ["lender_unreachable", "lending airlock unreachable"],
+    ["limit", "call limit reached"],
+    ["login_refused", "login refused"],
+    ["unreachable", "unreachable"],
+    // A word a newer backend adds, and one the object inherits, read as a failure.
+    ["something_new", "failed"],
+    ["constructor", "failed"],
+  ])("givenEachToolErrorWord_whenLabelled_thenItsShortLabel_%s", (word, label) => {
+    // Arrange / Act
+    const said = toolErrorLabel(word);
+
+    // Assert
+    expect(said).toBe(label);
+  });
 });

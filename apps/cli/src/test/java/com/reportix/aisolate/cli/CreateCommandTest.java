@@ -89,6 +89,7 @@ class CreateCommandTest {
   @CsvSource({
     "company-hr, hr-contracts, acme_hr",
     "company-sales, sales, acme_sales",
+    "company-planning, workforce-cost, acme_planning",
     "auditor, northbeck, halvardfinch_audit",
     "hospital, cardiology, aldermoor_ehr"
   })
@@ -128,7 +129,49 @@ class CreateCommandTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"company-hr, hr-contracts", "company-sales, sales", "hospital, cardiology"})
+  @CsvSource({
+    "company-hr, hr-contracts, com.acme.hr",
+    "company-sales, sales, com.acme.sales",
+    "company-planning, workforce-cost, com.acme.planning",
+    "hospital, cardiology, com.aldermoor.ehr"
+  })
+  void givenJavaLanguageAndNoAirlock_whenCreate_thenTheTemplatesAirlockAndPackageNoPlaceholderLeft(
+      String template, String airlock, String pkg) throws Exception {
+    // Arrange
+    CommandLine cli = cli();
+
+    // Act
+    int exit = cli.execute("create", "-s=lab", "-t=" + template, "--language=java", "-p=" + parent);
+
+    // Assert
+    assertThat(exit).isZero();
+    Path project = parent.resolve(template);
+    assertThat(Files.readString(project.resolve("aisolate.yaml")))
+        .contains(
+            "kind: Airlock\nmetadata:\n  name: " + airlock + "\n",
+            "kind: AirlockVersion\nmetadata:\n  name: " + airlock + "-v1 ",
+            "  airlock: " + airlock + "\n");
+    assertThat(project.resolve("src/main/java/" + pkg.replace('.', '/'))).isDirectory();
+    assertThat(project.resolve("src/test/java/" + pkg.replace('.', '/'))).isDirectory();
+    assertThat(Files.readString(project.resolve("settings.gradle.kts")))
+        .contains("rootProject.name = \"" + template + "\"");
+    assertThat(project.resolve("gradlew")).exists();
+    try (Stream<Path> files = Files.walk(project)) {
+      // The jars are bytes: the SDK and the Gradle wrapper
+      assertThat(
+              files.filter(Files::isRegularFile).filter(file -> !file.toString().endsWith(".jar")))
+          .allSatisfy(
+              file -> assertThat(Files.readString(file)).doesNotContain("${SPACE}", "${AIRLOCK"));
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "company-hr, hr-contracts",
+    "company-sales, sales",
+    "company-planning, workforce-cost",
+    "hospital, cardiology"
+  })
   void givenNoAirlock_whenCreate_thenTheTemplatesAirlockInItsOwnDirectory(
       String template, String airlock) throws Exception {
     // Arrange
@@ -404,7 +447,8 @@ class CreateCommandTest {
 
     // Assert
     assertThat(exit).isEqualTo(2);
-    assertThat(err.toString()).contains("company-hr", "company-sales", "auditor", "hospital");
+    assertThat(err.toString())
+        .contains("company-hr", "company-sales", "company-planning", "auditor", "hospital");
     assertThat(parent).isEmptyDirectory();
   }
 

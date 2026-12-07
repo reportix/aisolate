@@ -42,7 +42,7 @@ class BuildRulesTest {
       new JarInspector.Contents(
           "sha256:ab",
           10,
-          List.of(new JarInspector.Tool("read_records", "Reads.", "hr-tools", "acme_hr")),
+          List.of(new JarInspector.Tool("read_records", "Reads.", "hr-tools", "acme_hr", null)),
           List.of(),
           List.of(),
           "java");
@@ -123,9 +123,9 @@ class BuildRulesTest {
               "sha256:ab",
               10,
               List.of(
-                  new JarInspector.Tool("read_records", "Reads.", "hr-tools", "acme_hr"),
-                  new JarInspector.Tool("aggregate_records", "Sums.", "hr-tools", "acme_hr"),
-                  new JarInspector.Tool("export_payslips", "Exports.", "payroll", "acme_hr")),
+                  new JarInspector.Tool("read_records", "Reads.", "hr-tools", "acme_hr", null),
+                  new JarInspector.Tool("aggregate_records", "Sums.", "hr-tools", "acme_hr", null),
+                  new JarInspector.Tool("export_payslips", "Exports.", "payroll", "acme_hr", null)),
               List.of(),
               List.of(),
               "java"),
@@ -278,6 +278,7 @@ class BuildRulesTest {
               null,
               null,
               List.of(model("qwen", "qwen3.6"), model("granite", "granite4.1:3b")),
+              null,
               null,
               null));
 

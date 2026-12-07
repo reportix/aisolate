@@ -54,6 +54,7 @@ Every app answers actuator (health for the kubelet, `/actuator/prometheus` for a
 | `AISOLATE_BUILDER_MAX_PUBLISHED` | `20` | The published built versions one airlock may have, an Invalid one included; an approval past it is refused (`platform.builder.maxPublished`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_IDLE_DAYS` | `7` | The days a draft may run without an exchange or a tool call before the backend stops it; a version awaiting approval is not stopped (`platform.builder.idleDays`). At least 1, or the backend does not start |
 | `AISOLATE_BUILDER_MAX_PROMPT_CHARS` | `8000` | The longest prompt a builder may write, in characters (`platform.builder.maxPromptChars`). At least 1, or the backend does not start |
+| `AISOLATE_LENDING_MAX_AIRLOCKS` | `8` | The most airlocks one version may borrow tools from, the controller's `lending.maxAirlocks` ([Controller](#controller)) read by the backend, which refuses a deploy, and a version saved in the AIsolate UI, past it (`spec.tools hr-contracts/read_headcount: this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)`, [Documents](documents.md#a-deploys-refusals)). The chart sets both from `platform.lending.maxAirlocks`. At least 1, or the backend does not start (`aisolate.lending.max-airlocks: at least 1, not 0`). An older backend ignores it |
 | `AISOLATE_BUILDER_IDLE_INTERVAL` | `PT1H` | How often the backend looks for idle drafts, at start and then at this interval, an ISO-8601 duration. The chart sets no value for it |
 
 A value of any of the five `AISOLATE_CONVERSATIONS_` bounds below 1, and a `MAX_ANSWER_BYTES` above 16,777,216, stops the backend at start. A Python zip above 2 GiB is refused (the manifest reader takes no Zip64).
@@ -252,7 +253,7 @@ and at which address comes from the Airlocks and versions; a lending Secret give
 
 Making, changing or withdrawing a lending restarts no pod of either airlock and changes no Deployment, no ConfigMap and
 no version's revision (the `status.revision` of the `Space` and of every `Airlock` in it, their release's, does
-change). The kubelet refreshes a mounted Secret in place, so the files change within about a minute, not at once.
+change). The kubelet refreshes a mounted Secret in place, so the files change within about 90 seconds, not at once.
 What a lending leaves out is told in the `status.problems` of the lending Airlock and of the borrowing version
 ([Documents](documents.md#what-a-lending-leaves-out)). The lending airlock's pod serves what a lending lends at 8082
 (above); the borrowing airlock's pod calls it ([The borrowing side](#the-borrowing-side)).
@@ -262,7 +263,7 @@ What a lending leaves out is told in the `status.problems` of the lending Airloc
 The airlock pod of a chat version that lists a borrowed tool in its `spec.tools`
 ([Documents, A borrowed tool](documents.md#a-borrowed-tool)) reads `borrowed.json` at each exchange, once, as the
 exchange starts, and keeps nothing of it, of a list or of an answer for the next: a lending made, moved or withdrawn
-holds at the next exchange, and the kubelet's refresh of the Secret (about a minute) is the only delay. A version that
+holds at the next exchange, and the kubelet's refresh of the Secret (about 90 seconds) is the only delay. A version that
 lists no borrowed tool never reads the file. The file is read whole or not at all: it is the controller's, or the pod
 borrows nothing. Among what the reader checks, each entry's `url` must equal, exactly, the address its own `space`,
 `airlock` and `version` give, `http://<space>-<airlock>-<version>-airlock:8082/lending/mcp`. A file that names any other
@@ -365,7 +366,8 @@ is install-wide, not per airlock: with the default of 30, more than 30 airlock r
 not any airlock opens a door, and an install that needs more replicas raises the limit. The chart refuses it at render
 too.
 `lending.maxAirlocks`, the chart's `platform.lending.maxAirlocks` (default 8, at least 1): the most airlocks one
-version borrows tools from. The tools of the airlocks past it, counted in the order the version's `spec.tools` first
+version borrows tools from; the backend reads the same value as `AISOLATE_LENDING_MAX_AIRLOCKS`
+([Backend](#backend)). The tools of the airlocks past it, counted in the order the version's `spec.tools` first
 names them, are left out and told in the version's `status.problems`, and the others stay; a value below 1 refuses to
 bind and the controller does not start (`platform.lending.maxAirlocks is at least 1, not 0`); [Lending](#lending).
 `AISOLATE_CONTROLLER_AUDIT_INGESTKEY`, from the chart's Secret `audit-ingest`, is the key each airlock's ingest

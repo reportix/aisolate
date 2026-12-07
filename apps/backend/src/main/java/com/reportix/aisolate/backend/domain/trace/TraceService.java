@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -19,19 +18,32 @@ import tools.jackson.databind.node.MissingNode;
 
 /**
  * Monitoring's traces (docs/observability.md): the list is the audit trail's exchanges, scoped as
- * the audit is; a trace is its audit line and the spans the trace store holds for it. Without a
- * trace store every call is 404, as if the endpoints did not exist.
+ * the audit is; a trace is its audit line and the spans the trace store holds for it, of the spaces
+ * the caller reads. Without a trace store every call is 404, as if the endpoints did not exist.
  *
  * <p>A gateway call is one trace with two lines, its request line and, when the call ended, its
  * answer line: listed once, as its answer line, or as its request line with {@link #NO_ANSWER}
  * while no answer line is stored; read as its request line with its answer line beside it.
+ *
+ * <p>A lent call joins the borrowing exchange's trace: one trace id then names the exchange's line,
+ * in the borrowing space, and a line per lent call, in the lending space, and holds the spans of
+ * both airlocks' pods. Each caller is shown the lines of the spaces it reads, chosen here, and the
+ * spans of those spaces, which {@link SpanSpaces} tells, and nothing of the others.
  */
 @Service
-@Slf4j
 public class TraceService {
 
   /** The exchange span's trace id; nothing else reaches the trace store's path. */
   private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
+
+  /**
+   * The lines read for one trace. An exchange leaves its own and one per lent call, three at most
+   * as its tool calls are; a gateway call leaves two. Eight leaves room above both.
+   */
+  private static final int LINES = 8;
+
+  /** The line of a question at the chat, which stands for its trace. */
+  private static final String EXCHANGE = "exchange";
 
   /**
    * The outcome of a gateway call whose answer line is not stored: its pod stopped mid-call, or the
@@ -91,11 +103,14 @@ public class TraceService {
   }
 
   /**
-   * @param event its line: of a gateway call, its request line
+   * @param event its line: of a gateway call, its request line; of a joined trace, the exchange's,
+   *     or for a caller who reads the lending space alone, its newest lent call's
    * @param answer a gateway call's answer line; null when none is stored, and on any other trace
-   * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace; {@code
-   *     unavailable} when it did not answer
-   * @param steps the span tree; null unless held
+   * @param spansStatus {@code held}; {@code gone} when the store no longer holds the trace, holds
+   *     more spans of it than the backend reads ({@link JaegerClient}), or holds no span of it the
+   *     caller is shown, or when the tree of those spans is deeper than {@value
+   *     TraceTree#MAX_DEPTH} levels; {@code unavailable} when it did not answer
+   * @param steps the span tree of the spans the caller is shown; null unless held
    */
   public record Trace(
       AuditRepository.Row event,
@@ -110,14 +125,21 @@ public class TraceService {
   public Trace get(String traceId, List<String> spaces) {
     JaegerClient jaeger = store();
     if (!TRACE_ID.matcher(traceId).matches()) throw unknown();
-    // A pod gives each request a trace of its own: two lines at most, a gateway call's.
+    // A pod gives each request a trace of its own, which a lent call joins: newest first, and of
+    // the spaces the caller reads alone.
     List<AuditRepository.Row> lines =
         audit
-            .list(null, spaces, null, null, null, null, traceId, null, null, null, null, null, 2)
+            .list(
+                null, spaces, null, null, null, null, traceId, null, null, null, null, null, LINES)
             .events();
     if (lines.isEmpty()) throw unknown();
+    // The question stands for its trace, whichever pod's line arrived last
     AuditRepository.Row listed =
-        lines.stream().filter(TraceService::isRequest).findFirst().orElse(lines.getFirst());
+        lines.stream()
+            .filter(line -> EXCHANGE.equals(line.columns().event()))
+            .findFirst()
+            .or(() -> lines.stream().filter(TraceService::isRequest).findFirst())
+            .orElse(lines.getFirst());
     AuditRepository.Row answered =
         isRequest(listed)
             ? lines.stream().filter(line -> isAnswerTo(line, listed)).findFirst().orElse(null)
@@ -131,16 +153,11 @@ public class TraceService {
       return new Trace(event, answer, "unavailable", null);
     }
     if (spans == null) return new Trace(event, answer, "gone", null);
-    String space = event.columns().space();
-    // A pod writes its own audit lines: one naming another space's trace id gets no span of it.
-    if (!spans.stream()
-        .map(s -> s.tags().get("aisolate.space"))
-        .filter(Objects::nonNull)
-        .allMatch(space::equals)) {
-      log.warn("trace {}: spans of another space than its audit line's, {}", traceId, space);
-      return new Trace(event, answer, "gone", null);
-    }
-    return new Trace(event, answer, "held", TraceTree.of(spans));
+    // A tree deeper than the page is answered with is refused whole, as one over the span cap is
+    List<TraceTree.Step> steps = TraceTree.of(SpanSpaces.shown(spans, spaces)).orElse(List.of());
+    // None of it is the caller's: a line naming another space's trace id gets no span of it
+    if (steps.isEmpty()) return new Trace(event, answer, "gone", null);
+    return new Trace(event, answer, "held", steps);
   }
 
   private static boolean isRequest(AuditRepository.Row line) {

@@ -9,6 +9,7 @@ import com.reportix.aisolate.backend.domain.airlock.DataSourceFormDTO;
 import com.reportix.aisolate.backend.domain.airlock.DataSourceSecrets;
 import com.reportix.aisolate.backend.domain.airlock.InvalidFormException;
 import com.reportix.aisolate.backend.domain.airlock.LlmFormDTO;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.domain.space.Space;
 import com.reportix.aisolate.backend.domain.space.SpaceRepository;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
@@ -28,7 +29,8 @@ import org.springframework.transaction.support.TransactionOperations;
  * The install's LLMs and data sources, the admin's: every space inherits them. A write is a row,
  * then the Global the cluster gets; a data source's credentials and a model's API key become a
  * Secret owned by the Global resource, as a space's are owned by its Space. Messages name the field
- * alone: the form is one row.
+ * alone: the form is one row. A model may answer a version that borrows, so each write of one marks
+ * its transaction for the lending record ({@link LendingRecord#changed}).
  */
 @Service
 @RequiredArgsConstructor
@@ -40,6 +42,7 @@ public class GlobalService {
   private final AirlockService airlockService;
   private final DataSourceSecrets secrets;
   private final ClusterSyncService clusterSync;
+  private final LendingRecord record;
   private final TransactionOperations transactions;
 
   public List<GlobalLlm> llms() {
@@ -68,6 +71,7 @@ public class GlobalService {
         throw new ConflictException("id", "a model " + llm.id() + " already exists");
       }
       globals.insertLlm(llm, actor);
+      record.changed();
       storeLlmKey(rows);
       return llm(llm.id());
     });
@@ -98,6 +102,7 @@ public class GlobalService {
       List<LlmFormDTO> before = List.of(stored.toRow());
       one(() -> secrets.requireValid(owner(), LlmFormDTO.validate(rows), rows, before));
       globals.updateLlm(llm);
+      record.changed();
       storeLlmKey(rows);
       GlobalLlm saved = llm(id);
       secrets.publishReplaced(before, List.of(saved.toRow()));
@@ -117,6 +122,7 @@ public class GlobalService {
               before.spec().llms().stream().filter(llm -> !llm.id().equals(id)).toList(),
               before.spec().dataSources()));
       globals.deleteLlm(id);
+      record.changed();
       secrets.publishReplaced(List.of(stored.toRow()), List.<LlmFormDTO>of());
     });
   }

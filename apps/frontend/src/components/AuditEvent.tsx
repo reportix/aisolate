@@ -34,6 +34,7 @@ import {
   isSealed,
   outcomeLabel,
   outcomeOf,
+  toolErrorLabel,
   tokens,
   utc,
 } from "@/lib/audit";
@@ -113,6 +114,11 @@ function AirlockEventView({
             <DefinitionRow label="Tool">
               <Mono value={call?.name ?? ""} />
             </DefinitionRow>
+            {e.borrower && (
+              <DefinitionRow label="Lent to">
+                <Mono value={`${e.borrower.space}/${e.borrower.airlock}`} />
+              </DefinitionRow>
+            )}
             <DefinitionRow label="Data source">
               <Mono value={call?.data_source ?? ""} />
             </DefinitionRow>
@@ -146,9 +152,12 @@ function AirlockEventView({
       ) : doorRefusal ? (
         <Section title="Request">
           <p className="px-4 py-3 text-sm leading-7 text-ink-secondary">
-            {isSurelyDoorRefusal(e)
-              ? "Refused at the tools' door"
-              : "Refused at the tools' door or at a gateway: a refusal of either names no question and no call"}
+            {e.borrower
+              ? // The lending entry refuses on its own: the door of the airlock that lends is not the borrower's.
+                `Refused at the lending entry, not at the door, for a call from ${e.borrower.space}/${e.borrower.airlock}`
+              : isSurelyDoorRefusal(e)
+                ? "Refused at the tools' door"
+                : "Refused at the tools' door or at a gateway: a refusal of either names no question and no call"}
           </p>
           {opened?.status === "unreadable" && (
             <p className="px-4 pb-3 text-sm leading-7 text-ink-secondary">{UNREADABLE}</p>
@@ -206,13 +215,30 @@ function AirlockEventView({
               {e.tools.length === 0 && <EmptyRow cols={3}>No tool was called.</EmptyRow>}
               {e.tools.map((t, i) => (
                 <Tr key={i}>
-                  <Td className="whitespace-normal">{callOf(t, sealed)}</Td>
+                  <Td className="whitespace-normal">
+                    {callOf(t, sealed)}
+                    {t.lender && (
+                      <span className="block text-xs text-ink-tertiary">
+                        {`lent by ${t.lender.space ? `${t.lender.space}/` : ""}${t.lender.airlock}`}
+                      </span>
+                    )}
+                    {t.lender && t.error && (
+                      <span className="block text-xs text-error">{toolErrorLabel(t.error)}</span>
+                    )}
+                  </Td>
                   <Td>{t.data_source ?? "—"}</Td>
                   <Td>{t.rows ?? "—"}</Td>
                 </Tr>
               ))}
             </tbody>
           </Table>
+          {(e.unavailable?.length ?? 0) > 0 && (
+            <ul className="grid gap-0.5 border-t border-hairline px-4 py-3 text-sm text-ink-secondary">
+              {e.unavailable?.map((u, i) => (
+                <li key={i}>{`${u.name}: ${toolErrorLabel(u.error)}`}</li>
+              ))}
+            </ul>
+          )}
         </Section>
       )}
       <Section title="Details">

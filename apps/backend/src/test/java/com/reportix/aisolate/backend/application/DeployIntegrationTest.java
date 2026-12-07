@@ -1,6 +1,8 @@
 package com.reportix.aisolate.backend.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.reportix.aisolate.backend.BackendApplication;
 import com.reportix.aisolate.backend.domain.deploy.PythonArtifacts;
@@ -13,6 +15,7 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,9 +27,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -89,10 +96,52 @@ class DeployIntegrationTest {
             handlers: []
       """;
 
+  /** The borrowing airlock's space, and the airlock, as the lending design names them. */
+  private static final String PLANNING = "/v1/spaces/planning";
+
+  private static final String BORROWER = PLANNING + "/airlocks/workforce-cost";
+
+  /** What the deploy puts before each sentence on workforce-cost's v1. */
+  private static final String COST_V1 = "aisolate.yaml: AirlockVersion workforce-cost-v1: ";
+
+  /** hr-contracts__ and 50 characters: the model sees 64, the most it takes. */
+  private static final String LONGEST = "t".repeat(50);
+
+  /** One character more: the model would see 65. */
+  private static final String TOO_LONG = LONGEST + "t";
+
+  /** MCP takes a dot in a tool's name; the models do not. */
+  private static final String DOTTED = "read.contract_terms";
+
+  /** The lending airlocks' code: the contract tools, and the names the models cannot take. */
+  private static final byte[] CONTRACTS_JAR =
+      PluginJars.buildPluginJar(
+          plugin(
+              "ContractTools",
+              List.of("read_contract_terms", "fetch_salary", LONGEST, TOO_LONG, DOTTED)));
+
+  /** workforce-cost's code: its own tool, and one named as the model would see one borrowed. */
+  private static final byte[] COST_JAR =
+      PluginJars.buildPluginJar(
+          plugin("CostTools", List.of("estimate_cost", "hr-contracts__read_contract_terms")));
+
+  /**
+   * Every face of a tool that is not lent answers this, the name read as {@code X}: the whole body,
+   * so nothing in it tells one face from another, a time or an id of the request included.
+   */
+  private static final String NOT_LENT =
+      "{\"detail\":\"invalid form\",\"status\":400,\"title\":\"Bad Request\",\"errors\":[\""
+          + COST_V1
+          + "spec.tools X is not lent to this airlock\"]}";
+
   private final String jasmine = Tokens.forOperator("jasmine", "password");
   private final String rita = Tokens.forOperator("andrew", "password");
 
+  /** Whether {@link #lenders} has run: once, whichever of its tests comes first. */
+  private boolean lendersReady;
+
   @LocalServerPort int port;
+  @Autowired JdbcClient db;
 
   /**
    * The AIsolate UI's part, the admin's: the spaces with their roles, jasmine the developer of
@@ -694,6 +743,362 @@ class DeployIntegrationTest {
     // Assert
     assertThat(response.statusCode()).isEqualTo(400);
     assertThat(errors(response)).anySatisfy(error -> assertThat(error).startsWith(expected));
+  }
+
+  @Test
+  @Order(28)
+  void givenALendingNamingAToolTheVersionLacks_whenDeployed_thenTheDesignsSentence() {
+    // Arrange: one deploy creates hr-contracts and its v2, and lends a tool v2 does not list
+    String project = contractsProject("read_payroll");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, DEPLOY, PROJECT_JAR, project);
+
+    // Assert: checked once v2 is saved, and refused whole: no airlock, no version
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "Airlock hr-contracts: lending.to[0].tools read_payroll is not a tool of version v2");
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts").statusCode()).isEqualTo(404);
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts/versions/v2").statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
+  @Order(29)
+  void givenAProjectThatCreatesAVersionAndLendsIt_whenDeployed_thenSaved() {
+    // Arrange: the same deploy, lending a tool v2 lists
+    String project = contractsProject("read_records");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, DEPLOY, PROJECT_JAR, project);
+
+    // Assert: one deploy may create a version and lend it
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode body = JSON.readTree(response.body());
+    assertThat(body.path("airlock").path("created").asBoolean()).isTrue();
+    assertThat(body.path("version").path("created").asBoolean()).isTrue();
+    assertThat(JSON.readTree(get(jasmine, SPACE + "/airlocks/hr-contracts").body()).path("lending"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"version\":\"v2\",\"to\":[{\"space\":\"planning\",\"airlock\":\"workforce-cost\","
+                    + "\"tools\":[\"read_records\"]}]}"));
+    assertThat(get(jasmine, SPACE + "/airlocks/hr-contracts/versions/v2").statusCode())
+        .isEqualTo(200);
+  }
+
+  static Stream<Arguments>
+      givenABorrowedToolThatIsNotLent_whenDeployed_thenTheSameAnswerWhateverTheReason() {
+    return Stream.of(
+        arguments(named("no airlock of that id anywhere", "ghost/read_contract_terms")),
+        arguments(named("no such tool of the airlock", "hr-contracts/no_such_tool")),
+        arguments(named("lent to another airlock alone", "hr-contracts/fetch_salary")),
+        arguments(
+            named(
+                "lent to an airlock of that id in another space", "hr-other/read_contract_terms")),
+        arguments(named("lent, its lending version a built draft", "hr-draft/read_contract_terms")),
+        arguments(
+            named(
+                "lent, its lending version a stopped built version",
+                "hr-stopped/read_contract_terms")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @Order(30)
+  @MethodSource
+  void givenABorrowedToolThatIsNotLent_whenDeployed_thenTheSameAnswerWhateverTheReason(
+      String name) {
+    // Arrange
+    lenders();
+
+    // Act
+    HttpResponse<String> response = deployCost("v1", List.of("estimate_cost", name));
+
+    // Assert: one sentence, and the answer tells this face from another by the name alone
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(COST_V1 + "spec.tools " + name + " is not lent to this airlock");
+    assertThat(response.body().replace(name, "X")).isEqualTo(NOT_LENT);
+    assertThat(get(jasmine, BORROWER + "/versions/v1").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  @Order(31)
+  void givenALentTool_whenDeployed_thenSavedAsWritten() {
+    // Arrange: hr-contracts lends v3's read_contract_terms to planning's workforce-cost
+    lenders();
+    List<String> tools = List.of("estimate_cost", "hr-contracts/read_contract_terms");
+
+    // Act: v2, so that every refusal's test finds no v1, whatever ran before it
+    HttpResponse<String> response = deployCost("v2", tools);
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode version = JSON.readTree(get(jasmine, BORROWER + "/versions/v2").body());
+    assertThat(strings(version.path("form").path("tools"))).isEqualTo(tools);
+  }
+
+  @Test
+  @Order(32)
+  void givenNineLendingAirlocks_whenDeployed_thenTheWholeVersionIsRefused() {
+    // Arrange: hr-lender-1 to 9 each lend read_contract_terms and fetch_salary to workforce-cost
+    lenders();
+    List<String> tools = new ArrayList<>(List.of("estimate_cost"));
+    for (int i = 1; i <= 8; i++) {
+      tools.add("hr-lender-" + i + "/read_contract_terms");
+    }
+    tools.add("hr-lender-9/read_contract_terms");
+    tools.add("hr-lender-9/fetch_salary");
+
+    // Act
+    HttpResponse<String> response = deployCost("v1", tools);
+
+    // Assert: the ninth airlock's tools, each lent, are past the limit, and the eight go with them
+    String past = ": this version borrows from more than 8 airlocks (platform.lending.maxAirlocks)";
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            COST_V1 + "spec.tools hr-lender-9/read_contract_terms" + past,
+            COST_V1 + "spec.tools hr-lender-9/fetch_salary" + past);
+    assertThat(get(jasmine, BORROWER + "/versions/v1").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  @Order(33)
+  void givenBorrowedNamesTheModelsCannotTake_whenDeployed_thenEachSentence() {
+    // Arrange: hr-contracts lends each of them; workforce-cost's code has a tool named as the model
+    // would see hr-contracts/read_contract_terms
+    lenders();
+    List<String> tools =
+        List.of(
+            "estimate_cost",
+            "hr-contracts__read_contract_terms",
+            "hr-contracts/" + LONGEST,
+            "hr-contracts/" + TOO_LONG,
+            "hr-contracts/" + DOTTED,
+            "hr-contracts/read_contract_terms");
+
+    // Act
+    HttpResponse<String> response = deployCost("v1", tools);
+
+    // Assert: 64 characters pass; nothing is saved
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            COST_V1
+                + "spec.tools hr-contracts/"
+                + TOO_LONG
+                + ": the model would see it as hr-contracts__"
+                + TOO_LONG
+                + ", longer than 64 characters",
+            COST_V1
+                + "spec.tools hr-contracts/read.contract_terms: the model would see it as"
+                + " hr-contracts__read.contract_terms, which holds a character outside A-Z a-z 0-9"
+                + " _ -",
+            COST_V1
+                + "spec.tools hr-contracts/read_contract_terms: the model would see it as"
+                + " hr-contracts__read_contract_terms, the name of another tool of this version");
+    assertThat(get(jasmine, BORROWER + "/versions/v1").statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  @Order(34)
+  void givenALendingThatDoesNotHold_whenADeployUpdatesTheAirlock_thenTheAirlockStaysAsItWas() {
+    // Arrange: hr-other lends v1's read_contract_terms; the file lends a tool v1 lacks
+    lenders();
+    String airlock = SPACE + "/airlocks/hr-other";
+    JsonNode before = JSON.readTree(get(jasmine, airlock).body());
+    int versionBefore =
+        JSON.readTree(get(jasmine, airlock + "/versions/v1").body()).path("revision").asInt();
+    String project =
+        lenderProject(
+            "hr-other",
+            "v1",
+            "{version: v1, to: [{space: sales, airlock: workforce-cost, tools: [read_payroll]}]}");
+
+    // Act
+    HttpResponse<String> response = deploy(jasmine, DEPLOY, CONTRACTS_JAR, project);
+
+    // Assert: the airlock's save and the version's roll back with the refusal
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+    assertThat(errors(response))
+        .containsExactly(
+            "Airlock hr-other: lending.to[0].tools read_payroll is not a tool of version v1");
+    JsonNode after = JSON.readTree(get(jasmine, airlock).body());
+    assertThat(after.path("lending")).isEqualTo(before.path("lending"));
+    assertThat(after.path("revision")).isEqualTo(before.path("revision"));
+    assertThat(after.path("updated_at")).isEqualTo(before.path("updated_at"));
+    assertThat(
+            JSON.readTree(get(jasmine, airlock + "/versions/v1").body()).path("revision").asInt())
+        .isEqualTo(versionBefore);
+  }
+
+  /**
+   * planning and its workforce-cost, and the airlocks of deploy-lab that lend to it, or seem to:
+   * hr-contracts lends v3's read_contract_terms and the names the models cannot take to it, and
+   * fetch_salary to planning's other; hr-other lends to an airlock of the same id in sales;
+   * hr-draft and hr-stopped name a built version that lends nothing, a draft and a stopped one;
+   * hr-lender-1 to 9 each lend it two tools. hr-contracts may be there already, as the lending
+   * tests above leave it: the deploy replaces its block whole.
+   */
+  private void lenders() {
+    if (lendersReady) {
+      return;
+    }
+    create(
+        "/v1/spaces",
+        """
+        {"id":"planning","name":"Planning","llms":[{"id":"granite","provider":"ollama","url":"http://ollama:11434","model":"granite4.1:8b"}],
+         "developers":["jasmine@example.com"],
+         "data_sources":[{"id":"acme_hr","url":"jdbc:postgresql://acme-db:5432/hr",
+                          "secret_ref":"planning-ds-acme-hr-abc123"}]}
+        """);
+    create(PLANNING + "/airlocks", "{\"id\":\"workforce-cost\",\"name\":\"Workforce cost\"}");
+    lend(
+        "hr-contracts",
+        "v3",
+        "{version: v3, to: [{space: planning, airlock: workforce-cost, tools: [read_contract_terms,"
+            + " "
+            + String.join(", ", LONGEST, TOO_LONG, DOTTED)
+            + "]}, {space: planning, airlock: other, tools: [fetch_salary]}]}");
+    lend(
+        "hr-other",
+        "v1",
+        "{version: v1, to: [{space: sales, airlock: workforce-cost, tools:"
+            + " [read_contract_terms]}]}");
+    for (String airlock : List.of("hr-draft", "hr-stopped")) {
+      lend(airlock, "v1", null);
+      // As a builder leaves it once stopped: a stopped version keeps its testers for a restart.
+      db.sql(
+              "INSERT INTO airlock_versions (airlock_id, version, definition, built_from, built_by,"
+                  + " state, testers, running_since) VALUES (?, 'b1', '{\"llm\":\"granite\","
+                  + "\"tools\":[\"read_contract_terms\"]}'::jsonb, 'v1', 'builder@example.com',"
+                  + " 'stopped', '[\"builder@example.com\"]'::jsonb, now())")
+          .params(airlock)
+          .update();
+      // A lending may name a stopped built version, which lends nothing while it runs nothing.
+      lend(airlock, "v1", lendsToCost("b1", "read_contract_terms"));
+    }
+    // Restarted, it is its builder's draft again, which answers its testers alone.
+    db.sql(
+            "UPDATE airlock_versions SET state = 'draft', running_since = now()"
+                + " WHERE airlock_id = 'hr-draft' AND version = 'b1'")
+        .update();
+    for (int i = 1; i <= 9; i++) {
+      lend("hr-lender-" + i, "v1", lendsToCost("v1", "read_contract_terms, fetch_salary"));
+    }
+    lendersReady = true;
+  }
+
+  /** jasmine's deploy of a lending airlock into deploy-lab with the contract tools. */
+  private void lend(String airlock, String version, String lending) {
+    HttpResponse<String> deployed =
+        deploy(jasmine, DEPLOY, CONTRACTS_JAR, lenderProject(airlock, version, lending));
+    assertThat(deployed.statusCode()).as(deployed.body()).isEqualTo(200);
+  }
+
+  /** A lending block, in the file's flow style, of these tools to planning's workforce-cost. */
+  private static String lendsToCost(String version, String tools) {
+    return "{version: "
+        + version
+        + ", to: [{space: planning, airlock: workforce-cost, tools: ["
+        + tools
+        + "]}]}";
+  }
+
+  /**
+   * A lending airlock's Airlock with this block (none when null) and its version listing every
+   * contract tool.
+   */
+  private static String lenderProject(String airlock, String version, String lending) {
+    return airlockOf(airlock, lending == null ? "" : "  lending: " + lending + "\n")
+        + """
+        apiVersion: aisolate.dev/v1
+        kind: AirlockVersion
+        metadata: {name: %1$s-%2$s}
+        spec:
+          airlock: %1$s
+          version: %2$s
+          llm: granite
+          prompt: Answer from the contracts.
+          tools: [read_contract_terms, fetch_salary, %3$s]
+        """
+            .formatted(airlock, version, String.join(", ", LONGEST, TOO_LONG, DOTTED));
+  }
+
+  /** jasmine's deploy of workforce-cost's version in planning, listing these tools. */
+  private HttpResponse<String> deployCost(String version, List<String> tools) {
+    String documents =
+        """
+        apiVersion: aisolate.dev/v1
+        kind: AirlockVersion
+        metadata: {name: workforce-cost-%1$s}
+        spec:
+          airlock: workforce-cost
+          version: %1$s
+          llm: granite
+          prompt: Estimate what the workforce costs.
+          tools: [%2$s]
+        """
+            .formatted(version, String.join(", ", tools));
+    return deploy(jasmine, PLANNING + "/deploy", COST_JAR, documents);
+  }
+
+  /** A plugin publishing these tools, which read acme_hr as the HR tools do. */
+  private static PluginJars.Plugin plugin(String className, List<String> tools) {
+    StringBuilder published = new StringBuilder();
+    for (String tool : tools) {
+      published
+          .append(published.isEmpty() ? "" : ",\n")
+          .append("new Tool(\"")
+          .append(tool)
+          .append("\", \"The ")
+          .append(tool)
+          .append(" tool.\", Map.of(), null)");
+    }
+    return new PluginJars.Plugin(
+        "com.example.lending." + className,
+        """
+        package com.example.lending;
+
+        import com.reportix.aisolate.sdk.*;
+        import java.util.List;
+        import java.util.Map;
+
+        public class %1$s implements ToolPlugin {
+          public String name() {
+            return "%1$s";
+          }
+
+          public String dataSource() {
+            return "acme_hr";
+          }
+
+          public List<Entity> entities() {
+            return List.of();
+          }
+
+          public List<Tool> tools() {
+            return List.of(%2$s);
+          }
+        }
+        """
+            .formatted(className, published));
+  }
+
+  /** hr-contracts' Airlock lending v2's {@code tool} to planning's workforce-cost, and its v2. */
+  private static String contractsProject(String tool) {
+    return airlockOf(
+            "hr-contracts",
+            "  lending:\n"
+                + "    version: v2\n"
+                + "    to:\n"
+                + "      - {space: planning, airlock: workforce-cost, tools: ["
+                + tool
+                + "]}\n")
+        + versionOf("hr-contracts")
+            .replace("{name: hr-contracts-v1}", "{name: hr-contracts-v2}")
+            .replace("version: v1", "version: v2");
   }
 
   /** The project file's version for another airlock: the same code and settings. */

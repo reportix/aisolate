@@ -109,9 +109,31 @@ pod's `lending` span, its `admission`, its `tool` span and the tool server's spa
 trace, and the `trace_id` of the borrowing exchange's line and of the lending airlock's line for that call are one.
 The span holds no secret, no token, no argument and no row: the lending's secret is in no span.
 
-The trace page of such an exchange, in the AIsolate UI, answers `spans_status` `gone` while the trace holds the spans of
-a second space, as a lending between two spaces makes it: the page reads a trace as one space's ([API, Traces](api.md#get-v1tracestrace_id)).
-What each team sees of a joined trace is a later release's.
+The trace page of such an exchange, in the AIsolate UI, reads the joined trace for the caller
+([API, Traces](api.md#get-v1tracestrace_id)). The trace holds the spans of both airlocks' pods, in one space or two, and
+no team is shown the other's: a span is shown to a caller who reads its space.
+
+- **The audit lines.** The page reads at most 8 lines of the trace among the spaces the caller reads, and shows the
+  exchange's line when it is among them, else the gateway request's, else the newest. A developer of the lending space
+  alone, who reads no exchange line, is shown the lending airlock's newest lent call's.
+- **A span's space** is its own `aisolate.space`; else the space of the tagged spans that first meet it from below
+  within its own process, walking down only through untagged spans of the same process (an airlock pod's HTTP span,
+  which is untagged, takes its `exchange`, `lending` or `door` span's); else its parent's space (the tool server's
+  spans, which carry no tag). A span whose tagged descendants of its own process disagree, and an untagged span with no
+  process in a trace of more than one space, fail closed: they are shown only to a reader of every space in the trace.
+- **What each team sees.** The caller is shown the spans of the spaces it reads and nothing of the others. A kept span
+  whose parent was dropped is a root of the tree.
+- **`gone`** means nothing is left to show for the caller or the store no longer holds the trace; the two look alike.
+  The backend reads at most 2,000 spans of a trace and 8 MiB of the store's answer, and shows a tree of 200 levels at
+  most: a trace over any of them is `gone`, never cut short. Real exchanges have tens of spans, a few levels deep.
+
+The rule rests on the pod: Java pods set no `service.instance.id`, so Jaeger may merge every Java airlock pod of a trace
+into one process, and then a span's space is met at the first tagged span below it, and span ids are not known outside
+their pod ([Security, Residual risks](security.md#residual-risks)).
+
+The Tracing tab names the two kinds of span lending adds: the lending airlock's root, `lending <space>/<airlock>`, as
+kind `lending` ("Lending entry · <space>/<airlock>"), and the borrowing exchange's `borrowed tools` span, as kind
+`borrowed` ("Borrowed tools"). A borrowed call is a `tool <airlock>/<tool>` step.
 
 ### What a request in OpenAI's format shows
 

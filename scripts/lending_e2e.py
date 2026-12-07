@@ -1,6 +1,6 @@
-# The lendings an end-to-end run writes on an install, reads back and waits for, shared by scripts/e2e-lending-entry.py
-# and scripts/e2e-borrowing.py, which import it from their own directory (Python puts a script's directory first on its
-# path). Nothing here runs on its own.
+# The lendings an end-to-end run writes on an install, reads back and waits for, shared by scripts/e2e-lending-entry.py,
+# scripts/e2e-borrowing.py and scripts/e2e-lending.py, which import it from their own directory (Python puts a script's
+# directory first on its path). Nothing here runs on its own.
 #
 # A lending lives in spec.lending of the lending Airlock: {version, to: [{space, airlock, tools}]}, one entry per
 # borrowing airlock, by its space and id. A run writes it with kubectl patch --type merge over the resourceVersion it
@@ -10,13 +10,18 @@
 # reading again what it waits for, every few seconds, up to REFRESH seconds: the kubelet refreshes a pod's Secret files
 # in its own time. On an install with the backend, the backend writes each Airlock whole at each resync
 # (AISOLATE_CLUSTER_RESYNC, five minutes by default), which drops a lending written by hand: a wait that needs the
-# lending to stand says so with Dropped.
+# lending to stand says so with Dropped. A run that writes its lendings through the backend instead
+# (scripts/e2e-lending.py) waits on what the controller made of them: each version's lending Secret, read through
+# kubectl (Lendings.files, which keeps a secret's SHA-256 alone), until they agree (agree, parted), then the kubelet's
+# time (Lendings.settle).
 #
 # Every token the run holds goes into HIDDEN, and whatever a run prints goes through scrub(), which also replaces
 # anything of a lending secret's form: no token and no secret is printed. LOG holds what a step did, printed only when
 # it fails.
 # Checked with uvx ruff@0.17.6 check scripts/.
 import asyncio
+import base64
+import hashlib
 import json
 import re
 import subprocess
@@ -33,6 +38,8 @@ REFRESH = 120
 KUBELET = 90
 # How many times a patch of an Airlock is tried when something wrote the Airlock since it was read
 CONFLICTS = 5
+# How many times Lendings.settle waits again when the lending Secrets changed while the pods read them
+SETTLES = 3
 # The Airlock resource definition, as this repository's crds/airlocks.yaml names it, which holds spec.lending; the
 # chart's copy is a release's, and an install keeps the one it was first installed with
 CRD = "airlocks.aisolate.dev"
@@ -195,6 +202,52 @@ def withdrawal_patch(airlock: dict, borrowers: list[Version]) -> dict | None:
             "spec": {"lending": {"version": lending.get("version"), "to": rest} if rest else None}}
 
 
+def lending_files(secret: dict) -> dict:
+    """What a version's lending Secret says (its object as kubectl get secret -o json gives it; {} for none): by lending
+    airlock, what borrowed.json names (space, version, url, tools and the SHA-256 of the secret, never the secret), and
+    by borrowing airlock, what lent.json names (space, tools and the hash it holds). Raises Failed, naming the Secret
+    and nothing of its content, when the two files cannot be read."""
+    data = secret.get("data") or {}
+    try:
+        borrowed = json.loads(base64.b64decode(data.get("borrowed.json") or "e30="))
+        lent = json.loads(base64.b64decode(data.get("lent.json") or "e30="))
+    except (ValueError, TypeError):
+        # Its content is never shown: it holds the secrets
+        raise Failed(f"the lending Secret {(secret.get('metadata') or {}).get('name')} holds no readable borrowed.json "
+                     "and lent.json") from None
+    named: dict = {"borrowed": {}, "lent": {}}
+    for entry in borrowed.get("from") or [] if isinstance(borrowed, dict) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("secret"), str):
+            named["borrowed"][entry.get("airlock")] = {
+                "space": entry.get("space"), "version": entry.get("version"), "url": entry.get("url"),
+                "tools": entry.get("tools"),
+                "hash": hashlib.sha256(entry["secret"].encode("ascii", "replace")).hexdigest()}
+    for entry in lent.get("to") or [] if isinstance(lent, dict) else []:
+        if isinstance(entry, dict):
+            named["lent"][entry.get("airlock")] = {"space": entry.get("space"), "tools": entry.get("tools"),
+                                                   "hash": entry.get("secretSha256")}
+    return named
+
+
+def agree(view: dict, lender: Version, borrower: Version, tool: str) -> bool:
+    """Whether the lending Secrets, as ``view`` holds them by version path (Lendings.files), agree on the lending of the
+    tool by the lending version to the borrowing one: the borrowing version's borrowed.json names the lending version at
+    its address with the tool, and the lending version's lent.json names the borrowing airlock with the tool and the
+    hash of that same secret."""
+    taken = ((view.get(borrower.path) or {}).get("borrowed") or {}).get(lender.airlock) or {}
+    given = ((view.get(lender.path) or {}).get("lent") or {}).get(borrower.airlock) or {}
+    return ((taken.get("space"), taken.get("version"), taken.get("url")) == (lender.space, lender.name, lender.url)
+            and tool in (taken.get("tools") or []) and given.get("space") == borrower.space
+            and tool in (given.get("tools") or []) and given.get("hash") == taken.get("hash"))
+
+
+def parted(view: dict, lender: Version, borrower: Version) -> bool:
+    """Whether neither lending Secret names the other side: the borrowing version's borrowed.json has no lending of
+    that airlock, and the lending version's lent.json no entry for the borrowing airlock."""
+    return (lender.airlock not in ((view.get(borrower.path) or {}).get("borrowed") or {})
+            and borrower.airlock not in ((view.get(lender.path) or {}).get("lent") or {}))
+
+
 class Kube:
     """kubectl in the install's namespace and kube context, each command logged; what it writes on standard output is
     the caller's to show or keep to itself."""
@@ -351,3 +404,37 @@ class Lendings:
             if time.monotonic() - started > REFRESH:
                 raise Failed(failure(left))
             await asyncio.sleep(every)
+
+    async def files(self, v: Version) -> dict:
+        """What the version's lending Secret says (lending_files), read through kubectl and not logged: the secrets
+        themselves never leave this method, only their hashes. A version without the Secret says nothing."""
+        try:
+            text = await self.kube.run("get", "secret", v.lending_secret, "-o", "json", "--ignore-not-found",
+                                       quiet=True)
+        except Failed as failure:
+            raise Failed(f"the lending Secret {v.lending_secret} could not be read: {failure}") from None
+        if not text.strip():
+            return lending_files({})
+        try:
+            return lending_files(json.loads(text))
+        except ValueError:
+            raise Failed(f"kubectl answered no JSON for the lending Secret {v.lending_secret}") from None
+
+    async def settle(self, read, pending, failure) -> float:
+        """Waits until ``pending`` finds nothing left in what ``read`` gives (wait_for, read every 2 s), reads it again
+        and, when that reading too leaves nothing pending, waits the kubelet's KUBELET seconds and reads once more:
+        whatever the pods' files held KUBELET seconds ago they read now, so the wait is over when that reading, which
+        agreed, has not changed meanwhile. It begins again when it did, or when the reading after wait_for no longer
+        agreed, SETTLES times at most: it never settles on Secrets that disagree. The seconds it took."""
+        started = time.monotonic()
+        for _ in range(SETTLES):
+            await self.wait_for(read, pending, failure, every=2)
+            before = await read()
+            if pending(before):
+                log("the lending Secrets changed as soon as they agreed: waited for again")
+                continue
+            await asyncio.sleep(KUBELET)
+            if await read() == before:
+                return time.monotonic() - started
+            log("the lending Secrets changed while the pods read them: waited for again")
+        raise Failed(f"the lending Secrets did not hold still over {SETTLES} waits of {KUBELET} s")

@@ -33,6 +33,7 @@ final class CreateCommand implements Callable<Integer> {
   enum Template {
     company_hr("hr-contracts", null),
     company_sales("sales", null),
+    company_planning("workforce-cost", null),
     // One airlock per audited company: no default names a company.
     auditor(null, "%s: the books, contracts, board minutes and policies, for its auditors."),
     hospital("cardiology", "%s: the department's part of the one health record, for its doctors.");
@@ -153,8 +154,8 @@ final class CreateCommand implements Callable<Integer> {
       names = {"-a", "--airlock"},
       description =
           "The airlock the project deploys, written into aisolate.yaml (default: the"
-              + " template's: hr-contracts, sales, cardiology; auditor has none, one airlock per"
-              + " company).")
+              + " template's: hr-contracts, sales, workforce-cost, cardiology; auditor has none,"
+              + " one airlock per company).")
   String airlock;
 
   @Option(

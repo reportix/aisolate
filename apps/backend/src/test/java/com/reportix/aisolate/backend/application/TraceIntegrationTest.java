@@ -30,11 +30,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Monitoring's traces end to end, against a stand-in trace store that answers as Jaeger does: the
@@ -52,6 +55,30 @@ class TraceIntegrationTest {
   /** The status the stand-in answers a trace id with; 200 and the recorded trace otherwise. */
   private static final Map<String, Integer> STORE_STATUS = new ConcurrentHashMap<>();
 
+  /** The recorded trace the stand-in answers a trace id with: jaeger-trace.json unless named. */
+  private static final Map<String, String> STORE_TRACE = new ConcurrentHashMap<>();
+
+  /** A trace a test made, which the stand-in answers its trace id with before any recorded one. */
+  private static final Map<String, byte[]> STORE_MADE = new ConcurrentHashMap<>();
+
+  /** The root of jaeger-trace-joined.json: the borrowing pod's HTTP span, which names no space. */
+  private static final String BORROWING_ROOT =
+      "http post /v1/spaces/{spaceId}/airlocks/{airlockId}/versions/{version}/chat";
+
+  /** The borrowing pod's spans of jaeger-trace-joined.json, each before its children. */
+  private static final String BORROWING =
+      BORROWING_ROOT
+          + ";exchange planning/workforce-cost;borrowed tools;tool"
+          + " hr-contracts/read_contract_terms";
+
+  /**
+   * The lending pod's spans of jaeger-trace-joined.json and its tool server's, each before its
+   * children: the lending entry's HTTP span first, which names no space either.
+   */
+  private static final String LENDING =
+      "http post /lending/mcp;lending hr-acme/hr-contracts;http POST /mcp;"
+          + "governed query read_contract_terms;sql hr";
+
   private static final HttpServer JAEGER = jaeger();
 
   @DynamicPropertySource
@@ -63,6 +90,7 @@ class TraceIntegrationTest {
 
   @LocalServerPort int port;
   @Autowired Connector auditIngestConnector;
+  @Autowired JdbcClient db;
 
   /** Each test's own airlock, so a list filtered by it holds that test's lines alone. */
   private final String airlock = "a" + UUID.randomUUID().toString().substring(0, 8);
@@ -140,19 +168,22 @@ class TraceIntegrationTest {
 
   @ParameterizedTest
   @CsvSource({
-    "hr-acme, 404, gone",
-    "hr-acme, 503, unavailable",
-    // The recorded spans name hr-acme: a line of another space naming that trace gets none
-    "other, 200, gone"
+    "andrew, hr-acme, 404, gone",
+    "andrew, hr-acme, 503, unavailable",
+    // The recorded spans are all hr-acme's, its pod's HTTP root as the exchange span under it is:
+    // a developer of planning reading that trace through a line of planning is left with none
+    "guest, planning, 200, gone"
   })
   void givenATraceTheStoreCannotShow_whenRead_thenTheAuditLineAndWhy(
-      String space, int storeStatus, String spansStatus) {
+      String username, String space, int storeStatus, String spansStatus) {
     // Arrange
+    joinedSpaces();
     String traceId = ingest(space);
     STORE_STATUS.put(traceId, storeStatus);
 
     // Act
-    HttpResponse<String> response = send("/v1/traces/" + traceId, admin());
+    HttpResponse<String> response =
+        send("/v1/traces/" + traceId, Tokens.forOperator(username, "password"));
 
     // Assert
     assertThat(response.statusCode()).isEqualTo(200);
@@ -160,6 +191,103 @@ class TraceIntegrationTest {
     assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
     assertThat(trace.path("steps").isNull()).isTrue();
     assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+  }
+
+  /**
+   * An exchange of planning that borrowed a tool of hr-acme: one trace id, the exchange's line in
+   * planning, the lent call's line in hr-acme, and the spans of both pods
+   * (jaeger-trace-joined.json). This is the test that fails when a team is shown a span of a space
+   * it does not read.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        // A developer of the borrowing space: its exchange, its pod's spans, its HTTP root among
+        // them, and nothing of the lending pod's, its HTTP span included
+        "guest | exchange | " + BORROWING_ROOT + " | " + BORROWING,
+        // A developer of the lending space: its pod's line, and its pod's spans alone, under the
+        // lending entry's HTTP span as the root, timed from its own start, not the exchange's
+        "jasmine | tool_call | http post /lending/mcp | " + LENDING,
+        // A developer of both, and the admin: the exchange's line and every span
+        "approver | exchange | " + BORROWING_ROOT + " | " + BORROWING + ";" + LENDING,
+        "andrew | exchange | " + BORROWING_ROOT + " | " + BORROWING + ";" + LENDING
+      })
+  void givenAJoinedTrace_whenReadByEachCaller_thenTheSpansOfTheSpacesItReadsAlone(
+      String username, String event, String root, String spans) {
+    // Arrange
+    joinedSpaces();
+    String traceId = ingestJoined();
+
+    // Act
+    HttpResponse<String> response =
+        send("/v1/traces/" + traceId, Tokens.forOperator(username, "password"));
+
+    // Assert
+    assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    JsonNode trace = JSON.readTree(response.body());
+    assertThat(trace.path("event").path("event").asString()).isEqualTo(event);
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("answer_event").isNull()).isTrue();
+    assertThat(trace.path("spans_status").asString()).isEqualTo("held");
+    JsonNode steps = trace.path("steps");
+    assertThat(steps).hasSize(1);
+    assertThat(steps.path(0).path("name").asString()).isEqualTo(root);
+    assertThat(steps.path(0).path("start_us").asLong()).isZero();
+    assertThat(names(steps)).containsExactly(spans.split(";"));
+  }
+
+  /**
+   * The backend reads 2000 spans of a trace at most: a trace with more is refused whole, never cut
+   * short, and its page reads gone with its audit line, as when the store no longer holds it.
+   */
+  @ParameterizedTest
+  @CsvSource({"2000, held", "2001, gone"})
+  void givenATraceOfManySpans_whenRead_thenGoneOverTheCap(int count, String spansStatus) {
+    // Arrange
+    String traceId = ingest("hr-acme");
+    STORE_MADE.put(traceId, made(count));
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
+    if (spansStatus.equals("held")) {
+      assertThat(trace.path("steps")).hasSize(1);
+      assertThat(trace.path("steps").path(0).path("children")).hasSize(count - 1);
+    } else {
+      assertThat(trace.path("steps").isNull()).isTrue();
+    }
+  }
+
+  /**
+   * A tree of 200 levels is answered whole, every level in a body the client reads to its end; one
+   * level more is gone, as a trace over the span cap is: deeper, the serializer would stop nesting
+   * after the 200 was sent and leave the page a body cut short.
+   */
+  @ParameterizedTest
+  @CsvSource({"200, held", "201, gone"})
+  void givenATraceOfSomeDepth_whenRead_thenWholeUpToTwoHundredLevelsAndGoneBeyond(
+      int depth, String spansStatus) {
+    // Arrange
+    String traceId = ingest("hr-acme");
+    STORE_MADE.put(traceId, chain(depth));
+
+    // Act
+    JsonNode trace = get("/v1/traces/" + traceId);
+
+    // Assert
+    assertThat(trace.path("event").path("trace_id").asString()).isEqualTo(traceId);
+    assertThat(trace.path("spans_status").asString()).isEqualTo(spansStatus);
+    int levels = 0;
+    for (JsonNode level = trace.path("steps");
+        !level.isEmpty();
+        level = level.path(0).path("children")) {
+      levels++;
+    }
+    assertThat(levels).isEqualTo(spansStatus.equals("held") ? depth : 0);
   }
 
   @Test
@@ -336,6 +464,41 @@ class TraceIntegrationTest {
   }
 
   /**
+   * The joined trace's two spaces and who reads them: guest develops planning, jasmine hr-acme (as
+   * the seed has it), approver both. Written in this class's own database, so no other class meets
+   * them; the same each time, so any test may ask first.
+   */
+  private void joinedSpaces() {
+    db.sql(
+            "INSERT INTO spaces (id, name, definition) VALUES ('planning', 'Planning',"
+                + " '{\"developers\": [\"guest@example.com\", \"approver@example.com\"]}')"
+                + " ON CONFLICT (id) DO UPDATE SET definition = EXCLUDED.definition")
+        .update();
+    db.sql(
+            "UPDATE spaces SET definition = jsonb_set(definition, '{developers}',"
+                + " '[\"jasmine@example.com\", \"approver@example.com\"]') WHERE id = 'hr-acme'")
+        .update();
+  }
+
+  /**
+   * Stores the lines of an exchange of planning that borrowed a tool of hr-acme, under one trace id
+   * of its own, which the stand-in answers with jaeger-trace-joined.json: the exchange's line, then
+   * the lent call's. Each pod ships its own lines, so the lending pod's may well arrive last, and
+   * the newest line is then not the exchange's.
+   */
+  private String ingestJoined() {
+    String traceId = UUID.randomUUID().toString().replace("-", "");
+    STORE_TRACE.put(traceId, "jaeger-trace-joined.json");
+    Map<String, Object> borrowing =
+        Map.of("trace_id", traceId, "space", "planning", "airlock", airlock, "version", "v1");
+    store("planning", SealedLines.sealed("exchange-borrowed", borrowing));
+    Map<String, Object> lending =
+        Map.of("trace_id", traceId, "space", "hr-acme", "airlock", airlock, "version", "v1");
+    store("hr-acme", SealedLines.sealed("tool-call-lent", lending));
+    return traceId;
+  }
+
+  /**
    * Stores a gateway call of this test's airlock in {@code space}: its request line, then its
    * answer line when {@code answered}; returns its trace id.
    */
@@ -365,6 +528,16 @@ class TraceIntegrationTest {
     assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
   }
 
+  /** Every step's name, each before its children, as the page lists them. */
+  private static List<String> names(JsonNode steps) {
+    List<String> names = new ArrayList<>();
+    steps.forEach(s -> {
+      names.add(s.path("name").asString());
+      names.addAll(names(s.path("children")));
+    });
+    return names;
+  }
+
   private static List<String> kinds(JsonNode steps) {
     List<String> kinds = new ArrayList<>();
     steps.forEach(s -> kinds.add(s.path("kind").asString()));
@@ -389,9 +562,7 @@ class TraceIntegrationTest {
   }
 
   private static HttpServer jaeger() {
-    try (InputStream in =
-        TraceIntegrationTest.class.getResourceAsStream("/traces/jaeger-trace.json")) {
-      byte[] trace = in.readAllBytes();
+    try {
       HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
       server.createContext(
           "/api/traces/",
@@ -399,9 +570,11 @@ class TraceIntegrationTest {
             String id = exchange.getRequestURI().getPath().substring("/api/traces/".length());
             int status = STORE_STATUS.getOrDefault(id, 200);
             byte[] body =
-                status == 200
-                    ? trace
-                    : "{\"data\":null,\"errors\":[]}".getBytes(StandardCharsets.UTF_8);
+                status != 200
+                    ? "{\"data\":null,\"errors\":[]}".getBytes(StandardCharsets.UTF_8)
+                    : STORE_MADE.containsKey(id)
+                        ? STORE_MADE.get(id)
+                        : recorded(STORE_TRACE.getOrDefault(id, "jaeger-trace.json"));
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -410,6 +583,69 @@ class TraceIntegrationTest {
       return server;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * A trace of hr-acme as the store answers it, of this many spans: an exchange span and the rest
+   * its children, so that its depth is no part of what the test reads.
+   */
+  private static byte[] made(int count) {
+    ObjectNode trace = JSON.createObjectNode();
+    ArrayNode spans = trace.putArray("spans");
+    for (int i = 0; i < count; i++) {
+      ObjectNode span = spans.addObject();
+      span.put("spanID", "%016x".formatted(i + 1));
+      span.put("operationName", i == 0 ? "exchange hr-acme/acme-hr" : "chat granite4.1:8b");
+      ArrayNode references = span.putArray("references");
+      if (i > 0)
+        references.addObject().put("refType", "CHILD_OF").put("spanID", "%016x".formatted(1));
+      span.put("startTime", 1_792_399_413_459_030L + i);
+      span.put("duration", 10);
+      span.put("processID", "p1");
+      ArrayNode tags = span.putArray("tags");
+      if (i == 0) {
+        tags.addObject().put("key", "aisolate.space").put("type", "string").put("value", "hr-acme");
+      }
+    }
+    trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
+    ObjectNode body = JSON.createObjectNode();
+    body.putArray("data").add(trace);
+    return JSON.writeValueAsBytes(body);
+  }
+
+  /**
+   * A trace of hr-acme as the store answers it: a chain of this many spans, each under the one
+   * before.
+   */
+  private static byte[] chain(int depth) {
+    ObjectNode trace = JSON.createObjectNode();
+    ArrayNode spans = trace.putArray("spans");
+    for (int i = 0; i < depth; i++) {
+      ObjectNode span = spans.addObject();
+      span.put("spanID", "%016x".formatted(i + 1));
+      span.put("operationName", i == 0 ? "exchange hr-acme/acme-hr" : "chat granite4.1:8b");
+      ArrayNode references = span.putArray("references");
+      if (i > 0)
+        references.addObject().put("refType", "CHILD_OF").put("spanID", "%016x".formatted(i));
+      span.put("startTime", 1_792_399_413_459_030L + i);
+      span.put("duration", 10);
+      span.put("processID", "p1");
+      span.putArray("tags")
+          .addObject()
+          .put("key", "aisolate.space")
+          .put("type", "string")
+          .put("value", "hr-acme");
+    }
+    trace.putObject("processes").putObject("p1").put("serviceName", "aisolate-airlock");
+    ObjectNode body = JSON.createObjectNode();
+    body.putArray("data").add(trace);
+    return JSON.writeValueAsBytes(body);
+  }
+
+  private static byte[] recorded(String name) throws IOException {
+    try (InputStream in = TraceIntegrationTest.class.getResourceAsStream("/traces/" + name)) {
+      return in.readAllBytes();
     }
   }
 }

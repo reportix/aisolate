@@ -208,6 +208,11 @@ function labelOf(step: Step, call: number): string {
       return capital(step.name);
     case "door":
       return "Door";
+    // A lent call's root at the lending airlock, named for that airlock: `lending <space>/<airlock>`.
+    case "lending":
+      return `Lending entry · ${after("lending ")}`;
+    case "borrowed":
+      return "Borrowed tools";
     case "embedding":
       return llmOf(step) ? `Embedding · ${llmOf(step)}` : "Embedding";
     case "model":

@@ -16,6 +16,7 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Bui
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Built.State;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
+import com.reportix.aisolate.backend.domain.lending.LendingRecord;
 import com.reportix.aisolate.backend.infrastructure.builder.BuilderProperties;
 import com.reportix.aisolate.backend.infrastructure.cluster.ClusterSyncService;
 import com.reportix.aisolate.backend.support.BackendTestConfig;
@@ -110,6 +111,7 @@ class IdleDraftsIntegrationTest {
   @Autowired Connector auditIngestConnector;
   @Autowired IdleDrafts idleDrafts;
   @Autowired VersionEvents events;
+  @Autowired LendingRecord record;
   @Autowired AirlockVersionRepository versions;
   @Autowired JdbcClient db;
   @Autowired TransactionOperations transactions;
@@ -285,6 +287,7 @@ class IdleDraftsIntegrationTest {
         new IdleDrafts(
             versions,
             events,
+            record,
             clusterSync,
             new BuilderProperties(3, 20, Integer.MAX_VALUE, 8000),
             transactions,

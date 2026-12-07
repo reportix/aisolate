@@ -1,15 +1,13 @@
 # Develop an airlock
 
 A project is one version of an airlock: its code (tools, handlers and rule sets) and one `aisolate.yaml` with its
-`AirlockVersion` and, the templates' way, its `Airlock`. The space exists first, created in the AIsolate UI: it
-lists the roles that may ask every airlock of it, and the LLM and the data sources its airlocks share are set
-there too. Every deploy creates the airlock from the file's `Airlock`, or updates each field the document
-writes (all but `lending`, which a deploy refuses:
-[Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
+`AirlockVersion` and, the templates' way, its `Airlock`. The space exists first, created in the AIsolate UI: it lists
+the roles that may ask every airlock of it, and the LLM and the data sources its airlocks share are set there too. Every
+deploy creates the airlock from the file's `Airlock`, or updates each field the document writes, `lending` too
+([Documents](documents.md#an-airlocks-lending)), and creates the version it names, `v1` in the templates, or updates it
 in place; a project that names another version runs beside the first. The `aisolate` CLI creates the project from a
-template and deploys it into that airlock, in a cluster installed with the AIsolate UI (`headless=false`).
-A version runs only as a pod: the deploy becomes a pod pair there, and a chat such as
-the sample in `apps/chat` asks it.
+template and deploys it into that airlock, in a cluster installed with the AIsolate UI (`headless=false`). A version
+runs only as a pod: the deploy becomes a pod pair there, and a chat such as the sample in `apps/chat` asks it.
 
 ## Install the CLI
 
@@ -36,7 +34,7 @@ Each template is one airlock, its own by default (the
 auditor has none); `--airlock=<id>` (`-a`) writes
 another airlock's id into `metadata.name` and names the directory
 `./<template>-<id>`. The repository stays the airlock's source of truth: the deploy never changes the
-airlock it names. The CLI ships four templates:
+airlock it names. The CLI ships five templates:
 
 | Template | Airlock by default | Asked about |
 |---|---|---|
@@ -44,6 +42,7 @@ airlock it names. The CLI ships four templates:
 | `company-sales` | `sales` | client accounts, invoices and the client contracts, by the founders |
 | `auditor` | none: `--airlock=<company>` is required | one audited company's books, minutes and policies, by the audit firm's auditors: one airlock per company, each defining its own data source `ledger` in the AIsolate UI |
 | `hospital` | `cardiology` | one department's part of the hospital's one health record, the space's data source `ehr`: `--airlock=cardiology` or `--airlock=psychiatry` decides which tools the airlock offers and whose notes it reads |
+| `company-planning` | `workforce-cost` | what a department's people cost against its budget: the budgets are its own, read by `read_budget` from the data source `finance` (the CEO reads every row, an employee the `all-staff` ones), and the salaries and bonuses are borrowed from the HR airlock's tool `hr-contracts/read_contract_terms`, which `company-hr`'s team lends it; a verifier tells a borrowed figure from an own one by the airlock that lent it. A deploy of it is refused until the HR team lends the tool ([Lending](lending.md)) |
 
 ```
 company-hr/
@@ -124,30 +123,31 @@ can: `aisolate.llm("gpt-embedding").embed(exchange.question())`. An unknown id, 
 chat on one that cannot chat throw `LlmException`, an `IllegalArgumentException` with a plain message.
 Ids are known only at run time: a deploy never checks them.
 
-AIsolate's grounding writes every figure of the answer in from the
-evidence and flags every number the model typed itself, and every value of a fact column
-([Verification](verification.md)). A verifier gets the grounded answer and each evidence as JSON text
-(`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an evidence names the
-airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python, `hr-contracts` for a tool
-the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own tool's result and for
-passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the rows are the lending
-airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
-`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed tool's
-result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an own
-tool's. Java project code reads
-it with `com.reportix.aisolate.sdk.Json.parse`, Python with `json`. The grounded answer is the JSON answer's
-`{answer, segments, figures, tables, quotes, provenance}` ([API](api.md#the-chat-endpoint)); a tool's evidence is
-its result, `{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
+AIsolate's grounding writes every figure of the answer in from the evidence and flags every number the model typed
+itself, and every value of a fact column ([Verification](verification.md)). A verifier gets the grounded answer and each
+evidence as JSON text (`groundingJson()` and `contentJson()` in Java, `grounding_json` and `content_json` in Python); an
+evidence names the airlock that lent its tool: `Evidence.lendingAirlock()` in Java, `lending_airlock` in Python,
+`hr-contracts` for a tool the version borrows (its `source` is then `hr-contracts/read_headcount`), and `""` for an own
+tool's result and for passages. A borrowed tool's result is read as an own tool's: it holds the same members, and the
+rows are the lending airlock's. In a verifier's test, `Evidence.borrowed(id, "<airlock>/<tool>", contentJson)` (Python
+`Evidence.borrowed(id, tool, content_json)`) builds the evidence the pod would hand the verifier for that borrowed
+tool's result, and refuses a tool that is not written `<airlock>/<tool>`; the three-argument constructor still builds an
+own tool's. A handler or verifier that tells borrowed rows from an own tool's reads the evidence's lending airlock,
+never the tool's name, and its test builds the borrowed evidence with `Evidence.borrowed`, as the `company-planning`
+template's verifier test does. Java project code reads it with `com.reportix.aisolate.sdk.Json.parse`, Python with
+`json`. The grounded answer is the JSON answer's `{answer, segments, figures, tables, quotes, provenance}`
+([API](api.md#the-chat-endpoint)); a tool's evidence is its result,
+`{entity, row_count, columns, rows, rule_version, rules, sql_hash, labels, obligations_hash, data_source}`, the labels
 `{row_key, subject, period, units, unit_columns, decimals, masked, function, facts}` (`facts` only when a readable
-column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates);
-an empty result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
+column is one), the values as the database gave them (exact numbers, text, booleans, null, `YYYY-MM-DD` dates); an empty
+result has `entity` `""`, `row_count` 0 and `labels` null. `obligations_hash` is the result's fingerprint
 (`Result.obligationsHash`, Python `Result.obligations_hash`): the SHA-256 of the rule version, the row filter with its
 bound values, the hidden and masked columns and the minimum group size the governed query applied, which the airlock
-writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries
-none (`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool copies one from a governed
-query's result, as it can its `rules`. The platform ships no retriever, no document
-parser and no injection filter: the handler's predicates are the
-developer's invariant ([Context preparators](security.md#context-preparators)).
+writes on the audit line ([Security, Audit trail](security.md#audit-trail)). A result a tool builds itself carries none
+(`""`: the 7- and 8-argument constructors of Java's `Result` give it, and it is Python's default), unless the tool
+copies one from a governed query's result, as it can its `rules`. The platform ships no retriever, no document parser
+and no injection filter: the handler's predicates are the developer's invariant
+([Context preparators](security.md#context-preparators)).
 
 ### Conversations
 
@@ -222,6 +222,20 @@ the AIsolate UI has a name, a description and no code; the deploy fills its code
 tools from the project, and replaces its description with the project's `spec.description`, blank when
 the project has none. To run a second version beside the first, change `spec.version` and `metadata.name`
 and deploy again: the first keeps answering at its own endpoint.
+
+**Borrowing in the project file.** A version lists a tool another team's airlock lends beside its own, as
+`<airlock>/<tool>`: `tools: [read_budget, hr-contracts/read_contract_terms]`. The project's code has no class for it,
+and the deploy does not look for one: the tool is the lending airlock's. The `Airlock` document declares nothing for
+borrowing; the lending team writes its own `lending` block, on its `Airlock` in its project or in the AIsolate UI. A
+deploy is refused until that block names your airlock and its space, and the tool, in one sentence that is the same
+whatever the reason:
+`aisolate.yaml: AirlockVersion workforce-cost-v1: spec.tools hr-contracts/read_contract_terms is not lent to this airlock`.
+It also refuses a name the models cannot take (`<airlock>__<tool>` over 64 characters, or a character outside
+`A-Z a-z 0-9 _ -`), a name that is another tool of the version, and a version that borrows from more than
+`platform.lending.maxAirlocks` airlocks ([Documents, A deploy's refusals](documents.md#a-deploys-refusals)). To lend,
+write `lending` under `spec` of the `Airlock`: the version whose tools are lent and, for each borrowing airlock, its
+space, its id and the tools; a deploy with the block replaces the stored one whole, one without it keeps it
+([Lending](lending.md#lend-a-tool)).
 
 ## Set the variables
 
@@ -310,7 +324,9 @@ The AIsolate UI is a view of the same objects a deploy writes. Who does what is 
 spaces they develop, creates and edits their airlocks and their versions and deploys into them, and sees the space's
 own LLMs and Data sources read-only; anyone else only asks, in the chat, and sees no space here. Every list, add and edit is a page of its own with its own breadcrumb, and a save applies at once. The
 rail follows where you are: Dashboard and Spaces; inside a space, its LLMs and Data sources; inside an
-airlock, its Overview, Details, Tools, LLMs and Data sources. In the order a project is set up:
+airlock, its Overview, Details, Tools, LLMs and Data sources. An airlock that lends, or that others borrow from, has a
+**Lending** section on its page, and the airlock's Edit form a **Lending** field ([Lending](lending.md)). In the order a
+project is set up:
 
 - **New space** (the admin's): a name and a description; the id is generated from the name. The space's own
   pages come next, the admin's to change. The form has **Developers**, e-mails typed as chips, who edit the space in the UI, and **Roles**, the
@@ -334,8 +350,11 @@ What follows is your side.
 **Open and close.** A version's page has a switch, **Open for building**, for the admin and the space's developers. Open
 a version and the space's builders can build from its prompt and the tools it lists, with any model the airlock sees:
 those defined for all of AIsolate, on the space and on the airlock, never one the version defines for itself. A tool
-your code publishes and the version does not list is not offered. A version without code, and a built version, cannot be
-opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
+your code publishes and the version does not list is not offered. A tool the version borrows from another team's airlock
+is offered as the version lists it, with its lending airlock and never whether it is lent now: opening a version that
+borrows hands the space's builders that other team's tools, for the person asking and under the lending airlock's rules,
+for as long as it lends them ([Lending](lending.md#borrow-a-tool)). A version without code, and a built version, cannot
+be opened. Closing a version stops new builds from it; what was built from it keeps running. The switch is no save: the
 version keeps its revision, and nothing is applied to the cluster. Both steps are recorded.
 
 **A built version runs your code.** It has no code of its own: its pods fetch the opened version's current artifact, and
