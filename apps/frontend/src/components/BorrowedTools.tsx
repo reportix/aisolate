@@ -1,12 +1,12 @@
 import { Muted, Section, Table, Td, Th, Tr } from "@aisolate/ui";
-import { toolErrorWords } from "@/lib/audit";
+import { toolErrorLabel } from "@/lib/audit";
 import type { Borrowed, BorrowedErrors } from "@/lib/types";
 
-/** "could not be reached through its airlock: 3, reached the limit…: 1"; none when it has no errors. */
+/** "lending airlock unreachable: 3, call limit reached: 1"; none when it has no errors. */
 function wordsOf(airlock: string, errors: BorrowedErrors[] | null): string | null {
   const counts = Object.entries(errors?.find((e) => e.airlock === airlock)?.errors ?? {});
   return counts.length
-    ? counts.map(([word, n]) => `${toolErrorWords(word)}: ${n}`).join(", ")
+    ? counts.map(([word, n]) => `${toolErrorLabel(word)}: ${n}`).join(", ")
     : null;
 }
 

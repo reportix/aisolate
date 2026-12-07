@@ -14,7 +14,7 @@ import {
   outcomeLabel,
   outcomeOf,
   pairOf,
-  toolErrorWords,
+  toolErrorLabel,
   traceLink,
 } from "../audit";
 import {
@@ -431,23 +431,24 @@ describe("a refusal with no question: at the door, or at a gateway", () => {
   );
 });
 
-describe("toolErrorWords", () => {
-  // The chat's words (apps/chat/src/lib/provenance.ts), so both UIs say the same.
+describe("toolErrorLabel", () => {
+  // The version's page and the audit page count or tell errors after the fact, so neither speaks
+  // to the asker as the chat does ("right now", "you may make"): a short past-tense label each.
   it.each<[string, string]>([
-    ["failed", "did not complete"],
-    ["not_lent", "is not available to this assistant right now"],
-    ["lender_unreachable", "could not be reached through its airlock"],
-    ["limit", "reached the limit of calls you may make in a minute"],
-    ["login_refused", "the login was refused"],
-    ["unreachable", "could not be reached"],
+    ["failed", "failed"],
+    ["not_lent", "not lent"],
+    ["lender_unreachable", "lending airlock unreachable"],
+    ["limit", "call limit reached"],
+    ["login_refused", "login refused"],
+    ["unreachable", "unreachable"],
     // A word a newer backend adds, and one the object inherits, read as a failure.
-    ["something_new", "did not complete"],
-    ["constructor", "did not complete"],
-  ])("givenEachToolErrorWord_whenNamed_thenItsWords_%s", (word, words) => {
+    ["something_new", "failed"],
+    ["constructor", "failed"],
+  ])("givenEachToolErrorWord_whenLabelled_thenItsShortLabel_%s", (word, label) => {
     // Arrange / Act
-    const said = toolErrorWords(word);
+    const said = toolErrorLabel(word);
 
     // Assert
-    expect(said).toBe(words);
+    expect(said).toBe(label);
   });
 });

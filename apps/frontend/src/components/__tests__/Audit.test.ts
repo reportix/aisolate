@@ -1276,11 +1276,11 @@ describe("an event of a lending", () => {
     // Assert
     expect(html).toContain("lent by hr-acme/hr-contracts");
     expect(html).toContain("lent by hr-contracts");
-    expect(html).toContain("could not be reached through its airlock");
+    expect(html).toContain(">lending airlock unreachable<");
     expect(html.match(/lent by/g)).toHaveLength(2);
   });
 
-  it("givenAnExchangeWithUnavailableTools_whenShown_thenEachWithItsWords", () => {
+  it("givenAnExchangeWithUnavailableTools_whenShown_thenEachWithItsLabel", () => {
     // Arrange
     const exchange = door({
       outcome: "answered",
@@ -1296,7 +1296,7 @@ describe("an event of a lending", () => {
     const html = read(view(intact, exchange));
 
     // Assert
-    expect(html).toContain("budget/read_budget is not available to this assistant right now");
-    expect(html).toContain("hr-contracts/read_salaries could not be reached through its airlock");
+    expect(html).toContain(">budget/read_budget: not lent<");
+    expect(html).toContain(">hr-contracts/read_salaries: lending airlock unreachable<");
   });
 });

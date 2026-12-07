@@ -27,10 +27,8 @@ describe("BorrowedTools", () => {
     expect(html).toContain(">hr-contracts<");
     expect(html).toContain(">yes<");
     expect(html).toContain(">no<");
-    // Counted per lending airlock, so shown per airlock: the same words on each of its tools
-    expect(
-      html.match(/could not be reached through its airlock: 3, reached the limit/g),
-    ).toHaveLength(2);
+    // Counted per lending airlock, so shown per airlock: the same labels on each of its tools
+    expect(html.match(/lending airlock unreachable: 3, call limit reached: 1/g)).toHaveLength(2);
     // Says nothing of why a tool is not lent
     expect(html).not.toMatch(/does not exist|no such|href=/);
   });

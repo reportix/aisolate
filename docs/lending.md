@@ -175,9 +175,10 @@ alone included: `GET /v1/spaces/{space}/airlocks/{airlock}/lending` and `GET …
 ### The borrowing team
 
 The version's **Tools** page has a **Borrowed tools** section: each borrowed tool, the airlock it comes from, whether it
-is lent at this moment, and the tool errors of the last 24 hours by lending airlock and error word. The same answer
-carries them: `borrowed` on every version and `borrowed_errors` on the single version. `lent: false` is the same for
-every reason, as the deploy's sentence is.
+is lent at this moment, and the tool errors of the last 24 hours by lending airlock, each error by a short label with
+its count (`lending airlock unreachable: 3, call limit reached: 1`; the labels are the audit page's,
+[Audit](audit.md#reading-it)). The same answer carries them: `borrowed` on every version and `borrowed_errors` on the
+single version. `lent: false` is the same for every reason, as the deploy's sentence is.
 
 ### The lending record
 

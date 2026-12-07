@@ -319,12 +319,13 @@ auditor or a developer of its space.
 `<space>/<airlock>` (the `borrower` field), and a refusal there says it was refused at the lending entry, not at the
 door, for a call from that airlock. On an exchange line of a borrowing airlock, a borrowed call's row in **Tools** names
 its lending airlock, `lent by <space>/<airlock>` when the line gives the space, else `lent by <airlock>` (`lender`),
-with its error in words when it failed, and the borrowed tools the exchange could not offer (`unavailable`) are listed
-under the tools, each with a word. The words are the chat's: `not_lent`, "is not available to this assistant right now";
-`lender_unreachable`, "could not be reached through its airlock"; `limit`, "reached the limit of calls you may make in a
-minute"; `failed`, "did not complete". A word the page does not know reads as `failed`. The PDF export names the
-`Borrower` of a lent call's line. The lending team's own view of who borrows its tools, which models they answer with
-and what changed is the airlock's **Lending** section, not the audit trail ([Lending](lending.md#what-each-side-sees)).
+with its error when it failed, and the borrowed tools the exchange could not offer (`unavailable`) are listed under the
+tools, each as `<airlock>/<tool>: <error>`. The page tells each error by a short label, as the version's **Tools** page
+counts them, not in the words the chat said to the asker at the time: `not_lent`, "not lent"; `lender_unreachable`,
+"lending airlock unreachable"; `limit`, "call limit reached"; `failed`, "failed". A word the page does not know reads as
+`failed`. The PDF export names the `Borrower` of a lent call's line. The lending team's own view of who borrows its
+tools, which models they answer with and what changed is the airlock's **Lending** section, not the audit trail
+([Lending](lending.md#what-each-side-sees)).
 
 **Export as**, next to **View trace**, downloads that exchange alone: a PDF to read, its line as JSON, or its XBRL report ([Export](#export)); a `tool_call` line, which the report does not hold, offers the PDF and the JSON alone. Opened with `?opening=<n>`, the address the opening's page links to, the page shows the text of the line when opening `<n>` covers it. The API: [The audit endpoints](api.md#the-audit-endpoints).
 

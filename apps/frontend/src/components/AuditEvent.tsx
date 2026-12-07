@@ -34,7 +34,7 @@ import {
   isSealed,
   outcomeLabel,
   outcomeOf,
-  toolErrorWords,
+  toolErrorLabel,
   tokens,
   utc,
 } from "@/lib/audit";
@@ -223,7 +223,7 @@ function AirlockEventView({
                       </span>
                     )}
                     {t.lender && t.error && (
-                      <span className="block text-xs text-error">{toolErrorWords(t.error)}</span>
+                      <span className="block text-xs text-error">{toolErrorLabel(t.error)}</span>
                     )}
                   </Td>
                   <Td>{t.data_source ?? "—"}</Td>
@@ -235,7 +235,7 @@ function AirlockEventView({
           {(e.unavailable?.length ?? 0) > 0 && (
             <ul className="grid gap-0.5 border-t border-hairline px-4 py-3 text-sm text-ink-secondary">
               {e.unavailable?.map((u, i) => (
-                <li key={i}>{`${u.name} ${toolErrorWords(u.error)}`}</li>
+                <li key={i}>{`${u.name}: ${toolErrorLabel(u.error)}`}</li>
               ))}
             </ul>
           )}

@@ -117,8 +117,8 @@ export type AuditTool = {
    */
   obligations_hash?: string | null;
   /**
-   * Why a call read nothing; null or absent when it read its data. A word is one of `TOOL_ERRORS`;
-   * `toolErrorWords` reads one a newer backend adds as a failure.
+   * Why a call read nothing; null or absent when it read its data. A word is one of
+   * `TOOL_ERROR_LABELS`; `toolErrorLabel` reads one a newer backend adds as a failure.
    */
   error?: string | null;
   /** The airlock that lent the tool, on a borrowed call of an exchange; absent on an own one. */
@@ -129,22 +129,25 @@ export type AuditTool = {
 export type Unavailable = { name: string; error: string };
 
 /**
- * Why a call failed, or a borrowed tool was not offered, in words, about whatever it talked to (a
- * tool need not read data). The chat's words (apps/chat/src/lib/provenance.ts), so both say alike.
+ * Why a call failed, or a borrowed tool was not offered, as the version's page counts it and the
+ * audit page tells it: a short label each, about whatever the call talked to (a tool need not read
+ * data). Both pages read the record after the fact, so neither uses the chat's words
+ * (apps/chat/src/lib/provenance.ts), which speak to the asker as it happens ("right now", "you may
+ * make"); they name the same errors.
  */
-const TOOL_ERRORS: Record<string, string> = {
-  login_refused: "the login was refused",
-  unreachable: "could not be reached",
-  failed: "did not complete",
-  not_lent: "is not available to this assistant right now",
-  lender_unreachable: "could not be reached through its airlock",
-  limit: "reached the limit of calls you may make in a minute",
+const TOOL_ERROR_LABELS: Record<string, string> = {
+  login_refused: "login refused",
+  unreachable: "unreachable",
+  failed: "failed",
+  not_lent: "not lent",
+  lender_unreachable: "lending airlock unreachable",
+  limit: "call limit reached",
 };
 
-/** The words of an error word; a word this build does not know reads as `failed`. */
-export const toolErrorWords = (error: string): string =>
+/** The label of an error word; a word this build does not know reads as `failed`. */
+export const toolErrorLabel = (error: string): string =>
   // Own keys alone: a word such as "constructor" would otherwise read as what the object inherits.
-  Object.hasOwn(TOOL_ERRORS, error) ? TOOL_ERRORS[error] : TOOL_ERRORS.failed;
+  Object.hasOwn(TOOL_ERROR_LABELS, error) ? TOOL_ERROR_LABELS[error] : TOOL_ERROR_LABELS.failed;
 
 /** A data source the airlock's newest exchange that called a tool could not read. */
 export type DataError = {
