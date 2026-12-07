@@ -2,6 +2,7 @@ package com.reportix.aisolate.backend.infrastructure.tracing;
 
 import com.reportix.aisolate.backend.domain.trace.TraceTree;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -40,6 +41,15 @@ public class JaegerClient {
    */
   private static final int MAX_SPANS = 2000;
 
+  /**
+   * The most bytes of the store's answer the backend reads. A recorded span takes about 1.3 KB as
+   * Jaeger answers it (the backend's test traces), so {@value #MAX_SPANS} of them about 2.6 MB: 8
+   * MiB leaves each three times that. The timeout bounds the wait for the answer's headers alone,
+   * so without a limit any pod that adds spans under a trace id it holds could make the read fill
+   * the backend's memory. A larger answer is refused as a trace over the span cap is.
+   */
+  static final int MAX_BYTES = 8 * 1024 * 1024;
+
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
   private final JsonMapper json;
   private final String base;
@@ -54,14 +64,12 @@ public class JaegerClient {
 
   /**
    * @param traceId 32 hex digits, checked by the caller: it goes into the path
-   * @return empty when the store holds no such trace (Jaeger keeps them for a while only), or one
-   *     of more than {@value #MAX_SPANS} spans
+   * @return empty when the store holds no such trace (Jaeger keeps them for a while only), one of
+   *     more than {@value #MAX_SPANS} spans, or an answer of more than {@value #MAX_BYTES} bytes
    * @throws UnavailableException the store did not answer, or not with a trace
    */
-  // The whole answer in memory, read before its spans are counted against MAX_SPANS; a cap on
-  // its bytes as well if a store's answer ever outgrows the heap.
   public Optional<List<TraceTree.Span>> spans(String traceId) {
-    HttpResponse<String> response;
+    HttpResponse<InputStream> response;
     try {
       response =
           http.send(
@@ -70,7 +78,7 @@ public class JaegerClient {
                   .header("Accept", "application/json")
                   .GET()
                   .build(),
-              HttpResponse.BodyHandlers.ofString());
+              HttpResponse.BodyHandlers.ofInputStream());
     } catch (IOException e) {
       log.warn("trace store: the trace query failed: {}", e.toString());
       throw new UnavailableException();
@@ -78,14 +86,30 @@ public class JaegerClient {
       Thread.currentThread().interrupt();
       throw new UnavailableException();
     }
-    if (response.statusCode() == 404) return Optional.empty();
-    if (response.statusCode() != 200) {
-      log.warn("trace store: the trace query answered HTTP {}", response.statusCode());
+    byte[] body;
+    // Closed in every case: an answer read no further leaves the rest of it unread
+    try (InputStream in = response.body()) {
+      if (response.statusCode() == 404) return Optional.empty();
+      if (response.statusCode() != 200) {
+        log.warn("trace store: the trace query answered HTTP {}", response.statusCode());
+        throw new UnavailableException();
+      }
+      // One byte past the limit tells an answer over it from one that ends there
+      body = in.readNBytes(MAX_BYTES + 1);
+    } catch (IOException e) {
+      log.warn("trace store: the trace answer could not be read: {}", e.toString());
       throw new UnavailableException();
+    }
+    if (body.length > MAX_BYTES) {
+      log.warn(
+          "trace store: trace {} is answered in more than the {} bytes read: shown as gone",
+          traceId,
+          MAX_BYTES);
+      return Optional.empty();
     }
     JsonNode trace;
     try {
-      trace = json.readTree(response.body()).path("data").path(0);
+      trace = json.readTree(body).path("data").path(0);
     } catch (JacksonException e) {
       log.warn("trace store: the trace query answered no JSON");
       throw new UnavailableException();
