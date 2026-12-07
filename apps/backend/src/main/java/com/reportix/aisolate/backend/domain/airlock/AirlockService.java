@@ -36,6 +36,7 @@ import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -765,9 +766,17 @@ public class AirlockService {
   /**
    * The version as its single answer gives it: with the errors of its borrowed tools over the last
    * day ({@link AuditRepository#borrowedErrors}), read as the audit's writer, as every count of the
-   * audit is. Never called inside a save's transaction, which that role would hold to its end.
+   * audit is, in a transaction of its own.
+   *
+   * @throws IllegalStateException inside a transaction, which would hold the audit's role to its
+   *     end
    */
   private AirlockVersion withBorrowedErrors(String spaceId, AirlockVersion version) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException(
+          "the errors of a version's borrowed tools are not read inside a transaction: it would"
+              + " hold the audit's role to its end");
+    }
     Instant since = clock.instant().minus(BORROWED_ERRORS);
     return version.withBorrowedErrors(
         transactions.execute(status -> {
