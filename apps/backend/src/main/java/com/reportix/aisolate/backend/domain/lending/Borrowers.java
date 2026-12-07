@@ -7,7 +7,6 @@ import com.reportix.aisolate.backend.domain.airlock.AirlockVersion;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.airlock.VersionFormDTO;
-import com.reportix.aisolate.backend.domain.builder.Effective;
 import com.reportix.aisolate.backend.domain.global.GlobalRepository;
 import com.reportix.aisolate.backend.domain.lending.LendingDTO.BorrowingVersion;
 import com.reportix.aisolate.backend.domain.lending.LendingEvent.Model;
@@ -83,10 +82,8 @@ final class Borrowers {
             .collect(Collectors.toSet());
     List<BorrowingVersion> borrowing = new ArrayList<>();
     for (Row row : rows) {
-      Optional<VersionFormDTO> runs = Effective.of(row, byName::get).map(Effective::form);
-      if (runs.isEmpty()
-          || runs.get().isGateway()
-          || runs.get().tools().stream().noneMatch(borrowed::contains)) {
+      Optional<VersionFormDTO> runs = LendingState.runsChat(row, byName::get);
+      if (runs.isEmpty() || runs.get().tools().stream().noneMatch(borrowed::contains)) {
         continue;
       }
       borrowing.add(new BorrowingVersion(row.version(), models(airlock, runs.get())));

@@ -73,11 +73,25 @@ public class LendingEvents {
           + " l.borrower = e.borrower), 0)"
           + " ORDER BY space, airlock, borrower_space, borrower, borrowing_version, id DESC";
 
+  /** The advisory lock of every reconciliation: "LENDINGS", apart from every other one. */
+  private static final long LOCK = 0x4C454E44494E4753L;
+
   private static final TypeReference<List<String>> TOOLS = new TypeReference<>() {};
   private static final TypeReference<List<LendingEvent.Model>> MODELS = new TypeReference<>() {};
 
   private final JdbcClient db;
   private final JsonMapper json;
+
+  /**
+   * The reconciliation's one lock for the install, held to the transaction's end: two transactions
+   * that compare the record with the rows at once would append the same change twice.
+   *
+   * @throws org.springframework.transaction.IllegalTransactionStateException no transaction to join
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  void lockForReconciliation() {
+    db.sql("SELECT pg_advisory_xact_lock(?)").param(LOCK).query().listOfRows();
+  }
 
   /**
    * One row, in the caller's transaction, as {@code VersionEvents.record} writes one: never in a

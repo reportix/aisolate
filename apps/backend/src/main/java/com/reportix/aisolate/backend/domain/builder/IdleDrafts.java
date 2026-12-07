@@ -1,5 +1,6 @@
 package com.reportix.aisolate.backend.domain.builder;
 
+import com.reportix.aisolate.backend.domain.Creator;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository;
 import com.reportix.aisolate.backend.domain.airlock.AirlockVersionRepository.Row;
 import com.reportix.aisolate.backend.domain.builder.VersionEvents.Action;
@@ -31,9 +32,6 @@ import org.springframework.transaction.support.TransactionOperations;
 @RequiredArgsConstructor
 @Slf4j
 public class IdleDrafts {
-
-  /** Who the record names for a step the backend takes itself. */
-  static final String ACTOR = "aisolate";
 
   private final AirlockVersionRepository versions;
   private final VersionEvents events;
@@ -75,7 +73,7 @@ public class IdleDrafts {
           }
           for (Row row : idle) {
             events.record(
-                ACTOR,
+                Creator.BACKEND,
                 Action.STOPPED,
                 row.spaceId(),
                 row.airlockId(),

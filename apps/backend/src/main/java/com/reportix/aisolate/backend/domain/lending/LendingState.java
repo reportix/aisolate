@@ -138,16 +138,24 @@ public class LendingState {
   }
 
   /**
+   * What the version runs when it runs a chat version, a draft included; empty for a gateway or
+   * nothing. A draft borrows for its testers, so {@code Borrowers} asks this; only lending leaves a
+   * draft out ({@link #canLend}).
+   *
+   * @param byName a version of the same airlock by its name, as stored now; null for none
+   */
+  public static Optional<VersionFormDTO> runsChat(Row row, Function<String, Row> byName) {
+    // A version that runs nothing (stopped, withdrawn, Invalid) runs no chat version.
+    return runs(row, byName).filter(form -> !form.isGateway());
+  }
+
+  /**
    * What the version runs, when it can lend.
    *
    * @param byName a version of the same airlock by its name, as stored now; null for none
    */
   private static Optional<VersionFormDTO> lendingForm(Row row, Function<String, Row> byName) {
-    if (isDraft(row)) {
-      return Optional.empty();
-    }
-    // A version that runs nothing (stopped, withdrawn, Invalid) lends nothing.
-    return runs(row, byName).filter(form -> !form.isGateway());
+    return isDraft(row) ? Optional.empty() : runsChat(row, byName);
   }
 
   /** What the version runs ({@link Effective}); empty for one that runs nothing. */

@@ -11,6 +11,9 @@ import java.util.Map;
  */
 public record Creator(String username, String name) {
 
+  /** Who a record names for a step the backend takes itself, and for a save nobody signed. */
+  public static final String BACKEND = "aisolate";
+
   /** From validated token claims. */
   public static Creator of(Map<String, Object> claims) {
     String preferred = text(claims, "preferred_username");
