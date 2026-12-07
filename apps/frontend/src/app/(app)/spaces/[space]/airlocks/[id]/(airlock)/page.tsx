@@ -6,6 +6,7 @@ import { useState } from "react";
 import { BuiltVersionTable } from "@/components/BuiltVersionTable";
 import { ConfirmWithdraw } from "@/components/Confirm";
 import { ConversationCounts } from "@/components/ConversationCounts";
+import { LendingSection } from "@/components/LendingSection";
 import { useSession } from "@/components/Session";
 import { VersionTable } from "@/components/VersionTable";
 import { api } from "@/lib/api";
@@ -16,7 +17,10 @@ import { useSave } from "@/lib/scope";
 import { plainErrors } from "@/lib/text";
 import type { BuiltVersion } from "@/lib/types";
 import { useAirlock } from "@/lib/useAirlock";
-import { useLoad } from "@/lib/useLoad";
+import { useLoad, usePaged } from "@/lib/useLoad";
+
+/** What the backend sends of the lending record at most in one page. */
+const LENDING_PAGE = 500;
 
 /**
  * The Overview tab: the airlock's versions, each on its own endpoint; under them the versions its
@@ -43,9 +47,33 @@ export default function AirlockOverviewPage() {
     (t) => api.airlocks.conversationStats(t, space.id, airlock.id),
     "Could not load the conversation counts",
   );
+  // Its own loads too, the overview and the record's pages: one banner for both, the others stand.
+  const { data: overview, banner: overviewBanner } = useLoad(
+    `${space.id}/${airlock.id}/lending`,
+    (t) => api.lending.get(t, space.id, airlock.id),
+    "Could not load the lending",
+  );
+  const record = usePaged(
+    `${space.id}/${airlock.id}/lending-events`,
+    async (t, cursor) => {
+      const rows = await api.lending.events(
+        t,
+        space.id,
+        airlock.id,
+        cursor === null ? undefined : Number(cursor),
+      );
+      // A page holds 500 rows at most: a full one may be followed, a shorter one is the last.
+      return {
+        items: rows,
+        next: rows.length >= LENDING_PAGE ? String(rows[rows.length - 1].id) : null,
+      };
+    },
+    "Could not load the lending record",
+  );
+  const lendingBanner = overviewBanner ?? record.banner;
   const { errors, busy, save } = useSave(setBanner);
   const [withdrawing, setWithdrawing] = useState<BuiltVersion | null>(null);
-  const problem = banner ?? statsBanner ?? (plainErrors(errors) || null);
+  const problem = banner ?? statsBanner ?? lendingBanner ?? (plainErrors(errors) || null);
 
   const withdraw = (v: BuiltVersion) =>
     void save(
@@ -115,6 +143,15 @@ export default function AirlockOverviewPage() {
         >
           {stats && <ConversationCounts keep={airlock.conversations.keep} stats={stats} />}
         </Section>
+      )}
+      {overview && record.data && (
+        <LendingSection
+          overview={overview}
+          events={record.data.items}
+          hasMore={record.data.next !== null}
+          loadingMore={record.more}
+          onMore={() => void record.loadMore()}
+        />
       )}
     </div>
   );
