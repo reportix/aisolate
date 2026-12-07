@@ -677,8 +677,9 @@ describe("orNullWhenRefused", () => {
     // These two are ApiErrors too, and onApiError's to route: to sign-in and to the down page
     ["ALostSignIn", new Unauthorized(), "rejected"],
     ["AnOutage", new Unreachable("server"), "rejected"],
-    ["AnythingElse", new TypeError("boom"), "rejected"],
-  ])("given%s_whenRead_thenNullOnlyForWhatTheBackendRefused", async (_, failure, outcome) => {
+    ["ANetworkTypeError", new TypeError("boom"), "null"],
+    ["ABodyThatIsNotJson", new SyntaxError("Unexpected token <"), "null"],
+  ])("given%s_whenRead_thenNullExceptForALostSignInAndAnOutage", async (_, failure, outcome) => {
     // Arrange
     const read = Promise.reject(failure);
 
