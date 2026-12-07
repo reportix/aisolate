@@ -117,11 +117,10 @@ no team is shown the other's: a span is shown to a caller who reads its space.
   exchange's line when it is among them, else the gateway request's, else the newest. A developer of the lending space
   alone, who reads no exchange line, is shown the lending airlock's newest lent call's.
 - **A span's space** is its own `aisolate.space`; else the space of the tagged spans that first meet it from below
-  within
-  its own process, walking down only through untagged spans of the same process (an airlock pod's HTTP span, which is
-  untagged, takes its `exchange`, `lending` or `door` span's); else its parent's space (the tool server's spans, which
-  carry no tag). A span whose tagged descendants of its own process disagree, and an untagged span with no process in a
-  trace of more than one space, fail closed: they are shown only to a reader of every space in the trace.
+  within its own process, walking down only through untagged spans of the same process (an airlock pod's HTTP span,
+  which is untagged, takes its `exchange`, `lending` or `door` span's); else its parent's space (the tool server's
+  spans, which carry no tag). A span whose tagged descendants of its own process disagree, and an untagged span with no
+  process in a trace of more than one space, fail closed: they are shown only to a reader of every space in the trace.
 - **What each team sees.** The caller is shown the spans of the spaces it reads and nothing of the others. A kept span
   whose parent was dropped is a root of the tree.
 - **`gone`** means nothing is left to show for the caller or the store no longer holds the trace; the two look alike.

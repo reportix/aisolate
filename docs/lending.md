@@ -181,9 +181,8 @@ every reason, as the deploy's sentence is.
 
 ### The lending record
 
-`lending_events` is an append-only table, as the record of building is: triggers refuse UPDATE, DELETE and TRUNCATE,
-and a
-row joins the transaction of its step, so the record never names a step that did not happen. Every event names the
+`lending_events` is an append-only table, as the record of building is: triggers refuse UPDATE, DELETE and TRUNCATE, and
+a row joins the transaction of its step, so the record never names a step that did not happen. Every event names the
 airlocks and versions as they were when it was written, and outlives them.
 
 | Event | Written when | Holds |
@@ -214,24 +213,25 @@ as `aisolate`.
 
 - **Moving the lending version** moves every borrower once the pods have read the change, within about a minute and a
   half. Until then a borrowed call is served by the version that lent before, or fails as a tool error. A lending that
-  names a tool the new version lacks cannot be saved, so the section above shows first which borrowers the move
-  would break.
+  names a tool the new version lacks cannot be saved, so the section above shows first which borrowers the move would
+  break.
 - **A lending version that stops lending** because it runs nothing (Invalid, stopped, withdrawn) lends nothing, and the
   record writes `withdrawn`, why `version`. A published built version cannot be stopped by its builder; a restart makes
   a draft.
 - **Taking a whole entry or the whole block out,** or deleting either airlock, deletes the lending's Secret and closes
-  the network path at the next reconciliation. A lending that is made again gets a new Secret.
-- **Taking one tool out of an entry** closes nothing: the Secret and the network rule exist once for each pair of
-  lending and borrowing airlock, and both stay. The tool is refused once the lending pod and its MCP server have read
-  the refreshed `lent.json`, about 90 seconds after the save. Until then the borrowing airlock can still be offered the
-  tool and served it, while the backend already shows it as not lent.
+  the network path: the controller writes the change at its next reconciliation, and the path closes when it does. A
+  lending that is made again gets a new Secret.
+- **Taking one tool out of an entry** closes nothing: the Secret exists once for each pair of lending and borrowing
+  airlock, the egress rule once for each chat version of the borrower, and both stay. The tool is refused once the
+  lending pod and its MCP server have read the refreshed `lent.json`, about 90 seconds after the save. Until then the
+  borrowing airlock can still be offered the tool and served it, while the backend already shows it as not lent.
 - **A tightened rule** reaches every borrower as it reaches the lending airlock's own askers: when the lending version
   is deployed again with it, or when `lending.version` moves to a version that carries it.
-- **A withdrawal reads `lender_unreachable` before `not_lent`.** For up to about 90 seconds after a withdrawal, the
-  borrowing airlock's tool errors read `lender_unreachable` ("could not be reached through its airlock"), not `not_lent`
-  ("is not available to this assistant right now"): the network path is closed at once, and the borrowing pod's
-  `borrowed.json` follows with the kubelet's sync of the mounted Secret. From then on the pod does not offer the tool at
-  all and says `not_lent`.
+- **A withdrawn entry (or block, or airlock) reads `lender_unreachable` before `not_lent`.** For up to about 90 seconds
+  after the withdrawal, the borrowing airlock's tool errors read `lender_unreachable` ("could not be reached through its
+  airlock"), not `not_lent` ("is not available to this assistant right now"): the network path closes as the controller
+  writes the change, and the borrowing pod's `borrowed.json` follows with the kubelet's sync of the mounted Secret. From
+  then on the pod does not offer the tool at all and says `not_lent`.
 
 Each window is the kubelet's sync of a mounted Secret, about 90 seconds. [The empty answer of a new
 lending](#a-new-lending-is-served-empty-at-first) passes once the lending pod's copies are read. The withdrawal's

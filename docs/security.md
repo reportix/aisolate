@@ -162,7 +162,8 @@ parse, gets the server's own 400 on every port, before any secret or token is re
 header value, a folded line included, is no part of the value (RFC 9110), so a secret sent with a space or a tab
 around it is the secret; a value that holds any character outside the secret's alphabet, padding, 42 or 44 characters,
 the header twice, and the secret's hash sent in its place are no secret. `lent.json` is read at each request, so a
-lending withdrawn is the 404 at the next request and one made anew is served at the next, with no restart.
+lending withdrawn is the 404 at the first request after the kubelet syncs the Secret into the pod (about 90 seconds), and
+one made anew is served from then on, with no restart.
 
 **The secret goes nowhere.** It reaches no log line, span, exception message, request attribute or audit line, and the
 gate keeps the entry it proves, never the value. The Java airlock holds the connector's request-parsing logger
@@ -1158,12 +1159,10 @@ does not know the models a handler names at run time (`aisolate.llm("…")`), on
 An exchange that borrows joins the lending pod's spans to its trace. The trace page shows each team the spans of the
 spaces it reads and nothing of the others' (`GET /v1/traces/{trace_id}`, [Observability, A borrowing
 exchange](observability.md#a-borrowing-exchange)). A span's space is its own `aisolate.space`, else the space of the
-tagged
-spans that first meet it from below within its own pod, else its parent's; what that does not settle is shown only to
-a reader of every space in the trace, and a trace that holds more than 2,000 spans shows its audit line and none of
-its spans. The rule is
-Security's, not Observability's: it is what keeps one team's steps, its tool and data-source names, its row counts
-and its timings from the other. Spans hold no argument, no SQL and no row.
+tagged spans that first meet it from below within its own pod, else its parent's; what that does not settle is shown
+only to a reader of every space in the trace, and a trace that holds more than 2,000 spans shows its audit line and none
+of its spans. The rule is Security's, not Observability's: it is what keeps one team's steps, its tool and data-source
+names, its row counts and its timings from the other. Spans hold no argument, no SQL and no row.
 
 ## Residual risks
 
@@ -1176,10 +1175,10 @@ and its timings from the other. Spans hold no argument, no SQL and no row.
   Secrets after the kubelet's sync. A new lending is served empty (`row_count` 0, no error) until the lending pod's copy
   is read, and a withdrawn entry reads `lender_unreachable` before `not_lent`; neither of those two lends anything that
   was not lent, and neither shows a person rows they may not read. One window fails open: a tool taken out of an
-  entry that stays (the Secret and the network rule stay with it) is served until the lending pod and its MCP server
+  entry that stays (the Secret and the network rules stay with it) is served until the lending pod and its MCP server
   read the refreshed `lent.json`, so for up to about 90 seconds a borrower can still be offered it and served its rows,
   for a person the lending airlock admits, while the backend already shows it as not lent. Taking out a whole entry
-  closes the path at once ([Lending, Change and failure](lending.md#change-and-failure)).
+  closes the path when the controller writes the change ([Lending, Change and failure](lending.md#change-and-failure)).
 - **The trace page's rule rests on a span's space being met below it.** Java airlock pods set no `service.instance.id`,
   so Jaeger may merge every Java airlock pod of a trace into one process. Then a span is placed by the first tagged
   span below it, and the rule relies on span ids not being known outside their pod, not on a separation of processes. A
@@ -1372,7 +1371,8 @@ and its timings from the other. Spans hold no argument, no SQL and no row.
   each of their hosts. A beaten airlock pod can query the tools' tables as their read-only role, outside the
   rules.
 - Both hops, chat to airlock pod and airlock pod to MCP server, are plain HTTP inside the cluster, and so is the
-  pod's call to the backend's ingest port, which carries a person's token and their questions, and where it asks a
+  borrowing pod's call to the lending pod on 8082, which carries the person's token and the lending's secret, and so is
+  the pod's call to the backend's ingest port, which carries a person's token and their questions, and where it asks a
   person's public key: nothing authenticates the backend to the pod, so something that can answer in its place could
   hand the pod a key of its own and read the lines sealed with it. TLS there is the organisation's service mesh or
   certificates.

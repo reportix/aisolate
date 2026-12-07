@@ -300,8 +300,9 @@ public class AuditRepository {
    * {@code tool_call} lines that name a {@code borrower}, which only the body holds, so the body is
    * read as JSON. A {@code refusal} is no call, and a call through the airlock's own door names no
    * borrower: both stay in the audit, uncounted. People are the distinct {@code user_email} among
-   * the calls; a machine client's call, which names no person, counts as a call. No text and no
-   * e-mail is returned. Run inside {@link #becomeWriter}'s transaction, as {@link #countsOf} is.
+   * the calls; a machine client's call counts as one person, under the token's {@code sub} its line
+   * names as the user. No text and no e-mail is returned. Run inside {@link #becomeWriter}'s
+   * transaction, as {@link #countsOf} is.
    *
    * @param since the lines received from then on, so the trail's partitions before it are not read.
    *     Each line counts on the UTC day its pod dated it, if that day is after the one {@code
