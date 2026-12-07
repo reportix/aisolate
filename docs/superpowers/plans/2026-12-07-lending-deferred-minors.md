@@ -67,8 +67,9 @@ One per item of !67's list, in its order. **Two are to confirm at approval.**
    that item.
 3. **The reconciliation's scans get an index:** `lending_events_entry` on
    `(space, airlock, borrower_space, borrower, event, id DESC)`, in V12. With `event` before `id`,
-   `modelsSinceLent`'s `max(id)` of an entry's `lent` is one lookup per row. `lastOfEachEntry` reads the index by its
-   entry and its events. The existing `lending_events_airlock` index already serves `lastOfEachAirlock`. *(Amended
+   `modelsSinceLent`'s `max(id)` of an entry's `lent` is one lookup per row. The planner may keep `lastOfEachEntry`
+   on `lending_events_airlock` (on a representative record it does, at a near cost), so the test pins the subquery
+   alone. The existing `lending_events_airlock` index already serves `lastOfEachAirlock`. *(Amended
    during execution, ruling R6: the first text named five columns ending in `id DESC`, which made the per-row
    `max(id)` walk the entry's rows. The test now sets up and analyses its own representative record.)*
 4. **Who reads a record row's `actor`, and who marks rows seen.** This is R14, now resting on roles alone:
