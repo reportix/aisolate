@@ -154,16 +154,17 @@ lending airlock does. No token, and no lending's secret, is on a command line or
 `uvx ruff@0.17.6 check scripts/`.
 
 The three lending scripts (`scripts/e2e-borrowing.py`, `scripts/e2e-lending.py` and `scripts/e2e-lending-entry.py`)
-import their shared helpers from `scripts/lending_e2e.py`, which is stdlib-only; its tests
-(`scripts/test_lending_e2e.py`) run in `./gradlew pythonTest`. In the streamed asks that need the borrowed
-tools to answer (`e2e-lending.py`'s steps 4 and 7, `e2e-borrowing.py`'s step 1) a lending failure ends the step at once:
-a borrowed `tool_error`, a borrowed call with neither evidence nor error, or any `error` frame, and in `e2e-lending.py`
-a borrowed error or `unavailable` on the exchange line too (`e2e-borrowing.py` judges the stream alone). Only the
-model's own choices are asked again there: a tool not called, rows not cited, and in `e2e-lending.py` an own tool that
-failed on its arguments. With `--lend`, `e2e-borrowing.py` writes again a lending a resync dropped (without it the step
-fails, naming the resync), and its step 8 asks up to three times until each borrower's answer holds
-`lender_unreachable`, deleting the lending airlock's Ready pods before each try: the race is a replacement pod becoming
-Ready before the ask, not the model.
+import their shared helpers from `scripts/lending_e2e.py`, which is stdlib-only and tested by `./gradlew pythonTest`
+(`scripts/test_lending_e2e.py`). In the steps whose streamed ask must call a borrowed tool (`e2e-lending.py`'s 4 and 7,
+`e2e-borrowing.py`'s 1), a lending failure ends the step at once: in the stream, a `tool_error` of a borrowed tool, a
+call of one with neither an evidence nor a `tool_error`, or any `error` frame, and in `e2e-lending.py` an entry of a
+borrowed tool with an error, or one among the `unavailable`, on the exchange line. `e2e-borrowing.py` judges the stream
+alone, where a borrowed tool is the pairing's own. The ask is made again, three asks at most, for the model's own
+choices alone: a tool the step needs and the model did not call, rows the step needs cited and the answer did not cite,
+and in `e2e-lending.py` a needed own tool whose every call gave a `tool_error`, whatever its word, and none an evidence.
+The one exception is in `e2e-borrowing.py`: each of those asks is made again, up to three times in all, when the
+lendings standing on the lending Airlocks, or the four lending Secrets, read differently after it than before it, and
+before each a lending a resync dropped from its Airlock is written again with `--lend`, the step failing without it.
 
 `scripts/e2e-lending.py` (`uv run scripts/e2e-lending.py`) drives lending through the backend ([Lending tools between
 airlocks](docs/lending.md)) on an install with the backend: two lending airlocks in two spaces, a Java one that lends
@@ -176,8 +177,8 @@ row and no `borrower_version`, the borrower borrowing nothing yet; the borrower'
 save that writes one `borrower_version` at each lender with its model, and one more is written each time its model
 changes; the person's answer cites both lenders' rows and the borrower's own budget, the exchange line names each
 `lender` with a `rows_hash` and each lender's `tool_call` line of the trace names the `borrower` with the same hash, and
-a borrowed tool's error there fails the run at once (a question is asked again only when the model did not call a tool,
-or did not cite its rows); the lending endpoints count the day's calls and people and list the borrowing version with
+a borrowed tool's error there fails the run at once (a question is asked again only for the model's own choices, as the
+paragraph above says); the lending endpoints count the day's calls and people and list the borrowing version with
 its model, and the version's answer says each borrowed tool `lent`; a move of the lending version to one that lacks the
 tool is refused in the design's words, a move to one that has it is a `version_moved` and the next lent call that
 version's; a withdrawn entry is `withdrawn`, `not_lent` in the answer and `unavailable` on its line, `lent: false` on

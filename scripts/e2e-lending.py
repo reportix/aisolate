@@ -881,10 +881,10 @@ class Run:
         before any of the model's choices whatever the order of ``needed`` (lending_failures: a tool_error of a
         borrowed tool, a call of one with neither an evidence nor a tool_error, an error frame, or in the ask's
         exchange line an entry of a borrowed tool with an error or one among its unavailable). The ask is made again
-        only for the model's own choices: a tool it did not call at all, a call of its own tool that failed on its
-        arguments, or rows that answered and that the answer did not cite. The ask, its exchange line, the evidence
-        used by tool, the done frame, why each ask before was made again (with the tools the model called), and the
-        number of asks."""
+        only for the model's own choices: a tool it did not call at all, an own tool whose every call gave a tool_error,
+        whatever its word, and none an evidence, or rows that answered and that the answer did not cite. The ask, its
+        exchange line, the evidence used by tool, the done frame, why each ask before was made again (with the tools the
+        model called), and the number of asks."""
         tries = []
         borrowed = set(self.borrowed_names)
         for n in range(1, ASKS + 1):
