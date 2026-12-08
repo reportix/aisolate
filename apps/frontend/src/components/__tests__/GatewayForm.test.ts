@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { airlockOf, spaceOf, versionOf } from "@/lib/__tests__/airlock.fixture";
+import { testConfig } from "@/lib/__tests__/config.fixture";
+import { runtime } from "@/lib/env";
 import type { Entry } from "@/lib/resolve";
 import type { Llm } from "@/lib/types";
 import { emptyVersionForm } from "@/lib/version";
@@ -218,8 +220,8 @@ describe("GatewayEdit, a gateway's details form", () => {
 });
 
 describe("GatewayView", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://aisolate.local"));
-  afterEach(() => vi.unstubAllEnvs());
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://aisolate.local" })));
+  afterEach(() => runtime.set(undefined));
 
   const BASE_URL = "http://aisolate.local/v1/spaces/acme/airlocks/hr/versions/v1/openai/v1";
   const gateway = versionOf({

@@ -1,7 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { versionOf } from "@/lib/__tests__/airlock.fixture";
+import { testConfig } from "@/lib/__tests__/config.fixture";
+import { runtime } from "@/lib/env";
 import type { AirlockVersion, BuiltState, Lending, Move } from "@/lib/types";
 import { emptyVersionForm } from "@/lib/version";
 import {
@@ -100,6 +102,10 @@ const STORED: Lending = {
     { ...PLANNER, tools: ["read_payroll"] },
   ],
 };
+
+// The fields' help links the lending page in the install's source, one of its addresses.
+beforeEach(() => runtime.set(testConfig()));
+afterEach(() => runtime.set(undefined));
 
 describe("LendingFields' versions", () => {
   it("givenTheAirlocksVersions_whenRendered_thenTheChatVersionsThatAreNoDraftToChooseFrom", () => {

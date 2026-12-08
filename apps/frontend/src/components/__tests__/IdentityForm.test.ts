@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testConfig } from "@/lib/__tests__/config.fixture";
+import { runtime } from "@/lib/env";
 import type { Lending } from "@/lib/types";
 import { IdentityForm, type Identity } from "../IdentityForm";
 import type { LendingOption } from "../LendingFields";
@@ -357,6 +359,10 @@ describe("IdentityForm of an airlock's tool callers", () => {
 });
 
 describe("IdentityForm of an airlock's lending", () => {
+  // The lending fields' help links the lending page in the install's source, one of its addresses.
+  beforeEach(() => runtime.set(testConfig()));
+  afterEach(() => runtime.set(undefined));
+
   const LENDING: Lending = {
     version: "v1",
     to: [

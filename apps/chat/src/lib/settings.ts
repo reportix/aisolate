@@ -1,4 +1,5 @@
 import type { AirlockListing, AirlockVersion } from "./api";
+import { AIRLOCK_ID } from "./config";
 import { env } from "./env";
 
 /**
@@ -29,7 +30,7 @@ export function loadSettings(storage: Storage | undefined = safeStorage()): Sett
     const parsed = JSON.parse(raw) as Partial<Settings>;
     // Field by field: a key an older image stored is dropped, never kept.
     return {
-      // Always the image's: Settings has no field for it, so a stored one would stick for good.
+      // Always the install's: Settings has no field for it, so a stored one would stick for good.
       aisolateUrl: defaults.aisolateUrl,
       airlockId: typeof parsed.airlockId === "string" ? parsed.airlockId : defaults.airlockId,
       version: typeof parsed.version === "string" ? parsed.version : defaults.version,
@@ -50,8 +51,7 @@ export function fromQuery(search: string): Partial<Settings> {
   return airlockId ? { airlockId, version: query.get("version") ?? "" } : {};
 }
 
-/** The backend's rules for an airlock's id and a version's name (`Names.SLUG`, `VERSION_LABEL`). */
-const AIRLOCK_ID = /^[a-z]([a-z0-9-]{0,39}[a-z0-9])$/;
+/** The backend's rule for a version's name (`VERSION_LABEL`); an airlock's id is `AIRLOCK_ID`'s. */
 const VERSION_NAME = /^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$/;
 
 /**
@@ -162,9 +162,10 @@ function safeSession(): Storage | undefined {
 }
 
 // A tiny external store so components read settings with useSyncExternalStore: no setState in
-// effects, and hydration uses the environment defaults before the browser value takes over.
+// effects, and hydration uses the install's defaults before the browser value takes over.
 let snapshot: Settings | null = null;
-const serverSnapshot = defaultSettings();
+// Built on first use, not at import: the install's defaults are in only once ConfigGate filled them.
+let serverSnapshot: Settings | null = null;
 const listeners = new Set<() => void>();
 
 export const settingsStore = {
@@ -176,7 +177,7 @@ export const settingsStore = {
     return (snapshot ??= loadSettings());
   },
   getServerSnapshot(): Settings {
-    return serverSnapshot;
+    return (serverSnapshot ??= defaultSettings());
   },
   set(next: Settings) {
     saveSettings(next);

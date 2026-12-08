@@ -96,10 +96,8 @@ helm repo add aisolate https://sonatype.reportix.com/repository/helm-public
 helm install aisolate aisolate/aisolate --namespace aisolate --values values.yaml
 ```
 
-The chart pins the AIsolate images of its release by digest, all but the AIsolate UI's and the chat's: they
-carry their deployment's URLs from the build, so with `headless: false` build `apps/frontend/Dockerfile` and name
-the image by digest under `platform.frontend.image` (the chat's, from `apps/chat/Dockerfile`, under
-`platform.chat.image`). The values file carries `headless` (the default `true` installs no AIsolate UI; `false` adds
+The chart pins every AIsolate image of its release by tag, the AIsolate UI's and the chat's included, so there is
+nothing to build; `digest` stays your choice and wins. The values file carries `headless` (the default `true` installs no AIsolate UI; `false` adds
 the UI, its backend and the backend's database), the identity provider under `platform.identity`, and under
 `platform.egress` the cluster's DNS and ingress peers and the hosts of the LLM and of every data source a space or
 an airlock names. The steps and every parameter are in the
@@ -385,10 +383,40 @@ whole number of at least 1: the chart refuses to render anything else.
 | `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
 
 Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods
-builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's image was built with
-`NEXT_PUBLIC_CHAT_URL` ([Configuration](configuration.md#clients)); without it a row offers the endpoint to copy.
+builders start. The AIsolate UI's **Try it** opens the sample chat at `platform.frontend.chatUrl`, else the chart's chat when `platform.chat.enabled` is set, when `platform.frontend.chatUrl` is not set (that value wins) ([Configuration](configuration.md#clients)); without either a row offers the endpoint to copy.
 
 ## Upgrade
+
+**The AIsolate UI and the chat read their addresses from the pod.** Up to 0.1.58 their addresses were build
+arguments, baked into images each install built itself. Each build argument now has a home in the chart's values:
+
+| Build argument | Now |
+|---|---|
+| `NEXT_PUBLIC_TRACE_URL` | `platform.frontend.traceUrl` |
+| `NEXT_PUBLIC_OIDC_CLIENT_ID`, when not `aisolate-ui` | `platform.frontend.oidcClientId` |
+| `NEXT_PUBLIC_CHAT_URL`, for a chat outside the chart | `platform.frontend.chatUrl` |
+| `NEXT_PUBLIC_AISOLATE_DOCS_URL`, `NEXT_PUBLIC_AISOLATE_SOURCE_URL` | `platform.frontend.docsUrl`, `platform.frontend.sourceUrl` |
+| `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` | `platform.chat.airlockId` |
+
+The backend's address (`NEXT_PUBLIC_AISOLATE_URL` of the UI) and the operators' provider (`NEXT_PUBLIC_OIDC_AUTHORITY`)
+come from the hosts the chart serves and trusts: check that they are the ones the old image was built with. The chat's
+release address comes from `platform.ingress.publicUrl`. On an `https://` release every address must be `https:`, the
+links of the table included: the UI refuses an `http:` one at start, so the chart refuses to render an `http://`
+`traceUrl`, `chatUrl`, `docsUrl` or `sourceUrl` there. Two cases:
+
+- **You keep building your own images.** An image built from 0.1.58 or older ignores the new variables and keeps what
+  it was built with, so it works under the chart release that pins 0.1.59 as it did. An image built from the new
+  source ignores every build argument and takes the chart's values: a client id other than `aisolate-ui`, a trace
+  link, a chat elsewhere, docs and source links and a preselected airlock are lost until you move them to the values
+  of the table. A pod without the new variables does not start, and its log names the variable and the build
+  argument it replaces. The UI's and the chat's `registry` was empty and is now `docker-public.sonatype.reportix.com`:
+  if you left it empty and named your registry in `repository`, or load your images locally, set `registry: ""` or
+  name your registry in `registry`.
+- **You move onto the published images.** Drop `platform.frontend.image` and `platform.chat.image` from your values:
+  the installer's own image values win over the chart's pins, so only then do the pins apply. Move each build argument
+  of the table.
+
+Without the chart (`docker run`), set the variables of [Configuration](configuration.md#clients).
 
 `helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
 (`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and

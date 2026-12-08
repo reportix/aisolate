@@ -72,7 +72,11 @@ const NONE = { registrationClientUri: "", registrationAccessToken: "" };
 const fetched = () => vi.mocked(fetch).mock.calls.map(([input]) => String(input));
 
 describe("POST /api/aisolate/register", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", AISOLATE));
+  beforeEach(() => {
+    vi.stubEnv("AISOLATE_CHAT_RELEASE_URL", AISOLATE);
+    // The test's hosts are http:, as a local install's are.
+    vi.stubEnv("AISOLATE_CHAT_ALLOW_HTTP", "true");
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -147,7 +151,7 @@ describe("POST /api/aisolate/register", () => {
     expect(sent.post_logout_redirect_uris).toEqual(["http://chat.test"]);
   });
 
-  it("givenAisolateUrlInTheBody_whenPost_thenOnlyTheImagesOwnIsFetched", async () => {
+  it("givenAisolateUrlInTheBody_whenPost_thenOnlyThePodsOwnIsFetched", async () => {
     // Arrange
     stubProvider(null);
     // Act
@@ -155,6 +159,21 @@ describe("POST /api/aisolate/register", () => {
     // Assert
     expect(res.status).toBe(200);
     expect(fetched().some((url) => url.includes("10.0.0.5"))).toBe(false);
+  });
+
+  it.each([
+    ["NotSet", ""],
+    ["Malformed", "aisolate.test"],
+  ])("givenReleaseUrl%s_whenPost_thenNoAisolateUrlBeforeAnyFetch", async (_, releaseUrl) => {
+    // Arrange
+    stubProvider(null);
+    vi.stubEnv("AISOLATE_CHAT_RELEASE_URL", releaseUrl);
+    // Act
+    const res = await post(NONE);
+    // Assert
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "This chat has no AIsolate URL" });
+    expect(fetched()).toEqual([]);
   });
 
   it.each([

@@ -29,7 +29,7 @@ libraries only, never on another app; every library depends only on other librar
 | `libs/plugins` | plain Java | — | `CodeFetch`, `JarDigests`, `JarScan`, `CatalogCheck`: fetching the code by digest and finding the plugins and handlers in it. |
 | `libs/runtime-python` | Starlette, PyJWT, pg8000, OpenTelemetry | — | What both Python pods share: the server shell, the documents, the token, admission, the artifact, the data source pool, telemetry. |
 | `libs/audit-report` | plain Java | — | One exchange as an xBRL-XML instance of the AIsolate Audit taxonomy. |
-| `libs/ui` | React, Tailwind | — | `@aisolate/ui`: tokens, primitives, the HTTP, OIDC and env helpers of the AIsolate UI. |
+| `libs/ui` | React, Tailwind | — | `@aisolate/ui`: tokens, primitives, the HTTP and OIDC helpers of the AIsolate UI, and what the UI and the chat share for their run-time settings: reading and checking them at the server's start (`runtime-config`) and the gate that fetches them before the page renders (`RuntimeConfigGate`). |
 
 ## Two runtimes, one contract
 

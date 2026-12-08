@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the runtime images and pushes them to docker-<channel>: the release component calls it with
 # <version>-<sha10> on the default branch (channel internal) and with the tag on a release (channel
-# public). The web images are not here: they bake their deployment's URLs at build time.
+# public). The AIsolate UI and the chat are among them: they read their addresses from the pod at
+# start, so one image serves every install.
 set -euo pipefail
 version=$1
 channel=$2
@@ -21,7 +22,9 @@ for app in airlock-python tool-server-python; do
   docker build -t "$registry/$app:$version" -f "apps/$app/Dockerfile" .
 done
 docker build -t "$registry/keycloak:$version" docker/keycloak
+docker build -t "$registry/ui:$version" -f apps/frontend/Dockerfile .
+docker build -t "$registry/chat:$version" -f apps/chat/Dockerfile .
 
-for app in backend airlock tool-server controller airlock-python tool-server-python keycloak; do
+for app in backend airlock tool-server controller airlock-python tool-server-python keycloak ui chat; do
   docker push "$registry/$app:$version"
 done

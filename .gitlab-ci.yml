@@ -1,7 +1,7 @@
 # Reportix's release component scans main for vulnerabilities and publishes the runtime images: to docker-internal
 # on every merge, to docker-public, which anyone can pull, on a tag X.Y.Z. Every merge request bumps `version` in
-# gradle.properties. After every merge, release-deploy pins the seven published images in the chart
-# (aisolate/charts/aisolate, its bot branch next, auto-merged to main); a release is promoted there by hand. The UI and the chat bake their deployment's URLs at build time, so deployments build them.
+# gradle.properties. After every merge, release-deploy pins the nine published images in the chart
+# (aisolate/charts/aisolate, its bot branch next, auto-merged to main); a release is promoted there by hand.
 # A tag's pipeline also builds the Windows CLI installer on the Windows runner (cli-windows-installer), the Linux CLI
 # archive on the Linux runners (cli-linux-archive) and creates
 # the tag's GitLab Release with it attached (gitlab-release); the macOS installer is a maintainer's (docs/release.md).
@@ -20,6 +20,8 @@ include:
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/airlock-python
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/tool-server-python
         docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/keycloak
+        docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/ui
+        docker-${PUBLISH_CHANNEL}.sonatype.reportix.com/aisolate/chat
       version_gate: increase
       # Opt-in deploys: release-deploy (automatic, main, after publish-internal) pins every image
       # listed in image_names, so that list must name exactly the images the chart should pin.
@@ -56,7 +58,38 @@ web-check:
     - npm run format
     - npm test
     - npm run build
+    - node scripts/web-config-check.mjs
     - npm audit --audit-level=high
+
+# The AIsolate UI's and the chat's images, built from the repository root as publish-images.sh builds them, pushed
+# nowhere. publish-images.sh builds all nine images before it pushes any, so a web image that fails to build in CI's
+# Docker-in-Docker on main would stop every image of that merge: a branch that changes what goes into them builds them
+# first. Docker-in-Docker as for gradle-test (the runner's sidecar; DOCKER_HOST and its TLS come with the job), at the
+# runner's default size and in the image publish-internal runs, as publish-internal does: a build that does not fit
+# there fails here first. A branch's pipeline is its merge request's, since the release component runs no
+# merge-request pipeline. The changes are the branch's against main, not the last push's, so every pipeline of such a
+# branch builds them, and main, which publish-internal builds them on, does not. `**/*`, not `**`: GitLab matches paths
+# with Ruby's fnmatch, where a final `**` stops at the first `/`. No cache: the build installs its own dependencies
+# inside the image.
+web-images:
+  stage: test
+  image: docker-internal.sonatype.reportix.com/reportix/ci-images/java:latest
+  cache: []
+  rules:
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths:
+          - apps/frontend/**/*
+          - apps/chat/**/*
+          - libs/ui/**/*
+          - package.json
+          - package-lock.json
+          - tsconfig.base.json
+          - .dockerignore
+        compare_to: refs/heads/main
+  script:
+    - docker build -f apps/frontend/Dockerfile .
+    - docker build -f apps/chat/Dockerfile .
 
 # Integration tests start Keycloak and PostgreSQL through Testcontainers on the runner's own dind sidecar
 # (DOCKER_HOST and its TLS come with the job; the runner sizes the sidecar per job class).

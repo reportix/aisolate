@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../ui/theme.css";
+@source "../../../../libs/ui/src";
 
 /* Markdown answers */
 .answer {

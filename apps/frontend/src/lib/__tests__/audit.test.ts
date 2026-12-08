@@ -17,6 +17,7 @@ import {
   toolErrorLabel,
   traceLink,
 } from "../audit";
+import { runtime } from "../env";
 import {
   broken,
   detail,
@@ -29,6 +30,7 @@ import {
   sealedDetail,
   summary,
 } from "./audit.fixture";
+import { testConfig } from "./config.fixture";
 import { approved } from "./openings.fixture";
 
 vi.mock("../auth", () => ({ forgetAndLogin: vi.fn(async () => {}) }));
@@ -85,10 +87,10 @@ describe("auditFiltersOf and auditSearch", () => {
 });
 
 describe("api.audit.events", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenTwoPages_whenTheSecondIsLoaded_thenItAsksWithTheFirstsCursorAndTheSameFilters", async () => {
@@ -222,10 +224,10 @@ describe("dataErrorMessage", () => {
 });
 
 describe("a line read under an opening keeps its text in opened", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenALineTheOpeningCovers_whenReadUnderIt_thenItsTextIsInOpenedAndTheLineStaysAsStored", async () => {
@@ -362,10 +364,10 @@ describe("a gateway's lines in words", () => {
 });
 
 describe("a gateway line's pair, by its trace id", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenARequestLine_whenItsTraceIsListed_thenTheListIsAskedForItsTraceAirlockAndVersion", async () => {

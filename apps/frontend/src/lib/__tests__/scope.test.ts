@@ -10,7 +10,9 @@ import {
   type Part,
 } from "../scope";
 import type { Lending } from "../types";
+import { runtime } from "../env";
 import { airlockOf, spaceOf } from "./airlock.fixture";
+import { testConfig } from "./config.fixture";
 
 const SPACE = spaceOf({
   caller_role: "admin",
@@ -40,10 +42,10 @@ const AIRLOCK = airlockOf({
 });
 
 describe("writeOwner", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenAnAirlockRouteWhoseAirlockHasNotLoaded_whenWrite_thenRefusedAndTheSpaceUntouched", async () => {

@@ -12,8 +12,12 @@ npm ci                        # from the repository root, installs the whole web
 npm run dev -w apps/frontend  # http://localhost:3001
 ```
 
-Environment (`.env.local`): `NEXT_PUBLIC_AISOLATE_URL`, `NEXT_PUBLIC_OIDC_AUTHORITY`,
-`NEXT_PUBLIC_OIDC_CLIENT_ID=aisolate-ui` ([Configuration](../../docs/configuration.md#clients)); the Help menu's Documentation and Source links are `NEXT_PUBLIC_AISOLATE_DOCS_URL` (default the docs on aisolate.ai) and `NEXT_PUBLIC_AISOLATE_SOURCE_URL` (AGPL-3.0 section 13; default the GitHub repository). Sign-in is
+Environment (`apps/frontend/.env.local`, read by the server when it starts; `.env.example` lists them):
+`AISOLATE_UI_BACKEND_URL`, `AISOLATE_UI_OIDC_AUTHORITY` and `AISOLATE_UI_OIDC_CLIENT_ID` (default `aisolate-ui`), optionally
+`AISOLATE_UI_TRACE_URL`, `AISOLATE_UI_CHAT_URL`, and for the Help menu's Documentation and Source links `AISOLATE_UI_DOCS_URL`
+(default the docs on aisolate.ai) and `AISOLATE_UI_SOURCE_URL` (AGPL-3.0 section 13; default the GitHub repository).
+`AISOLATE_UI_ALLOW_HTTP=true` admits the compose stack's `http://localhost` hosts. Every variable, its rule and the
+chart value that sets it: [Configuration](../../docs/configuration.md#clients). Sign-in is
 AIsolate's own identity provider (the operators': locally the realm `aisolate`, not the organisation's `acme`, whose
 users ask the airlocks); the realm role `aisolate-admin` may do everything, and each space names its
 developers (its airlocks) and roles (who only ask), which the space's `caller_role` tells the pages.
@@ -23,3 +27,4 @@ Demo operators: `jasmine` (a developer once an admin lists her e-mail as a devel
 Shared look and helpers come from `../../libs/ui` (`@aisolate/ui`): the design tokens are in its `theme.css`. The words
 the UI keeps to: Roles and Developers (never Members or Users), Models (never LLMs), Data sources, Versions
 (a version, never an AirlockVersion), Overview, Graph, Details, Tools. Gates, from the repository root: `npm run lint && npm run format && npm test && npm run build`.
+The image builds from the repository root: `docker build -f apps/frontend/Dockerfile .`, with no build argument.

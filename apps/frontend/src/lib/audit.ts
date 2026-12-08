@@ -478,7 +478,7 @@ export function eventsQuery(filters: AuditFilters, now: number, cursor?: string 
   return q.size ? `?${q}` : "";
 }
 
-/** The trace's address from `NEXT_PUBLIC_TRACE_URL`'s template, or nothing without one or a trace. */
+/** The trace's address from `AISOLATE_UI_TRACE_URL`'s template, or nothing without one or a trace. */
 export const traceLink = (template: string | undefined, traceId: string | null) =>
   template && traceId ? template.replaceAll("{trace_id}", encodeURIComponent(traceId)) : null;
 

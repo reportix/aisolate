@@ -1,5 +1,6 @@
 import type { AirlockListing } from "@/lib/api";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runtime } from "../env";
 import {
   followLink,
   fromQuery,
@@ -28,13 +29,10 @@ function memoryStorage(): Storage {
 }
 
 describe("settings", () => {
-  beforeEach(() => {
-    vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://localhost:8080");
-    vi.stubEnv("NEXT_PUBLIC_AISOLATE_AIRLOCK_ID", "acme-hr");
-  });
-  afterEach(() => vi.unstubAllEnvs());
+  beforeEach(() => runtime.set({ releaseUrl: "http://localhost:8080", airlockId: "acme-hr" }));
+  afterEach(() => runtime.set(undefined));
 
-  it("givenNothingStored_whenLoaded_thenTheEnvironmentDefaults", () => {
+  it("givenNothingStored_whenLoaded_thenTheInstallsDefaults", () => {
     // Arrange
     const storage = memoryStorage();
     // Act

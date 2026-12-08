@@ -1,7 +1,9 @@
 import { Unauthorized, Unreachable } from "@aisolate/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runtime } from "../env";
 import { loadOverview, reloadOverview, subscribeOverview } from "../useOverview";
 import { airlockOf, spaceOf } from "./airlock.fixture";
+import { testConfig } from "./config.fixture";
 
 const BUILD_SPACES = "http://backend.test/v1/build/spaces";
 
@@ -16,10 +18,10 @@ function stubApi(build: () => Response, spaces: unknown[] = [], airlocks: unknow
 }
 
 describe("loadOverview", () => {
-  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_AISOLATE_URL", "http://backend.test"));
+  beforeEach(() => runtime.set(testConfig({ backendUrl: "http://backend.test" })));
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
+    runtime.set(undefined);
   });
 
   it("givenAFreshCache_whenReloadOverview_thenTheNextLoadGoesToTheApi", async () => {
