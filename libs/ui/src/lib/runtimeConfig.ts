@@ -12,6 +12,8 @@ export function createRuntimeConfig<T>(
 ): RuntimeConfig<T> {
   let value: T | undefined;
   let pending: Promise<T> | undefined;
+  // Bumped by set(): a fetch started before it neither fills the store nor clears a newer load.
+  let generation = 0;
 
   const fetchAndParse = async () => {
     // Looked up at each load, not at creation: a fetch stubbed or patched after import is used.
@@ -24,16 +26,19 @@ export function createRuntimeConfig<T>(
     load() {
       if (value !== undefined) return Promise.resolve(value);
       // One fetch however many ask; a failed one is forgotten, so the next load retries.
-      pending ??= fetchAndParse().then(
-        (loaded) => {
-          value = loaded;
-          return loaded;
-        },
-        (e: unknown) => {
-          pending = undefined;
-          throw e;
-        },
-      );
+      if (pending === undefined) {
+        const started = generation;
+        pending = fetchAndParse().then(
+          (loaded) => {
+            if (started === generation) value = loaded;
+            return loaded;
+          },
+          (e: unknown) => {
+            if (started === generation) pending = undefined;
+            throw e;
+          },
+        );
+      }
       return pending;
     },
     get() {
@@ -43,6 +48,7 @@ export function createRuntimeConfig<T>(
       return value;
     },
     set(next) {
+      generation += 1;
       value = next;
       pending = undefined;
     },

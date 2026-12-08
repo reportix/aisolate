@@ -74,8 +74,9 @@ export function configReader(env: Env, allowHttpVariable: string): ConfigReader 
       if (!value.includes(placeholder)) {
         throw new ConfigError(variable, `must contain ${placeholder}`);
       }
-      // The text, not the href: the href would percent-encode the placeholder's braces.
-      return value;
+      // The href, so the link checked is the link rendered: a browser resolves the raw text of
+      // "https:host/…" against the page. The sample id goes back to the placeholder.
+      return parsed.href.replaceAll(SAMPLE_TRACE_ID, placeholder);
     }
     return base ? trimSlash(parsed.href) : parsed.href;
   };

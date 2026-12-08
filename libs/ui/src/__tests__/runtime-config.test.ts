@@ -15,28 +15,56 @@ function refusal(read: () => unknown): ConfigError {
 }
 
 describe("configReader", () => {
-  it.each<[string, { base?: boolean }]>([
-    ["not a url", {}],
-    ["https://", {}],
-    ["ftp://x.example.com", {}],
-    ["javascript:alert(1)", {}],
-    ["http://x.example.com", {}],
-    ["https://user:hunter2@x.example.com", {}],
-    ["https://x.example.com/?q=1", { base: true }],
-    ["https://x.example.com/#f", { base: true }],
-  ])("givenAMalformedUrl_whenRead_thenRefusedNamingTheVariableNotTheValue: %s", (value, opts) => {
+  // The brief's rule texts, verbatim: the pod's log is all an installer sees.
+  const HOST = "must be a URL with a host";
+  const HTTPS = "must be an https: URL (http: needs X_ALLOW_HTTP=true)";
+  const USER = "must not carry a user or a password";
+  const QUERY = "must not carry a query or a fragment";
+
+  it.each<[string, { base?: boolean }, string]>([
+    ["not a url", {}, HOST],
+    ["https://", {}, HOST],
+    ["ftp://x.example.com", {}, HTTPS],
+    ["javascript:alert(1)", {}, HOST],
+    // A host, so only the scheme rule keeps it out of a link.
+    ["javascript://x.example.com/%0Aalert(1)", {}, HTTPS],
+    ["http://x.example.com", {}, HTTPS],
+    ["https://user:hunter2@x.example.com", {}, USER],
+    ["https://x.example.com/?q=1", { base: true }, QUERY],
+    ["https://x.example.com/#f", { base: true }, QUERY],
+  ])(
+    "givenAMalformedUrl_whenRead_thenRefusedNamingTheVariableNotTheValue: %s",
+    (value, opts, rule) => {
+      // Arrange
+      const reader = configReader({ X_URL: value }, ALLOW);
+      // Act
+      const read = () => reader.url("X_URL", opts);
+      // Assert
+      expect(read).toThrow(ConfigError);
+      const error = refusal(read);
+      expect(error.variable).toBe("X_URL");
+      expect(error.message).toBe(`X_URL ${rule}`);
+      for (const secret of ["hunter2", "x.example.com", "alert"]) {
+        expect(error.message).not.toContain(secret);
+      }
+    },
+  );
+
+  it("givenHttpAndTheFlagFalse_whenRead_thenRefused", () => {
     // Arrange
-    const reader = configReader({ X_URL: value }, ALLOW);
+    const reader = configReader({ X_URL: "http://localhost:8080", X_ALLOW_HTTP: "false" }, ALLOW);
     // Act
-    const read = () => reader.url("X_URL", opts);
+    const read = () => reader.url("X_URL", { base: true });
     // Assert
-    expect(read).toThrow(ConfigError);
-    const error = refusal(read);
-    expect(error.variable).toBe("X_URL");
-    expect(error.message.startsWith("X_URL ")).toBe(true);
-    for (const secret of ["hunter2", "x.example.com", "alert"]) {
-      expect(error.message).not.toContain(secret);
-    }
+    expect(read).toThrow(`X_URL ${HTTPS}`);
+  });
+
+  it("givenAMalformedAllowFlag_whenTheReaderIsCreated_thenRefusedNamingTheFlag", () => {
+    // Arrange / Act
+    const error = refusal(() => configReader({ X_ALLOW_HTTP: "yes" }, ALLOW));
+    // Assert
+    expect(error.variable).toBe("X_ALLOW_HTTP");
+    expect(error.message).toBe("X_ALLOW_HTTP must be true or false");
   });
 
   it("givenHttpAllowed_whenRead_thenHttpAccepted", () => {
@@ -78,6 +106,15 @@ describe("configReader", () => {
     expect(url).toBe(template);
   });
 
+  it("givenATraceTemplateWithoutSlashes_whenRead_thenTheLinkABrowserFollows", () => {
+    // Arrange
+    const reader = configReader({ X_URL: "https:jaeger.example.com/trace/{trace_id}" }, ALLOW);
+    // Act
+    const url = reader.url("X_URL", { placeholder: "{trace_id}" });
+    // Assert
+    expect(url).toBe("https://jaeger.example.com/trace/{trace_id}");
+  });
+
   it("givenATraceUrlWithoutThePlaceholder_whenRead_thenRefused", () => {
     // Arrange
     const reader = configReader({ X_URL: "https://jaeger.example.com/trace/" }, ALLOW);
@@ -91,7 +128,7 @@ describe("configReader", () => {
     ["Empty", ""],
     ["Spaces", "  "],
     ["Absent", undefined],
-  ])("givenABlankVariable_%s_whenRead_thenNull", (_, value) => {
+  ])("givenABlankVariable_whenRead_thenNull: %s", (_, value) => {
     // Arrange
     const reader = configReader({ X_URL: value }, ALLOW);
     // Act / Assert
