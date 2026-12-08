@@ -19,7 +19,7 @@ helm repo add aisolate https://sonatype.reportix.com/repository/helm-public
 helm install aisolate aisolate/aisolate --namespace aisolate --values values.yaml
 ```
 
-`headless: false` in `values.yaml` adds the AIsolate UI, whose image you build yourself. Values and every
+`headless: false` in `values.yaml` adds the AIsolate UI, from the published image. Values and every
 parameter: the [aisolate-chart](https://github.com/reportix/aisolate-chart) repository.
 
 ## First airlock

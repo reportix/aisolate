@@ -126,9 +126,10 @@ AIsolate's version is `version=` in `gradle.properties`; every merge request rai
 publishes the images to Reportix's internal registry as `<version>-<sha10>`, the version and the commit's first
 ten hex digits. A Maintainer releases a merged commit by tagging it with the bare version, `X.Y.Z`, equal to
 `version=`: the tag publishes the images as `docker-public.sonatype.reportix.com/aisolate/<app>:X.Y.Z`, `<app>`
-being `backend`, `controller`, `airlock`, `tool-server`, `airlock-python`, `tool-server-python` or `keycloak`
-(Keycloak with AIsolate's login themes). The UI and the chat are not published yet: they bake their deployment's
-URLs in at build time, so a deployment builds them from `apps/frontend/Dockerfile` and `apps/chat/Dockerfile`.
+being `backend`, `controller`, `airlock`, `tool-server`, `airlock-python`, `tool-server-python`, `keycloak`
+(Keycloak with AIsolate's login themes), `ui` or `chat`: nine images. The AIsolate UI and the chat hold no address of an
+install: they read theirs from the pod when they start ([Configuration](configuration.md#clients)), so the release
+builds each from `apps/frontend/Dockerfile` and `apps/chat/Dockerfile` without build arguments.
 
 The tag's pipeline also builds the Windows CLI installer from source on the Windows runner
 (`cli-windows-installer`: a GraalVM native image, then NSIS) and the Linux CLI archive on the Linux runners

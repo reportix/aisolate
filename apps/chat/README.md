@@ -10,8 +10,10 @@ npm ci                    # from the repository root, installs the whole web wor
 npm run dev -w apps/chat  # http://localhost:3000
 ```
 
-Environment (`apps/chat/.env.local`, inlined at build time): `NEXT_PUBLIC_AISOLATE_URL` (the AIsolate URL) and optionally
-`NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` (airlock to preselect). The composer's picker offers every airlock
+Environment (`apps/chat/.env.local`, read by the server when it starts; `.env.example` lists them):
+`AISOLATE_CHAT_RELEASE_URL` (the release host) and optionally `AISOLATE_CHAT_AIRLOCK_ID` (an airlock to preselect);
+`AISOLATE_CHAT_ALLOW_HTTP=true` admits an `http://` host. Every variable and rule:
+[Configuration](../../docs/configuration.md#clients). The composer's picker offers every airlock
 AIsolate admits for the signed-in user, and a second pill its versions once there are several (its newest
 unless another is picked); the sidebar lists the chats, newest first, and a chat stays bound to the
 airlock it was started in. Where a chat lives depends on its airlock. An airlock that keeps conversations (its
@@ -29,4 +31,4 @@ source markers, 12–16px radii and soft shadows, Geist from the `geist` package
 text/background pair checked for WCAG AA by a test; Banner, Button, UserMenu, Avatar). The HTTP and OIDC helpers
 come from `../../libs/ui` (`@aisolate/ui`), shared with the AIsolate UI.
 Gates, from the root: `npm run lint && npm run format && npm test && npm run build`. The image builds from the
-repository root: `docker build -f apps/chat/Dockerfile --build-arg NEXT_PUBLIC_AISOLATE_URL=... .`
+repository root: `docker build -f apps/chat/Dockerfile .`, with no build argument.

@@ -385,6 +385,13 @@ built only from validated claims plus the identity join, never from tool argumen
 body, and the agent loop receives no identity at all. Operators and application users carry the same audience but come from their own issuers;
 each process accepts the issuer it is set to for each endpoint: the backend the operators' on its API and the users' on the ingest port's open and history requests, and none on its append. Roles decide what each may do.
 
+**The AIsolate UI's settings.** The AIsolate UI sends `frame-ancestors 'none'`, `nosniff` and `no-referrer` with every
+page. Its addresses come from the pod's environment alone and are checked when the server starts: a malformed one
+stops the pod, and the log names the variable, never the value. The server serves them to the page at
+`GET /api/config`, same-origin as JSON with `Cache-Control: no-store`, and the route takes no input, so no query,
+header or cookie changes what it answers. The values are public: the backend's address, the operators' provider, a
+public client id and links ([Configuration](configuration.md#clients)). The sample chat's route is the same.
+
 ## Rules become SQL
 
 **Evaluation.** Default deny: no matching rule means no rows. An explicit deny wins over any allow. Several

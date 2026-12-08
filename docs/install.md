@@ -96,10 +96,8 @@ helm repo add aisolate https://sonatype.reportix.com/repository/helm-public
 helm install aisolate aisolate/aisolate --namespace aisolate --values values.yaml
 ```
 
-The chart pins the AIsolate images of its release by digest, all but the AIsolate UI's and the chat's: they
-carry their deployment's URLs from the build, so with `headless: false` build `apps/frontend/Dockerfile` and name
-the image by digest under `platform.frontend.image` (the chat's, from `apps/chat/Dockerfile`, under
-`platform.chat.image`). The values file carries `headless` (the default `true` installs no AIsolate UI; `false` adds
+The chart pins every AIsolate image of its release by tag, the AIsolate UI's and the chat's included, so there is
+nothing to build; `digest` stays your choice and wins. The values file carries `headless` (the default `true` installs no AIsolate UI; `false` adds
 the UI, its backend and the backend's database), the identity provider under `platform.identity`, and under
 `platform.egress` the cluster's DNS and ingress peers and the hosts of the LLM and of every data source a space or
 an airlock names. The steps and every parameter are in the
@@ -385,10 +383,34 @@ whole number of at least 1: the chart refuses to render anything else.
 | `platform.builder.maxPromptChars` | 8000 | The longest prompt a builder may write |
 
 Each built version runs its own pod pair, as every version does, so these limits are how an admin bounds the pods
-builders start. The AIsolate UI's **Try it** opens the sample chat when the UI's image was built with
-`NEXT_PUBLIC_CHAT_URL` ([Configuration](configuration.md#clients)); without it a row offers the endpoint to copy.
+builders start. The AIsolate UI's **Try it** opens the chart's sample chat when `platform.chat.enabled` is set, or the address in
+`platform.frontend.chatUrl` ([Configuration](configuration.md#clients)); without either a row offers the endpoint to copy.
 
 ## Upgrade
+
+**The AIsolate UI and the chat read their addresses from the pod.** Before this release their addresses were build
+arguments, baked into images each install built itself. Two cases:
+
+- **You keep building your own images.** Nothing breaks under the new chart: an image built from 0.1.58 or older
+  ignores the new variables and keeps what it was built with. An image built from the new source ignores build
+  arguments and takes the chart's values; a pod without the new variables does not start, and its log names the
+  variable and the build argument it replaces.
+- **You move onto the published images.** Drop `platform.frontend.image` and `platform.chat.image` from your values,
+  so the chart's pins apply, and move each build argument that the chart does not derive to its value:
+
+  | Build argument | Now |
+  |---|---|
+  | `NEXT_PUBLIC_TRACE_URL` | `platform.frontend.traceUrl` |
+  | `NEXT_PUBLIC_OIDC_CLIENT_ID`, when not `aisolate-ui` | `platform.frontend.oidcClientId` |
+  | `NEXT_PUBLIC_CHAT_URL`, for a chat outside the chart | `platform.frontend.chatUrl` |
+  | `NEXT_PUBLIC_AISOLATE_DOCS_URL`, `NEXT_PUBLIC_AISOLATE_SOURCE_URL` | `platform.frontend.docsUrl`, `platform.frontend.sourceUrl` |
+  | `NEXT_PUBLIC_AISOLATE_AIRLOCK_ID` | `platform.chat.airlockId` |
+
+  The backend's address (`NEXT_PUBLIC_AISOLATE_URL` of the UI) and the operators' provider
+  (`NEXT_PUBLIC_OIDC_AUTHORITY`) come from the hosts: check that they are the ones the old image was built with.
+  The chat's release address comes from `platform.ingress.publicUrl`.
+
+Without the chart (`docker run`), set the variables of [Configuration](configuration.md#clients).
 
 `helm upgrade` runs the backend's migrations at its start. For builders they add columns to the table of versions
 (`opened`, `built_from`, `built_by`, `state`, `testers`, `invalid_reason`, `publication_note`, `review_note` and

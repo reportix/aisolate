@@ -20,6 +20,16 @@ pulls `requests`, a licence check in the Python image build, and no dependency f
 
 **Decision.** The pods (airlock, MCP server, discovery) trust `platform.identity`, the organisation's identity provider, where the application users are, and so do the backend's conversation open and its history requests, which check the person's token a pod hands them there. The backend, and through it the UI and the CLI, trust `platform.identity.operators`, which defaults to the same provider, so a one-realm install is unchanged. The release host's discovery document is the pods', the application users'; the backend host's is the operators'. In UI mode the release host's `/.well-known/` answers 503 until the first space exists: the `Space`s own the discovery pods.
 
+## The web images take their addresses at start
+
+**Decision.** The AIsolate UI and the sample chat read their addresses from the pod's environment when their server
+starts, not from the JavaScript `next build` inlines. The values are public addresses and a public client id, which
+the browser receives either way, so building them in protected nothing the Deployment does not already decide:
+whoever can change the UI's Deployment can change its image. It cost safety instead, since every install built the
+two images itself and ran images the release had neither built nor scanned. Now the release publishes both like the
+other seven, and a bad value stops the pod at start, naming the variable and never the value
+([Configuration](configuration.md#clients)).
+
 ## Read next
 
 - [Architecture](architecture.md): the modules and the pods these decisions shaped.
