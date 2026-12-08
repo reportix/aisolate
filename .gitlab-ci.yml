@@ -63,12 +63,14 @@ web-check:
 
 # The AIsolate UI's and the chat's images, built from the repository root as publish-images.sh builds them, pushed
 # nowhere. publish-images.sh builds all nine images before it pushes any, so a web image that fails to build in CI's
-# Docker-in-Docker on main would stop every image of that merge: a change to what goes into them builds here first.
-# Docker-in-Docker as for gradle-test (the runner's sidecar; DOCKER_HOST and its TLS come with the job), at the
+# Docker-in-Docker on main would stop every image of that merge: a branch that changes what goes into them builds them
+# first. Docker-in-Docker as for gradle-test (the runner's sidecar; DOCKER_HOST and its TLS come with the job), at the
 # runner's default size and in the image publish-internal runs, as publish-internal does: a build that does not fit
-# there fails here first. A branch's pipeline is its merge request's, since the release component turns
-# merge-request pipelines off. `**/*`, not `**`: GitLab matches paths with Ruby's fnmatch, where a
-# final `**` stops at the first `/`. No cache: the build installs its own dependencies inside the image.
+# there fails here first. A branch's pipeline is its merge request's, since the release component runs no
+# merge-request pipeline. The changes are the branch's against main, not the last push's, so every pipeline of such a
+# branch builds them, and main, which publish-internal builds them on, does not. `**/*`, not `**`: GitLab matches paths
+# with Ruby's fnmatch, where a final `**` stops at the first `/`. No cache: the build installs its own dependencies
+# inside the image.
 web-images:
   stage: test
   image: docker-internal.sonatype.reportix.com/reportix/ci-images/java:latest
@@ -76,13 +78,15 @@ web-images:
   rules:
     - if: $CI_COMMIT_BRANCH
       changes:
-        - apps/frontend/**/*
-        - apps/chat/**/*
-        - libs/ui/**/*
-        - package.json
-        - package-lock.json
-        - tsconfig.base.json
-        - .dockerignore
+        paths:
+          - apps/frontend/**/*
+          - apps/chat/**/*
+          - libs/ui/**/*
+          - package.json
+          - package-lock.json
+          - tsconfig.base.json
+          - .dockerignore
+        compare_to: refs/heads/main
   script:
     - docker build -f apps/frontend/Dockerfile .
     - docker build -f apps/chat/Dockerfile .
