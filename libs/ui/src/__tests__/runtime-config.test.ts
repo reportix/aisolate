@@ -115,9 +115,13 @@ describe("configReader", () => {
     expect(url).toBe("https://jaeger.example.com/trace/{trace_id}");
   });
 
-  it("givenATraceUrlWithoutThePlaceholder_whenRead_thenRefused", () => {
+  it.each([
+    "https://jaeger.example.com/trace/",
+    // In the text, but the parsed link drops it: the link served would be /trace/.
+    "https://jaeger.example.com/trace/{trace_id}/..",
+  ])("givenATraceUrlWithoutThePlaceholder_whenRead_thenRefused: %s", (template) => {
     // Arrange
-    const reader = configReader({ X_URL: "https://jaeger.example.com/trace/" }, ALLOW);
+    const reader = configReader({ X_URL: template }, ALLOW);
     // Act
     const read = () => reader.url("X_URL", { placeholder: "{trace_id}" });
     // Assert

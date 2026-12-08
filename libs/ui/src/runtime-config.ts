@@ -71,11 +71,12 @@ export function configReader(env: Env, allowHttpVariable: string): ConfigReader 
       throw new ConfigError(variable, "must not carry a query or a fragment");
     }
     if (placeholder) {
-      if (!value.includes(placeholder)) {
+      // The href, so the link checked is the link rendered: a browser resolves the raw text of
+      // "https:host/…" against the page, and parsing drops a placeholder a "/.." after it removes.
+      if (!parsed.href.includes(SAMPLE_TRACE_ID)) {
         throw new ConfigError(variable, `must contain ${placeholder}`);
       }
-      // The href, so the link checked is the link rendered: a browser resolves the raw text of
-      // "https:host/…" against the page. The sample id goes back to the placeholder.
+      // The sample id goes back to the placeholder.
       return parsed.href.replaceAll(SAMPLE_TRACE_ID, placeholder);
     }
     return base ? trimSlash(parsed.href) : parsed.href;
