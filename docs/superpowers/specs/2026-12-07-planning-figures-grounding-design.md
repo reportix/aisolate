@@ -93,3 +93,15 @@ the whole group (no figure proves completeness today either: "Jane's personnel c
 
 Its own merge request, `version=0.1.57`, `docs/releases/0.1.57.md`. The release, the chart that pins it and the demo's
 upgrade are m7's (deployments/hetzner), each confirmed by Federico. The CRDs do not change.
+
+## 6. After 0.1.57 on the demo (2026-12-08)
+
+The subject rule held: a department's personnel cost named after the department passed it. The concept did not: asked
+for no concept, `gpt-5.6-terra` named one, "personnel cost", in four answers out of four, and the grounding refused it
+("the figure is salary_eur, bonus_eur, not personnel cost"); the budgets were checked. Offline, the grounding takes
+"salary and bonus", "salary plus bonus" and "personnel cost (salary and bonus)" on that total, and refuses "personnel
+cost" and the plural "salaries and bonuses". Given the exact concept "salary and bonus" (and told "personnel cost" is in
+no column), the model used it in five answers out of five, every figure checked. Federico chose to release it as
+0.1.58: the prompt's sentence and its first example in both templates, the golden case of that example, and a
+`wrong_concept` case pinning "personnel cost" on the total. The model's sentence then reads "The salary and bonus of
+Management is ..." rather than "The personnel cost of ...": the text is the model's, unchecked.
